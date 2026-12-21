@@ -9,16 +9,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/giuliolibrando/nook/actions/workflows/ci.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/giuliolibrando/nook/ci.yml?branch=main&label=CI" alt="CI">
-  </a>
-  <a href="https://github.com/giuliolibrando/nook/releases">
-    <img src="https://img.shields.io/github/v/release/giuliolibrando/nook?include_prereleases&label=release&color=2f6df6" alt="Release">
-  </a>
+  <a href="https://github.com/giuliolibrando/nook/actions/workflows/ci.yml"><img src="https://github.com/giuliolibrando/nook/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/giuliolibrando/nook/releases"><img src="https://img.shields.io/badge/release-v0.1.0-2f6df6" alt="Release v0.1.0"></a>
   <img src="https://img.shields.io/badge/Tauri%202-Svelte%205%20%2B%20Rust-ff5200" alt="Tauri 2 + Svelte 5 + Rust">
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0 License">
-  </a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0 License"></a>
 </p>
 
 ---
