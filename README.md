@@ -28,27 +28,21 @@
 - **Supported platforms:** macOS (Apple Silicon & Intel) and Linux (`x86_64` `.deb` / `.AppImage`). Windows support is planned once Unix-specific dependencies in `rustconn-core` are gated under `cfg(unix)`.
 - **Standard config format:** Reads and writes standard TOML configuration (`connections.toml`, `groups.toml`, `config.toml`) compatible with existing RustConn inventories.
 
+<p align="center">
+  <img src="assets/screenshots/welcome.jpg" alt="Nook Welcome workspace and connection tree" width="880">
+</p>
+
 ---
 
 ## Screenshots
 
-<!-- Drop your screenshots into `assets/screenshots/` using the filenames below (see `assets/screenshots/README.md`). -->
-
-| Workspace & Welcome | Split Terminal & Live Monitoring |
+| SSH Terminal, Activities &amp; Live Host Monitoring | Dynamic Tree, VMs / LXC &amp; Session Sharing |
 | :---: | :---: |
-| ![Welcome screen](assets/screenshots/welcome.png) | ![Split terminal with live host monitoring](assets/screenshots/terminal-split.png) |
+| ![SSH Terminal, Activities panel, and live host monitoring](assets/screenshots/terminal-activities.jpg) | ![Proxmox VE dynamic tree and right-click context menu](assets/screenshots/tree-context-menu.jpg) |
 
-| Proxmox VE Tree & Context Actions | 6-Section Connection Editor & Icon Picker |
+| 6-Section Connection Editor &amp; Font Awesome 7 Picker | Unified Settings &amp; Workspace Preferences |
 | :---: | :---: |
-| ![Proxmox VE dynamic tree](assets/screenshots/proxmox-tree.png) | ![Connection editor with Font Awesome icon picker](assets/screenshots/connection-editor.png) |
-
-| Embedded Remote Desktop (RDP / VNC) | Dual-Pane SFTP Browser |
-| :---: | :---: |
-| ![Embedded RDP and VNC canvas](assets/screenshots/remote-desktop.png) | ![Dual-pane SFTP file browser](assets/screenshots/sftp-browser.png) |
-
-| Snippets & Activities Panel | Unified Settings & Credential Vaults |
-| :---: | :---: |
-| ![Snippets folders and Activities panel](assets/screenshots/activities-snippets.png) | ![Settings and Secrets configuration](assets/screenshots/settings.png) |
+| ![Connection editor with offline Font Awesome 7 icon picker](assets/screenshots/connection-editor.jpg) | ![Unified Settings view](assets/screenshots/settings.jpg) |
 
 ---
 
