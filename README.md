@@ -20,7 +20,7 @@
 **Nook** is a fast, native desktop connection manager built with **Tauri 2**, **Svelte 5**, and **Rust**, powered by the headless [`rustconn-core`](crates/rustconn-core/) engine originally created for **[RustConn](https://github.com/totoshko88/RustConn)** by [Anton Isaiev (`totoshko88`)](https://github.com/totoshko88). Designed with a clean dark workspace inspired by modern code editors, Nook brings your terminals, remote desktops, SFTP file transfers, credential vaults, and dynamic infrastructure (such as Proxmox VE clusters) into one unified, responsive desktop application.
 
 - **Built on [RustConn](https://github.com/totoshko88/RustConn):** Shares the core connection, protocol, vault, import/export, and sync engine of RustConn (`rustconn-core`) with full TOML config compatibility (`connections.toml`, `groups.toml`, `config.toml`), paired with a native Tauri 2 + Svelte 5 desktop UI.
-- **Supported platforms:** macOS (Apple Silicon & Intel) and Linux (`x86_64` `.deb` / `.AppImage`). Windows support is planned once Unix-specific dependencies in `rustconn-core` are gated under `cfg(unix)`.
+- **Supported platforms:** **macOS** (Apple Silicon & Intel), **Linux** (`x86_64` `.deb` / `.AppImage`), and **Windows** (`x86_64` `.msi` / `.exe` via WebView2 & ConPTY).
 
 <p align="center">
   <img src="assets/screenshots/welcome.jpg" alt="Nook Welcome workspace and connection tree" width="880">
@@ -86,7 +86,7 @@
 
 ## Keyboard Shortcuts
 
-| Action | macOS | Linux |
+| Action | macOS | Linux / Windows |
 | :--- | :--- | :--- |
 | Command Palette | `Cmd + P` | `Ctrl + P` |
 | New Connection | `Cmd + N` | `Ctrl + N` |
@@ -113,6 +113,7 @@ Download the latest build for your platform from the [GitHub Releases](https://g
   > xattr -cr /Applications/Nook.app
   > ```
 - **Linux (`x86_64`):** Download either the `.deb` package (`sudo apt install ./Nook_0.1.0_amd64.deb`) or the portable `.AppImage` (`chmod +x Nook_0.1.0_amd64.AppImage && ./Nook_0.1.0_amd64.AppImage`).
+- **Windows (`x86_64`):** Download and run either the `.msi` installer (`Nook_0.1.0_x64_en-US.msi`) or the NSIS setup executable (`Nook_0.1.0_x64-setup.exe`). Uses the built-in Windows WebView2 runtime and OpenSSH client.
 
 ---
 
@@ -122,6 +123,7 @@ Download the latest build for your platform from the [GitHub Releases](https://g
 
 - **Rust** `1.99+` (matching `rust-toolchain.toml`)
 - **Node.js** `22+` and `npm`
+- **Windows only:** Microsoft C++ Build Tools (MSVC) and WebView2 Runtime (pre-installed on Windows 10/11).
 - **Linux only** (Debian/Ubuntu):
   ```bash
   sudo apt-get install -y \
@@ -160,6 +162,9 @@ npm run tauri build -- --bundles app,dmg
 
 # Linux (.deb + .AppImage)
 npm run tauri build -- --bundles deb,appimage
+
+# Windows (.msi + NSIS .exe)
+npm run tauri build -- --bundles msi,nsis
 ```
 
 Built bundles are written to `target/release/bundle/`.

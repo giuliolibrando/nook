@@ -1,7 +1,7 @@
 # Nook — Project Context & Agent Instructions
 
 ## What Nook Is
-**Nook** is a standalone cross-platform (macOS, Linux; Windows planned) desktop connection manager built with **Tauri 2 + Svelte 5 + TypeScript + Vite** (`src/`, `src-tauri/`), powered by the headless `rustconn-core` engine (`crates/rustconn-core/`).
+**Nook** is a standalone cross-platform (macOS, Linux, Windows) desktop connection manager built with **Tauri 2 + Svelte 5 + TypeScript + Vite** (`src/`, `src-tauri/`), powered by the headless `rustconn-core` engine (`crates/rustconn-core/`).
 
 - **Language with user:** Italian (code, commits, UI strings in English unless asked otherwise).
 - **Visual design:** VS Code / Zed dark theme (dark neutral greys `#111113`–`#161619`, blue primary accent `#2f6df6`, orange Nook logo `#ff5200`, titlebar-integrated tabs with macOS overlay traffic lights, left vertical activity rail, resizable connection tree with green live status dots, offline Font Awesome 7 icon picker).
