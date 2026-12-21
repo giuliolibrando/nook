@@ -109,7 +109,6 @@ const KDF_ARGON2ID: &str = "argon2id";
 pub const PORTABLE_STORE_FILE_NAME: &str = "credentials-portable.enc";
 
 /// Owner-only permission bits (`rw-------`).
-#[cfg(unix)]
 const STORE_FILE_MODE: u32 = 0o600;
 
 /// Largest store file this build will read into memory (8 MiB).

@@ -49,7 +49,6 @@ pub fn default_encrypted_store_path() -> PathBuf {
 }
 
 /// Owner-only permission bits (`rw-------`) for the on-disk store (Req 8.4).
-#[cfg(unix)]
 const STORE_FILE_MODE: u32 = 0o600;
 
 /// Plaintext credential payload that is serialized, encrypted, and stored.

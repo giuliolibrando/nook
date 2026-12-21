@@ -293,7 +293,7 @@ pub use search::{
 };
 // Host keyring backends are compiled only when explicitly requested. The
 // headless default keeps DBus/macOS Security.framework out of rustconn-core.
-#[cfg(all(feature = "system-keyring", not(target_os = "macos")))]
+#[cfg(all(feature = "system-keyring", unix, not(target_os = "macos")))]
 pub use secret::LibSecretBackend;
 pub use secret::{
     CACHE_TTL_SECONDS, CancellationToken, CredentialResolver, CredentialStatus,

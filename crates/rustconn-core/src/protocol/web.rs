@@ -194,13 +194,15 @@ fn browser_profile_base() -> std::path::PathBuf {
 fn new_proxy_profile() -> std::io::Result<BrowserProfile> {
     let dir =
         browser_profile_base().join(format!("rustconn-proxy-browser-{}", uuid::Uuid::new_v4()));
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
     }
-    builder.create(&dir)?;
+    #[cfg(not(unix))]
+    {
+        std::fs::DirBuilder::new().create(&dir)?;
+    }
     Ok(BrowserProfile { dir })
 }
 
