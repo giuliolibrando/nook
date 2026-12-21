@@ -880,20 +880,35 @@ impl VaultState {
     }
 
     pub(crate) async fn get_status_with_cm(&self, cm: &ConfigManager) -> VaultStatusDto {
-        let settings = cm
-            .load_settings()
-            .unwrap_or_else(|_| AppSettings::default());
-        let effective = self.hydrate_settings(&settings.secrets);
+        let (effective, backend_profiles) = {
+            let settings = cm
+                .load_settings()
+                .unwrap_or_else(|_| AppSettings::default());
+            let effective = self.hydrate_settings(&settings.secrets);
+            let backend_profiles = settings
+                .secrets
+                .backend_profiles
+                .iter()
+                .map(|p| SecretBackendProfileDto {
+                    id: p.id.to_string(),
+                    name: p.name.clone(),
+                    backend_type: backend_type_to_id(p.settings.preferred_backend).to_string(),
+                    backend_label: p.settings.preferred_backend.display_name().to_string(),
+                })
+                .collect();
+            (effective, backend_profiles)
+        };
 
-        let manager = SecretManager::build_from_settings(&effective);
-        let available_backends = manager
-            .available_backends()
-            .await
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let available_backends = {
+            let manager = SecretManager::build_from_settings(&effective);
+            Box::pin(manager.available_backends())
+                .await
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        };
 
-        let detected_managers = detect_password_managers()
+        let detected_managers = Box::pin(detect_password_managers())
             .await
             .into_iter()
             .map(|m| DetectedManagerDto {
@@ -914,17 +929,6 @@ impl VaultState {
         );
 
         let bitwarden_unlocked = has_session_key_in(effective.bitwarden_data_dir.as_deref());
-        let backend_profiles = settings
-            .secrets
-            .backend_profiles
-            .iter()
-            .map(|p| SecretBackendProfileDto {
-                id: p.id.to_string(),
-                name: p.name.clone(),
-                backend_type: backend_type_to_id(p.settings.preferred_backend).to_string(),
-                backend_label: p.settings.preferred_backend.display_name().to_string(),
-            })
-            .collect();
 
         VaultStatusDto {
             preferred_backend: backend_type_to_id(effective.preferred_backend).to_string(),
@@ -959,24 +963,27 @@ impl VaultState {
         cm: &ConfigManager,
         input: SaveVaultSettingsInput,
     ) -> Result<VaultStatusDto, String> {
-        let mut settings = cm
-            .load_settings()
-            .unwrap_or_else(|_| AppSettings::default());
+        {
+            let mut settings = cm
+                .load_settings()
+                .unwrap_or_else(|_| AppSettings::default());
 
-        let backend = parse_backend_type(&input.preferred_backend);
-        settings.secrets.preferred_backend = backend;
-        settings.secrets.enable_fallback = input.enable_fallback;
-        settings.secrets.kdbx_enabled = input.kdbx_enabled
-            || matches!(
-                backend,
-                SecretBackendType::KdbxFile | SecretBackendType::KeePassXc
-            );
-        settings.secrets.kdbx_path = non_empty_opt(input.kdbx_path).map(PathBuf::from);
-        settings.secrets.bitwarden_server_url = non_empty_opt(input.bitwarden_server_url);
-        settings.secrets.pass_store_dir = non_empty_opt(input.pass_store_dir).map(PathBuf::from);
+            let backend = parse_backend_type(&input.preferred_backend);
+            settings.secrets.preferred_backend = backend;
+            settings.secrets.enable_fallback = input.enable_fallback;
+            settings.secrets.kdbx_enabled = input.kdbx_enabled
+                || matches!(
+                    backend,
+                    SecretBackendType::KdbxFile | SecretBackendType::KeePassXc
+                );
+            settings.secrets.kdbx_path = non_empty_opt(input.kdbx_path).map(PathBuf::from);
+            settings.secrets.bitwarden_server_url = non_empty_opt(input.bitwarden_server_url);
+            settings.secrets.pass_store_dir =
+                non_empty_opt(input.pass_store_dir).map(PathBuf::from);
 
-        cm.save_settings(&settings)
-            .map_err(|e| format!("Failed to save vault settings: {e}"))?;
+            cm.save_settings(&settings)
+                .map_err(|e| format!("Failed to save vault settings: {e}"))?;
+        }
 
         Ok(self.get_status_with_cm(cm).await)
     }
@@ -1002,14 +1009,16 @@ impl VaultState {
             return Err("Unlock secret cannot be empty".to_string());
         }
 
-        let settings = cm
+        let bitwarden_data_dir = cm
             .load_settings()
-            .unwrap_or_else(|_| AppSettings::default());
+            .unwrap_or_else(|_| AppSettings::default())
+            .secrets
+            .bitwarden_data_dir;
 
         match backend.trim().to_ascii_lowercase().as_str() {
             "bitwarden" => {
-                let dir = settings.secrets.bitwarden_data_dir.as_deref();
-                let session_key = unlock_vault_in(dir, &secret)
+                let dir = bitwarden_data_dir.as_deref();
+                let session_key = Box::pin(unlock_vault_in(dir, &secret))
                     .await
                     .map_err(|e| format_bitwarden_unlock_error(&e.to_string(), None))?;
                 set_session_key_in(dir, session_key);
@@ -1055,15 +1064,17 @@ impl VaultState {
         cm: &ConfigManager,
         backend: &str,
     ) -> VaultStatusDto {
-        let settings = cm
+        let bitwarden_data_dir = cm
             .load_settings()
-            .unwrap_or_else(|_| AppSettings::default());
+            .unwrap_or_else(|_| AppSettings::default())
+            .secrets
+            .bitwarden_data_dir;
 
         match backend.trim().to_ascii_lowercase().as_str() {
             "bitwarden" => {
-                let dir = settings.secrets.bitwarden_data_dir.as_deref();
+                let dir = bitwarden_data_dir.as_deref();
                 clear_session_key_in(dir);
-                let _ = lock_vault_in(dir).await;
+                let _ = Box::pin(lock_vault_in(dir)).await;
             }
             "kdbx_file" | "keepassxc" => {
                 if let Ok(mut rt) = self.runtime.lock() {
