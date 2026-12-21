@@ -24,6 +24,7 @@ jobs:
   frontend:
     name: Frontend (Vitest + svelte-check + Vite)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -47,6 +48,7 @@ jobs:
   backend:
     name: Backend (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

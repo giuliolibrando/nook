@@ -67,8 +67,9 @@ fn pty_spawns_writes_resizes_and_reads_output() {
     #[cfg(windows)]
     let mut cmd = {
         let mut c = CommandBuilder::new("cmd.exe");
+        c.arg("/V:ON");
         c.arg("/C");
-        c.arg("set /p line= && call echo NOOK_PTY_ECHO:%line%");
+        c.arg("set /p line= && echo NOOK_PTY_ECHO:!line!");
         c
     };
     cmd.env("TERM", "xterm-256color");
@@ -89,23 +90,44 @@ fn pty_spawns_writes_resizes_and_reads_output() {
     let mut reader = pair.master.try_clone_reader().unwrap();
     let mut writer = pair.master.take_writer().unwrap();
 
+    #[cfg(unix)]
     writer.write_all(b"hello-from-test\n").unwrap();
+    #[cfg(windows)]
+    writer.write_all(b"hello-from-test\r\n").unwrap();
     writer.flush().unwrap();
 
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 1024];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut collected = Vec::new();
-    let mut buf = [0u8; 1024];
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                collected.extend_from_slice(&buf[..n]);
+    while std::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(remaining) {
+            Ok(chunk) => {
+                collected.extend_from_slice(&chunk);
                 if String::from_utf8_lossy(&collected).contains("NOOK_PTY_ECHO:hello-from-test") {
                     break;
                 }
             }
+            Err(_) => break,
         }
     }
 
+    drop(writer);
+    let _ = child.kill();
     let _ = child.wait();
     let text = String::from_utf8_lossy(&collected);
     assert!(
