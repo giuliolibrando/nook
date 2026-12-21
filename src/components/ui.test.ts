@@ -1,0 +1,380 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConnectionDto, GroupDto } from "../lib/types";
+
+vi.mock("../lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/api")>();
+  return {
+    ...actual,
+    closeDesktopSession: vi.fn().mockResolvedValue(undefined),
+    closePty: vi.fn().mockResolvedValue(undefined),
+    stopMonitoring: vi.fn().mockResolvedValue(undefined),
+    getSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
+    saveSettings: vi.fn().mockImplementation(async (s) => s),
+    listTerminalThemes: vi.fn().mockResolvedValue(["Follow System", "Catppuccin Mocha", "Nord"]),
+    listKeybindings: vi.fn().mockResolvedValue([]),
+    detectClientsTools: vi.fn().mockResolvedValue({
+      core_clients: [],
+      zero_trust_clients: [],
+      container_clients: [],
+      openh264_available: false,
+    }),
+    getSshAgentInfo: vi.fn().mockResolvedValue({
+      running: false,
+      socket_path: null,
+      loaded_keys: [],
+      available_keys: [],
+      error: null,
+    }),
+    getCloudSyncStatus: vi.fn().mockResolvedValue({
+      sync_dir: null,
+      sync_dir_exists: false,
+      device_name: "test-host",
+      simple_sync_enabled: false,
+      synced_groups: [],
+      available_cloud_files: [],
+    }),
+    getVaultStatus: vi.fn().mockResolvedValue({
+      preferred_backend: "system_keyring",
+      preferred_backend_label: "System Keyring",
+      backends: [],
+    }),
+    spawnQuickConnect: vi.fn().mockResolvedValue({
+      session_id: "qc-1",
+      title: "10.0.0.5",
+      command_preview: "ssh root@10.0.0.5",
+    }),
+    listImportSources: vi.fn().mockResolvedValue([
+      {
+        id: "rustconn_native",
+        name: "RustConn Native (.rcn)",
+        description: "Import from a RustConn native export file",
+        icon: "code-file",
+        available: true,
+        requires_file: true,
+        extensions: ["rcn"],
+      },
+      {
+        id: "csv_file",
+        name: "CSV",
+        description: "Import connections from a comma-separated CSV file",
+        icon: "table",
+        available: true,
+        requires_file: true,
+        extensions: ["csv"],
+      },
+    ]),
+    pickImportFile: vi.fn().mockResolvedValue("/tmp/hosts.csv"),
+    runImportSource: vi.fn().mockResolvedValue({
+      imported_count: 2,
+      skipped_duplicates: 0,
+      inventory: {
+        config_dir: "/tmp",
+        platform: "macos",
+        groups: [],
+        connections: [],
+        warnings: [],
+      },
+    }),
+    setGroupExpanded: vi.fn().mockResolvedValue(undefined),
+  };
+});
+
+import ConnectionContextMenu from "./ConnectionContextMenu.svelte";
+import GroupContextMenu from "./GroupContextMenu.svelte";
+import GroupModal from "./GroupModal.svelte";
+import ImportModal from "./ImportModal.svelte";
+import NewConnectionPickerModal from "./NewConnectionPickerModal.svelte";
+import QuickConnectModal from "./QuickConnectModal.svelte";
+import SettingsView from "./SettingsView.svelte";
+import Sidebar from "./Sidebar.svelte";
+import TabContextMenu from "./TabContextMenu.svelte";
+import TitleBar from "./TitleBar.svelte";
+import { store } from "../lib/stores.svelte";
+
+function sampleGroup(id: string, name: string): GroupDto {
+  return {
+    id,
+    name,
+    parent_id: null,
+    expanded: true,
+    sort_order: 0,
+    icon: null,
+    description: null,
+    is_dynamic: false,
+    is_proxmox: false,
+    dynamic_last_error: null,
+  };
+}
+
+function sampleConn(id: string, name: string, protocol: string, groupId: string | null): ConnectionDto {
+  return {
+    id,
+    name,
+    host: "10.0.0.10",
+    port: protocol === "rdp" ? 3389 : 22,
+    username: "ops",
+    domain: null,
+    protocol,
+    group_id: groupId,
+    tags: ["prod"],
+    is_pinned: false,
+    sort_order: 0,
+    icon: null,
+    description: null,
+    is_dynamic: false,
+    ssh_key_path: null,
+    ssh_proxy_jump: null,
+    ssh_startup_command: null,
+    rdp_ignore_cert: false,
+    rdp_disable_nla: false,
+    view_only: false,
+    vnc_scaling: true,
+    password_source: "prompt",
+  };
+}
+
+function resetUiStore(): void {
+  store.platform = "macos";
+  store.loading = false;
+  store.loadError = null;
+  store.sidebarOpen = true;
+  store.activeRail = "connections";
+  store.searchQuery = "";
+  store.clearAllFilters();
+  store.settingsOpen = false;
+  store.quickConnectOpen = false;
+  store.newConnectionPickerOpen = false;
+  store.connectionModalOpen = false;
+  store.editingConnection = null;
+  store.newConnectionInitialProtocol = null;
+  store.groups = [];
+  store.connections = [];
+  store.expandedGroups = {};
+  store.tabs = [{ id: "welcome", kind: "welcome", title: "Welcome", status: "connected" }];
+  store.activeTabId = "welcome";
+  store.closeSplit();
+}
+
+beforeEach(() => {
+  resetUiStore();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("Svelte 5 Component UI Tests", () => {
+  it("QuickConnectModal updates default port on protocol switch and launches Quick Desktop for RDP", async () => {
+    store.quickConnectOpen = true;
+    render(QuickConnectModal);
+
+    expect(screen.getByText("Quick Connect")).toBeTruthy();
+    expect(screen.getAllByText(/Temporary session/).length).toBeGreaterThanOrEqual(2);
+
+    const protoSelect = screen.getByLabelText("Protocol") as HTMLSelectElement;
+    const portInput = screen.getByLabelText("Port") as HTMLInputElement;
+    const hostInput = screen.getByLabelText("Host") as HTMLInputElement;
+
+    expect(portInput.value).toBe("22");
+
+    await fireEvent.change(protoSelect, { target: { value: "rdp" } });
+    expect(portInput.value).toBe("3389");
+
+    await fireEvent.change(protoSelect, { target: { value: "vnc" } });
+    expect(portInput.value).toBe("5900");
+
+    await fireEvent.change(protoSelect, { target: { value: "rdp" } });
+    await fireEvent.input(hostInput, { target: { value: "10.0.1.99" } });
+
+    const connectBtn = screen.getByRole("button", { name: "Connect" });
+    await fireEvent.click(connectBtn);
+
+    expect(store.quickConnectOpen).toBe(false);
+    const createdTab = store.tabs.find((t) => t.kind === "desktop");
+    expect(createdTab?.desktopConfig?.protocol).toBe("rdp");
+    expect(createdTab?.desktopConfig?.host).toBe("10.0.1.99");
+    expect(createdTab?.desktopConfig?.port).toBe(3389);
+  });
+
+  it("NewConnectionPickerModal filters protocols live and opens ConnectionModal with selected protocol", async () => {
+    store.newConnectionPickerOpen = true;
+    render(NewConnectionPickerModal);
+
+    expect(screen.getByText("New Connection")).toBeTruthy();
+    expect(screen.getByText("SECURE SHELL")).toBeTruthy();
+    expect(screen.getByText("REMOTE DESKTOP")).toBeTruthy();
+    expect(screen.getByText("TERMINAL & SHELL")).toBeTruthy();
+    expect(screen.getByText("INFRASTRUCTURE & OTHER")).toBeTruthy();
+
+    const filterInput = screen.getByPlaceholderText("Filter protocols...");
+    await fireEvent.input(filterInput, { target: { value: "kubernetes" } });
+
+    expect(screen.getByText("Kubernetes")).toBeTruthy();
+    expect(screen.queryByText("Mosh")).toBeNull();
+
+    await fireEvent.click(screen.getByText("Kubernetes"));
+    expect(store.newConnectionPickerOpen).toBe(false);
+    expect(store.connectionModalOpen).toBe(true);
+    expect(store.newConnectionInitialProtocol).toEqual({ id: "kubernetes", port: 6443 });
+  });
+
+  it("SettingsView renders all 12 sections, filters navigation by search, and switches active section", async () => {
+    store.settingsOpen = true;
+    render(SettingsView);
+
+    expect(screen.getByRole("heading", { name: "Appearance" })).toBeTruthy();
+    expect(screen.getByText("Backup & Restore")).toBeTruthy();
+    expect(screen.getByText("Monitoring")).toBeTruthy();
+    expect(screen.getByText("Secrets & SSH Agent")).toBeTruthy();
+
+    const searchInput = screen.getByPlaceholderText("Search settings...");
+    await fireEvent.input(searchInput, { target: { value: "proxy" } });
+
+    const navBtn = screen.getByRole("button", { name: "Network & Proxy" });
+    expect(navBtn).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Appearance" })).toBeNull();
+
+    await fireEvent.click(navBtn);
+    expect(screen.getByRole("heading", { name: "Network & Proxy" })).toBeTruthy();
+  });
+
+  it("TitleBar renders macOS traffic spacer vs Linux window controls and toggles Split View", async () => {
+    store.platform = "macos";
+    render(TitleBar);
+
+    expect(screen.getByRole("tab", { name: /Welcome/ })).toBeTruthy();
+    expect(screen.queryByLabelText("Minimize window")).toBeNull();
+
+    await fireEvent.click(screen.getByLabelText("Split Right"));
+    expect(store.splitMode).toBe("right");
+
+    cleanup();
+    store.platform = "linux";
+    render(TitleBar);
+
+    expect(screen.getByLabelText("Minimize window")).toBeTruthy();
+    expect(screen.getByLabelText("Maximize or restore window")).toBeTruthy();
+    expect(screen.getByLabelText("Close window")).toBeTruthy();
+  });
+
+  it("Sidebar filters connections via search and Filter Popover multi-select checkboxes", async () => {
+    store.groups = [sampleGroup("g-1", "Homelab")];
+    store.expandedGroups = { "g-1": true };
+    store.connections = [
+      sampleConn("c-ssh", "proxmox-node", "ssh", "g-1"),
+      sampleConn("c-rdp", "windows-workstation", "rdp", "g-1"),
+    ];
+
+    render(Sidebar);
+
+    expect(screen.getByText("proxmox-node")).toBeTruthy();
+    expect(screen.getByText("windows-workstation")).toBeTruthy();
+
+    // Open Filter Popover and select SSH
+    await fireEvent.click(screen.getByLabelText("Filter connections"));
+    await fireEvent.click(screen.getByText("SSH"));
+
+    expect(screen.getByText("proxmox-node")).toBeTruthy();
+    expect(screen.queryByText("windows-workstation")).toBeNull();
+
+    // Clicking "All" clears filters and restores both
+    await fireEvent.click(screen.getByText("All"));
+    expect(screen.getByText("windows-workstation")).toBeTruthy();
+  });
+
+  it("ImportModal lists sources, filters by keyword, and runs selected file import", async () => {
+    store.importModalOpen = true;
+    render(ImportModal);
+
+    expect(await screen.findByText("RustConn Native (.rcn)")).toBeTruthy();
+    expect(screen.getByText("CSV")).toBeTruthy();
+
+    const search = screen.getByPlaceholderText("Search import sources...");
+    await fireEvent.input(search, { target: { value: "csv" } });
+    expect(screen.queryByText("RustConn Native (.rcn)")).toBeNull();
+    expect(screen.getByText("CSV")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: /Import File/ }));
+    await vi.waitFor(() => {
+      expect(store.importModalOpen).toBe(false);
+    });
+  });
+
+  it("GroupModal switches between Create (Standard/Proxmox/Script) and Edit modes cleanly", async () => {
+    store.groups = [sampleGroup("g-parent", "Root Folder")];
+    store.groupModalInitialKind = "proxmox";
+    store.groupModalOpen = true;
+    render(GroupModal);
+
+    expect(screen.getByRole("button", { name: "Proxmox VE" })).toBeTruthy();
+    expect(screen.getByText("Proxmox VE Node Host")).toBeTruthy();
+
+    cleanup();
+    store.editingGroup = sampleGroup("g-edit", "Homelab");
+    store.groupModalOpen = true;
+    render(GroupModal);
+
+    expect(screen.getByText("Edit Group")).toBeTruthy();
+    const nameInput = screen.getByDisplayValue("Homelab") as HTMLInputElement;
+    expect(nameInput.value).toBe("Homelab");
+  });
+
+  it("ConnectionContextMenu opens Tools flyout on hover for SSH connections and closes on Escape", async () => {
+    const sshConn = sampleConn("c-ssh", "edge-01", "ssh", null);
+    store.contextMenu = { x: 100, y: 100, connection: sshConn };
+    render(ConnectionContextMenu);
+
+    expect(screen.getByText("Connect")).toBeTruthy();
+    const toolsBtn = screen.getByRole("button", { name: /Tools/ });
+    expect(toolsBtn).toBeTruthy();
+
+    await fireEvent.mouseEnter(toolsBtn.parentElement ?? toolsBtn);
+    expect(screen.getByText("Open SFTP")).toBeTruthy();
+    expect(screen.getByText("Edit Remote File…")).toBeTruthy();
+    expect(screen.getByText("Open Browser via Tunnel")).toBeTruthy();
+
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(store.contextMenu).toBeNull();
+  });
+
+  it("GroupContextMenu shows Refresh Dynamic Folder for dynamic groups and opens Sub-Group modal", async () => {
+    const dynGroup: GroupDto = {
+      ...sampleGroup("g-pve", "Proxmox Casa"),
+      is_dynamic: true,
+      is_proxmox: true,
+    };
+    store.groupContextMenu = { x: 80, y: 80, group: dynGroup };
+    render(GroupContextMenu);
+
+    expect(screen.getByText("Refresh Dynamic Folder")).toBeTruthy();
+    await fireEvent.click(screen.getByText("New Sub-Group…"));
+
+    expect(store.groupContextMenu).toBeNull();
+    expect(store.groupModalOpen).toBe(true);
+    expect(store.groupModalInitialParentId).toBe("g-pve");
+  });
+
+  it("TabContextMenu pins tab and toggles Broadcast Input", async () => {
+    const termTab = {
+      id: "t-1",
+      kind: "terminal" as const,
+      title: "web-01",
+      sessionId: "s-1",
+      status: "connected" as const,
+    };
+    store.tabs = [...store.tabs, termTab];
+    store.tabContextMenu = { x: 200, y: 40, tab: termTab };
+    render(TabContextMenu);
+
+    await fireEvent.click(screen.getByText("Pin Tab"));
+    expect(store.tabs[0].id).toBe("t-1");
+    expect(store.tabs[0].pinned).toBe(true);
+
+    store.tabContextMenu = { x: 200, y: 40, tab: store.tabs[0] };
+    cleanup();
+    render(TabContextMenu);
+    await fireEvent.click(screen.getByText("Broadcast Input"));
+    expect(store.tabs[0].broadcast).toBe(true);
+  });
+});

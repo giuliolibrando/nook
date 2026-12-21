@@ -1,0 +1,41 @@
+# Rust / Cargo
+/target/
+/vendor/
+
+# Node / Vite / Tauri frontend
+/node_modules/
+/dist/
+/.svelte-kit/
+
+# Local design assets
+/design/
+
+# Archives & build artifacts
+*.tar.gz
+*.tar.xz
+*.tar.zst
+*.dmg
+*.deb
+*.AppImage
+*.snap
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.bak*
+*~
+
+# Logs, coverage & env
+*.log
+*.profraw
+*.profdata
+coverage/
+.env
+.env.*
+.envrc
+.worktrees/

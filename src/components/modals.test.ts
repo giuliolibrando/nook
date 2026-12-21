@@ -1,0 +1,360 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConnectionDto } from "../lib/types";
+
+vi.mock("../lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/api")>();
+  return {
+    ...actual,
+    closeDesktopSession: vi.fn().mockResolvedValue(undefined),
+    closePty: vi.fn().mockResolvedValue(undefined),
+    stopMonitoring: vi.fn().mockResolvedValue(undefined),
+    getSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
+    clearHistory: vi.fn().mockResolvedValue(undefined),
+    saveSnippet: vi.fn().mockImplementation(async (input) => [
+      {
+        id: "snip-new",
+        name: input.name,
+        description: input.description,
+        command: input.command,
+        category: input.category,
+        tags: input.tags,
+        confirm_before_run: input.confirm_before_run,
+      },
+    ]),
+    saveConnectionDetail: vi.fn().mockResolvedValue({
+      connection_id: "c-created",
+      inventory: {
+        config_dir: "/tmp",
+        platform: "macos",
+        groups: [],
+        connections: [],
+        warnings: [],
+      },
+    }),
+    testHostPort: vi.fn().mockResolvedValue({
+      online: true,
+      latency_ms: 4,
+      host: "10.0.0.5",
+      port: 22,
+      message: "10.0.0.5:22 is online (4 ms)",
+    }),
+    checkConnectionSecret: vi.fn().mockResolvedValue({
+      has_password: false,
+      username: null,
+      domain: null,
+      password_source: "prompt",
+      backend_id: "macos_keychain",
+      backend_label: "System Keyring",
+      needs_unlock: false,
+    }),
+    revealConnectionSecret: vi.fn().mockResolvedValue({
+      needs_unlock: false,
+      found: false,
+      password: null,
+      backend_id: "macos_keychain",
+      backend_label: "System Keyring",
+    }),
+    getSshAgentInfo: vi.fn().mockResolvedValue({
+      running: false,
+      socket_path: null,
+      loaded_keys: [],
+      available_keys: [],
+      error: null,
+    }),
+    renameConnection: vi.fn().mockResolvedValue({
+      config_dir: "/tmp",
+      platform: "macos",
+      groups: [],
+      connections: [],
+      warnings: [],
+    }),
+    setGroupExpanded: vi.fn().mockResolvedValue(undefined),
+  };
+});
+
+import ActivitiesPanel from "./ActivitiesPanel.svelte";
+import CommandPalette from "./CommandPalette.svelte";
+import ConnectionActionModal from "./ConnectionActionModal.svelte";
+import ConnectionModal from "./ConnectionModal.svelte";
+import SnippetsPanel from "./SnippetsPanel.svelte";
+import TabActionModal from "./TabActionModal.svelte";
+import WelcomeView from "./WelcomeView.svelte";
+import { store } from "../lib/stores.svelte";
+
+function makeConn(id: string, name: string, host: string): ConnectionDto {
+  return {
+    id,
+    name,
+    host,
+    port: 22,
+    username: "ops",
+    domain: null,
+    protocol: "ssh",
+    group_id: null,
+    tags: ["prod"],
+    is_pinned: false,
+    sort_order: 0,
+    icon: null,
+    description: null,
+    is_dynamic: false,
+    ssh_key_path: null,
+    ssh_proxy_jump: null,
+    ssh_startup_command: null,
+    rdp_ignore_cert: false,
+    rdp_disable_nla: false,
+    view_only: false,
+    vnc_scaling: true,
+    password_source: "prompt",
+  };
+}
+
+function resetStore(): void {
+  store.platform = "macos";
+  store.groups = [];
+  store.connections = [];
+  store.snippets = [];
+  store.history = [];
+  store.settingsOpen = false;
+  store.quickConnectOpen = false;
+  store.importModalOpen = false;
+  store.commandPaletteOpen = false;
+  store.newConnectionPickerOpen = false;
+  store.connectionModalOpen = false;
+  store.editingConnection = null;
+  store.newConnectionInitialProtocol = null;
+  store.connectionActionModal = null;
+  store.tabActionModal = null;
+  store.tabs = [{ id: "welcome", kind: "welcome", title: "Welcome", status: "connected" }];
+  store.activeTabId = "welcome";
+  store.closeSplit();
+}
+
+beforeEach(() => {
+  resetStore();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
+  it("ConnectionModal navigates all 6 sections, runs Test Connection, and saves new connection", async () => {
+    store.newConnectionInitialProtocol = { id: "ssh", port: 22 };
+    store.connectionModalOpen = true;
+    render(ConnectionModal);
+
+    // Verify all 6 sidebar section buttons exist
+    expect(screen.getByRole("button", { name: /Basic/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Protocol/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Variables & Data/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Logging/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Automation/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Advanced/ })).toBeTruthy();
+
+    // Fill Basic fields
+    const nameInput = screen.getByPlaceholderText("Connection name") as HTMLInputElement;
+    const hostInput = screen.getByPlaceholderText("hostname or IP") as HTMLInputElement;
+    await fireEvent.input(nameInput, { target: { value: "Edge-01" } });
+    await fireEvent.input(hostInput, { target: { value: "10.0.0.5" } });
+
+    // Switch through Automation & Advanced sections
+    await fireEvent.click(screen.getByRole("button", { name: /Automation/ }));
+    expect(screen.getByText("Expect Rules")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: /Advanced/ }));
+    expect(screen.getByText("Wake-on-LAN")).toBeTruthy();
+
+    // Run Test Connection
+    await fireEvent.click(screen.getByRole("button", { name: /Test Connection/ }));
+    expect(await screen.findByText("Reachable")).toBeTruthy();
+
+    // Submit Save
+    await fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+    await vi.waitFor(() => {
+      expect(store.connectionModalOpen).toBe(false);
+    });
+  });
+
+  it("CommandPalette filters connections & actions and triggers Open Settings without adding a tab", async () => {
+    store.connections = [makeConn("c-1", "bastion-eu", "10.1.1.1")];
+    store.commandPaletteOpen = true;
+    render(CommandPalette);
+
+    const search = screen.getByPlaceholderText(/Type a host, snippet, or command/i);
+    await fireEvent.input(search, { target: { value: "bastion" } });
+    expect(screen.getByText("bastion-eu")).toBeTruthy();
+
+    await fireEvent.input(search, { target: { value: "Open Settings" } });
+    await fireEvent.click(screen.getByText("Open Settings"));
+
+    expect(store.commandPaletteOpen).toBe(false);
+    expect(store.settingsOpen).toBe(true);
+    expect(store.tabs.some((t) => t.kind === "settings")).toBe(false);
+  });
+
+  it("SnippetsPanel creates a snippet via form and filters the snippet list live", async () => {
+    render(SnippetsPanel);
+
+    expect(screen.getByText("Snippets & Scripts")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: /Snippet/ }));
+
+    await fireEvent.input(screen.getByPlaceholderText("Snippet name"), {
+      target: { value: "Docker PS" },
+    });
+    await fireEvent.input(screen.getByPlaceholderText(/Command to send/), {
+      target: { value: "docker ps -a" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Docker PS")).toBeTruthy();
+
+    const filterInput = screen.getByPlaceholderText("Filter snippets...");
+    await fireEvent.input(filterInput, { target: { value: "nonexistent" } });
+    expect(screen.getByText("No matching snippets.")).toBeTruthy();
+  });
+
+  it("ActivitiesPanel shows live sessions & history, switches active tab, and clears history", async () => {
+    store.tabs = [
+      ...store.tabs,
+      {
+        id: "pty-1",
+        kind: "terminal",
+        title: "prod-api",
+        sessionId: "s-1",
+        protocol: "ssh",
+        commandPreview: "ssh ops@10.0.0.9",
+        status: "connected",
+      },
+    ];
+    store.history = [
+      {
+        id: "h-1",
+        connection_id: "c-9",
+        connection_name: "db-primary",
+        host: "10.0.0.20",
+        port: 22,
+        protocol: "ssh",
+        username: "root",
+        started_at: new Date().toISOString(),
+        successful: true,
+        is_quick_connect: false,
+      },
+    ];
+
+    render(ActivitiesPanel);
+
+    expect(screen.getByText("Active Sessions (1)")).toBeTruthy();
+    expect(screen.getByText("Recent History (1)")).toBeTruthy();
+    expect(screen.getByText("prod-api")).toBeTruthy();
+    expect(screen.getByText("db-primary")).toBeTruthy();
+
+    await fireEvent.click(screen.getByText("prod-api"));
+    expect(store.activeTabId).toBe("pty-1");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await vi.waitFor(() => {
+      expect(store.history).toHaveLength(0);
+    });
+  });
+
+  it("WelcomeView renders Nook branding, platform-aware shortcuts, and opens Quick Connect & Import modals", async () => {
+    store.platform = "linux";
+    render(WelcomeView);
+
+    expect(screen.getByText("Nook")).toBeTruthy();
+    expect(screen.getByText("Ctrl+N")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: /New Connection/ }));
+    expect(store.newConnectionPickerOpen).toBe(true);
+
+    await fireEvent.click(screen.getByRole("button", { name: /Quick Connect/ }));
+    expect(store.quickConnectOpen).toBe(true);
+
+    await fireEvent.click(screen.getByRole("button", { name: /Import/ }));
+    expect(store.importModalOpen).toBe(true);
+  });
+
+  it("ConnectionActionModal (Rename) and TabActionModal (Rename Tab) update state cleanly", async () => {
+    const conn = makeConn("c-1", "old-server", "10.0.0.1");
+    store.connectionActionModal = { kind: "rename", connection: conn };
+    render(ConnectionActionModal);
+
+    const renameInput = screen.getByDisplayValue("old-server") as HTMLInputElement;
+    await fireEvent.input(renameInput, { target: { value: "new-server" } });
+    await fireEvent.click(screen.getByRole("button", { name: /^Rename$/ }));
+    await vi.waitFor(() => {
+      expect(store.connectionActionModal).toBeNull();
+    });
+
+    cleanup();
+    const tab = {
+      id: "t-rename",
+      kind: "terminal" as const,
+      title: "server-old",
+      sessionId: "s-1",
+      status: "connected" as const,
+    };
+    store.tabs = [...store.tabs, tab];
+    store.tabActionModal = { kind: "rename_tab", tab };
+    render(TabActionModal);
+
+    const tabInput = screen.getByDisplayValue("server-old") as HTMLInputElement;
+    await fireEvent.input(tabInput, { target: { value: "server-prod" } });
+    await fireEvent.click(screen.getByRole("button", { name: /^Rename$/ }));
+
+    expect(store.tabs.find((t) => t.id === "t-rename")?.title).toBe("server-prod");
+    expect(store.tabActionModal).toBeNull();
+  });
+
+  it("ConnectionModal lists macOS Keychain and all configured vault backends directly in Password Source", async () => {
+    store.platform = "macos";
+    store.vaultStatus = {
+      preferred_backend: "macos_keychain",
+      preferred_backend_label: "macOS Keychain",
+      enable_fallback: true,
+      kdbx_enabled: true,
+      kdbx_path: "/tmp/vault.kdbx",
+      kdbx_unlocked: false,
+      bitwarden_unlocked: false,
+      bitwarden_server_url: null,
+      onepassword_unlocked: false,
+      passbolt_unlocked: false,
+      portable_unlocked: false,
+      pass_store_dir: null,
+      available_backends: ["macOS Keychain", "Bitwarden", "KeePass KDBX"],
+      detected_managers: [],
+      backend_profiles: [
+        {
+          id: "11111111-1111-1111-1111-111111111111",
+          name: "Vaultwarden Casa",
+          backend_type: "bitwarden",
+          backend_label: "Bitwarden",
+        },
+      ],
+    };
+    store.newConnectionInitialProtocol = { id: "ssh", port: 22 };
+    store.connectionModalOpen = true;
+    render(ConnectionModal);
+
+    // Directly open Password Source while on Prompt — all backends must be visible immediately
+    const pwSourceSelect = screen.getByLabelText("Password Source") as HTMLSelectElement;
+    const optionTexts = Array.from(pwSourceSelect.options).map((o) => o.textContent?.trim());
+    expect(optionTexts).toContain("Prompt");
+    expect(optionTexts).toContain("Vault (macOS Keychain)");
+    expect(optionTexts).toContain("Vault (Bitwarden · Vaultwarden Casa)");
+    expect(optionTexts).toContain("Vault (KeePass KDBX)");
+    expect(optionTexts).toContain("Inherit (from group)");
+    expect(optionTexts).toContain("None (SSH key / agent)");
+
+    // Select Bitwarden profile directly and verify Vault Password row updates
+    await fireEvent.change(pwSourceSelect, {
+      target: { value: "vault:11111111-1111-1111-1111-111111111111" },
+    });
+    expect(screen.getByText(/Will be stored securely in Bitwarden · Vaultwarden Casa/)).toBeTruthy();
+
+    // Switch directly to macOS Keychain and verify subtitle updates
+    await fireEvent.change(pwSourceSelect, { target: { value: "vault:__system_keyring__" } });
+    expect(screen.getByText(/Will be stored securely in macOS Keychain/)).toBeTruthy();
+  });
+});

@@ -1,0 +1,1459 @@
+//! Inventory CRUD and protocol launch command resolution backed by `rustconn-core`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use chrono::Utc;
+use rustconn_core::config::{AppSettings, ConfigManager};
+use rustconn_core::connection::resolve_proxy_jump_value;
+use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
+use rustconn_core::models::{
+    Connection, ConnectionGroup, ConnectionHistoryEntry, KubernetesConfig, MoshConfig,
+    ProtocolConfig, ProtocolType, RdpConfig, SerialConfig, SpiceConfig, SshConfig, SshKeySource,
+    TelnetConfig, VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig,
+};
+use rustconn_core::protocol::{
+    KubernetesProtocol, MoshProtocol, Protocol, SerialProtocol, SshProtocol, TelnetProtocol,
+    WinRmProtocol, ZeroTrustProtocol,
+};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::vault::{parse_password_source, password_source_to_str};
+
+/// Lightweight group DTO sent to the frontend tree.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct GroupDto {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) parent_id: Option<String>,
+    pub(crate) expanded: bool,
+    pub(crate) sort_order: i32,
+    pub(crate) icon: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) is_dynamic: bool,
+    pub(crate) is_proxmox: bool,
+    pub(crate) dynamic_last_error: Option<String>,
+}
+
+/// Lightweight connection DTO sent to the frontend tree and editor.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "IPC DTO mirrors independent per-connection settings flags"
+)]
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ConnectionDto {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) username: Option<String>,
+    pub(crate) domain: Option<String>,
+    pub(crate) protocol: String,
+    pub(crate) group_id: Option<String>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) is_pinned: bool,
+    pub(crate) sort_order: i32,
+    pub(crate) icon: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) is_dynamic: bool,
+    pub(crate) ssh_key_path: Option<String>,
+    pub(crate) ssh_proxy_jump: Option<String>,
+    pub(crate) ssh_startup_command: Option<String>,
+    pub(crate) rdp_ignore_cert: bool,
+    pub(crate) rdp_disable_nla: bool,
+    pub(crate) view_only: bool,
+    pub(crate) vnc_scaling: bool,
+    pub(crate) password_source: String,
+}
+
+/// Snapshot of the user's RustConn inventory for the Nook UI.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct InventorySnapshot {
+    pub(crate) config_dir: String,
+    pub(crate) platform: String,
+    pub(crate) groups: Vec<GroupDto>,
+    pub(crate) connections: Vec<ConnectionDto>,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// Input payload from the frontend to create or update a connection.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "IPC input mirrors independent per-connection settings flags"
+)]
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct SaveConnectionInput {
+    pub(crate) id: Option<String>,
+    pub(crate) name: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) username: Option<String>,
+    #[serde(default)]
+    pub(crate) domain: Option<String>,
+    pub(crate) protocol: String,
+    pub(crate) group_id: Option<String>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) ssh_key_path: Option<String>,
+    pub(crate) ssh_proxy_jump: Option<String>,
+    pub(crate) ssh_startup_command: Option<String>,
+    #[serde(default)]
+    pub(crate) rdp_ignore_cert: bool,
+    #[serde(default)]
+    pub(crate) rdp_disable_nla: bool,
+    #[serde(default)]
+    pub(crate) view_only: bool,
+    #[serde(default = "default_true")]
+    pub(crate) vnc_scaling: bool,
+    #[serde(default)]
+    pub(crate) password_source: Option<String>,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Resolved command and environment to spawn in a PTY session.
+pub(crate) struct LaunchCommand {
+    pub(crate) title: String,
+    pub(crate) program: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) env: HashMap<String, String>,
+    pub(crate) history_entry: Option<ConnectionHistoryEntry>,
+    pub(crate) supports_ssh_askpass: bool,
+    pub(crate) vault_context: Option<(Connection, Vec<ConnectionGroup>, AppSettings)>,
+}
+
+/// Returns the current platform identifier for frontend chrome adjustments.
+#[must_use]
+pub(crate) const fn current_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn connection_to_dto(c: Connection) -> ConnectionDto {
+    let (ssh_key_path, ssh_proxy_jump, ssh_startup_command) = match &c.protocol_config {
+        ProtocolConfig::Ssh(cfg) | ProtocolConfig::Sftp(cfg) => {
+            let key = match &cfg.key_source {
+                SshKeySource::File { path } if !path.as_os_str().is_empty() => {
+                    Some(path.display().to_string())
+                }
+                _ => cfg.key_path.as_ref().map(|p| p.display().to_string()),
+            };
+            (key, cfg.proxy_jump.clone(), cfg.startup_command.clone())
+        }
+        _ => (None, None, None),
+    };
+
+    let (rdp_ignore_cert, rdp_disable_nla, view_only, vnc_scaling) = match &c.protocol_config {
+        ProtocolConfig::Rdp(cfg) => (cfg.ignore_certificate, cfg.disable_nla, cfg.view_only, true),
+        ProtocolConfig::Vnc(cfg) => (false, false, cfg.view_only, cfg.scaling),
+        _ => (false, false, false, true),
+    };
+
+    ConnectionDto {
+        id: c.id.to_string(),
+        name: c.name,
+        host: c.host,
+        port: c.port,
+        username: c.username,
+        domain: c.domain,
+        protocol: c.protocol.as_str().to_string(),
+        group_id: c.group_id.map(|id| id.to_string()),
+        tags: c.tags,
+        is_pinned: c.is_pinned,
+        sort_order: c.sort_order,
+        icon: c.icon,
+        description: c.description,
+        is_dynamic: c.is_dynamic,
+        ssh_key_path,
+        ssh_proxy_jump,
+        ssh_startup_command,
+        rdp_ignore_cert,
+        rdp_disable_nla,
+        view_only,
+        vnc_scaling,
+        password_source: password_source_to_str(&c.password_source).to_string(),
+    }
+}
+
+/// Loads groups and connections from the existing RustConn config directory.
+pub(crate) fn load_inventory() -> Result<InventorySnapshot, String> {
+    let config_manager = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    load_inventory_with_cm(&config_manager)
+}
+
+/// Loads groups and connections from a specific [`ConfigManager`] directory.
+pub(crate) fn load_inventory_with_cm(
+    config_manager: &ConfigManager,
+) -> Result<InventorySnapshot, String> {
+    let config_dir = config_manager.config_dir().display().to_string();
+
+    let mut warnings = Vec::new();
+
+    let groups_raw = match config_manager.load_groups() {
+        Ok(g) => g,
+        Err(e) => {
+            warnings.push(format!("Could not load groups: {e}"));
+            Vec::new()
+        }
+    };
+
+    let connections_raw = match config_manager.load_connections() {
+        Ok(c) => c,
+        Err(e) => {
+            warnings.push(format!("Could not load connections: {e}"));
+            Vec::new()
+        }
+    };
+
+    let groups = groups_raw
+        .into_iter()
+        .map(|g| GroupDto {
+            id: g.id.to_string(),
+            name: g.name,
+            parent_id: g.parent_id.map(|id| id.to_string()),
+            expanded: g.expanded,
+            sort_order: g.sort_order,
+            icon: g.icon,
+            description: g.description,
+            is_dynamic: g.dynamic_folder.is_some(),
+            is_proxmox: g
+                .dynamic_folder
+                .as_ref()
+                .is_some_and(|df| df.proxmox.is_some()),
+            dynamic_last_error: g.dynamic_folder.and_then(|df| df.last_error),
+        })
+        .collect();
+
+    let connections = connections_raw.into_iter().map(connection_to_dto).collect();
+
+    Ok(InventorySnapshot {
+        config_dir,
+        platform: current_platform().to_string(),
+        groups,
+        connections,
+        warnings,
+    })
+}
+
+fn build_protocol_config(input: &SaveConnectionInput) -> ProtocolConfig {
+    let build_ssh = || {
+        let mut cfg = SshConfig::default();
+        if let Some(key) = non_empty(input.ssh_key_path.clone()) {
+            let path = PathBuf::from(key);
+            cfg.key_path = Some(path.clone());
+            cfg.key_source = SshKeySource::File { path };
+        }
+        cfg.proxy_jump = non_empty(input.ssh_proxy_jump.clone());
+        cfg.startup_command = non_empty(input.ssh_startup_command.clone());
+        cfg
+    };
+
+    match input.protocol.to_lowercase().as_str() {
+        "rdp" => ProtocolConfig::Rdp(RdpConfig {
+            ignore_certificate: input.rdp_ignore_cert,
+            disable_nla: input.rdp_disable_nla,
+            view_only: input.view_only,
+            ..RdpConfig::default()
+        }),
+        "vnc" => ProtocolConfig::Vnc(VncConfig {
+            view_only: input.view_only,
+            scaling: input.vnc_scaling,
+            ..VncConfig::default()
+        }),
+        "spice" => ProtocolConfig::Spice(SpiceConfig::default()),
+        "telnet" => ProtocolConfig::Telnet(TelnetConfig::default()),
+        "sftp" => ProtocolConfig::Sftp(build_ssh()),
+        "mosh" => ProtocolConfig::Mosh(MoshConfig::default()),
+        "serial" => ProtocolConfig::Serial(SerialConfig {
+            device: input.host.trim().to_string(),
+            ..SerialConfig::default()
+        }),
+        "winrm" => ProtocolConfig::WinRm(WinRmConfig::default()),
+        "kubernetes" => ProtocolConfig::Kubernetes(KubernetesConfig {
+            pod: (!input.host.trim().is_empty()).then(|| input.host.trim().to_string()),
+            ..KubernetesConfig::default()
+        }),
+        "zerotrust" | "custom" => ProtocolConfig::ZeroTrust(ZeroTrustConfig {
+            provider: rustconn_core::models::ZeroTrustProvider::Generic,
+            provider_config: rustconn_core::models::ZeroTrustProviderConfig::Generic(
+                rustconn_core::models::GenericZeroTrustConfig {
+                    command_template: input.host.trim().to_string(),
+                },
+            ),
+            custom_args: Vec::new(),
+        }),
+        "web" => ProtocolConfig::Web(WebConfig::default()),
+        _ => ProtocolConfig::Ssh(build_ssh()),
+    }
+}
+
+/// Creates a new connection or updates an existing one in `connections.toml`.
+pub(crate) fn save_connection(input: SaveConnectionInput) -> Result<InventorySnapshot, String> {
+    let config_manager = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    save_connection_with_cm(&config_manager, input)
+}
+
+pub(crate) fn save_connection_with_cm(
+    config_manager: &ConfigManager,
+    input: SaveConnectionInput,
+) -> Result<InventorySnapshot, String> {
+    let name = input.name.trim().to_string();
+    let host = input.host.trim().to_string();
+    if name.is_empty() {
+        return Err("Connection name cannot be empty".to_string());
+    }
+    if host.is_empty() {
+        return Err("Host cannot be empty".to_string());
+    }
+
+    let group_uuid = match non_empty(input.group_id.clone()) {
+        Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid group ID: {e}"))?),
+        None => None,
+    };
+
+    let mut connections = config_manager.load_connections().unwrap_or_default();
+
+    let tags: Vec<String> = input
+        .tags
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    if let Some(raw_id) = non_empty(input.id.clone()) {
+        let target_id =
+            Uuid::parse_str(&raw_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+        let existing = connections
+            .iter_mut()
+            .find(|c| c.id == target_id)
+            .ok_or_else(|| format!("Connection not found: {raw_id}"))?;
+
+        existing.name = name;
+        existing.host = host;
+        existing.port = input.port;
+        existing.username = non_empty(input.username.clone());
+        existing.domain = non_empty(input.domain.clone());
+        existing.group_id = group_uuid;
+        existing.tags = tags;
+        existing.description = non_empty(input.description.clone());
+        if let Some(ref ps) = input.password_source {
+            existing.password_source = parse_password_source(ps, &existing.password_source);
+        }
+        existing.updated_at = Utc::now();
+
+        let new_proto_cfg = build_protocol_config(&input);
+        let new_proto = new_proto_cfg.protocol_type();
+        if existing.protocol == new_proto {
+            match &mut existing.protocol_config {
+                ProtocolConfig::Ssh(ssh_cfg) | ProtocolConfig::Sftp(ssh_cfg) => {
+                    if let Some(key) = non_empty(input.ssh_key_path.clone()) {
+                        let path = PathBuf::from(key);
+                        ssh_cfg.key_path = Some(path.clone());
+                        ssh_cfg.key_source = SshKeySource::File { path };
+                    } else {
+                        ssh_cfg.key_path = None;
+                        ssh_cfg.key_source = SshKeySource::Default;
+                    }
+                    ssh_cfg.proxy_jump = non_empty(input.ssh_proxy_jump);
+                    ssh_cfg.startup_command = non_empty(input.ssh_startup_command);
+                }
+                ProtocolConfig::Rdp(rdp_cfg) => {
+                    rdp_cfg.ignore_certificate = input.rdp_ignore_cert;
+                    rdp_cfg.disable_nla = input.rdp_disable_nla;
+                    rdp_cfg.view_only = input.view_only;
+                }
+                ProtocolConfig::Vnc(vnc_cfg) => {
+                    vnc_cfg.view_only = input.view_only;
+                    vnc_cfg.scaling = input.vnc_scaling;
+                }
+                _ => {}
+            }
+        } else {
+            existing.protocol = new_proto;
+            existing.protocol_config = new_proto_cfg;
+        }
+    } else {
+        let proto_cfg = build_protocol_config(&input);
+        let mut conn = Connection::new(name, host, input.port, proto_cfg);
+        conn.username = non_empty(input.username);
+        conn.domain = non_empty(input.domain);
+        conn.group_id = group_uuid;
+        conn.tags = tags;
+        conn.description = non_empty(input.description);
+        if let Some(ref ps) = input.password_source {
+            conn.password_source = parse_password_source(ps, &conn.password_source);
+        }
+        connections.push(conn);
+    }
+
+    config_manager
+        .save_connections(&connections)
+        .map_err(|e| format!("Failed to save connections: {e}"))?;
+
+    load_inventory_with_cm(config_manager)
+}
+
+/// Deletes a connection by ID and persists `connections.toml`.
+pub(crate) fn delete_connection(connection_id: &str) -> Result<InventorySnapshot, String> {
+    let config_manager = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    delete_connection_with_cm(&config_manager, connection_id)
+}
+
+pub(crate) fn delete_connection_with_cm(
+    config_manager: &ConfigManager,
+    connection_id: &str,
+) -> Result<InventorySnapshot, String> {
+    let target_id =
+        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let mut connections = config_manager
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+
+    let before = connections.len();
+    connections.retain(|c| c.id != target_id);
+    if connections.len() == before {
+        return Err(format!("Connection not found: {connection_id}"));
+    }
+
+    config_manager
+        .save_connections(&connections)
+        .map_err(|e| format!("Failed to save connections: {e}"))?;
+
+    load_inventory_with_cm(config_manager)
+}
+
+/// Creates a new connection group and persists `groups.toml`.
+pub(crate) fn create_group(
+    name: &str,
+    parent_id: Option<String>,
+    description: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    create_group_with_cm(&cm, name, parent_id, description)
+}
+
+pub(crate) fn create_group_with_cm(
+    config_manager: &ConfigManager,
+    name: &str,
+    parent_id: Option<String>,
+    description: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    let clean_name = name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Group name cannot be empty".to_string());
+    }
+
+    let parent_uuid = match non_empty(parent_id) {
+        Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid parent ID: {e}"))?),
+        None => None,
+    };
+
+    let mut groups = config_manager.load_groups().unwrap_or_default();
+
+    let mut group = ConnectionGroup::new(clean_name);
+    group.parent_id = parent_uuid;
+    group.expanded = true;
+    group.description = non_empty(description);
+    groups.push(group);
+
+    config_manager
+        .save_groups(&groups)
+        .map_err(|e| format!("Failed to save groups: {e}"))?;
+
+    load_inventory_with_cm(config_manager)
+}
+
+/// Persists a group's expanded/collapsed state in `groups.toml`.
+pub(crate) fn set_group_expanded(group_id: &str, expanded: bool) -> Result<(), String> {
+    let target_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let mut groups = cm.load_groups().unwrap_or_default();
+    if let Some(group) = groups.iter_mut().find(|g| g.id == target_id)
+        && group.expanded != expanded
+    {
+        group.expanded = expanded;
+        cm.save_groups(&groups)
+            .map_err(|e| format!("Failed to save groups: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Updates an existing group's name, parent (cycle-checked), and description.
+pub(crate) fn update_group(
+    group_id: &str,
+    name: &str,
+    parent_id: Option<String>,
+    description: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    update_group_with_cm(&cm, group_id, name, parent_id, description)
+}
+
+pub(crate) fn update_group_with_cm(
+    cm: &ConfigManager,
+    group_id: &str,
+    name: &str,
+    parent_id: Option<String>,
+    description: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    let target_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
+    let clean_name = name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Group name cannot be empty".to_string());
+    }
+
+    let parent_uuid = match non_empty(parent_id) {
+        Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid parent ID: {e}"))?),
+        None => None,
+    };
+
+    let mut groups = cm
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
+
+    // Guard against moving a group into itself or one of its descendants.
+    if let Some(mut cursor) = parent_uuid {
+        let mut seen = HashSet::new();
+        while seen.insert(cursor) {
+            if cursor == target_id {
+                return Err("Cannot move a group inside itself".to_string());
+            }
+            let Some(next) = groups
+                .iter()
+                .find(|g| g.id == cursor)
+                .and_then(|g| g.parent_id)
+            else {
+                break;
+            };
+            cursor = next;
+        }
+    }
+
+    let group = groups
+        .iter_mut()
+        .find(|g| g.id == target_id)
+        .ok_or_else(|| format!("Group not found: {group_id}"))?;
+    group.name = clean_name;
+    group.parent_id = parent_uuid;
+    group.description = non_empty(description);
+
+    cm.save_groups(&groups)
+        .map_err(|e| format!("Failed to save groups: {e}"))?;
+
+    load_inventory_with_cm(cm)
+}
+
+/// Deletes a group while promoting any direct child groups and connections to its parent.
+pub(crate) fn delete_group(group_id: &str) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    delete_group_with_cm(&cm, group_id)
+}
+
+pub(crate) fn delete_group_with_cm(
+    cm: &ConfigManager,
+    group_id: &str,
+) -> Result<InventorySnapshot, String> {
+    let target_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
+    let mut groups = cm
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
+    let mut connections = cm.load_connections().unwrap_or_default();
+
+    let promoted_parent = groups
+        .iter()
+        .find(|g| g.id == target_id)
+        .ok_or_else(|| format!("Group not found: {group_id}"))?
+        .parent_id;
+
+    groups.retain(|g| g.id != target_id);
+    for g in &mut groups {
+        if g.parent_id == Some(target_id) {
+            g.parent_id = promoted_parent;
+        }
+    }
+    for c in &mut connections {
+        if c.group_id == Some(target_id) {
+            c.group_id = promoted_parent;
+        }
+    }
+
+    cm.save_groups(&groups)
+        .map_err(|e| format!("Failed to save groups: {e}"))?;
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save connections: {e}"))?;
+
+    load_inventory_with_cm(cm)
+}
+
+/// Moves a connection to a target group (or root when `None`) and optionally reorders it
+/// right before `before_connection_id`.
+pub(crate) fn move_connection(
+    connection_id: &str,
+    target_group_id: Option<String>,
+    before_connection_id: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    move_connection_with_cm(&cm, connection_id, target_group_id, before_connection_id)
+}
+
+pub(crate) fn move_connection_with_cm(
+    cm: &ConfigManager,
+    connection_id: &str,
+    target_group_id: Option<String>,
+    before_connection_id: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    let conn_uuid =
+        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let group_uuid = match non_empty(target_group_id) {
+        Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid group ID: {e}"))?),
+        None => None,
+    };
+    let before_uuid = match non_empty(before_connection_id) {
+        Some(raw) => {
+            Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid target connection ID: {e}"))?)
+        }
+        None => None,
+    };
+
+    let mut connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+
+    let moving = connections
+        .iter_mut()
+        .find(|c| c.id == conn_uuid)
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+    moving.group_id = group_uuid;
+    moving.updated_at = Utc::now();
+
+    // Collect siblings in the target group (sorted by existing sort_order, then name),
+    // move `conn_uuid` into the requested slot, and assign clean sequential sort_order values.
+    let mut siblings: Vec<(Uuid, i32, String)> = connections
+        .iter()
+        .filter(|c| c.group_id == group_uuid && c.id != conn_uuid)
+        .map(|c| (c.id, c.sort_order, c.name.clone()))
+        .collect();
+    siblings.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.2.cmp(&b.2)));
+
+    let insert_idx = before_uuid
+        .and_then(|bid| siblings.iter().position(|(id, _, _)| *id == bid))
+        .unwrap_or(siblings.len());
+    siblings.insert(insert_idx, (conn_uuid, 0, String::new()));
+
+    for (idx, (id, _, _)) in siblings.iter().enumerate() {
+        if let Some(conn) = connections.iter_mut().find(|c| c.id == *id) {
+            conn.sort_order = i32::try_from(idx).unwrap_or(i32::MAX);
+        }
+    }
+
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save connections: {e}"))?;
+
+    load_inventory_with_cm(cm)
+}
+
+/// Toggles the pinned/favorite flag on a saved connection.
+pub(crate) fn toggle_connection_favorite(connection_id: &str) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    toggle_connection_favorite_with_cm(&cm, connection_id)
+}
+
+pub(crate) fn toggle_connection_favorite_with_cm(
+    cm: &ConfigManager,
+    connection_id: &str,
+) -> Result<InventorySnapshot, String> {
+    let target_id =
+        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let mut connections = cm.load_connections().unwrap_or_default();
+    let conn = connections
+        .iter_mut()
+        .find(|c| c.id == target_id)
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+    conn.toggle_pin();
+    conn.updated_at = Utc::now();
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save connections: {e}"))?;
+    load_inventory_with_cm(cm)
+}
+
+/// Renames a saved connection in place without altering any other fields.
+pub(crate) fn rename_connection(
+    connection_id: &str,
+    new_name: &str,
+) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    rename_connection_with_cm(&cm, connection_id, new_name)
+}
+
+pub(crate) fn rename_connection_with_cm(
+    cm: &ConfigManager,
+    connection_id: &str,
+    new_name: &str,
+) -> Result<InventorySnapshot, String> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() {
+        return Err("Connection name cannot be empty".to_string());
+    }
+    let target_id =
+        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let mut connections = cm.load_connections().unwrap_or_default();
+    let conn = connections
+        .iter_mut()
+        .find(|c| c.id == target_id)
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+    conn.name = trimmed.to_string();
+    conn.updated_at = Utc::now();
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save connections: {e}"))?;
+    load_inventory_with_cm(cm)
+}
+
+/// Duplicates a saved connection with a fresh UUID and `" (Copy)"` suffix.
+pub(crate) fn duplicate_connection(connection_id: &str) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    duplicate_connection_with_cm(&cm, connection_id)
+}
+
+pub(crate) fn duplicate_connection_with_cm(
+    cm: &ConfigManager,
+    connection_id: &str,
+) -> Result<InventorySnapshot, String> {
+    let target_id =
+        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let mut connections = cm.load_connections().unwrap_or_default();
+    let source = connections
+        .iter()
+        .find(|c| c.id == target_id)
+        .cloned()
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+
+    let mut copy = source;
+    copy.id = Uuid::new_v4();
+    copy.name = format!("{} (Copy)", copy.name);
+    copy.is_dynamic = false;
+    copy.created_at = Utc::now();
+    copy.updated_at = Utc::now();
+    copy.sort_order = copy.sort_order.saturating_add(1);
+    connections.push(copy);
+
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save duplicated connection: {e}"))?;
+    load_inventory_with_cm(cm)
+}
+
+/// Duplicates a saved connection across a numeric range, replacing `{n}` in name & host.
+pub(crate) fn duplicate_connection_range(
+    connection_id: &str,
+    name_template: &str,
+    host_template: &str,
+    start: u32,
+    end: u32,
+) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    duplicate_connection_range_with_cm(&cm, connection_id, name_template, host_template, start, end)
+}
+
+pub(crate) fn duplicate_connection_range_with_cm(
+    cm: &ConfigManager,
+    connection_id: &str,
+    name_template: &str,
+    host_template: &str,
+    start: u32,
+    end: u32,
+) -> Result<InventorySnapshot, String> {
+    if start > end {
+        return Err("Range start must be less than or equal to end".to_string());
+    }
+    let count = end.saturating_sub(start).saturating_add(1);
+    if count > 100 {
+        return Err("Range cannot exceed 100 connections at once".to_string());
+    }
+    let name_tpl = name_template.trim();
+    let host_tpl = host_template.trim();
+    if name_tpl.is_empty() || host_tpl.is_empty() {
+        return Err("Name and host templates cannot be empty".to_string());
+    }
+
+    let target_id =
+        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let mut connections = cm.load_connections().unwrap_or_default();
+    let source = connections
+        .iter()
+        .find(|c| c.id == target_id)
+        .cloned()
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+
+    let range_token = concat!("{", "n}");
+    let now = Utc::now();
+    for (offset, n) in (start..=end).enumerate() {
+        let mut clone = source.clone();
+        let num = n.to_string();
+        clone.id = Uuid::new_v4();
+        clone.name = if name_tpl.contains(range_token) {
+            name_tpl.replace(range_token, &num)
+        } else {
+            format!("{name_tpl}-{num}")
+        };
+        clone.host = if host_tpl.contains(range_token) {
+            host_tpl.replace(range_token, &num)
+        } else {
+            host_tpl.to_string()
+        };
+        clone.is_dynamic = false;
+        clone.created_at = now;
+        clone.updated_at = now;
+        clone.sort_order = source
+            .sort_order
+            .saturating_add(i32::try_from(offset + 1).unwrap_or(1));
+        connections.push(clone);
+    }
+
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save range duplicates: {e}"))?;
+    load_inventory_with_cm(cm)
+}
+
+/// Returns the formatted CLI command preview for a saved connection.
+pub(crate) fn connection_command_preview(connection_id: &str) -> Result<String, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    connection_command_preview_with_cm(&cm, connection_id)
+}
+
+pub(crate) fn connection_command_preview_with_cm(
+    cm: &ConfigManager,
+    connection_id: &str,
+) -> Result<String, String> {
+    let target_uuid =
+        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let connections = cm.load_connections().unwrap_or_default();
+    let conn = connections
+        .iter()
+        .find(|c| c.id == target_uuid)
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+
+    if let Ok(launch) = resolve_connection_launch_with_cm(cm, connection_id) {
+        return Ok(format!("{} {}", launch.program, launch.args.join(" ")));
+    }
+
+    let proto = conn.protocol.as_str();
+    let user_prefix = conn
+        .username
+        .as_deref()
+        .filter(|u| !u.trim().is_empty())
+        .map_or_else(String::new, |u| format!("{u}@"));
+    Ok(format!(
+        "{proto}://{user_prefix}{}:{}",
+        conn.host, conn.port
+    ))
+}
+
+/// Builds a specialized SSH tool launch command (edit remote file, ssh-copy-id, run script, tunnel).
+pub(crate) fn resolve_connection_tool_launch(
+    connection_id: &str,
+    tool_kind: &str,
+    arg: Option<&str>,
+) -> Result<LaunchCommand, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    resolve_connection_tool_launch_with_cm(&cm, connection_id, tool_kind, arg)
+}
+
+pub(crate) fn resolve_connection_tool_launch_with_cm(
+    cm: &ConfigManager,
+    connection_id: &str,
+    tool_kind: &str,
+    arg: Option<&str>,
+) -> Result<LaunchCommand, String> {
+    let mut launch = resolve_connection_launch_internal(cm, connection_id, false)?;
+    if launch.program != "ssh" {
+        return Err("This tool requires an SSH connection".to_string());
+    }
+
+    match tool_kind {
+        "edit_remote_file" => {
+            let path = arg
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Remote file path is required".to_string())?;
+            let quoted = rustconn_core::shell_escape::escape_path(path);
+            let remote_cmd = format!("${{EDITOR:-nano}} {quoted}");
+            launch.args.insert(0, "-t".to_string());
+            launch.args.push(remote_cmd);
+            launch.title = format!("Edit: {} ({})", path, launch.title);
+            Ok(launch)
+        }
+        "setup_key_auth" => {
+            let key_path_raw = arg
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "SSH key path is required".to_string())?;
+            let key_path = expand_leading_tilde(key_path_raw);
+            let target_uuid = Uuid::parse_str(connection_id)
+                .map_err(|e| format!("Invalid connection ID: {e}"))?;
+            let connections = cm.load_connections().unwrap_or_default();
+            let groups = cm.load_groups().unwrap_or_default();
+            let conn = connections
+                .iter()
+                .find(|c| c.id == target_uuid)
+                .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+            let dest = resolve_username(conn, &groups)
+                .map_or_else(|| conn.host.clone(), |u| format!("{u}@{}", conn.host));
+            let args = vec![
+                "-i".to_string(),
+                key_path.display().to_string(),
+                "-p".to_string(),
+                conn.port.to_string(),
+                dest,
+            ];
+            Ok(LaunchCommand {
+                program: "ssh-copy-id".to_string(),
+                args,
+                title: format!("Key Setup: {}", conn.name),
+                env: launch.env,
+                history_entry: None,
+                supports_ssh_askpass: true,
+                vault_context: launch.vault_context,
+            })
+        }
+        "browser_tunnel" => {
+            let local_port = arg
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("1080");
+            launch.args.insert(0, format!("127.0.0.1:{local_port}"));
+            launch.args.insert(0, "-D".to_string());
+            launch.args.insert(0, "-v".to_string());
+            launch.title = format!("Tunnel :{local_port} ({})", launch.title);
+            Ok(launch)
+        }
+        "run_local_script" => {
+            let script = arg
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Local script path is required".to_string())?;
+            let script_path = expand_leading_tilde(script);
+            let content = std::fs::read_to_string(&script_path).map_err(|e| {
+                format!(
+                    "Failed to read local script '{}': {e}",
+                    script_path.display()
+                )
+            })?;
+            let quoted = rustconn_core::shell_escape::escape_path(&content);
+            launch.args.push(format!("sh -c {quoted}"));
+            launch.title = format!("Script ({})", launch.title);
+            Ok(launch)
+        }
+        _ => Err(format!("Unknown connection tool: {tool_kind}")),
+    }
+}
+
+/// Walks the group hierarchy to find an inherited username when the connection sets none.
+fn resolve_username(connection: &Connection, groups: &[ConnectionGroup]) -> Option<String> {
+    if let Some(ref user) = connection.username
+        && !user.trim().is_empty()
+    {
+        return Some(user.clone());
+    }
+
+    let mut visited = HashSet::new();
+    let mut current = connection.group_id;
+    while let Some(gid) = current {
+        if !visited.insert(gid) {
+            return None;
+        }
+        let group = groups.iter().find(|g| g.id == gid)?;
+        if let Some(ref user) = group.username
+            && !user.trim().is_empty()
+        {
+            return Some(user.clone());
+        }
+        current = group.parent_id;
+    }
+    None
+}
+
+/// Appends a connection event to `history.toml` (best effort, never fails the launch).
+pub(crate) fn append_history(entry: ConnectionHistoryEntry) {
+    let Ok(config_manager) = ConfigManager::new() else {
+        return;
+    };
+    append_history_with_cm(&config_manager, entry);
+}
+
+pub(crate) fn append_history_with_cm(cm: &ConfigManager, entry: ConnectionHistoryEntry) {
+    let mut entries = cm.load_history().unwrap_or_default();
+    entries.push(entry);
+    if entries.len() > 250 {
+        let excess = entries.len() - 250;
+        entries.drain(0..excess);
+    }
+    let _ = cm.save_history(&entries);
+}
+
+/// Resolves a saved connection into an executable terminal command.
+pub(crate) fn resolve_connection_launch(connection_id: &str) -> Result<LaunchCommand, String> {
+    let config_manager = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    resolve_connection_launch_with_cm(&config_manager, connection_id)
+}
+
+pub(crate) fn resolve_connection_launch_with_cm(
+    config_manager: &ConfigManager,
+    connection_id: &str,
+) -> Result<LaunchCommand, String> {
+    resolve_connection_launch_internal(config_manager, connection_id, true)
+}
+
+fn resolve_connection_launch_internal(
+    config_manager: &ConfigManager,
+    connection_id: &str,
+    include_startup: bool,
+) -> Result<LaunchCommand, String> {
+    let target_uuid =
+        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+
+    let connections = config_manager
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    let groups = config_manager.load_groups().unwrap_or_default();
+    let settings = config_manager
+        .load_settings()
+        .unwrap_or_else(|_| AppSettings::default());
+
+    let connection = connections
+        .iter()
+        .find(|c| c.id == target_uuid)
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+
+    let effective_user = resolve_username(connection, &groups);
+    let history_entry = ConnectionHistoryEntry::new(
+        connection.id,
+        connection.name.clone(),
+        connection.host.clone(),
+        connection.port,
+        connection.protocol.as_str().to_string(),
+        effective_user.clone(),
+    );
+
+    match connection.protocol {
+        ProtocolType::Ssh => {
+            let mut launch = build_ssh_launch(
+                connection,
+                &connections,
+                &groups,
+                &settings,
+                include_startup,
+            )?;
+            launch.history_entry = Some(history_entry);
+            launch.supports_ssh_askpass = true;
+            launch.vault_context = Some((connection.clone(), groups, settings));
+            Ok(launch)
+        }
+        ProtocolType::Sftp => {
+            let mut args = Vec::new();
+            if connection.port != 22 {
+                args.push("-P".to_string());
+                args.push(connection.port.to_string());
+            }
+            if let Some(key) = resolve_ssh_key_path(connection, &groups) {
+                args.push("-i".to_string());
+                args.push(key.display().to_string());
+            }
+            let dest = match effective_user {
+                Some(ref u) => format!("{u}@{}", connection.host),
+                None => connection.host.clone(),
+            };
+            args.push(dest);
+            Ok(LaunchCommand {
+                title: format!("SFTP: {}", connection.name),
+                program: "sftp".to_string(),
+                args,
+                env: HashMap::new(),
+                history_entry: Some(history_entry),
+                supports_ssh_askpass: true,
+                vault_context: Some((connection.clone(), groups, settings)),
+            })
+        }
+        ProtocolType::Mosh => {
+            let mut effective = connection.clone();
+            effective.username = effective_user;
+            if let ProtocolConfig::Mosh(ref mut cfg) = effective.protocol_config
+                && cfg.ssh_port.is_none()
+                && effective.port != 22
+            {
+                cfg.ssh_port = Some(effective.port);
+            }
+            let tokens = MoshProtocol::new()
+                .build_command(&effective)
+                .ok_or_else(|| "Failed to build MOSH command".to_string())?;
+            let (program, args) = split_command_tokens(&tokens, "mosh")?;
+            Ok(LaunchCommand {
+                title: connection.name.clone(),
+                program,
+                args,
+                env: HashMap::new(),
+                history_entry: Some(history_entry),
+                supports_ssh_askpass: true,
+                vault_context: Some((connection.clone(), groups, settings)),
+            })
+        }
+        ProtocolType::Telnet
+        | ProtocolType::Kubernetes
+        | ProtocolType::Serial
+        | ProtocolType::ZeroTrust
+        | ProtocolType::WinRm => {
+            build_cli_protocol_launch(connection, effective_user, history_entry)
+        }
+        other => Err(format!(
+            "Protocol {other} does not launch in a terminal PTY"
+        )),
+    }
+}
+
+fn build_cli_protocol_launch(
+    connection: &Connection,
+    effective_user: Option<String>,
+    history_entry: ConnectionHistoryEntry,
+) -> Result<LaunchCommand, String> {
+    let (tokens, fallback) = match connection.protocol {
+        ProtocolType::Telnet => (
+            TelnetProtocol::new()
+                .build_command(connection)
+                .unwrap_or_else(|| {
+                    vec![
+                        "telnet".to_string(),
+                        connection.host.clone(),
+                        connection.port.to_string(),
+                    ]
+                }),
+            "telnet",
+        ),
+        ProtocolType::Kubernetes => {
+            let mut effective = connection.clone();
+            if let ProtocolConfig::Kubernetes(ref mut cfg) = effective.protocol_config
+                && cfg.pod.is_none()
+                && !cfg.use_busybox
+                && !effective.host.trim().is_empty()
+            {
+                cfg.pod = Some(effective.host.trim().to_string());
+            }
+            (
+                KubernetesProtocol::new()
+                    .build_command(&effective)
+                    .ok_or_else(|| "Failed to build Kubernetes command".to_string())?,
+                "kubectl",
+            )
+        }
+        ProtocolType::Serial => {
+            let mut effective = connection.clone();
+            if let ProtocolConfig::Serial(ref mut cfg) = effective.protocol_config
+                && cfg.device.trim().is_empty()
+                && !effective.host.trim().is_empty()
+            {
+                cfg.device = effective.host.trim().to_string();
+            }
+            (
+                SerialProtocol::new()
+                    .build_command(&effective)
+                    .ok_or_else(|| "Failed to build Serial console command".to_string())?,
+                "picocom",
+            )
+        }
+        ProtocolType::ZeroTrust => (
+            ZeroTrustProtocol::new()
+                .build_command(connection)
+                .ok_or_else(|| "Failed to build Zero Trust / Custom command".to_string())?,
+            "sh",
+        ),
+        ProtocolType::WinRm => {
+            let mut effective = connection.clone();
+            effective.username = effective_user;
+            (
+                WinRmProtocol::new()
+                    .build_command(&effective)
+                    .ok_or_else(|| "Failed to build WinRM command".to_string())?,
+                "pwsh",
+            )
+        }
+        other => {
+            return Err(format!(
+                "Protocol {other} does not launch in a terminal PTY"
+            ));
+        }
+    };
+    let (program, args) = split_command_tokens(&tokens, fallback)?;
+    Ok(LaunchCommand {
+        title: connection.name.clone(),
+        program,
+        args,
+        env: HashMap::new(),
+        history_entry: Some(history_entry),
+        supports_ssh_askpass: false,
+        vault_context: None,
+    })
+}
+
+pub(crate) fn expand_leading_tilde(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Some(home) = dirs::home_dir()
+    {
+        return home.join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+fn split_command_tokens(
+    tokens: &[String],
+    fallback_prog: &str,
+) -> Result<(String, Vec<String>), String> {
+    let (program, args) = tokens
+        .split_first()
+        .ok_or_else(|| format!("Empty {fallback_prog} command"))?;
+    Ok((program.clone(), args.to_vec()))
+}
+
+fn build_ssh_launch(
+    connection: &Connection,
+    connections: &[Connection],
+    groups: &[ConnectionGroup],
+    settings: &AppSettings,
+    include_startup: bool,
+) -> Result<LaunchCommand, String> {
+    let mut effective = connection.clone();
+    effective.username = resolve_username(connection, groups);
+
+    let key_path: Option<PathBuf> = resolve_ssh_key_path(connection, groups);
+    let proxy_jump = resolve_proxy_jump_value(connection, connections, groups, &settings.network);
+    let agent_socket = resolve_ssh_agent_socket(connection, groups);
+
+    let startup_cmd = if let ProtocolConfig::Ssh(ref mut ssh_cfg) = effective.protocol_config {
+        if ssh_cfg.key_path.is_none() {
+            ssh_cfg.key_path = key_path;
+        }
+        if ssh_cfg.proxy_jump.is_none() {
+            ssh_cfg.proxy_jump = proxy_jump;
+        }
+        if include_startup {
+            ssh_cfg
+                .startup_command
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        } else {
+            ssh_cfg.startup_command = None;
+            None
+        }
+    } else {
+        None
+    };
+
+    let ssh = SshProtocol::new();
+    let command_tokens = ssh
+        .build_command(&effective)
+        .ok_or_else(|| "Failed to build SSH command".to_string())?;
+
+    let (program, raw_args) = command_tokens
+        .split_first()
+        .ok_or_else(|| "Empty SSH command".to_string())?;
+
+    let mut args = raw_args.to_vec();
+
+    // OpenSSH does not allocate a remote PTY when a remote command is given unless `-t` is passed.
+    // Without `-t`, interactive consoles like Proxmox `exec pct enter <vmid>` or `exec qm terminal <vmid>`
+    // have no TTY (no prompt, `top: failed tty get`, Ctrl+C kills SSH).
+    if let Some(cmd) = startup_cmd {
+        if !args.iter().any(|a| a == "-t" || a == "-tt") && args.len() >= 2 {
+            let dest_idx = args.len() - 2;
+            args.insert(dest_idx, "-t".to_string());
+        }
+        // For user-authored (non-dynamic) startup commands that do not already `exec`,
+        // stay in an interactive login shell after the command runs (matching GTK RustConn).
+        if !connection.is_dynamic
+            && !cmd.contains("exec ")
+            && let Some(last) = args.last_mut()
+        {
+            *last = format!("{cmd}; exec $SHELL -l");
+        }
+    }
+
+    let mut env = HashMap::new();
+    if let Some(sock) = agent_socket
+        && !sock.trim().is_empty()
+    {
+        env.insert("SSH_AUTH_SOCK".to_string(), sock);
+    }
+
+    Ok(LaunchCommand {
+        title: connection.name.clone(),
+        program: program.clone(),
+        args,
+        env,
+        history_entry: None,
+        supports_ssh_askpass: true,
+        vault_context: None,
+    })
+}
+
+/// Parses a Quick Connect target string like `user@host`, `user@host:2222`,
+/// `ops@[::1]:2222`, `ssh://...`, `telnet://...`, or `mosh://...`.
+pub(crate) fn parse_quick_connect(target: &str) -> Result<LaunchCommand, String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a hostname (e.g. root@192.168.1.10 or host:2222)".to_string());
+    }
+
+    let (scheme, body) = if let Some(rest) = trimmed.strip_prefix("telnet://") {
+        ("telnet", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("mosh://") {
+        ("mosh", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("ssh://") {
+        ("ssh", rest)
+    } else {
+        ("ssh", trimmed)
+    };
+
+    let (user, host_port) = match body.split_once('@') {
+        Some((u, rest)) if !u.is_empty() && !rest.is_empty() => (Some(u.to_string()), rest),
+        _ => (None, body),
+    };
+
+    let (host, port) = if let Some(rest) = host_port.strip_prefix('[') {
+        if let Some((addr, after)) = rest.split_once(']') {
+            let parsed_port = after.strip_prefix(':').and_then(|p| p.parse::<u16>().ok());
+            (addr.to_string(), parsed_port)
+        } else {
+            return Err("Invalid IPv6 host syntax".to_string());
+        }
+    } else if let Some((h, p)) = host_port.rsplit_once(':') {
+        if let Ok(port_num) = p.parse::<u16>() {
+            (h.to_string(), Some(port_num))
+        } else {
+            (host_port.to_string(), None)
+        }
+    } else {
+        (host_port.to_string(), None)
+    };
+
+    if host.is_empty() {
+        return Err("Host cannot be empty".to_string());
+    }
+
+    let (program, args, effective_port, supports_ssh_askpass) = match scheme {
+        "telnet" => {
+            let p = port.unwrap_or(23);
+            (
+                "telnet".to_string(),
+                vec![host.clone(), p.to_string()],
+                p,
+                false,
+            )
+        }
+        "mosh" => {
+            let p = port.unwrap_or(22);
+            let mut mosh_args = Vec::new();
+            if p != 22 {
+                mosh_args.push("--ssh".to_string());
+                mosh_args.push(format!("ssh -p {p}"));
+            }
+            let dest = match user {
+                Some(ref u) => format!("{u}@{host}"),
+                None => host.clone(),
+            };
+            mosh_args.push(dest);
+            ("mosh".to_string(), mosh_args, p, true)
+        }
+        _ => {
+            let p = port.unwrap_or(22);
+            let mut ssh_args = Vec::new();
+            if p != 22 {
+                ssh_args.push("-p".to_string());
+                ssh_args.push(p.to_string());
+            }
+            let dest = match user {
+                Some(ref u) => format!("{u}@{host}"),
+                None => host.clone(),
+            };
+            ssh_args.push(dest);
+            ("ssh".to_string(), ssh_args, p, true)
+        }
+    };
+
+    let history_entry = ConnectionHistoryEntry::new_quick_connect(
+        host.clone(),
+        effective_port,
+        scheme.to_string(),
+        user,
+    );
+
+    Ok(LaunchCommand {
+        title: host,
+        program,
+        args,
+        env: HashMap::new(),
+        history_entry: Some(history_entry),
+        supports_ssh_askpass,
+        vault_context: None,
+    })
+}
+
+/// Resolved saved connection metadata for launching an embedded RDP or VNC session.
+pub(crate) struct ResolvedDesktopConnection {
+    pub(crate) connection: Connection,
+    pub(crate) groups: Vec<ConnectionGroup>,
+    pub(crate) settings: AppSettings,
+    pub(crate) effective_username: Option<String>,
+    pub(crate) history_entry: ConnectionHistoryEntry,
+}
+
+/// Loads a saved connection and resolves inherited fields for embedded RDP/VNC.
+pub(crate) fn resolve_desktop_connection(
+    connection_id: &str,
+) -> Result<ResolvedDesktopConnection, String> {
+    let target_uuid =
+        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+
+    let config_manager = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let connections = config_manager
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    let groups = config_manager.load_groups().unwrap_or_default();
+    let settings = config_manager
+        .load_settings()
+        .unwrap_or_else(|_| AppSettings::default());
+
+    let connection = connections
+        .into_iter()
+        .find(|c| c.id == target_uuid)
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+
+    let effective_username = resolve_username(&connection, &groups);
+    let history_entry = ConnectionHistoryEntry::new(
+        connection.id,
+        connection.name.clone(),
+        connection.host.clone(),
+        connection.port,
+        connection.protocol.as_str().to_string(),
+        effective_username.clone(),
+    );
+
+    Ok(ResolvedDesktopConnection {
+        connection,
+        groups,
+        settings,
+        effective_username,
+        history_entry,
+    })
+}

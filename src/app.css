@@ -1,0 +1,155 @@
+:root {
+  --bg-app: #111113;
+  --bg-chrome: #151518;
+  --bg-sidebar: #161619;
+  --bg-surface: #1b1b1f;
+  --bg-card: #161619;
+  --bg-elevated: #232328;
+  --bg-hover: #1f1f24;
+  --bg-active-row: #25252b;
+
+  --border-subtle: #24242a;
+  --border-strong: #32323b;
+
+  --text-primary: #ececf0;
+  --text-secondary: #a0a0aa;
+  --text-muted: #6c6c76;
+
+  --accent-blue: #2f6df6;
+  --accent-blue-hover: #427cf8;
+  --accent-orange: #ff5200;
+
+  --status-green: #38d399;
+  --status-amber: #f5b942;
+  --status-red: #f15c5c;
+
+  --titlebar-height: 40px;
+  --rail-width: 76px;
+  --sidebar-row-margin: 7px;
+  --sidebar-font-size: 13px;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto,
+    sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
+}
+
+:root[data-theme="light"] {
+  --bg-app: #f5f5f7;
+  --bg-chrome: #ececef;
+  --bg-sidebar: #f0f0f3;
+  --bg-surface: #ffffff;
+  --bg-card: #ffffff;
+  --bg-elevated: #e8e8ed;
+  --bg-hover: #e5e5ea;
+  --bg-active-row: #dcdce2;
+
+  --border-subtle: #d8d8df;
+  --border-strong: #c4c4ce;
+
+  --text-primary: #18181b;
+  --text-secondary: #4c4c56;
+  --text-muted: #767684;
+
+  --accent-blue: #2563eb;
+  --accent-blue-hover: #1d4ed8;
+  --accent-orange: #ff5200;
+
+  --status-green: #16a34a;
+  --status-amber: #d97706;
+  --status-red: #dc2626;
+}
+
+:root[data-compact="true"] {
+  --titlebar-height: 34px;
+  --rail-width: 64px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: default;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+input,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: var(--text-primary);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+textarea,
+[contenteditable="true"] {
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+pre,
+code,
+.selectable,
+.selectable * {
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+img,
+svg {
+  -webkit-user-drag: none;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Allow text selection inside xterm terminals */
+.xterm,
+.xterm * {
+  -webkit-user-select: text;
+  user-select: text;
+}

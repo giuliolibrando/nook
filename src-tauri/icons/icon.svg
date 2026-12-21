@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#32343d" />
+      <stop offset="52%" stop-color="#24252c" />
+      <stop offset="100%" stop-color="#191a20" />
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="40%" stop-color="#ffffff" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.02" />
+    </linearGradient>
+    <linearGradient id="arch" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff6a00" />
+      <stop offset="100%" stop-color="#ff4d00" />
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-8%" width="120%" height="122%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.36" />
+    </filter>
+  </defs>
+
+  <!-- Apple HIG macOS squircle (824x824 centered in 1024x1024) -->
+  <rect
+    x="100"
+    y="100"
+    width="824"
+    height="824"
+    rx="185"
+    ry="185"
+    fill="url(#bg)"
+    filter="url(#shadow)"
+  />
+  <rect
+    x="101.5"
+    y="101.5"
+    width="821"
+    height="821"
+    rx="183.5"
+    ry="183.5"
+    fill="none"
+    stroke="url(#rim)"
+    stroke-width="3"
+  />
+
+  <!-- Crisp Nook arch + center dot -->
+  <g transform="translate(192, 198) scale(6.4)">
+    <path
+      d="M22 76V46C22 30.536 34.536 18 50 18C65.464 18 78 30.536 78 46V76"
+      fill="none"
+      stroke="url(#arch)"
+      stroke-width="15.8"
+      stroke-linecap="round"
+    />
+    <circle cx="50" cy="56" r="9.4" fill="url(#arch)" />
+  </g>
+</svg>

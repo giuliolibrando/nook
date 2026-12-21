@@ -1,0 +1,206 @@
+<script lang="ts">
+  import { store } from "../lib/stores.svelte";
+  import type { RailSection } from "../lib/types";
+
+  function openSidebarPanel(section: "connections" | "snippets" | "activities"): void {
+    if (store.settingsOpen) {
+      store.settingsOpen = false;
+      store.activeRail = section;
+      store.sidebarOpen = true;
+    } else if (store.activeRail === section && store.sidebarOpen) {
+      store.sidebarOpen = false;
+      return;
+    } else {
+      store.activeRail = section;
+      store.sidebarOpen = true;
+    }
+    if (section === "snippets") {
+      void store.loadSnippets();
+    } else if (section === "activities") {
+      void store.loadHistory();
+    }
+  }
+
+  function handleRailClick(section: RailSection): void {
+    if (section === "connections" || section === "snippets" || section === "activities") {
+      openSidebarPanel(section);
+      return;
+    }
+
+    if (section === "quick-connect") {
+      store.quickConnectOpen = true;
+      return;
+    }
+
+    if (section === "local-shell") {
+      void store.openLocalShell();
+      return;
+    }
+
+    if (section === "settings") {
+      store.toggleSettings();
+      return;
+    }
+
+    if (section === "help") {
+      store.openWelcomeTab();
+    }
+  }
+
+  const settingsActive = $derived(store.settingsOpen);
+</script>
+
+<nav class="rail" aria-label="Primary Navigation">
+  <div class="rail-group">
+    <button
+      class={[
+        "rail-item",
+        !store.settingsOpen && store.activeRail === "connections" && store.sidebarOpen && "active",
+      ]}
+      onclick={() => handleRailClick("connections")}
+      title="Connections"
+    >
+      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="3" y="3.5" width="14" height="5" rx="1.2" />
+        <rect x="3" y="11.5" width="14" height="5" rx="1.2" />
+        <circle cx="6" cy="6" r="0.8" fill="currentColor" stroke="none" />
+        <circle cx="6" cy="14" r="0.8" fill="currentColor" stroke="none" />
+      </svg>
+      <span>Connections</span>
+    </button>
+
+    <button
+      class="rail-item"
+      onclick={() => handleRailClick("quick-connect")}
+      title="Quick Connect (Ctrl+Shift+Q)"
+    >
+      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+        <path d="M11 2.5 4.8 11h5L9 17.5 15.2 9h-5L11 2.5Z" />
+      </svg>
+      <span>Quick Connect</span>
+    </button>
+
+    <button
+      class={[
+        "rail-item",
+        !store.settingsOpen && store.activeRail === "snippets" && store.sidebarOpen && "active",
+      ]}
+      onclick={() => handleRailClick("snippets")}
+      title="Snippets & Scripts"
+    >
+      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7 6.5 3.5 10 7 13.5" />
+        <path d="M13 6.5 16.5 10 13 13.5" />
+        <path d="M11 4.5 9 15.5" />
+      </svg>
+      <span>Snippets &amp; Scripts</span>
+    </button>
+
+    <button
+      class="rail-item"
+      onclick={() => handleRailClick("local-shell")}
+      title="Local Shell (Ctrl+Shift+T)"
+    >
+      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4.5 6.5 8.5 10l-4 3.5" />
+        <path d="M10.5 13.5h5" />
+      </svg>
+      <span>Local Shell</span>
+    </button>
+
+    <button
+      class={[
+        "rail-item",
+        !store.settingsOpen && store.activeRail === "activities" && store.sidebarOpen && "active",
+      ]}
+      onclick={() => handleRailClick("activities")}
+      title="Activities & History"
+    >
+      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4.5" y="3" width="11" height="14" rx="1.5" />
+        <path d="M7.5 7h5M7.5 10h5M7.5 13h3.5" />
+      </svg>
+      <span>Activities</span>
+    </button>
+  </div>
+
+  <div class="rail-group">
+    <button
+      class={["rail-item", settingsActive && "active"]}
+      onclick={() => handleRailClick("settings")}
+      title="Settings (Ctrl+,)"
+    >
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+      <span>Settings</span>
+    </button>
+
+    <button
+      class="rail-item"
+      onclick={() => handleRailClick("help")}
+      title="Welcome & Help"
+    >
+      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="10" cy="10" r="7" />
+        <path d="M8.2 7.8a2 2 0 0 1 3.7 1c0 1.3-1.9 1.6-1.9 2.9" />
+        <circle cx="10" cy="14.2" r="0.6" fill="currentColor" stroke="none" />
+      </svg>
+      <span>Help</span>
+    </button>
+  </div>
+</nav>
+
+<style>
+  .rail {
+    width: var(--rail-width);
+    background: var(--bg-chrome);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 8px 4px;
+    flex-shrink: 0;
+  }
+
+  .rail-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .rail-item {
+    width: 100%;
+    padding: 7px 2px;
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    color: var(--text-secondary);
+    text-align: center;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .rail-item span {
+    font-size: 9.8px;
+    line-height: 1.18;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    max-width: 100%;
+    word-break: normal;
+    overflow-wrap: normal;
+  }
+
+  .rail-item:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .rail-item.active {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+</style>

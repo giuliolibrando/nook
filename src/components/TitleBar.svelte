@@ -1,0 +1,480 @@
+<script lang="ts">
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { store } from "../lib/stores.svelte";
+
+  function handleTabMiddleClick(e: MouseEvent, tabId: string): void {
+    if (e.button === 1) {
+      e.preventDefault();
+      const target = store.tabs.find((t) => t.id === tabId);
+      if (target?.pinned) return;
+      void store.closeTab(tabId);
+    }
+  }
+
+  async function windowAction(action: "minimize" | "maximize" | "close"): Promise<void> {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    const win = getCurrentWindow();
+    if (action === "minimize") {
+      await win.minimize();
+    } else if (action === "maximize") {
+      await win.toggleMaximize();
+    } else {
+      await win.close();
+    }
+  }
+</script>
+
+<header class={["titlebar", store.platform === "macos" && "macos"]} data-tauri-drag-region>
+  {#if store.platform === "macos"}
+    <div class="traffic-spacer" data-tauri-drag-region></div>
+  {/if}
+
+  <button
+    class="icon-btn"
+    title="Toggle Sidebar (F9)"
+    aria-label="Toggle Sidebar"
+    onclick={() => {
+      if (store.settingsOpen) {
+        store.settingsOpen = false;
+        store.sidebarOpen = true;
+      } else {
+        store.sidebarOpen = !store.sidebarOpen;
+      }
+    }}
+  >
+    <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5">
+      <rect x="2" y="3" width="14" height="12" rx="2" />
+      <line x1="7" y1="3" x2="7" y2="15" />
+    </svg>
+  </button>
+
+  <div class="tab-strip" role="tablist">
+    {#each store.tabs as tab (tab.id)}
+      <div
+        class={[
+          "tab",
+          !store.settingsOpen &&
+            (store.splitMode === "none"
+              ? store.activeTabId === tab.id
+              : (store.focusedPane === "primary" && store.activeTabId === tab.id) ||
+                (store.focusedPane === "secondary" && store.secondaryTabId === tab.id)) &&
+            "active",
+          !store.settingsOpen &&
+            store.splitMode !== "none" &&
+            ((store.focusedPane === "primary" && store.secondaryTabId === tab.id) ||
+              (store.focusedPane === "secondary" && store.activeTabId === tab.id)) &&
+            "secondary-active",
+          tab.pinned && "pinned",
+        ]}
+        style={tab.tabGroup ? `border-bottom: 2px solid ${tab.tabGroup.color}` : undefined}
+        role="tab"
+        tabindex="0"
+        aria-selected={store.activeTabId === tab.id}
+        title={tab.tabGroup
+          ? `[${tab.tabGroup.name}] ${tab.commandPreview ?? tab.title}`
+          : (tab.commandPreview ?? tab.title)}
+        onclick={() => store.selectTab(tab.id)}
+        onauxclick={(e) => handleTabMiddleClick(e, tab.id)}
+        oncontextmenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          store.contextMenu = null;
+          store.tabContextMenu = { x: e.clientX, y: e.clientY, tab };
+        }}
+        onkeydown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            store.selectTab(tab.id);
+          }
+        }}
+      >
+        {#if tab.kind === "welcome"}
+          <svg
+            class="tab-icon"
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M2.5 7.5 8 3l5.5 4.5" />
+            <path d="M4 6.5V13h3V9.5h2V13h3V6.5" />
+          </svg>
+        {:else if tab.kind === "settings"}
+          <svg
+            class="tab-icon"
+            viewBox="0 0 24 24"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        {:else if tab.kind === "sftp"}
+          <svg
+            class="tab-icon"
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M2 4.5h4.2l1.3 1.5H14v6.5H2z" />
+          </svg>
+        {:else if tab.kind === "web"}
+          <svg
+            class="tab-icon"
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+          >
+            <circle cx="8" cy="8" r="5.5" />
+            <path d="M2.5 8h11M8 2.5c1.6 1.7 1.6 9.3 0 11M8 2.5c-1.6 1.7-1.6 9.3 0 11" />
+          </svg>
+        {:else}
+          <span
+            class={[
+              "status-dot",
+              tab.status === "connected" && "connected",
+              tab.status === "connecting" && "connecting",
+              tab.status === "exited" && "exited",
+            ]}
+          ></span>
+        {/if}
+
+        <span class="tab-title">{tab.title}</span>
+
+        {#if tab.broadcast}
+          <span class="tab-badge broadcast" title="Broadcast Input enabled">BC</span>
+        {/if}
+        {#if tab.recording}
+          <span class="tab-badge rec" title="Recording output">●</span>
+        {/if}
+        {#if tab.shareMode && tab.shareMode !== "none"}
+          <span
+            class="tab-badge share"
+            title={tab.shareMode === "read_write" ? "Shared (Read-Write)" : "Shared (Read-Only)"}
+          >
+            {tab.shareMode === "read_write" ? "RW" : "RO"}
+          </span>
+        {/if}
+
+        {#if tab.pinned}
+          <span class="pin-mark" title="Pinned tab (right-click to unpin)">
+            <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="m9.8 2.5 3.7 3.7-1.6 1.6-1.1-.4-2.5 2.5.4 1.8-1.3 1.3-2.3-2.3-2.6 2.6-.7-.7 2.6-2.6-2.3-2.3 1.3-1.3 1.8.4 2.5-2.5-.4-1.1 1.6-1.6Z" stroke-linejoin="round" />
+            </svg>
+          </span>
+        {:else}
+          <button
+            class="tab-close"
+            title="Close Tab"
+            aria-label={`Close ${tab.title}`}
+            onclick={(e) => {
+              e.stopPropagation();
+              void store.closeTab(tab.id);
+            }}
+          >
+            <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M3 3l6 6M9 3l-6 6" stroke-linecap="round" />
+            </svg>
+          </button>
+        {/if}
+      </div>
+    {/each}
+
+    <button
+      class="icon-btn add-tab-btn"
+      title="New Local Shell"
+      aria-label="New Local Shell"
+      onclick={() => void store.openLocalShell()}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
+        <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
+      </svg>
+    </button>
+  </div>
+
+  <div class="drag-fill" data-tauri-drag-region></div>
+
+  <div class="right-controls">
+    <button
+      class={["icon-btn", store.splitMode === "right" && "active"]}
+      title="Split Right (Ctrl+Shift+S)"
+      aria-label="Split Right"
+      onclick={() => store.toggleSplit("right")}
+    >
+      <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="2" y="3" width="14" height="12" rx="2" />
+        <line x1="9" y1="3" x2="9" y2="15" />
+      </svg>
+    </button>
+    <button
+      class={["icon-btn", store.splitMode === "down" && "active"]}
+      title="Split Down (Ctrl+Shift+H)"
+      aria-label="Split Down"
+      onclick={() => store.toggleSplit("down")}
+    >
+      <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="2" y="3" width="14" height="12" rx="2" />
+        <line x1="2" y1="9" x2="16" y2="9" />
+      </svg>
+    </button>
+
+    {#if store.platform !== "macos"}
+      <span class="win-sep" aria-hidden="true"></span>
+      <button
+        class="icon-btn win-btn"
+        title="Minimize"
+        aria-label="Minimize window"
+        onclick={() => void windowAction("minimize")}
+      >
+        <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M2.5 7h9" stroke-linecap="round" />
+        </svg>
+      </button>
+      <button
+        class="icon-btn win-btn"
+        title="Maximize / Restore"
+        aria-label="Maximize or restore window"
+        onclick={() => void windowAction("maximize")}
+      >
+        <svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4">
+          <rect x="2.5" y="2.5" width="9" height="9" rx="1.2" />
+        </svg>
+      </button>
+      <button
+        class="icon-btn win-btn win-close"
+        title="Close"
+        aria-label="Close window"
+        onclick={() => void windowAction("close")}
+      >
+        <svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M3 3l8 8M11 3l-8 8" stroke-linecap="round" />
+        </svg>
+      </button>
+    {/if}
+  </div>
+</header>
+
+<style>
+  .titlebar {
+    height: var(--titlebar-height);
+    background: var(--bg-chrome);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    padding: 0 10px 0 8px;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .traffic-spacer {
+    width: 68px;
+    height: 100%;
+    flex-shrink: 0;
+  }
+
+  .icon-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    transition: background-color 0.12s ease, color 0.12s ease;
+    flex-shrink: 0;
+  }
+
+  .icon-btn:hover {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
+  .icon-btn.active {
+    background: rgba(47, 109, 246, 0.2);
+    color: var(--text-primary);
+  }
+
+  .tab-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tab-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab {
+    height: 28px;
+    padding: 0 8px 0 10px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+    max-width: 200px;
+    flex-shrink: 0;
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  }
+
+  .tab:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .tab.active {
+    background: var(--bg-elevated);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+
+  .tab.secondary-active {
+    background: var(--bg-surface);
+    border-color: var(--border-subtle);
+    color: var(--text-primary);
+  }
+
+  .tab-icon {
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .tab.active .tab-icon {
+    color: var(--text-primary);
+  }
+
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .status-dot.connected {
+    background: var(--status-green);
+    box-shadow: 0 0 6px rgba(56, 211, 153, 0.45);
+  }
+
+  .status-dot.connecting {
+    background: var(--status-amber);
+  }
+
+  .status-dot.exited {
+    background: var(--status-red);
+  }
+
+  .tab-title {
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tab-close {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    opacity: 0.7;
+    transition: background-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+  }
+
+  .tab:hover .tab-close,
+  .tab.active .tab-close {
+    opacity: 1;
+  }
+
+  .tab-close:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-primary);
+  }
+
+  .pin-mark {
+    display: inline-flex;
+    align-items: center;
+    color: var(--accent-orange);
+    flex-shrink: 0;
+  }
+
+  .tab-badge {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 5px;
+    line-height: 1.25;
+    letter-spacing: 0.03em;
+    flex-shrink: 0;
+  }
+
+  .tab-badge.broadcast {
+    background: rgba(255, 82, 0, 0.14);
+    border: 1px solid rgba(255, 107, 43, 0.42);
+    color: #ff7324;
+  }
+
+  .tab-badge.rec {
+    background: rgba(241, 92, 92, 0.2);
+    color: var(--status-red);
+  }
+
+  .tab-badge.share {
+    background: rgba(47, 109, 246, 0.2);
+    color: var(--accent-blue);
+  }
+
+  .add-tab-btn {
+    margin-left: 2px;
+  }
+
+  .drag-fill {
+    flex: 1;
+    height: 100%;
+    min-width: 24px;
+  }
+
+  .right-controls {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .win-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--border-subtle);
+    margin: 0 4px;
+  }
+
+  .win-close:hover {
+    background: rgba(241, 92, 92, 0.22);
+    color: var(--status-red);
+  }
+</style>

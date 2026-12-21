@@ -1,0 +1,458 @@
+<script lang="ts">
+  import TreeNode from "./TreeNode.svelte";
+  import ConnectionIcon from "./ConnectionIcon.svelte";
+  import { store } from "../lib/stores.svelte";
+  import type { ConnectionDto, GroupTreeNode } from "../lib/types";
+
+  const TREE_BASE_PAD = 8;
+  const TREE_INDENT_STEP = 16;
+  // Group rows have a 1px transparent border + 12px chevron + 7px gap = 20px before the icon.
+  // Connections inside a group (effective depth = depth + 1) align their icon with sibling sub-group icons.
+  const TREE_ICON_OFFSET = 20;
+
+  let {
+    node,
+    depth = 0,
+    activeIds,
+  }: {
+    node: GroupTreeNode;
+    depth?: number;
+    activeIds: Set<string>;
+  } = $props();
+
+  let dragOverGroup = $state(false);
+  let dragOverConnId = $state<string | null>(null);
+
+  const isExpanded = $derived(
+    store.searchQuery.trim().length > 0 ||
+      store.hasActiveFilters() ||
+      Boolean(store.expandedGroups[node.group.id]),
+  );
+
+  const isRefreshing = $derived(Boolean(store.refreshingGroups[node.group.id]));
+  const sharedIds = $derived(store.sharedConnectionIds());
+
+  function isProxmoxGroup(name: string, icon: string | null): boolean {
+    if (node.group.is_proxmox) return true;
+    const low = name.toLowerCase();
+    return low.includes("proxmox") || (icon?.toLowerCase().includes("proxmox") ?? false);
+  }
+
+  function isNodeGroup(name: string, icon: string | null): boolean {
+    const low = name.toLowerCase();
+    const lowIcon = icon?.toLowerCase() ?? "";
+    return (
+      lowIcon === "server" ||
+      lowIcon === "network-server-symbolic" ||
+      /^pve\d/i.test(low) ||
+      /^proxmox\d/i.test(low) ||
+      low.includes("node")
+    );
+  }
+
+  function protocolLabel(conn: ConnectionDto): string {
+    return conn.protocol.toUpperCase();
+  }
+
+  function handleConnDragStart(e: DragEvent, conn: ConnectionDto): void {
+    store.draggingConnectionId = conn.id;
+    e.dataTransfer?.setData("text/plain", conn.id);
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+    }
+  }
+
+  function handleConnDragEnd(): void {
+    store.draggingConnectionId = null;
+    dragOverGroup = false;
+    dragOverConnId = null;
+  }
+
+  function handleGroupDragOver(e: DragEvent): void {
+    if (!store.draggingConnectionId) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    dragOverGroup = true;
+  }
+
+  function handleGroupDrop(e: DragEvent): void {
+    e.preventDefault();
+    e.stopPropagation();
+    dragOverGroup = false;
+    const draggedId = store.draggingConnectionId || e.dataTransfer?.getData("text/plain");
+    store.draggingConnectionId = null;
+    if (!draggedId) return;
+    void store.moveConnectionToGroup(draggedId, node.group.id, null);
+  }
+
+  function handleConnDragOver(e: DragEvent, targetConn: ConnectionDto): void {
+    if (!store.draggingConnectionId || store.draggingConnectionId === targetConn.id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    dragOverConnId = targetConn.id;
+  }
+
+  function handleConnDrop(e: DragEvent, targetConn: ConnectionDto): void {
+    e.preventDefault();
+    e.stopPropagation();
+    dragOverConnId = null;
+    const draggedId = store.draggingConnectionId || e.dataTransfer?.getData("text/plain");
+    store.draggingConnectionId = null;
+    if (!draggedId || draggedId === targetConn.id) return;
+    void store.moveConnectionToGroup(draggedId, targetConn.group_id, targetConn.id);
+  }
+</script>
+
+<div class="tree-group">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class={["group-header-row", dragOverGroup && "drag-target"]}
+    style="padding-left: {TREE_BASE_PAD + depth * TREE_INDENT_STEP}px"
+    ondragover={handleGroupDragOver}
+    ondragleave={() => (dragOverGroup = false)}
+    ondrop={handleGroupDrop}
+    oncontextmenu={(e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      store.contextMenu = null;
+      store.tabContextMenu = null;
+      store.groupContextMenu = { x: e.clientX, y: e.clientY, group: node.group };
+    }}
+  >
+    <button
+      class="tree-row group-row"
+      onclick={() => store.toggleGroup(node.group.id)}
+      title={node.group.dynamic_last_error
+        ? `${node.group.name} — Last refresh error: ${node.group.dynamic_last_error}`
+        : (node.group.description ?? node.group.name)}
+    >
+      <span class={["chevron", isExpanded && "open"]}>
+        <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M4.2 2.8 7.8 6l-3.6 3.2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </span>
+
+      <span class="row-icon">
+        {#if isNodeGroup(node.group.name, node.group.icon)}
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35">
+            <rect x="2.2" y="2.8" width="11.6" height="4.4" rx="1" />
+            <rect x="2.2" y="8.8" width="11.6" height="4.4" rx="1" />
+            <circle cx="4.5" cy="5" r="0.6" fill="currentColor" stroke="none" />
+            <circle cx="4.5" cy="11" r="0.6" fill="currentColor" stroke="none" />
+          </svg>
+        {:else if isProxmoxGroup(node.group.name, node.group.icon)}
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.8 4.2 6.6 8l-3.8 3.8M5 4.2 8.2 7.4M5 11.8 8.2 8.6" />
+            <path d="M13.2 4.2 9.4 8l3.8 3.8M11 4.2 7.8 7.4M11 11.8 7.8 8.6" />
+          </svg>
+        {:else}
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
+            <path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3.2l1.4 1.5h5A1.2 1.2 0 0 1 14 5.7v6.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z" />
+          </svg>
+        {/if}
+      </span>
+
+      <span class="row-label">{node.group.name}</span>
+
+      {#if node.group.is_dynamic}
+        <span class={["dyn-tag", node.group.dynamic_last_error && "err"]}>
+          {node.group.is_proxmox ? "pve" : "dyn"}
+        </span>
+      {/if}
+    </button>
+
+    {#if node.group.is_dynamic}
+      <button
+        class={["refresh-btn", isRefreshing && "spinning"]}
+        title={isRefreshing ? "Refreshing…" : "Refresh dynamic folder"}
+        aria-label={`Refresh ${node.group.name}`}
+        disabled={isRefreshing}
+        onclick={(e) => {
+          e.stopPropagation();
+          void store.refreshDynamicFolderById(node.group.id);
+        }}
+      >
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13 8a5 5 0 1 1-1.35-3.42" />
+          <path d="M13 2.8v2.6h-2.6" />
+        </svg>
+      </button>
+    {/if}
+  </div>
+
+  {#if isExpanded}
+    {#each node.children as child (child.group.id)}
+      <TreeNode node={child} depth={depth + 1} {activeIds} />
+    {/each}
+
+    {#each node.connections as conn (conn.id)}
+      <button
+        class={[
+          "tree-row",
+          "conn-row",
+          store.selectedConnectionId === conn.id && "selected",
+          store.draggingConnectionId === conn.id && "dragging",
+          dragOverConnId === conn.id && "drop-before",
+        ]}
+        style="padding-left: {TREE_BASE_PAD + (depth + 1) * TREE_INDENT_STEP + TREE_ICON_OFFSET}px"
+        draggable="true"
+        ondragstart={(e) => handleConnDragStart(e, conn)}
+        ondragend={handleConnDragEnd}
+        ondragover={(e) => handleConnDragOver(e, conn)}
+        ondragleave={() => {
+          if (dragOverConnId === conn.id) dragOverConnId = null;
+        }}
+        ondrop={(e) => handleConnDrop(e, conn)}
+        onclick={() => (store.selectedConnectionId = conn.id)}
+        ondblclick={() => void store.openConnection(conn)}
+        oncontextmenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          store.groupContextMenu = null;
+          store.tabContextMenu = null;
+          store.selectedConnectionId = conn.id;
+          store.contextMenu = { x: e.clientX, y: e.clientY, connection: conn };
+        }}
+        title={`${conn.name} — ${protocolLabel(conn)} (${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port})\nDouble-click to connect · Right-click for options · Drag to move`}
+      >
+        <span class="row-icon">
+          <ConnectionIcon {conn} />
+        </span>
+
+        <span class="row-label">{conn.name}</span>
+
+        {#if conn.is_pinned}
+          <span class="fav-star" title="Favorite">★</span>
+        {/if}
+
+        {#if activeIds.has(conn.id)}
+          <span class="live-dot" title="Connected"></span>
+        {:else if store.onlineCheckMap[conn.id] === "online"}
+          <span class="live-dot" title="Online"></span>
+        {:else if store.onlineCheckMap[conn.id] === "offline"}
+          <span class="offline-dot" title="Offline"></span>
+        {:else if store.onlineCheckMap[conn.id] === "checking"}
+          <span class="checking-dot" title="Checking…"></span>
+        {/if}
+
+        <span class="row-trailing">
+          {#if sharedIds.has(conn.id)}
+            <span class="shared-indicator" data-shared-indicator="true" title="Session shared">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3">
+                <rect x="2" y="4" width="12" height="8" rx="1.2" />
+                <path d="M4.5 7h1M7.5 7h1M10.5 7h1M5 9.5h6" stroke-linecap="round" />
+              </svg>
+            </span>
+          {:else if conn.protocol !== "ssh"}
+            <span class="proto-pill">{conn.protocol}</span>
+          {/if}
+        </span>
+      </button>
+    {/each}
+  {/if}
+</div>
+
+<style>
+  .tree-row {
+    width: 100%;
+    height: 29px;
+    padding-right: 10px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-secondary);
+    text-align: left;
+    transition: background-color 0.1s ease, color 0.1s ease;
+  }
+
+  .tree-row:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .group-header-row {
+    display: flex;
+    align-items: center;
+    padding-right: 4px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+  }
+
+  .group-header-row:hover {
+    background: var(--bg-hover);
+  }
+
+  .group-header-row.drag-target {
+    background: rgba(47, 109, 246, 0.16);
+    border-color: var(--accent-blue);
+  }
+
+  .group-header-row .group-row {
+    flex: 1;
+    min-width: 0;
+    padding-right: 4px;
+  }
+
+  .group-header-row .group-row:hover {
+    background: transparent;
+  }
+
+  .dyn-tag {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .dyn-tag.err {
+    color: var(--status-red);
+  }
+
+  .refresh-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    color: var(--text-muted);
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .refresh-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+  }
+
+  .refresh-btn.spinning {
+    animation: spin-refresh 0.8s linear infinite;
+    color: var(--accent-blue);
+  }
+
+  @keyframes spin-refresh {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .group-row {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+
+  .conn-row.selected {
+    background: var(--bg-active-row);
+    color: var(--text-primary);
+  }
+
+  .conn-row.dragging {
+    opacity: 0.45;
+  }
+
+  .conn-row.drop-before {
+    box-shadow: inset 0 2px 0 var(--accent-blue);
+  }
+
+  .chevron {
+    width: 12px;
+    height: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    transition: transform 0.14s ease;
+    flex-shrink: 0;
+  }
+
+  .chevron.open {
+    transform: rotate(90deg);
+  }
+
+  .row-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .row-label {
+    font-size: 12.8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .live-dot {
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: var(--status-green);
+    box-shadow: 0 0 6px rgba(56, 211, 153, 0.45);
+    flex-shrink: 0;
+    margin-left: 2px;
+  }
+
+  .offline-dot {
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: var(--status-red);
+    flex-shrink: 0;
+    margin-left: 2px;
+  }
+
+  .checking-dot {
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: var(--status-amber);
+    flex-shrink: 0;
+    margin-left: 2px;
+    animation: pulse-dot 0.9s ease-in-out infinite alternate;
+  }
+
+  .fav-star {
+    font-size: 10.5px;
+    color: var(--status-amber);
+    flex-shrink: 0;
+    line-height: 1;
+  }
+
+  @keyframes pulse-dot {
+    from {
+      opacity: 0.35;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .row-trailing {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .shared-indicator {
+    display: inline-flex;
+    align-items: center;
+    color: var(--accent-blue);
+  }
+
+  .proto-pill {
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-muted);
+  }
+</style>

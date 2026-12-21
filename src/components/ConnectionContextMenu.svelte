@@ -1,0 +1,871 @@
+<script lang="ts">
+  import { store } from "../lib/stores.svelte";
+  import type { ConnectionDto } from "../lib/types";
+
+  type SubmenuId = "duplicate" | "copy" | "activity" | "share" | "tools" | null;
+
+  let activeSubmenu = $state<SubmenuId>(null);
+  let closeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const menu = $derived(store.contextMenu);
+  const conn = $derived<ConnectionDto | null>(menu?.connection ?? null);
+  const activeTab = $derived(
+    conn
+      ? (store.tabs.find((t) => t.connectionId === conn.id && t.status === "connected") ?? null)
+      : null,
+  );
+  const isSshLike = $derived(
+    conn !== null && ["ssh", "sftp", "mosh"].includes(conn.protocol.toLowerCase()),
+  );
+  const isMac = $derived(store.platform === "macos");
+
+  const position = $derived.by(() => {
+    if (!menu) return { left: 0, top: 0, flipLeft: false };
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+    const menuW = 228;
+    const menuH = activeTab ? 468 : 408;
+    const left = Math.min(Math.max(8, menu.x), Math.max(8, vw - menuW - 8));
+    const top = Math.min(Math.max(8, menu.y), Math.max(8, vh - menuH - 8));
+    const flipLeft = left + menuW + 236 > vw;
+    return { left, top, flipLeft };
+  });
+
+  $effect(() => {
+    if (menu) {
+      activeSubmenu = null;
+    }
+  });
+
+  function close(): void {
+    activeSubmenu = null;
+    store.contextMenu = null;
+  }
+
+  function openSub(id: SubmenuId): void {
+    if (closeTimer) {
+      clearTimeout(closeTimer);
+      closeTimer = null;
+    }
+    activeSubmenu = id;
+  }
+
+  function scheduleClearSub(): void {
+    if (closeTimer) clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => {
+      activeSubmenu = null;
+    }, 140);
+  }
+
+  function handleKeydown(e: KeyboardEvent): void {
+    if (e.key === "Escape" && menu) {
+      e.preventDefault();
+      close();
+    }
+  }
+</script>
+
+<svelte:window onkeydown={handleKeydown} />
+
+{#if menu && conn}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="ctx-menu"
+    style="left: {position.left}px; top: {position.top}px"
+    onclick={(e) => e.stopPropagation()}
+    oncontextmenu={(e) => e.preventDefault()}
+  >
+    <!-- 1. Quick Actions -->
+    {#if !activeTab}
+      <button
+        type="button"
+        class="ctx-item"
+        onmouseenter={() => openSub(null)}
+        onclick={() => {
+          const target = conn;
+          close();
+          void store.openConnection(target);
+        }}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+          <path d="M4.5 3.3 12.2 8l-7.7 4.7V3.3Z" stroke-linejoin="round" />
+        </svg>
+        <span class="lbl">Connect</span>
+        <span class="kbd">↵</span>
+      </button>
+    {/if}
+
+    <button
+      type="button"
+      class="ctx-item"
+      onmouseenter={() => openSub(null)}
+      onclick={() => {
+        const target = conn;
+        close();
+        void store.toggleFavorite(target);
+      }}
+    >
+      <svg
+        class={["ico", conn.is_pinned && "star-on"]}
+        viewBox="0 0 16 16"
+        fill={conn.is_pinned ? "currentColor" : "none"}
+        stroke="currentColor"
+        stroke-width="1.35"
+      >
+        <path
+          d="m8 2.2 1.75 3.55 3.92.57-2.83 2.76.67 3.9L8 11.14 4.49 12.98l.67-3.9L2.33 6.32l3.92-.57L8 2.2Z"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <span class="lbl">{conn.is_pinned ? "Remove from Favorites" : "Add to Favorites"}</span>
+    </button>
+
+    {#if !activeTab}
+      <button
+        type="button"
+        class="ctx-item"
+        onmouseenter={() => openSub(null)}
+        onclick={() => {
+          const target = conn;
+          close();
+          void store.checkOnline(target);
+        }}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+          <path d="M1.8 8.5h2.7l1.6-4.1 2.4 7.2 1.8-4.1h3.9" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span class="lbl">Check if Online</span>
+      </button>
+    {/if}
+
+    <div class="ctx-sep"></div>
+
+    <!-- 2. Connection Management -->
+    <button
+      type="button"
+      class="ctx-item"
+      onmouseenter={() => openSub(null)}
+      onclick={() => {
+        const target = conn;
+        close();
+        store.openEditConnectionModal(target);
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <path d="M11.2 2.6a1.6 1.6 0 0 1 2.2 2.2L5.6 12.6l-3 .8.8-3 7.8-7.8Z" stroke-linejoin="round" />
+      </svg>
+      <span class="lbl">Edit</span>
+      <span class="kbd">{isMac ? "^E" : "Ctrl+E"}</span>
+    </button>
+
+    <button
+      type="button"
+      class="ctx-item"
+      onmouseenter={() => openSub(null)}
+      onclick={() => {
+        const target = conn;
+        close();
+        store.openConnectionActionModal("rename", target);
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <path d="M5.5 3h5M5.5 13h5M8 3v10" stroke-linecap="round" />
+      </svg>
+      <span class="lbl">Rename…</span>
+      <span class="kbd">F2</span>
+    </button>
+
+    <button
+      type="button"
+      class="ctx-item"
+      onmouseenter={() => openSub(null)}
+      onclick={() => {
+        const target = conn;
+        close();
+        store.openConnectionActionModal("move", target);
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h2.8l1.3 1.5h4.9a1.3 1.3 0 0 1 1.3 1.3v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.3Z" />
+        <path d="M6.3 8.8h3.4M8.4 7.3 9.9 8.8l-1.5 1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span class="lbl">Move to Group…</span>
+      <span class="kbd">{isMac ? "^M" : "Ctrl+M"}</span>
+    </button>
+
+    <!-- Duplicate > Submenu -->
+    <div
+      class="sub-anchor"
+      onmouseenter={() => openSub("duplicate")}
+      onmouseleave={scheduleClearSub}
+    >
+      <button
+        type="button"
+        class={["ctx-item", activeSubmenu === "duplicate" && "sub-open"]}
+        onclick={() => openSub(activeSubmenu === "duplicate" ? null : "duplicate")}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+          <rect x="5.3" y="5.3" width="8" height="8" rx="1.4" />
+          <path d="M10.7 5.3V3.8A1.3 1.3 0 0 0 9.4 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.6a1.3 1.3 0 0 0 1.3 1.3h1.5" />
+        </svg>
+        <span class="lbl">Duplicate</span>
+        <span class="arrow">›</span>
+      </button>
+
+      {#if activeSubmenu === "duplicate"}
+        <div
+          class={["ctx-submenu", position.flipLeft && "flip-left"]}
+          onmouseenter={() => openSub("duplicate")}
+          onmouseleave={scheduleClearSub}
+        >
+          <button
+            type="button"
+            class="ctx-item"
+            onclick={() => {
+              const target = conn;
+              close();
+              void store.duplicateConnectionById(target);
+            }}
+          >
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+              <rect x="5.3" y="5.3" width="8" height="8" rx="1.4" />
+              <path d="M10.7 5.3V3.8A1.3 1.3 0 0 0 9.4 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.6a1.3 1.3 0 0 0 1.3 1.3h1.5" />
+            </svg>
+            <span class="lbl">Duplicate</span>
+            <span class="kbd">{isMac ? "^D" : "Ctrl+D"}</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            onclick={() => {
+              const target = conn;
+              close();
+              store.openConnectionActionModal("duplicate_range", target);
+            }}
+          >
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+              <path d="M3 4.5h10M3 8h10M3 11.5h6" stroke-linecap="round" />
+              <path d="M11.8 10.2v3M10.3 11.7h3" stroke-linecap="round" />
+            </svg>
+            <span class="lbl">Duplicate as Range…</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            onclick={() => {
+              const target = conn;
+              close();
+              store.openDuplicateWizardModal(target);
+            }}
+          >
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+              <path d="m3 13 6.2-6.2M10.5 3.2v2.2M9.4 4.3h2.2M12.6 6.6v1.6M11.8 7.4h1.6" stroke-linecap="round" />
+            </svg>
+            <span class="lbl">Duplicate via Wizard…</span>
+          </button>
+        </div>
+      {/if}
+    </div>
+
+    <!-- Copy > Submenu -->
+    <div
+      class="sub-anchor"
+      onmouseenter={() => openSub("copy")}
+      onmouseleave={scheduleClearSub}
+    >
+      <button
+        type="button"
+        class={["ctx-item", activeSubmenu === "copy" && "sub-open"]}
+        onclick={() => openSub(activeSubmenu === "copy" ? null : "copy")}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+          <rect x="3.2" y="3.5" width="9.6" height="10.5" rx="1.4" />
+          <path d="M5.8 3.5V2.6A1 1 0 0 1 6.8 1.6h2.4a1 1 0 0 1 1 1v.9" />
+        </svg>
+        <span class="lbl">Copy</span>
+        <span class="arrow">›</span>
+      </button>
+
+      {#if activeSubmenu === "copy"}
+        <div
+          class={["ctx-submenu", position.flipLeft && "flip-left"]}
+          onmouseenter={() => openSub("copy")}
+          onmouseleave={scheduleClearSub}
+        >
+          <button
+            type="button"
+            class="ctx-item"
+            onclick={() => {
+              const host = conn.host;
+              close();
+              void store.copyText("host", host);
+            }}
+          >
+            <span class="lbl">Copy Host / IP</span>
+            <span class="val-hint">{conn.host}</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            onclick={() => {
+              const hp = `${conn.host}:${conn.port}`;
+              close();
+              void store.copyText("host:port", hp);
+            }}
+          >
+            <span class="lbl">Copy Host:Port</span>
+            <span class="val-hint">:{conn.port}</span>
+          </button>
+
+          {#if conn.username}
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const user = conn.username ?? "";
+                close();
+                void store.copyText("username", user);
+              }}
+            >
+              <span class="lbl">Copy Username</span>
+              <span class="val-hint">{conn.username}</span>
+            </button>
+          {/if}
+
+          <button
+            type="button"
+            class="ctx-item"
+            onclick={() => {
+              const target = conn;
+              close();
+              void store.copyConnectionCommand(target);
+            }}
+          >
+            <span class="lbl">Copy Connection Command</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            onclick={() => {
+              const name = conn.name;
+              close();
+              void store.copyText("name", name);
+            }}
+          >
+            <span class="lbl">Copy Connection Name</span>
+          </button>
+        </div>
+      {/if}
+    </div>
+
+    {#if activeTab && activeTab.kind === "terminal"}
+      <div class="ctx-sep"></div>
+
+      <!-- Live Session Controls -->
+      <button
+        type="button"
+        class="ctx-item"
+        onmouseenter={() => openSub(null)}
+        onclick={() => {
+          const id = activeTab.id;
+          close();
+          store.toggleTabBroadcast(id);
+        }}
+      >
+        <svg class={["ico", activeTab.broadcast && "accent-on"]} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+          <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
+          <path d="M5.4 5.4a3.7 3.7 0 0 0 0 5.2M10.6 5.4a3.7 3.7 0 0 1 0 5.2M3.4 3.4a6.5 6.5 0 0 0 0 9.2M12.6 3.4a6.5 6.5 0 0 1 0 9.2" stroke-linecap="round" />
+        </svg>
+        <span class="lbl">Broadcast Input</span>
+        {#if activeTab.broadcast}
+          <span class="on-dot" title="Active"></span>
+        {/if}
+      </button>
+
+      <!-- Activity Monitor > Submenu -->
+      <div
+        class="sub-anchor"
+        onmouseenter={() => openSub("activity")}
+        onmouseleave={scheduleClearSub}
+      >
+        <button
+          type="button"
+          class={["ctx-item", activeSubmenu === "activity" && "sub-open"]}
+          onclick={() => openSub(activeSubmenu === "activity" ? null : "activity")}
+        >
+          <svg
+            class={["ico", activeTab.activityMonitorMode && activeTab.activityMonitorMode !== "off" && "accent-on"]}
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.35"
+          >
+            <path d="M1.8 8.5h2.7l1.6-4.1 2.4 7.2 1.8-4.1h3.9" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="lbl">Activity Monitor</span>
+          <span class="arrow">›</span>
+        </button>
+
+        {#if activeSubmenu === "activity"}
+          <div
+            class={["ctx-submenu", position.flipLeft && "flip-left"]}
+            onmouseenter={() => openSub("activity")}
+            onmouseleave={scheduleClearSub}
+          >
+            {#each [
+              { id: "off", label: "Off" },
+              { id: "activity", label: "Monitor for Activity" },
+              { id: "silence", label: "Monitor for Silence" },
+              { id: "command", label: "Monitor for Command" },
+            ] as mode (mode.id)}
+              <button
+                type="button"
+                class="ctx-item"
+                onclick={() => {
+                  const id = activeTab.id;
+                  close();
+                  store.setTabActivityMonitor(id, mode.id as "off" | "activity" | "silence" | "command");
+                }}
+              >
+                <span class="lbl">{mode.label}</span>
+                {#if (activeTab.activityMonitorMode ?? "off") === mode.id}
+                  <span class="check-mark">✓</span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      <!-- Share Session > Submenu -->
+      <div
+        class="sub-anchor"
+        onmouseenter={() => openSub("share")}
+        onmouseleave={scheduleClearSub}
+      >
+        <button
+          type="button"
+          class={["ctx-item", activeSubmenu === "share" && "sub-open"]}
+          onclick={() => openSub(activeSubmenu === "share" ? null : "share")}
+        >
+          <svg
+            class={["ico", activeTab.shareMode && activeTab.shareMode !== "none" && "accent-on"]}
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.35"
+          >
+            <circle cx="4" cy="8" r="1.7" />
+            <circle cx="12" cy="4" r="1.7" />
+            <circle cx="12" cy="12" r="1.7" />
+            <path d="m5.5 7.2 5-2.4M5.5 8.8l5 2.4" />
+          </svg>
+          <span class="lbl">Share Session</span>
+          <span class="arrow">›</span>
+        </button>
+
+        {#if activeSubmenu === "share"}
+          <div
+            class={["ctx-submenu tools-sub", position.flipLeft && "flip-left"]}
+            onmouseenter={() => openSub("share")}
+            onmouseleave={scheduleClearSub}
+          >
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const id = activeTab.id;
+                const next = activeTab.shareMode === "read_only" ? "none" : "read_only";
+                close();
+                store.setTabShareMode(id, next);
+              }}
+            >
+              <span class="lbl">Read-Only</span>
+              {#if activeTab.shareMode === "read_only"}
+                <span class="check-mark">✓</span>
+              {/if}
+            </button>
+
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const id = activeTab.id;
+                const next = activeTab.shareMode === "read_write" ? "none" : "read_write";
+                close();
+                store.setTabShareMode(id, next);
+              }}
+            >
+              <span class="lbl">Read &amp; Write</span>
+              {#if activeTab.shareMode === "read_write"}
+                <span class="check-mark">✓</span>
+              {/if}
+            </button>
+
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const target = activeTab;
+                close();
+                store.tabActionModal = { kind: "share_ai", tab: target };
+              }}
+            >
+              <span class="lbl">Share with AI Assistant…</span>
+            </button>
+
+            <div class="ctx-sep"></div>
+
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const ref = `nook://session/${activeTab.sessionId ?? activeTab.id}`;
+                close();
+                void store.copyText("session reference", ref);
+              }}
+            >
+              <span class="lbl">Copy Session Reference</span>
+            </button>
+
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const target = activeTab;
+                close();
+                store.tabActionModal = { kind: "manage_access", tab: target };
+              }}
+            >
+              <span class="lbl">Manage Shared Sessions…</span>
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+
+    <div class="ctx-sep"></div>
+
+    <!-- 3. Tools & Session Log -->
+    <div
+      class="sub-anchor"
+      onmouseenter={() => openSub("tools")}
+      onmouseleave={scheduleClearSub}
+    >
+      <button
+        type="button"
+        class={["ctx-item", activeSubmenu === "tools" && "sub-open"]}
+        onclick={() => openSub(activeSubmenu === "tools" ? null : "tools")}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+          <path
+            d="M10.4 3.1a3.2 3.2 0 0 0-3.9 4.4l-3.6 3.6a1.2 1.2 0 0 0 1.7 1.7l3.6-3.6a3.2 3.2 0 0 0 4.4-3.9l-1.6 1.6-1.5-.3-.3-1.5 1.2-2Z"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span class="lbl">Tools</span>
+        <span class="arrow">›</span>
+      </button>
+
+      {#if activeSubmenu === "tools"}
+        <div
+          class={["ctx-submenu tools-sub", position.flipLeft && "flip-left"]}
+          onmouseenter={() => openSub("tools")}
+          onmouseleave={scheduleClearSub}
+        >
+          <button
+            type="button"
+            class="ctx-item"
+            disabled={!isSshLike}
+            onclick={() => {
+              const target = conn;
+              close();
+              store.openSftpBrowser(target);
+            }}
+          >
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+              <path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h2.8l1.3 1.5h4.9a1.3 1.3 0 0 1 1.3 1.3v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.3Z" />
+            </svg>
+            <span class="lbl">Open SFTP</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            disabled={!isSshLike}
+            onclick={() => {
+              const target = conn;
+              close();
+              store.openConnectionActionModal("edit_remote_file", target);
+            }}
+          >
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+              <path d="M3.5 2.5h5.8L12.5 5.7v7.8h-9v-11Z" stroke-linejoin="round" />
+              <path d="M6 9.5h4M6 7.2h2.2" stroke-linecap="round" />
+            </svg>
+            <span class="lbl">Edit Remote File…</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            disabled={!isSshLike}
+            onclick={() => {
+              const target = conn;
+              close();
+              store.openConnectionActionModal("setup_key_auth", target);
+            }}
+          >
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+              <circle cx="5.8" cy="6.2" r="2.5" />
+              <path d="m7.7 8.1 5.6 5.6M11.1 11.5l1.5-1.5" stroke-linecap="round" />
+            </svg>
+            <span class="lbl">Set Up Key Authentication…</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            disabled={!isSshLike}
+            onclick={() => {
+              const target = conn;
+              close();
+              void store.openConnectionTool(target, "browser_tunnel", "1080");
+            }}
+          >
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+              <circle cx="8" cy="8" r="5.8" />
+              <path d="M2.3 8h11.4M8 2.2a8.5 8.5 0 0 1 0 11.6M8 2.2a8.5 8.5 0 0 0 0 11.6" />
+            </svg>
+            <span class="lbl">Open Browser via Tunnel</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            onclick={() => {
+              const target = conn;
+              close();
+              store.openConnectionActionModal("execute_snippet", target);
+            }}
+          >
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+              <rect x="2" y="2.8" width="12" height="10.4" rx="1.8" />
+              <path d="m4.8 6.4 2 1.6-2 1.6M8.2 9.6h2.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="lbl">Execute Snippet…</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            disabled={!isSshLike}
+            onclick={() => {
+              const target = conn;
+              close();
+              store.openConnectionActionModal("run_local_script", target);
+            }}
+          >
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+              <path d="M4.5 3.3 12.2 8l-7.7 4.7V3.3Z" stroke-linejoin="round" />
+            </svg>
+            <span class="lbl">Run Local Script…</span>
+          </button>
+        </div>
+      {/if}
+    </div>
+
+    <button
+      type="button"
+      class="ctx-item"
+      onmouseenter={() => openSub(null)}
+      onclick={() => {
+        const target = conn;
+        close();
+        store.openConnectionActionModal("session_log", target);
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <path d="M3.5 2.5h6l3 3v8h-9v-11Z" stroke-linejoin="round" />
+        <path d="M5.7 7.5h4.6M5.7 10h3.2" stroke-linecap="round" />
+      </svg>
+      <span class="lbl">Session Log…</span>
+    </button>
+
+    <div class="ctx-sep"></div>
+
+    <!-- 4. Destructive -->
+    <button
+      type="button"
+      class="ctx-item danger"
+      onmouseenter={() => openSub(null)}
+      onclick={() => {
+        const target = conn;
+        close();
+        void store.removeConnection(target);
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <path d="M3 4.5h10M6 4.5V3.1a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.5l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span class="lbl">Delete</span>
+      <span class="kbd">⌫</span>
+    </button>
+  </div>
+{/if}
+
+<style>
+  .ctx-menu,
+  .ctx-submenu {
+    min-width: 224px;
+    padding: 5px;
+    border-radius: 10px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow:
+      0 18px 42px rgba(0, 0, 0, 0.55),
+      0 2px 8px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    backdrop-filter: blur(14px);
+  }
+
+  .ctx-menu {
+    position: fixed;
+    z-index: 90;
+  }
+
+  .sub-anchor {
+    position: relative;
+  }
+
+  .ctx-submenu {
+    position: absolute;
+    top: -5px;
+    left: calc(100% + 4px);
+    min-width: 220px;
+    z-index: 95;
+  }
+
+  .ctx-submenu.tools-sub {
+    min-width: 236px;
+  }
+
+  .ctx-submenu.flip-left {
+    left: auto;
+    right: calc(100% + 4px);
+  }
+
+  .ctx-item {
+    width: 100%;
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 450;
+    text-align: left;
+    transition: background-color 90ms ease;
+  }
+
+  .ctx-item:hover:not(:disabled),
+  .ctx-item.sub-open {
+    background: var(--bg-active-row);
+  }
+
+  .ctx-item:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+
+  .ico {
+    width: 14px;
+    height: 14px;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .ico.star-on {
+    color: var(--status-amber);
+  }
+
+  .ico.accent-on {
+    color: var(--accent-blue);
+  }
+
+  .on-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-orange);
+    flex-shrink: 0;
+  }
+
+  .check-mark {
+    font-size: 12px;
+    color: var(--accent-blue);
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .lbl {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .kbd {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    letter-spacing: 0.02em;
+    flex-shrink: 0;
+  }
+
+  .arrow {
+    font-size: 15px;
+    color: var(--text-muted);
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .val-hint {
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ctx-sep {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 4px 6px;
+  }
+
+  .ctx-item.danger {
+    color: var(--status-red);
+  }
+
+  .ctx-item.danger .ico,
+  .ctx-item.danger .kbd {
+    color: var(--status-red);
+  }
+
+  .ctx-item.danger:hover {
+    background: rgba(241, 92, 92, 0.14);
+  }
+</style>

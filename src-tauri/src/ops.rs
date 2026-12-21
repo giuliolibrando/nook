@@ -1,0 +1,531 @@
+//! Proxmox VE / Dynamic Folders refresh and SSH Remote Host Monitoring.
+//!
+//! Directly reuses `rustconn_core::monitoring` (agentless `/proc/*`, `df`,
+//! RouterOS) and `rustconn_core::dynamic_folder` + `rustconn_core::proxmox`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use chrono::Utc;
+use rustconn_core::config::{AppSettings, ConfigManager};
+use rustconn_core::connection::resolve_proxy_jump_value;
+use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
+use rustconn_core::dynamic_folder::{
+    self, descendant_group_ids, empty_dynamic_subgroup_ids, keep_user_credentials,
+    plan_dynamic_refresh, settle_standalone, subgroup_icon_update,
+};
+use rustconn_core::models::{
+    Connection, ConnectionGroup, DynamicFolderConfig, ProtocolType, ProxmoxSource,
+};
+use rustconn_core::monitoring::{
+    CollectorHandle, MetricsEvent, MonitoringSettings, RemoteOsType, ssh_exec_factory,
+    start_collector,
+};
+use rustconn_core::proxmox;
+use serde::{Deserialize, Serialize};
+use tauri::ipc::Channel;
+use uuid::Uuid;
+
+use crate::inventory::{InventorySnapshot, load_inventory_with_cm};
+use crate::vault::VaultState;
+
+/// Structured monitoring updates streamed to the terminal's bottom bar.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum MonitoringEventDto {
+    Update {
+        cpu_percent: f32,
+        mem_used_kib: u64,
+        mem_total_kib: u64,
+        mem_percent: f32,
+        disk_used_kib: u64,
+        disk_total_kib: u64,
+        disk_percent: f32,
+        disk_mount: String,
+        net_rx_bps: f64,
+        net_tx_bps: f64,
+        load_1: f32,
+        load_5: f32,
+        load_15: f32,
+        os_type: String,
+    },
+    SystemInfo {
+        hostname: String,
+        distro: String,
+        kernel: String,
+        uptime_secs: u64,
+        cpu_cores: u16,
+        arch: String,
+    },
+    Error {
+        message: String,
+    },
+    Stopped,
+}
+
+/// Manages active SSH remote host metrics collectors keyed by terminal session ID.
+pub(crate) struct MonitoringManager {
+    collectors: Arc<Mutex<HashMap<String, CollectorHandle>>>,
+}
+
+impl Default for MonitoringManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MonitoringManager {
+    /// Creates an empty monitoring collector registry.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self {
+            collectors: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Starts an agentless SSH metrics collector for a live terminal session.
+    pub(crate) async fn start(
+        &self,
+        vault: &VaultState,
+        session_id: String,
+        connection_id: String,
+        on_event: Channel<MonitoringEventDto>,
+    ) -> Result<(), String> {
+        // Stop any existing collector for the same session before starting a fresh one.
+        self.stop(&session_id).await;
+
+        let target_id =
+            Uuid::parse_str(&connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+        let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+        let connections = cm
+            .load_connections()
+            .map_err(|e| format!("Failed to load connections: {e}"))?;
+        let groups = cm.load_groups().unwrap_or_default();
+        let settings = cm
+            .load_settings()
+            .unwrap_or_else(|_| AppSettings::default());
+
+        let conn = connections
+            .iter()
+            .find(|c| c.id == target_id)
+            .ok_or_else(|| format!("Connection not found: {connection_id}"))?
+            .clone();
+
+        if conn.protocol != ProtocolType::Ssh {
+            return Err("Host monitoring is only available for SSH sessions".to_string());
+        }
+
+        let vault_creds = vault
+            .resolve_for_connection(&conn, &groups, &settings)
+            .await
+            .ok()
+            .flatten();
+
+        let username = resolve_effective_username(&conn, &groups)
+            .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
+        let identity_file =
+            resolve_ssh_key_path(&conn, &groups).map(|p| p.to_string_lossy().into_owned());
+        let jump_host = resolve_proxy_jump_value(&conn, &connections, &groups, &settings.network);
+        let agent_socket = resolve_ssh_agent_socket(&conn, &groups);
+        let password = vault_creds.and_then(|c| c.password);
+
+        let interval_secs = conn
+            .monitoring_config
+            .as_ref()
+            .and_then(|mc| mc.interval_secs)
+            .unwrap_or_else(|| settings.monitoring.effective_interval_secs());
+        let mon_settings = MonitoringSettings {
+            enabled: true,
+            interval_secs,
+            ..MonitoringSettings::default()
+        };
+
+        let exec = ssh_exec_factory(
+            conn.host.clone(),
+            conn.port,
+            username,
+            identity_file,
+            password,
+            jump_host,
+            agent_socket,
+        );
+
+        let (handle, mut rx) = start_collector(mon_settings, exec);
+
+        {
+            let mut guard = self
+                .collectors
+                .lock()
+                .map_err(|_| "Monitoring registry lock poisoned".to_string())?;
+            guard.insert(session_id.clone(), handle);
+        }
+
+        let collectors_ref = Arc::clone(&self.collectors);
+        let sid_task = session_id;
+        tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                if on_event.send(metrics_event_to_dto(ev)).is_err() {
+                    break;
+                }
+            }
+            if let Ok(mut guard) = collectors_ref.lock() {
+                guard.remove(&sid_task);
+            }
+        });
+
+        Ok(())
+    }
+
+    /// Stops an active host metrics collector for `session_id`.
+    pub(crate) async fn stop(&self, session_id: &str) {
+        let handle = self
+            .collectors
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.remove(session_id));
+        if let Some(h) = handle {
+            h.stop().await;
+        }
+    }
+}
+
+fn metrics_event_to_dto(ev: MetricsEvent) -> MonitoringEventDto {
+    match ev {
+        MetricsEvent::Update(m) => MonitoringEventDto::Update {
+            cpu_percent: m.cpu_percent,
+            mem_used_kib: m.memory.used_kib,
+            mem_total_kib: m.memory.total_kib,
+            mem_percent: m.memory.percent(),
+            disk_used_kib: m.disk.used_kib,
+            disk_total_kib: m.disk.total_kib,
+            disk_percent: m.disk.percent(),
+            disk_mount: m.disk.mount_point,
+            net_rx_bps: m.network.rx_bytes_per_sec,
+            net_tx_bps: m.network.tx_bytes_per_sec,
+            load_1: m.load_average.one,
+            load_5: m.load_average.five,
+            load_15: m.load_average.fifteen,
+            os_type: os_type_label(m.os_type).to_string(),
+        },
+        MetricsEvent::SystemInfoReady(info) => MonitoringEventDto::SystemInfo {
+            hostname: info.hostname,
+            distro: info.distro_name,
+            kernel: info.kernel_version,
+            uptime_secs: info.uptime_secs,
+            cpu_cores: info.cpu_cores,
+            arch: info.arch,
+        },
+        MetricsEvent::ParseError(msg) => MonitoringEventDto::Error { message: msg },
+        MetricsEvent::Stopped => MonitoringEventDto::Stopped,
+    }
+}
+
+const fn os_type_label(os: RemoteOsType) -> &'static str {
+    match os {
+        RemoteOsType::Linux => "Linux",
+        RemoteOsType::RouterOs => "RouterOS",
+        RemoteOsType::Unknown => "Unknown",
+    }
+}
+
+/// Input payload to create a Proxmox VE or custom script dynamic folder.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct CreateDynamicGroupInput {
+    pub(crate) name: String,
+    pub(crate) parent_id: Option<String>,
+    pub(crate) description: Option<String>,
+    /// `"proxmox"` or `"script"`
+    pub(crate) source_kind: String,
+    pub(crate) proxmox_host: Option<String>,
+    pub(crate) proxmox_port: Option<u16>,
+    pub(crate) proxmox_username: Option<String>,
+    #[serde(default = "default_true")]
+    pub(crate) proxmox_ssh_through_host: bool,
+    #[serde(default = "default_true")]
+    pub(crate) proxmox_serial_fallback: bool,
+    pub(crate) script: Option<String>,
+    pub(crate) working_directory: Option<String>,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Result of refreshing a dynamic folder (Proxmox VE or custom script).
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct DynamicRefreshSummaryDto {
+    pub(crate) group_name: String,
+    pub(crate) discovered_count: usize,
+    pub(crate) removed_count: usize,
+    pub(crate) duration_ms: u64,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) inventory: InventorySnapshot,
+}
+
+fn non_empty_trimmed(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Creates a new Proxmox VE or script-backed dynamic group in `groups.toml`.
+pub(crate) fn create_dynamic_group(
+    input: CreateDynamicGroupInput,
+) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    create_dynamic_group_with_cm(&cm, input)
+}
+
+pub(crate) fn create_dynamic_group_with_cm(
+    cm: &ConfigManager,
+    input: CreateDynamicGroupInput,
+) -> Result<InventorySnapshot, String> {
+    let clean_name = input.name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Group name cannot be empty".to_string());
+    }
+
+    let parent_uuid = match non_empty_trimmed(input.parent_id) {
+        Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid parent ID: {e}"))?),
+        None => None,
+    };
+
+    let dynamic_cfg = match input.source_kind.trim().to_ascii_lowercase().as_str() {
+        "proxmox" => {
+            let host = non_empty_trimmed(input.proxmox_host)
+                .ok_or_else(|| "Proxmox VE host cannot be empty".to_string())?;
+            let port = input.proxmox_port.unwrap_or(22).max(1);
+            let username =
+                non_empty_trimmed(input.proxmox_username).or_else(|| Some("root".to_string()));
+            let source = ProxmoxSource {
+                host,
+                port,
+                username,
+                ssh_through_host: input.proxmox_ssh_through_host,
+                serial_fallback: input.proxmox_serial_fallback,
+            };
+            DynamicFolderConfig {
+                script: String::new(),
+                working_directory: None,
+                refresh_interval_secs: None,
+                timeout_secs: DynamicFolderConfig::default_timeout_secs(),
+                last_refreshed_at: None,
+                last_error: None,
+                proxmox: Some(source),
+                standalone_connections: Vec::new(),
+            }
+        }
+        "script" => {
+            let script = non_empty_trimmed(input.script)
+                .ok_or_else(|| "Dynamic folder script cannot be empty".to_string())?;
+            DynamicFolderConfig {
+                script,
+                working_directory: non_empty_trimmed(input.working_directory).map(PathBuf::from),
+                refresh_interval_secs: None,
+                timeout_secs: DynamicFolderConfig::default_timeout_secs(),
+                last_refreshed_at: None,
+                last_error: None,
+                proxmox: None,
+                standalone_connections: Vec::new(),
+            }
+        }
+        other => return Err(format!("Unsupported dynamic folder source: {other}")),
+    };
+
+    let mut groups = cm.load_groups().unwrap_or_default();
+
+    let mut group = ConnectionGroup::new(clean_name);
+    group.parent_id = parent_uuid;
+    group.expanded = true;
+    group.description = non_empty_trimmed(input.description);
+    if dynamic_cfg.proxmox.is_some() {
+        group.icon = Some("proxmox".to_string());
+    }
+    group.dynamic_folder = Some(dynamic_cfg);
+    groups.push(group);
+
+    cm.save_groups(&groups)
+        .map_err(|e| format!("Failed to save groups: {e}"))?;
+
+    load_inventory_with_cm(cm)
+}
+
+/// Refreshes a Proxmox VE or script-backed dynamic folder and persists updated hosts/subgroups.
+pub(crate) async fn refresh_dynamic_folder(
+    vault: &VaultState,
+    group_id: &str,
+) -> Result<DynamicRefreshSummaryDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    refresh_dynamic_folder_with_cm(&cm, vault, group_id).await
+}
+
+pub(crate) async fn refresh_dynamic_folder_with_cm(
+    cm: &ConfigManager,
+    vault: &VaultState,
+    group_id: &str,
+) -> Result<DynamicRefreshSummaryDto, String> {
+    let base_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
+    let mut groups = cm
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
+    let mut connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    let settings = cm
+        .load_settings()
+        .unwrap_or_else(|_| AppSettings::default());
+
+    let group_idx = groups
+        .iter()
+        .position(|g| g.id == base_id)
+        .ok_or_else(|| format!("Group not found: {group_id}"))?;
+
+    let group_name = groups[group_idx].name.clone();
+    let cfg = groups[group_idx]
+        .dynamic_folder
+        .clone()
+        .ok_or_else(|| format!("Group '{group_name}' is not a dynamic folder"))?;
+
+    let mut login = if let Some(ref source) = cfg.proxmox {
+        let probe = proxmox::folder_probe(source, base_id);
+        let mut l = proxmox::folder_login(&probe, &groups, &connections, &settings.network);
+        if let Ok(Some(creds)) = vault
+            .resolve_for_connection(&probe, &groups, &settings)
+            .await
+        {
+            l.password = creds.password;
+        }
+        l
+    } else {
+        proxmox::SshLogin::default()
+    };
+
+    // Execute discovery (Proxmox VE over SSH or custom JSON script).
+    let exec_result = dynamic_folder::execute(&cfg, &login).await;
+    // Drop any resolved password immediately after discovery completes.
+    login.password = None;
+
+    let result = match exec_result {
+        Ok(res) => res,
+        Err(err) => {
+            let msg = err.to_string();
+            if let Some(ref mut df) = groups[group_idx].dynamic_folder {
+                df.last_error = Some(msg.clone());
+            }
+            let _ = cm.save_groups(&groups);
+            return Err(msg);
+        }
+    };
+
+    let (discovered_count, removed_count) =
+        apply_dynamic_refresh_plan(base_id, &cfg, &result, &mut groups, &mut connections);
+
+    cm.save_groups(&groups)
+        .map_err(|e| format!("Failed to save groups: {e}"))?;
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save connections: {e}"))?;
+
+    let inventory = load_inventory_with_cm(cm)?;
+    let duration_ms = u64::try_from(result.duration.as_millis()).unwrap_or(u64::MAX);
+
+    Ok(DynamicRefreshSummaryDto {
+        group_name,
+        discovered_count,
+        removed_count,
+        duration_ms,
+        warnings: result.warnings,
+        inventory,
+    })
+}
+
+fn apply_dynamic_refresh_plan(
+    base_id: Uuid,
+    cfg: &DynamicFolderConfig,
+    result: &rustconn_core::models::DynamicFolderResult,
+    groups: &mut Vec<ConnectionGroup>,
+    connections: &mut Vec<Connection>,
+) -> (usize, usize) {
+    let subtree = descendant_group_ids(base_id, groups);
+    let subtree_set: HashSet<Uuid> = subtree.iter().copied().collect();
+
+    let mut plan = plan_dynamic_refresh(base_id, &result.entries);
+    keep_user_credentials(&mut plan, &result.entries, connections);
+
+    let standalone = settle_standalone(
+        &mut plan,
+        &cfg.standalone_connections,
+        connections,
+        &subtree,
+        result.keep_unlisted_standalone,
+    );
+
+    for sub in plan.subgroups {
+        if let Some(existing_sub) = groups.iter_mut().find(|g| g.id == sub.id) {
+            if let Some(updated) = subgroup_icon_update(existing_sub, &sub) {
+                *existing_sub = updated;
+            }
+        } else {
+            groups.push(sub);
+        }
+    }
+
+    let stale_standalone: HashSet<Uuid> = standalone.delete.into_iter().collect();
+    let before_count = connections.len();
+    connections.retain(|c| {
+        if stale_standalone.contains(&c.id) {
+            return false;
+        }
+        if c.is_dynamic && c.group_id.is_some_and(|gid| subtree_set.contains(&gid)) {
+            return false;
+        }
+        true
+    });
+    let removed_count = before_count.saturating_sub(connections.len());
+
+    let discovered_count = plan.connections.len();
+    connections.extend(plan.connections);
+
+    let empty_subs: HashSet<Uuid> = empty_dynamic_subgroup_ids(base_id, groups, connections)
+        .into_iter()
+        .collect();
+    if !empty_subs.is_empty() {
+        groups.retain(|g| !empty_subs.contains(&g.id));
+    }
+
+    if let Some(group) = groups.iter_mut().find(|g| g.id == base_id)
+        && let Some(ref mut df) = group.dynamic_folder
+    {
+        df.last_refreshed_at = Some(Utc::now());
+        df.last_error = None;
+        df.standalone_connections = standalone.ids;
+    }
+
+    (discovered_count, removed_count)
+}
+
+fn resolve_effective_username(
+    connection: &Connection,
+    groups: &[ConnectionGroup],
+) -> Option<String> {
+    if let Some(ref u) = connection.username
+        && !u.trim().is_empty()
+    {
+        return Some(u.clone());
+    }
+    let mut visited = HashSet::new();
+    let mut current = connection.group_id;
+    while let Some(gid) = current {
+        if !visited.insert(gid) {
+            return None;
+        }
+        let group = groups.iter().find(|g| g.id == gid)?;
+        if let Some(ref u) = group.username
+            && !u.trim().is_empty()
+        {
+            return Some(u.clone());
+        }
+        current = group.parent_id;
+    }
+    None
+}

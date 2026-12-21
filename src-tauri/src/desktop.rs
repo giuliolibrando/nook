@@ -1,0 +1,966 @@
+//! Embedded RDP (`IronRDP`) and VNC (`vnc-rs`) session manager.
+//!
+//! Bridges `rustconn-core`'s headless `RdpClient` and `VncClient` directly to
+//! the Svelte 5 `<canvas>` renderer using Tauri 2 binary `Channel<Response>`
+//! streams (zero base64 / zero JSON overhead for framebuffer rectangles).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use rustconn_core::models::{ConnectionHistoryEntry, ProtocolConfig, RdpClipboardDirection};
+use rustconn_core::rdp_client::{
+    ClipboardFormatInfo, RdpClient, RdpClientCommand, RdpClientConfig, RdpClientEvent,
+    RdpCommandSender,
+};
+use rustconn_core::vnc_client::{
+    VncClient, VncClientCommand, VncClientConfig, VncClientEvent, VncCommandSender,
+};
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
+use tauri::ipc::{Channel, Response};
+use uuid::Uuid;
+
+use crate::inventory::{append_history, resolve_desktop_connection};
+use crate::vault::VaultState;
+
+/// Binary frame packet header tag: RGBA dirty rectangle.
+const FRAME_KIND_RECT: u8 = 1;
+/// Binary frame packet header tag: VNC CopyRect blit.
+const FRAME_KIND_COPY_RECT: u8 = 2;
+
+/// Input payload from the frontend to launch an embedded RDP or VNC session.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "IPC launch payload carries independent connection options"
+)]
+#[derive(Deserialize)]
+pub(crate) struct DesktopStartInput {
+    pub(crate) connection_id: Option<String>,
+    pub(crate) protocol: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) username: Option<String>,
+    pub(crate) password: Option<SecretString>,
+    pub(crate) domain: Option<String>,
+    pub(crate) width: u16,
+    pub(crate) height: u16,
+    #[serde(default)]
+    pub(crate) ignore_certificate: bool,
+    #[serde(default = "default_true")]
+    pub(crate) nla_enabled: bool,
+    #[serde(default)]
+    pub(crate) view_only: bool,
+    #[serde(default)]
+    pub(crate) use_vault_credentials: bool,
+    #[serde(default)]
+    pub(crate) save_password_to_vault: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Metadata returned synchronously when a desktop session thread starts.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct StartedDesktopSession {
+    pub(crate) session_id: String,
+    pub(crate) title: String,
+    pub(crate) protocol: String,
+    pub(crate) target_preview: String,
+}
+
+/// Structured lifecycle and auxiliary events streamed to the frontend.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum DesktopEvent {
+    Connected {
+        width: u32,
+        height: u32,
+        protocol: String,
+    },
+    ResolutionChanged {
+        width: u32,
+        height: u32,
+    },
+    ClipboardText {
+        text: String,
+    },
+    Rtt {
+        rtt_ms: u32,
+    },
+    DisplayControlReady,
+    CertificateChanged {
+        host: String,
+        port: u16,
+        new_fingerprint: String,
+        old_fingerprint: String,
+    },
+    Error {
+        message: String,
+    },
+    Disconnected {
+        reason: Option<String>,
+    },
+}
+
+enum DesktopSender {
+    Rdp {
+        tx: RdpCommandSender,
+        view_only: AtomicBool,
+    },
+    Vnc {
+        tx: VncCommandSender,
+        view_only: AtomicBool,
+    },
+}
+
+/// Manages active embedded RDP and VNC client sessions.
+pub(crate) struct DesktopManager {
+    sessions: Arc<Mutex<HashMap<String, DesktopSender>>>,
+}
+
+impl DesktopManager {
+    /// Creates an empty desktop session registry.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self {
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Starts an embedded RDP or VNC session and streams frames/events over Tauri channels.
+    pub(crate) async fn start_session(
+        &self,
+        vault: &VaultState,
+        input: DesktopStartInput,
+        on_frame: Channel<Response>,
+        on_event: Channel<DesktopEvent>,
+    ) -> Result<StartedDesktopSession, String> {
+        let proto = input.protocol.trim().to_ascii_lowercase();
+        match proto.as_str() {
+            "rdp" => self.start_rdp(vault, input, on_frame, on_event).await,
+            "vnc" => self.start_vnc(vault, input, on_frame, on_event).await,
+            other => Err(format!(
+                "Protocol '{other}' does not have an embedded canvas client yet"
+            )),
+        }
+    }
+
+    async fn start_rdp(
+        &self,
+        vault: &VaultState,
+        input: DesktopStartInput,
+        on_frame: Channel<Response>,
+        on_event: Channel<DesktopEvent>,
+    ) -> Result<StartedDesktopSession, String> {
+        let initial_view_only = input.view_only;
+        let (title, config, history_entry) = build_rdp_config(vault, input).await?;
+        let target_preview = format!("rdp://{}:{}", config.host, config.port);
+
+        let mut client = RdpClient::new(config);
+        client
+            .connect()
+            .map_err(|e| format!("Failed to start RDP client: {e}"))?;
+
+        let cmd_tx = client
+            .command_sender()
+            .ok_or_else(|| "RDP client did not expose a command channel".to_string())?;
+
+        let session_id = Uuid::new_v4().to_string();
+        {
+            let mut guard = self
+                .sessions
+                .lock()
+                .map_err(|_| "Desktop session store lock poisoned".to_string())?;
+            guard.insert(
+                session_id.clone(),
+                DesktopSender::Rdp {
+                    tx: cmd_tx.clone(),
+                    view_only: AtomicBool::new(initial_view_only),
+                },
+            );
+        }
+
+        append_history(history_entry);
+
+        let sessions_ref = Arc::clone(&self.sessions);
+        let sid_thread = session_id.clone();
+
+        std::thread::Builder::new()
+            .name(format!("nook-rdp-{}", &session_id[..8]))
+            .spawn(move || {
+                pump_rdp_events(client, &cmd_tx, &on_frame, &on_event);
+                if let Ok(mut guard) = sessions_ref.lock() {
+                    guard.remove(&sid_thread);
+                }
+            })
+            .map_err(|e| format!("Failed to spawn RDP event bridge: {e}"))?;
+
+        Ok(StartedDesktopSession {
+            session_id,
+            title,
+            protocol: "rdp".to_string(),
+            target_preview,
+        })
+    }
+
+    async fn start_vnc(
+        &self,
+        vault: &VaultState,
+        input: DesktopStartInput,
+        on_frame: Channel<Response>,
+        on_event: Channel<DesktopEvent>,
+    ) -> Result<StartedDesktopSession, String> {
+        let initial_view_only = input.view_only;
+        let (title, config, history_entry) = build_vnc_config(vault, input).await?;
+        let target_preview = format!("vnc://{}:{}", config.host, config.port);
+
+        let mut client = VncClient::new(config);
+        client
+            .connect()
+            .map_err(|e| format!("Failed to start VNC client: {e}"))?;
+
+        let cmd_tx = client
+            .command_sender()
+            .ok_or_else(|| "VNC client did not expose a command channel".to_string())?;
+
+        let session_id = Uuid::new_v4().to_string();
+        {
+            let mut guard = self
+                .sessions
+                .lock()
+                .map_err(|_| "Desktop session store lock poisoned".to_string())?;
+            guard.insert(
+                session_id.clone(),
+                DesktopSender::Vnc {
+                    tx: cmd_tx,
+                    view_only: AtomicBool::new(initial_view_only),
+                },
+            );
+        }
+
+        append_history(history_entry);
+
+        let sessions_ref = Arc::clone(&self.sessions);
+        let sid_thread = session_id.clone();
+
+        std::thread::Builder::new()
+            .name(format!("nook-vnc-{}", &session_id[..8]))
+            .spawn(move || {
+                pump_vnc_events(client, &on_frame, &on_event);
+                if let Ok(mut guard) = sessions_ref.lock() {
+                    guard.remove(&sid_thread);
+                }
+            })
+            .map_err(|e| format!("Failed to spawn VNC event bridge: {e}"))?;
+
+        Ok(StartedDesktopSession {
+            session_id,
+            title,
+            protocol: "vnc".to_string(),
+            target_preview,
+        })
+    }
+
+    fn with_session<R>(
+        &self,
+        session_id: &str,
+        f: impl FnOnce(&DesktopSender) -> R,
+    ) -> Result<Option<R>, String> {
+        let out = self
+            .sessions
+            .lock()
+            .map_err(|_| "Desktop session store lock poisoned".to_string())?
+            .get(session_id)
+            .map(f);
+        Ok(out)
+    }
+
+    /// Forwards pointer motion to an active RDP or VNC session.
+    pub(crate) fn mouse_move(
+        &self,
+        session_id: &str,
+        x: u16,
+        y: u16,
+        buttons: u8,
+    ) -> Result<(), String> {
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { tx, view_only } => {
+                if !view_only.load(Ordering::Relaxed) {
+                    let _ = tx.send(RdpClientCommand::PointerEvent { x, y, buttons });
+                }
+            }
+            DesktopSender::Vnc { tx, view_only } => {
+                if !view_only.load(Ordering::Relaxed) {
+                    let _ = tx.try_send(VncClientCommand::PointerEvent { x, y, buttons });
+                }
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Forwards mouse button press/release events.
+    ///
+    /// `button` follows RustConn's convention (`1`=left, `2`=right, `3`=middle, `4`=x1, `5`=x2).
+    /// `vnc_buttons_mask` follows RFB convention (bit 0=left, bit 1=middle, bit 2=right).
+    pub(crate) fn mouse_button(
+        &self,
+        session_id: &str,
+        x: u16,
+        y: u16,
+        button: u8,
+        pressed: bool,
+        vnc_buttons_mask: u8,
+    ) -> Result<(), String> {
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { tx, view_only } => {
+                if !view_only.load(Ordering::Relaxed) {
+                    let cmd = if pressed {
+                        RdpClientCommand::MouseButtonPress { x, y, button }
+                    } else {
+                        RdpClientCommand::MouseButtonRelease { x, y, button }
+                    };
+                    let _ = tx.send(cmd);
+                }
+            }
+            DesktopSender::Vnc { tx, view_only } => {
+                if !view_only.load(Ordering::Relaxed) {
+                    let _ = tx.try_send(VncClientCommand::PointerEvent {
+                        x,
+                        y,
+                        buttons: vnc_buttons_mask,
+                    });
+                }
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Forwards scroll wheel events.
+    pub(crate) fn wheel(
+        &self,
+        session_id: &str,
+        x: u16,
+        y: u16,
+        horizontal: i16,
+        vertical: i16,
+        vnc_buttons_mask: u8,
+    ) -> Result<(), String> {
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { tx, view_only } => {
+                if !view_only.load(Ordering::Relaxed) {
+                    let _ = tx.send(RdpClientCommand::WheelEvent {
+                        horizontal,
+                        vertical,
+                    });
+                }
+            }
+            DesktopSender::Vnc { tx, view_only } => {
+                if view_only.load(Ordering::Relaxed) {
+                    return;
+                }
+                let mut wheel_bit: u8 = 0;
+                if vertical > 0 {
+                    wheel_bit |= 1 << 3; // button 4: wheel up
+                } else if vertical < 0 {
+                    wheel_bit |= 1 << 4; // button 5: wheel down
+                }
+                if horizontal < 0 {
+                    wheel_bit |= 1 << 5; // button 6: wheel left
+                } else if horizontal > 0 {
+                    wheel_bit |= 1 << 6; // button 7: wheel right
+                }
+                if wheel_bit != 0 {
+                    let _ = tx.try_send(VncClientCommand::PointerEvent {
+                        x,
+                        y,
+                        buttons: vnc_buttons_mask | wheel_bit,
+                    });
+                    let _ = tx.try_send(VncClientCommand::PointerEvent {
+                        x,
+                        y,
+                        buttons: vnc_buttons_mask,
+                    });
+                }
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Forwards a keyboard press/release event to RDP (scancode/unicode) or VNC (X11 keysym).
+    pub(crate) fn key_event(
+        &self,
+        session_id: &str,
+        scancode: Option<u16>,
+        extended: bool,
+        unicode: Option<char>,
+        keysym: Option<u32>,
+        pressed: bool,
+    ) -> Result<(), String> {
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { tx, view_only } => {
+                if view_only.load(Ordering::Relaxed) {
+                    return;
+                }
+                if let Some(sc) = scancode {
+                    let _ = tx.send(RdpClientCommand::KeyEvent {
+                        scancode: sc,
+                        pressed,
+                        extended,
+                    });
+                } else if let Some(ch) = unicode {
+                    let _ = tx.send(RdpClientCommand::UnicodeEvent {
+                        character: ch,
+                        pressed,
+                    });
+                }
+            }
+            DesktopSender::Vnc { tx, view_only } => {
+                if !view_only.load(Ordering::Relaxed)
+                    && let Some(ks) = keysym
+                {
+                    let _ = tx.try_send(VncClientCommand::KeyEvent {
+                        keysym: ks,
+                        pressed,
+                    });
+                }
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Sends the Ctrl+Alt+Del secure attention sequence.
+    pub(crate) fn send_ctrl_alt_del(&self, session_id: &str) -> Result<(), String> {
+        let res = self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { tx, .. } => tx
+                .send(RdpClientCommand::SendCtrlAltDel)
+                .map_err(|e| format!("Failed to send Ctrl+Alt+Del: {e}")),
+            DesktopSender::Vnc { tx, .. } => tx
+                .try_send(VncClientCommand::SendCtrlAltDel)
+                .map_err(|e| format!("Failed to send Ctrl+Alt+Del: {e}")),
+        })?;
+        res.ok_or_else(|| "Desktop session not active".to_string())?
+    }
+
+    /// Requests a dynamic desktop resolution change (MS-RDPEDISP / RFB ExtendedDesktopSize).
+    pub(crate) fn resize(
+        &self,
+        session_id: &str,
+        width: u16,
+        height: u16,
+        scale_percent: Option<u32>,
+    ) -> Result<(), String> {
+        let (w, h) = clamp_desktop_dimensions(width, height);
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { tx, .. } => {
+                let _ = tx.send(RdpClientCommand::SetDesktopSize {
+                    width: w,
+                    height: h,
+                    scale_percent,
+                });
+            }
+            DesktopSender::Vnc { tx, .. } => {
+                let _ = tx.try_send(VncClientCommand::SetDesktopSize {
+                    width: w,
+                    height: h,
+                });
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Requests a full framebuffer repaint from the remote server.
+    pub(crate) fn refresh(&self, session_id: &str) -> Result<(), String> {
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { tx, .. } => {
+                let _ = tx.send(RdpClientCommand::RefreshScreen);
+            }
+            DesktopSender::Vnc { tx, .. } => {
+                let _ = tx.try_send(VncClientCommand::RefreshScreen);
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Sends local clipboard text to the remote desktop session.
+    pub(crate) fn set_clipboard(&self, session_id: &str, text: String) -> Result<(), String> {
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { tx, .. } => {
+                let _ = tx.send(RdpClientCommand::ClipboardText(text));
+            }
+            DesktopSender::Vnc { tx, .. } => {
+                let _ = tx.try_send(VncClientCommand::ClipboardText(text));
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Types text into the remote desktop as Unicode / keysym keystrokes.
+    pub(crate) fn type_text(&self, session_id: &str, text: String) -> Result<(), String> {
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { tx, view_only } => {
+                if !view_only.load(Ordering::Relaxed) {
+                    let _ = tx.send(RdpClientCommand::AutotypeText {
+                        text,
+                        inter_char_delay_ms: 12,
+                        initial_delay_ms: 0,
+                    });
+                }
+            }
+            DesktopSender::Vnc { tx, view_only } => {
+                if !view_only.load(Ordering::Relaxed) {
+                    let _ = tx.try_send(VncClientCommand::TypeText(text));
+                }
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Toggles view-only input gating for an active desktop session.
+    pub(crate) fn set_view_only(&self, session_id: &str, enabled: bool) -> Result<(), String> {
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { view_only, .. } | DesktopSender::Vnc { view_only, .. } => {
+                view_only.store(enabled, Ordering::Relaxed);
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Gracefully disconnects an active RDP or VNC session.
+    pub(crate) fn close(&self, session_id: &str) -> Result<(), String> {
+        let handle = {
+            let mut guard = self
+                .sessions
+                .lock()
+                .map_err(|_| "Desktop session store lock poisoned".to_string())?;
+            guard.remove(session_id)
+        };
+        if let Some(sender) = handle {
+            match sender {
+                DesktopSender::Rdp { tx, .. } => {
+                    let _ = tx.send(RdpClientCommand::Disconnect);
+                }
+                DesktopSender::Vnc { tx, .. } => {
+                    let _ = tx.try_send(VncClientCommand::Disconnect);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn non_empty_trimmed(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn clamp_desktop_dimensions(width: u16, height: u16) -> (u16, u16) {
+    // Round width down to an even number (IronRDP / MS-RDPEDISP requirement).
+    let w = (width.clamp(640, 4096)) & !1;
+    let h = (height.clamp(480, 2160)) & !1;
+    (w, h)
+}
+
+async fn build_rdp_config(
+    vault: &VaultState,
+    input: DesktopStartInput,
+) -> Result<(String, RdpClientConfig, ConnectionHistoryEntry), String> {
+    let (width, height) = clamp_desktop_dimensions(input.width, input.height);
+    let supplied_password = input
+        .password
+        .filter(|secret| !secret.expose_secret().is_empty());
+
+    let (title, mut cfg, history_entry) = if let Some(ref conn_id) = input.connection_id {
+        let resolved = resolve_desktop_connection(conn_id)?;
+        let conn = resolved.connection;
+
+        if input.save_password_to_vault
+            && let Some(ref pw) = supplied_password
+        {
+            let _ = vault
+                .store_for_connection(
+                    conn_id,
+                    input.username.clone(),
+                    pw.clone(),
+                    input.domain.clone(),
+                )
+                .await;
+        }
+
+        let vault_creds = if supplied_password.is_none() && input.use_vault_credentials {
+            vault
+                .resolve_for_connection(&conn, &resolved.groups, &resolved.settings)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+
+        let mut cfg = RdpClientConfig::new(conn.host.clone())
+            .with_port(conn.port)
+            .with_resolution(width, height)
+            .with_dynamic_resolution(true)
+            .with_clipboard_direction(RdpClipboardDirection::Both);
+        cfg.connection_name = Some(conn.name.clone());
+        cfg.username = non_empty_trimmed(input.username)
+            .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()))
+            .or(resolved.effective_username);
+        cfg.domain = non_empty_trimmed(input.domain)
+            .or_else(|| vault_creds.as_ref().and_then(|c| c.domain.clone()))
+            .or(conn.domain);
+        cfg.password = supplied_password.or_else(|| vault_creds.and_then(|c| c.password));
+
+        if let ProtocolConfig::Rdp(rdp_cfg) = conn.protocol_config {
+            cfg.performance_mode = rdp_cfg.performance_mode;
+            cfg.graphics_mode = rdp_cfg.graphics_mode;
+            if let Some(depth) = rdp_cfg.color_depth {
+                cfg.color_depth = depth;
+            }
+            cfg.keyboard_layout = rdp_cfg.keyboard_layout;
+            cfg.mptcp = rdp_cfg.mptcp;
+            cfg.clipboard_direction = rdp_cfg.effective_clipboard_direction();
+        }
+        (conn.name, cfg, resolved.history_entry)
+    } else {
+        let host = input.host.trim().to_string();
+        if host.is_empty() {
+            return Err("Host cannot be empty".to_string());
+        }
+        let port = if input.port == 0 { 3389 } else { input.port };
+        let username = non_empty_trimmed(input.username);
+        let mut cfg = RdpClientConfig::new(host.clone())
+            .with_port(port)
+            .with_resolution(width, height)
+            .with_dynamic_resolution(true)
+            .with_clipboard_direction(RdpClipboardDirection::Both);
+        cfg.username.clone_from(&username);
+        cfg.domain = non_empty_trimmed(input.domain);
+        cfg.password = supplied_password;
+        cfg.connection_name = Some(host.clone());
+
+        let history = ConnectionHistoryEntry::new_quick_connect(
+            host.clone(),
+            port,
+            "rdp".to_string(),
+            username,
+        );
+        (host, cfg, history)
+    };
+
+    cfg.ignore_certificate = input.ignore_certificate;
+    cfg.nla_enabled = input.nla_enabled;
+
+    cfg.validate()
+        .map_err(|e| format!("Invalid RDP configuration: {e}"))?;
+
+    Ok((title, cfg, history_entry))
+}
+
+async fn build_vnc_config(
+    vault: &VaultState,
+    input: DesktopStartInput,
+) -> Result<(String, VncClientConfig, ConnectionHistoryEntry), String> {
+    let supplied_password = input
+        .password
+        .filter(|secret| !secret.expose_secret().is_empty());
+
+    let (title, mut cfg, history_entry) = if let Some(ref conn_id) = input.connection_id {
+        let resolved = resolve_desktop_connection(conn_id)?;
+        let conn = resolved.connection;
+
+        if input.save_password_to_vault
+            && let Some(ref pw) = supplied_password
+        {
+            let _ = vault
+                .store_for_connection(conn_id, input.username.clone(), pw.clone(), None)
+                .await;
+        }
+
+        let vault_creds = if supplied_password.is_none() && input.use_vault_credentials {
+            vault
+                .resolve_for_connection(&conn, &resolved.groups, &resolved.settings)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+
+        let mut cfg = VncClientConfig::new(conn.host.clone()).with_port(conn.port);
+        cfg.password = supplied_password.or_else(|| vault_creds.and_then(|c| c.password));
+        if let ProtocolConfig::Vnc(vnc_cfg) = conn.protocol_config {
+            cfg.mptcp = vnc_cfg.mptcp;
+            if let Some(enc) = vnc_cfg.encoding.as_deref() {
+                cfg.prefer_encoding(enc);
+            }
+        }
+        (conn.name, cfg, resolved.history_entry)
+    } else {
+        let host = input.host.trim().to_string();
+        if host.is_empty() {
+            return Err("Host cannot be empty".to_string());
+        }
+        let port = if input.port == 0 { 5900 } else { input.port };
+        let mut cfg = VncClientConfig::new(host.clone()).with_port(port);
+        cfg.password = supplied_password;
+        let history = ConnectionHistoryEntry::new_quick_connect(
+            host.clone(),
+            port,
+            "vnc".to_string(),
+            non_empty_trimmed(input.username),
+        );
+        (host, cfg, history)
+    };
+
+    cfg.view_only = input.view_only;
+
+    Ok((title, cfg, history_entry))
+}
+
+/// Converts a BGRA dirty rectangle into a binary frame packet containing RGBA pixels.
+///
+/// Header (12 bytes, 4-byte aligned payload):
+/// `[kind=1, 0, x_lo, x_hi, y_lo, y_hi, w_lo, w_hi, h_lo, h_hi, 0, 0, rgba...]`
+fn encode_frame_rect(x: u16, y: u16, w: u16, h: u16, bgra: &[u8]) -> Option<Vec<u8>> {
+    let expected = usize::from(w).checked_mul(usize::from(h))?.checked_mul(4)?;
+    if expected == 0 || bgra.len() < expected {
+        return None;
+    }
+
+    let mut packet = Vec::with_capacity(12 + expected);
+    packet.push(FRAME_KIND_RECT);
+    packet.push(0);
+    packet.extend_from_slice(&x.to_le_bytes());
+    packet.extend_from_slice(&y.to_le_bytes());
+    packet.extend_from_slice(&w.to_le_bytes());
+    packet.extend_from_slice(&h.to_le_bytes());
+    packet.extend_from_slice(&[0, 0]);
+
+    for px in bgra[..expected].as_chunks::<4>().0 {
+        packet.push(px[2]); // R
+        packet.push(px[1]); // G
+        packet.push(px[0]); // B
+        packet.push(255); // A (opaque framebuffer)
+    }
+    Some(packet)
+}
+
+/// Encodes a VNC CopyRect blit command into a 16-byte binary packet.
+fn encode_copy_rect(dst_x: u16, dst_y: u16, w: u16, h: u16, src_x: u16, src_y: u16) -> Vec<u8> {
+    let mut packet = Vec::with_capacity(16);
+    packet.push(FRAME_KIND_COPY_RECT);
+    packet.push(0);
+    packet.extend_from_slice(&dst_x.to_le_bytes());
+    packet.extend_from_slice(&dst_y.to_le_bytes());
+    packet.extend_from_slice(&w.to_le_bytes());
+    packet.extend_from_slice(&h.to_le_bytes());
+    packet.extend_from_slice(&src_x.to_le_bytes());
+    packet.extend_from_slice(&src_y.to_le_bytes());
+    packet.extend_from_slice(&[0, 0]);
+    packet
+}
+
+fn pump_rdp_events(
+    mut client: RdpClient,
+    cmd_tx: &RdpCommandSender,
+    on_frame: &Channel<Response>,
+    on_event: &Channel<DesktopEvent>,
+) {
+    let mut last_error: Option<String> = None;
+
+    if let Some(rx) = client.event_receiver() {
+        while let Ok(event) = rx.recv() {
+            match event {
+                RdpClientEvent::Connected { width, height } => {
+                    let _ = on_event.send(DesktopEvent::Connected {
+                        width: u32::from(width),
+                        height: u32::from(height),
+                        protocol: "rdp".to_string(),
+                    });
+                }
+                RdpClientEvent::ResolutionChanged { width, height } => {
+                    let _ = on_event.send(DesktopEvent::ResolutionChanged {
+                        width: u32::from(width),
+                        height: u32::from(height),
+                    });
+                }
+                RdpClientEvent::FrameUpdate { rect, data } => {
+                    if let Some(packet) =
+                        encode_frame_rect(rect.x, rect.y, rect.width, rect.height, &data)
+                        && on_frame.send(Response::new(packet)).is_err()
+                    {
+                        break;
+                    }
+                }
+                RdpClientEvent::FullFrameUpdate {
+                    width,
+                    height,
+                    data,
+                } => {
+                    if let Some(packet) = encode_frame_rect(0, 0, width, height, &data)
+                        && on_frame.send(Response::new(packet)).is_err()
+                    {
+                        break;
+                    }
+                }
+                RdpClientEvent::ClipboardFormatsAvailable(formats) => {
+                    // Automatically fetch text formats when the remote clipboard updates.
+                    if formats
+                        .iter()
+                        .any(|f| f.id == ClipboardFormatInfo::UNICODE_TEXT)
+                    {
+                        let _ = cmd_tx.send(RdpClientCommand::RequestClipboardData {
+                            format_id: ClipboardFormatInfo::UNICODE_TEXT,
+                        });
+                    } else if formats.iter().any(|f| f.id == ClipboardFormatInfo::TEXT) {
+                        let _ = cmd_tx.send(RdpClientCommand::RequestClipboardData {
+                            format_id: ClipboardFormatInfo::TEXT,
+                        });
+                    }
+                }
+                RdpClientEvent::ClipboardText(text) => {
+                    let _ = on_event.send(DesktopEvent::ClipboardText { text });
+                }
+                RdpClientEvent::Rtt { rtt_ms } => {
+                    let _ = on_event.send(DesktopEvent::Rtt { rtt_ms });
+                }
+                RdpClientEvent::DisplayControlReady => {
+                    let _ = on_event.send(DesktopEvent::DisplayControlReady);
+                }
+                RdpClientEvent::CertificateChanged {
+                    host,
+                    port,
+                    new_fingerprint,
+                    old_fingerprint,
+                } => {
+                    last_error = Some(format!("TLS certificate changed for {host}:{port}"));
+                    let _ = on_event.send(DesktopEvent::CertificateChanged {
+                        host,
+                        port,
+                        new_fingerprint,
+                        old_fingerprint,
+                    });
+                }
+                RdpClientEvent::Error(msg) | RdpClientEvent::ConnectionLost(msg) => {
+                    last_error = Some(msg.clone());
+                    let _ = on_event.send(DesktopEvent::Error { message: msg });
+                }
+                RdpClientEvent::Disconnected => {
+                    let _ = on_event.send(DesktopEvent::Disconnected {
+                        reason: last_error.take(),
+                    });
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    client.disconnect();
+}
+
+fn pump_vnc_events(
+    mut client: VncClient,
+    on_frame: &Channel<Response>,
+    on_event: &Channel<DesktopEvent>,
+) {
+    let mut last_error: Option<String> = None;
+
+    if let Some(rx) = client.event_receiver() {
+        while let Ok(event) = rx.recv() {
+            match event {
+                VncClientEvent::Connected => {
+                    let _ = on_event.send(DesktopEvent::Connected {
+                        width: 0,
+                        height: 0,
+                        protocol: "vnc".to_string(),
+                    });
+                }
+                VncClientEvent::ResolutionChanged { width, height } => {
+                    let _ = on_event.send(DesktopEvent::ResolutionChanged { width, height });
+                }
+                VncClientEvent::FrameUpdate { rect, data } => {
+                    if let Some(packet) =
+                        encode_frame_rect(rect.x, rect.y, rect.width, rect.height, &data)
+                        && on_frame.send(Response::new(packet)).is_err()
+                    {
+                        break;
+                    }
+                }
+                VncClientEvent::CopyRect { dst, src } => {
+                    let packet =
+                        encode_copy_rect(dst.x, dst.y, dst.width, dst.height, src.x, src.y);
+                    if on_frame.send(Response::new(packet)).is_err() {
+                        break;
+                    }
+                }
+                VncClientEvent::ClipboardText(text) => {
+                    let _ = on_event.send(DesktopEvent::ClipboardText { text });
+                }
+                VncClientEvent::Error(msg) => {
+                    last_error = Some(msg.clone());
+                    let _ = on_event.send(DesktopEvent::Error { message: msg });
+                }
+                VncClientEvent::Disconnected => {
+                    let _ = on_event.send(DesktopEvent::Disconnected {
+                        reason: last_error.take(),
+                    });
+                    break;
+                }
+                VncClientEvent::CursorUpdate { .. }
+                | VncClientEvent::Bell
+                | VncClientEvent::AuthRequired => {}
+            }
+        }
+    }
+
+    client.disconnect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_frame_rect_swaps_bgra_to_opaque_rgba() {
+        // 2x1 BGRA pixels: (B=10, G=20, R=30, A=0) and (B=1, G=2, R=3, A=128)
+        let bgra = [10, 20, 30, 0, 1, 2, 3, 128];
+        let pkt = encode_frame_rect(5, 7, 2, 1, &bgra).expect("valid frame");
+        assert_eq!(pkt.len(), 12 + 8);
+        assert_eq!(pkt[0], FRAME_KIND_RECT);
+        assert_eq!(u16::from_le_bytes([pkt[2], pkt[3]]), 5);
+        assert_eq!(u16::from_le_bytes([pkt[4], pkt[5]]), 7);
+        assert_eq!(u16::from_le_bytes([pkt[6], pkt[7]]), 2);
+        assert_eq!(u16::from_le_bytes([pkt[8], pkt[9]]), 1);
+        assert_eq!(&pkt[12..], &[30, 20, 10, 255, 3, 2, 1, 255]);
+    }
+
+    #[test]
+    fn encode_frame_rect_rejects_empty_or_short_buffer() {
+        assert!(encode_frame_rect(0, 0, 0, 10, &[]).is_none());
+        assert!(encode_frame_rect(0, 0, 2, 2, &[0u8; 12]).is_none());
+    }
+
+    #[test]
+    fn encode_copy_rect_packs_coordinates_little_endian() {
+        let pkt = encode_copy_rect(100, 200, 320, 240, 10, 20);
+        assert_eq!(pkt.len(), 16);
+        assert_eq!(pkt[0], FRAME_KIND_COPY_RECT);
+        assert_eq!(u16::from_le_bytes([pkt[2], pkt[3]]), 100);
+        assert_eq!(u16::from_le_bytes([pkt[4], pkt[5]]), 200);
+        assert_eq!(u16::from_le_bytes([pkt[6], pkt[7]]), 320);
+        assert_eq!(u16::from_le_bytes([pkt[8], pkt[9]]), 240);
+        assert_eq!(u16::from_le_bytes([pkt[10], pkt[11]]), 10);
+        assert_eq!(u16::from_le_bytes([pkt[12], pkt[13]]), 20);
+    }
+
+    #[test]
+    fn clamp_desktop_dimensions_enforces_even_bounds() {
+        assert_eq!(clamp_desktop_dimensions(300, 200), (640, 480));
+        assert_eq!(clamp_desktop_dimensions(1365, 769), (1364, 768));
+        assert_eq!(clamp_desktop_dimensions(9000, 5000), (4096, 2160));
+    }
+}

@@ -1,0 +1,37 @@
+[package]
+name = "nook-app"
+description = "Nook — Cross-platform remote connection manager (Tauri 2 UI on rustconn-core)"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "nook_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "nook"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rustconn-core = { path = "../crates/rustconn-core", default-features = false, features = ["rdp-embedded", "vnc-embedded", "system-keyring"] }
+tauri = { version = "2", features = [] }
+portable-pty = "0.9"
+data-encoding = "2.10"
+secrecy = { workspace = true }
+zeroize = { workspace = true }
+dirs = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

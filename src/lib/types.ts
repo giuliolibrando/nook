@@ -1,0 +1,705 @@
+export interface GroupDto {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  expanded: boolean;
+  sort_order: number;
+  icon: string | null;
+  description: string | null;
+  is_dynamic: boolean;
+  is_proxmox: boolean;
+  dynamic_last_error: string | null;
+}
+
+export interface ConnectionDto {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string | null;
+  domain: string | null;
+  protocol: string;
+  group_id: string | null;
+  tags: string[];
+  is_pinned: boolean;
+  sort_order: number;
+  icon: string | null;
+  description: string | null;
+  is_dynamic: boolean;
+  ssh_key_path: string | null;
+  ssh_proxy_jump: string | null;
+  ssh_startup_command: string | null;
+  rdp_ignore_cert: boolean;
+  rdp_disable_nla: boolean;
+  view_only: boolean;
+  vnc_scaling: boolean;
+  password_source: string;
+}
+
+export interface SaveConnectionInput {
+  id: string | null;
+  name: string;
+  host: string;
+  port: number;
+  username: string | null;
+  domain: string | null;
+  protocol: string;
+  group_id: string | null;
+  tags: string[];
+  description: string | null;
+  ssh_key_path: string | null;
+  ssh_proxy_jump: string | null;
+  ssh_startup_command: string | null;
+  rdp_ignore_cert: boolean;
+  rdp_disable_nla: boolean;
+  view_only: boolean;
+  vnc_scaling: boolean;
+  password_source?: string | null;
+}
+
+export interface InventorySnapshot {
+  config_dir: string;
+  platform: "macos" | "linux" | "windows" | string;
+  groups: GroupDto[];
+  connections: ConnectionDto[];
+  warnings: string[];
+}
+
+export interface SnippetDto {
+  id: string;
+  name: string;
+  description: string | null;
+  command: string;
+  category: string | null;
+  tags: string[];
+  confirm_before_run: boolean;
+}
+
+export interface SaveSnippetInput {
+  id: string | null;
+  name: string;
+  description: string | null;
+  command: string;
+  category: string | null;
+  tags: string[];
+  confirm_before_run: boolean;
+}
+
+export interface HistoryDto {
+  id: string;
+  connection_id: string;
+  connection_name: string;
+  host: string;
+  port: number;
+  protocol: string;
+  username: string | null;
+  started_at: string;
+  successful: boolean;
+  is_quick_connect: boolean;
+}
+
+export interface HighlightRuleDto {
+  id: string;
+  name: string;
+  pattern: string;
+  foreground_color: string | null;
+  background_color: string | null;
+  enabled: boolean;
+}
+
+export interface SettingsDto {
+  config_dir: string;
+
+  // 1. Appearance
+  ui_color_scheme: "system" | "light" | "dark" | string;
+  ui_language: string;
+  ui_renderer: "auto" | "gpu" | "software" | string;
+  ui_sidebar_width: number;
+  ui_sidebar_drag_resize: boolean;
+  ui_sidebar_row_margin: number;
+  ui_sidebar_font_size: "small" | "medium" | "large" | string;
+  ui_compact_ui: boolean;
+  ui_compact_auto: boolean;
+  ui_reveal_session_toolbar_on_hover: boolean;
+  ui_session_toolbar_position: string;
+
+  // 2. Window & Tabs
+  ui_remember_window_geometry: boolean;
+  ui_window_title_shows_connection: boolean;
+  ui_window_title_shows_path: boolean;
+  ui_tab_title_format: string;
+  ui_show_directional_tab_close: boolean;
+  ui_confirm_close_connected_tab: boolean;
+  ui_show_split_pane_labels: boolean;
+  ui_hide_split_pane_hover_controls: boolean;
+  ui_double_click_opens_new_session: boolean;
+  ui_auto_hide_sidebar_on_connect: boolean;
+  ui_startup_action: string;
+  ui_show_welcome_on_startup: boolean;
+  ui_session_restore_enabled: boolean;
+  ui_session_restore_prompt: boolean;
+  ui_enable_tray_icon: boolean;
+  ui_minimize_to_tray: boolean;
+  ui_open_tunnelled_browser_in_embedded: boolean;
+  ui_tunnel_browser_start_url: string;
+
+  // 3. Shortcuts (Passthrough)
+  ui_terminal_passthrough_ctrl: boolean;
+  ui_keyboard_passthrough: boolean;
+  ui_remote_desktop_auto_capture_shortcuts: boolean;
+
+  // 4. Terminal
+  terminal_font_family: string;
+  terminal_font_size: number;
+  terminal_color_theme: string;
+  terminal_scrollback_lines: number;
+  terminal_cursor_shape: string;
+  terminal_cursor_blink: string;
+  terminal_keep_history_on_reconnect: boolean;
+  terminal_scroll_on_output: boolean;
+  terminal_scroll_on_keystroke: boolean;
+  terminal_show_scrollbar: boolean;
+
+  // 5. Behavior
+  terminal_copy_on_select: boolean;
+  terminal_right_click_pastes: boolean;
+  terminal_right_click_menu_when_captured: boolean;
+  terminal_disable_app_mouse_capture: boolean;
+  terminal_wheel_pages_on_alt_screen: boolean;
+  terminal_allow_osc52_clipboard: boolean;
+  terminal_confirm_multiline_paste: boolean;
+  terminal_allow_hyperlinks: boolean;
+  terminal_mouse_autohide: boolean;
+  terminal_audible_bell: boolean;
+  terminal_sftp_use_mc: boolean;
+  terminal_close_on_clean_exit: boolean;
+  terminal_option_is_meta: boolean;
+
+  // 6. Local Shell & Logs
+  terminal_local_shell_command: string;
+  logging_enabled: boolean;
+  logging_directory: string;
+  logging_retention_days: number;
+  logging_log_activity: boolean;
+  logging_log_input: boolean;
+  logging_log_output: boolean;
+  terminal_log_timestamps: boolean;
+  highlight_builtin_enabled: boolean;
+  highlight_rules: HighlightRuleDto[];
+
+  // 7. Clients & Tools
+  connection_use_openh264: boolean;
+
+  // 8. Network & Proxy
+  network_jump_host_id: string | null;
+  network_proxy_jump: string | null;
+  pre_connect_port_check: boolean;
+  port_check_timeout_secs: number;
+
+  // 9. Secrets & SSH Agent
+  ssh_agent_socket: string | null;
+
+  // 10. Monitoring & Activity Monitor
+  monitoring_enabled: boolean;
+  monitoring_interval_secs: number;
+  monitoring_show_cpu: boolean;
+  monitoring_show_memory: boolean;
+  monitoring_show_disk: boolean;
+  monitoring_show_network: boolean;
+  monitoring_show_load: boolean;
+  monitoring_show_system_info: boolean;
+  activity_default_mode: string;
+  activity_quiet_period_secs: number;
+  activity_silence_timeout_secs: number;
+
+  // 11. Cloud Sync
+  sync_dir: string | null;
+  sync_device_name: string;
+  sync_simple_enabled: boolean;
+  sync_auto_import_on_start: boolean;
+}
+
+export interface DetectedToolDto {
+  id: string;
+  label: string;
+  installed: boolean;
+  path: string | null;
+  version: string | null;
+  source: string;
+  install_hint: string | null;
+}
+
+export interface ClientsToolsDto {
+  core_clients: DetectedToolDto[];
+  zero_trust_clients: DetectedToolDto[];
+  container_clients: DetectedToolDto[];
+  openh264_available: boolean;
+}
+
+export interface AgentKeyDto {
+  fingerprint: string;
+  bits: number;
+  key_type: string;
+  comment: string;
+}
+
+export interface AvailableKeyFileDto {
+  name: string;
+  path: string;
+}
+
+export interface SshAgentInfoDto {
+  running: boolean;
+  socket_path: string | null;
+  loaded_keys: AgentKeyDto[];
+  available_keys: AvailableKeyFileDto[];
+  error: string | null;
+}
+
+export interface KeybindingItemDto {
+  action: string;
+  label: string;
+  default_accel: string;
+  current_accel: string;
+  is_overridden: boolean;
+}
+
+export interface KeybindingGroupDto {
+  id: string;
+  label: string;
+  subtitle: string;
+  items: KeybindingItemDto[];
+}
+
+export interface SyncedGroupDto {
+  id: string;
+  name: string;
+  mode: string;
+}
+
+export interface CloudSyncStatusDto {
+  sync_dir: string | null;
+  sync_dir_exists: boolean;
+  device_name: string;
+  simple_sync_enabled: boolean;
+  synced_groups: SyncedGroupDto[];
+  available_cloud_files: string[];
+}
+
+export interface BackupArchiveResultDto {
+  path: string;
+  files_count: number;
+}
+
+export interface HostOnlineCheckDto {
+  online: boolean;
+  latency_ms: number;
+  host: string;
+  port: number;
+  message: string;
+}
+
+export interface SessionLogFileDto {
+  filename: string;
+  path: string;
+  size_bytes: number;
+  tail: string;
+}
+
+export interface SessionLogsDto {
+  logging_enabled: boolean;
+  log_dir: string;
+  files: SessionLogFileDto[];
+}
+
+export interface LocalVarDto {
+  name: string;
+  value: string;
+  is_secret: boolean;
+  description: string | null;
+}
+
+export interface CustomPropDto {
+  name: string;
+  value: string;
+  property_type: "text" | "url" | "protected" | string;
+}
+
+export interface ExpectRuleDto {
+  id: string;
+  pattern: string;
+  response: string;
+  priority: number;
+  enabled: boolean;
+}
+
+export interface CommandMacroDto {
+  name: string;
+  command: string;
+  keybind: string | null;
+  send_newline: boolean;
+}
+
+export interface ConnectionDetailDto {
+  id: string | null;
+  name: string;
+  icon: string | null;
+  protocol: string;
+  host: string;
+  port: number;
+  network_mode: "inherit" | "direct" | string;
+  offer_as_jump_host: boolean;
+  username: string | null;
+  domain: string | null;
+  password_source: string;
+  secret_backend: string | null;
+  secret_backend_off: boolean;
+  tags: string[];
+  group_id: string | null;
+  description: string | null;
+  ssh_auth_method: string;
+  ssh_key_path: string | null;
+  ssh_jump_host_id: string | null;
+  ssh_proxy_jump: string | null;
+  ssh_proxy_command: string | null;
+  ssh_identities_only: boolean;
+  ssh_use_control_master: boolean;
+  ssh_keep_alive_interval: number;
+  ssh_keep_alive_count_max: number;
+  ssh_agent_forwarding: boolean;
+  ssh_waypipe: boolean;
+  ssh_x11_forwarding: boolean;
+  ssh_compression: boolean;
+  ssh_verbose: boolean;
+  ssh_mptcp: boolean;
+  ssh_startup_command: string | null;
+  rdp_ignore_cert: boolean;
+  rdp_disable_nla: boolean;
+  view_only: boolean;
+  vnc_scaling: boolean;
+  local_variables: LocalVarDto[];
+  custom_properties: CustomPropDto[];
+  log_enabled: boolean;
+  log_path_template: string;
+  log_timestamp_format: string;
+  log_max_size_mb: number;
+  log_retention_days: number;
+  log_max_files: number;
+  log_activity: boolean;
+  log_input: boolean;
+  log_output: boolean;
+  log_timestamps: boolean;
+  auto_username_prompt: string | null;
+  auto_password_prompt: string | null;
+  auto_login_timeout_secs: number;
+  expect_rules: ExpectRuleDto[];
+  auto_scripts: string[];
+  command_macros: CommandMacroDto[];
+  pre_connect_command: string | null;
+  post_disconnect_command: string | null;
+  output_filter_command: string | null;
+  output_filter_enabled: boolean;
+  theme_bg: string | null;
+  theme_fg: string | null;
+  theme_cursor: string | null;
+  monitoring_override: "inherit" | "enabled" | "disabled" | string;
+  session_recording_enabled: boolean;
+  activity_mode: "inherit" | "off" | "activity" | "silence" | "command" | string;
+  retry_enabled: boolean;
+  retry_max_attempts: number;
+  skip_port_check: boolean;
+  port_knock_sequence: string | null;
+  wol_mac_address: string | null;
+  wol_broadcast_address: string;
+  wol_port: number;
+  highlight_rules: HighlightRuleDto[];
+}
+
+export interface SaveConnectionDetailResult {
+  connection_id: string;
+  inventory: InventorySnapshot;
+}
+
+export interface ImportCandidateDto {
+  name: string;
+  host: string;
+  port: number;
+  username: string | null;
+  already_exists: boolean;
+}
+
+export interface ImportPreviewDto {
+  source: string;
+  candidates: ImportCandidateDto[];
+  skipped_count: number;
+}
+
+export interface ImportAppliedDto {
+  imported_count: number;
+  skipped_duplicates: number;
+  inventory: InventorySnapshot;
+}
+
+export interface ImportSourceDto {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  available: boolean;
+  requires_file: boolean;
+  extensions: string[];
+}
+
+export interface SpawnedSession {
+  session_id: string;
+  title: string;
+  command_preview: string;
+}
+
+export interface PtyDataEvent {
+  session_id: string;
+  data_b64: string;
+}
+
+export interface PtyExitEvent {
+  session_id: string;
+  exit_code: number | null;
+}
+
+export type TabKind = "welcome" | "terminal" | "desktop" | "sftp" | "web" | "settings";
+export type SessionStatus = "connecting" | "connected" | "exited";
+export type SplitMode = "none" | "right" | "down";
+
+export interface FileEntryDto {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  is_symlink: boolean;
+  size: number;
+  modified: string;
+  permissions: string;
+}
+
+export interface DirListingDto {
+  path: string;
+  parent: string | null;
+  entries: FileEntryDto[];
+}
+
+export interface WebTabConfig {
+  url: string;
+  connectionId: string | null;
+}
+
+export type MonitoringEventDto =
+  | {
+      type: "update";
+      cpu_percent: number;
+      mem_used_kib: number;
+      mem_total_kib: number;
+      mem_percent: number;
+      disk_used_kib: number;
+      disk_total_kib: number;
+      disk_percent: number;
+      disk_mount: string;
+      net_rx_bps: number;
+      net_tx_bps: number;
+      load_1: number;
+      load_5: number;
+      load_15: number;
+      os_type: string;
+    }
+  | {
+      type: "system_info";
+      hostname: string;
+      distro: string;
+      kernel: string;
+      uptime_secs: number;
+      cpu_cores: number;
+      arch: string;
+    }
+  | { type: "error"; message: string }
+  | { type: "stopped" };
+
+export interface CreateDynamicGroupInput {
+  name: string;
+  parent_id: string | null;
+  description: string | null;
+  source_kind: "proxmox" | "script";
+  proxmox_host: string | null;
+  proxmox_port: number | null;
+  proxmox_username: string | null;
+  proxmox_ssh_through_host: boolean;
+  proxmox_serial_fallback: boolean;
+  script: string | null;
+  working_directory: string | null;
+}
+
+export interface DynamicRefreshSummaryDto {
+  group_name: string;
+  discovered_count: number;
+  removed_count: number;
+  duration_ms: number;
+  warnings: string[];
+  inventory: InventorySnapshot;
+}
+
+export interface DesktopStartInput {
+  connection_id: string | null;
+  protocol: "rdp" | "vnc";
+  host: string;
+  port: number;
+  username: string | null;
+  password: string | null;
+  domain: string | null;
+  width: number;
+  height: number;
+  ignore_certificate: boolean;
+  nla_enabled: boolean;
+  view_only: boolean;
+  use_vault_credentials?: boolean;
+  save_password_to_vault?: boolean;
+}
+
+export interface DetectedManagerDto {
+  id: string;
+  name: string;
+  version: string | null;
+  installed: boolean;
+  running: boolean;
+  status_message: string | null;
+}
+
+export interface SecretBackendProfileDto {
+  id: string;
+  name: string;
+  backend_type: string;
+  backend_label: string;
+}
+
+export interface VaultStatusDto {
+  preferred_backend: string;
+  preferred_backend_label: string;
+  enable_fallback: boolean;
+  kdbx_enabled: boolean;
+  kdbx_path: string | null;
+  kdbx_unlocked: boolean;
+  bitwarden_unlocked: boolean;
+  bitwarden_server_url: string | null;
+  onepassword_unlocked: boolean;
+  passbolt_unlocked: boolean;
+  portable_unlocked: boolean;
+  pass_store_dir: string | null;
+  available_backends: string[];
+  detected_managers: DetectedManagerDto[];
+  backend_profiles: SecretBackendProfileDto[];
+}
+
+export interface SaveVaultSettingsInput {
+  preferred_backend: string;
+  enable_fallback: boolean;
+  kdbx_enabled: boolean;
+  kdbx_path: string | null;
+  bitwarden_server_url: string | null;
+  pass_store_dir: string | null;
+}
+
+export interface ConnectionSecretInfoDto {
+  has_password: boolean;
+  username: string | null;
+  domain: string | null;
+  password_source: string;
+  backend_id: string;
+  backend_label: string;
+  profile_id?: string | null;
+  needs_unlock: boolean;
+  account_hint?: string | null;
+}
+
+export interface RevealedSecretDto {
+  needs_unlock: boolean;
+  found: boolean;
+  password: string | null;
+  backend_id: string;
+  backend_label: string;
+  account_hint?: string | null;
+}
+
+export interface StartedDesktopSession {
+  session_id: string;
+  title: string;
+  protocol: "rdp" | "vnc" | string;
+  target_preview: string;
+}
+
+export type DesktopEvent =
+  | { type: "connected"; width: number; height: number; protocol: string }
+  | { type: "resolution_changed"; width: number; height: number }
+  | { type: "clipboard_text"; text: string }
+  | { type: "rtt"; rtt_ms: number }
+  | { type: "display_control_ready" }
+  | {
+      type: "certificate_changed";
+      host: string;
+      port: number;
+      new_fingerprint: string;
+      old_fingerprint: string;
+    }
+  | { type: "error"; message: string }
+  | { type: "disconnected"; reason: string | null };
+
+export interface DesktopTabConfig {
+  connectionId: string | null;
+  protocol: "rdp" | "vnc";
+  host: string;
+  port: number;
+  username: string | null;
+  domain: string | null;
+  ignoreCertificate: boolean;
+  nlaEnabled: boolean;
+  viewOnly: boolean;
+  scaleToFit: boolean;
+}
+
+export interface TabVisualGroup {
+  name: string;
+  color: string;
+}
+
+export interface AppTab {
+  id: string;
+  kind: TabKind;
+  title: string;
+  connectionId?: string;
+  sessionId?: string;
+  protocol?: string;
+  commandPreview?: string;
+  status: SessionStatus;
+  startedAt?: string;
+  desktopConfig?: DesktopTabConfig;
+  webConfig?: WebTabConfig;
+  pinned?: boolean;
+  tabGroup?: TabVisualGroup;
+  broadcast?: boolean;
+  activityMonitorMode?: "off" | "activity" | "silence" | "command";
+  shareMode?: "none" | "read_only" | "read_write";
+  recording?: boolean;
+}
+
+export type RailSection =
+  | "connections"
+  | "quick-connect"
+  | "snippets"
+  | "local-shell"
+  | "activities"
+  | "settings"
+  | "help";
+
+export type SortMode = "order" | "name-asc" | "name-desc";
+export type ProtocolFilter = "all" | "ssh" | "rdp" | "vnc" | "other";
+
+export interface GroupTreeNode {
+  group: GroupDto;
+  children: GroupTreeNode[];
+  connections: ConnectionDto[];
+}

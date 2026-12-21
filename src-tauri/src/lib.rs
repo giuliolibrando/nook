@@ -1,0 +1,1071 @@
+//! Nook Tauri 2 application backend.
+//!
+//! Bridges `rustconn-core` (inventory, snippets, history, settings, importers)
+//! and `portable-pty` (cross-platform terminals) to the Svelte 5 frontend.
+
+#![allow(
+    clippy::needless_pass_by_value,
+    reason = "Tauri command handlers take State and AppHandle by value per the macro signature"
+)]
+
+mod conn_detail;
+mod desktop;
+#[cfg(test)]
+mod e2e_crud_tests;
+#[cfg(test)]
+mod e2e_extended_tests;
+#[cfg(test)]
+mod e2e_tests;
+mod extras;
+mod importers;
+mod inventory;
+mod ops;
+mod pty;
+mod settings_ext;
+mod sftp_browser;
+mod vault;
+
+use conn_detail::{
+    ConnectionDetailDto, SaveConnectionDetailResult, get_connection_detail, save_connection_detail,
+    test_host_port,
+};
+use desktop::{DesktopEvent, DesktopManager, DesktopStartInput, StartedDesktopSession};
+use extras::{
+    HistoryDto, ImportAppliedDto, ImportPreviewDto, SaveSnippetInput, SettingsDto, SnippetDto,
+    apply_ssh_config_import, clear_history, delete_snippet, load_history, load_settings,
+    load_snippets, preview_ssh_config_import, save_settings, save_snippet,
+};
+use importers::{ImportSourceDto, list_import_sources, pick_import_file, run_import_source};
+use inventory::{
+    InventorySnapshot, SaveConnectionInput, append_history, connection_command_preview,
+    create_group, delete_connection, delete_group, duplicate_connection,
+    duplicate_connection_range, load_inventory, move_connection, parse_quick_connect,
+    rename_connection, resolve_connection_launch, resolve_connection_tool_launch, save_connection,
+    set_group_expanded, toggle_connection_favorite, update_group,
+};
+use ops::{
+    CreateDynamicGroupInput, DynamicRefreshSummaryDto, MonitoringEventDto, MonitoringManager,
+    create_dynamic_group, refresh_dynamic_folder,
+};
+use pty::{PtyManager, SpawnedSession};
+use rustconn_core::ssh_askpass::{self, AskpassSlot};
+use secrecy::SecretString;
+use settings_ext::{
+    BackupArchiveResultDto, ClientsToolsDto, CloudSyncStatusDto, HostOnlineCheckDto,
+    KeybindingGroupDto, SessionLogsDto, SshAgentInfoDto, add_ssh_agent_key,
+    backup_settings_archive, check_connection_online, detect_clients_and_tools,
+    get_cloud_sync_status, get_ssh_agent_info, list_keybindings, list_terminal_themes,
+    read_connection_session_logs, remove_ssh_agent_key, reset_all_keybindings, reset_all_settings,
+    reset_monitoring_overrides, restore_settings_archive, set_keybinding_override, start_ssh_agent,
+};
+use sftp_browser::{
+    DirListingDto, delete_local, delete_remote, download_from_remote, list_local_dir,
+    list_remote_dir, mkdir_local, mkdir_remote, open_external_url, rename_local, rename_remote,
+    upload_to_remote,
+};
+use tauri::ipc::{Channel, Response};
+use tauri::{AppHandle, State};
+use vault::{
+    ConnectionSecretInfoDto, RevealedSecretDto, SaveVaultSettingsInput, VaultState, VaultStatusDto,
+};
+
+/// Loads the user's RustConn groups and connections.
+#[tauri::command]
+fn get_inventory() -> Result<InventorySnapshot, String> {
+    load_inventory()
+}
+
+/// Creates or updates a saved connection.
+#[tauri::command]
+fn save_connection_cmd(input: SaveConnectionInput) -> Result<InventorySnapshot, String> {
+    save_connection(input)
+}
+
+/// Deletes a saved connection by ID.
+#[tauri::command]
+fn delete_connection_cmd(connection_id: String) -> Result<InventorySnapshot, String> {
+    delete_connection(&connection_id)
+}
+
+/// Creates a new connection group.
+#[tauri::command]
+fn create_group_cmd(
+    name: String,
+    parent_id: Option<String>,
+    description: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    create_group(&name, parent_id, description)
+}
+
+/// Persists a group's expanded/collapsed state in `groups.toml`.
+#[tauri::command]
+fn set_group_expanded_cmd(group_id: String, expanded: bool) -> Result<(), String> {
+    set_group_expanded(&group_id, expanded)
+}
+
+/// Updates an existing group's name, parent, and description.
+#[tauri::command]
+fn update_group_cmd(
+    group_id: String,
+    name: String,
+    parent_id: Option<String>,
+    description: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    update_group(&group_id, &name, parent_id, description)
+}
+
+/// Deletes a group while promoting its children and connections to its parent.
+#[tauri::command]
+fn delete_group_cmd(group_id: String) -> Result<InventorySnapshot, String> {
+    delete_group(&group_id)
+}
+
+/// Moves a connection to a different group or reorders it before another connection.
+#[tauri::command]
+fn move_connection_cmd(
+    connection_id: String,
+    target_group_id: Option<String>,
+    before_connection_id: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    move_connection(&connection_id, target_group_id, before_connection_id)
+}
+
+/// Loads saved snippets.
+#[tauri::command]
+fn get_snippets() -> Result<Vec<SnippetDto>, String> {
+    load_snippets()
+}
+
+/// Creates or updates a snippet.
+#[tauri::command]
+fn save_snippet_cmd(input: SaveSnippetInput) -> Result<Vec<SnippetDto>, String> {
+    save_snippet(input)
+}
+
+/// Deletes a snippet by ID.
+#[tauri::command]
+fn delete_snippet_cmd(snippet_id: String) -> Result<Vec<SnippetDto>, String> {
+    delete_snippet(&snippet_id)
+}
+
+/// Loads recent connection history entries.
+#[tauri::command]
+fn get_history() -> Result<Vec<HistoryDto>, String> {
+    load_history()
+}
+
+/// Clears saved connection history.
+#[tauri::command]
+fn clear_history_cmd() -> Result<(), String> {
+    clear_history()
+}
+
+/// Loads application settings.
+#[tauri::command]
+fn get_settings() -> Result<SettingsDto, String> {
+    load_settings()
+}
+
+/// Saves updated application settings.
+#[tauri::command]
+fn save_settings_cmd(input: SettingsDto) -> Result<SettingsDto, String> {
+    save_settings(input)
+}
+
+/// Previews hosts available in `~/.ssh/config`.
+#[tauri::command]
+fn preview_ssh_config_import_cmd() -> Result<ImportPreviewDto, String> {
+    preview_ssh_config_import()
+}
+
+/// Imports non-duplicate hosts from `~/.ssh/config`.
+#[tauri::command]
+fn apply_ssh_config_import_cmd() -> Result<ImportAppliedDto, String> {
+    apply_ssh_config_import()
+}
+
+/// Spawns a local interactive shell inside a PTY.
+#[tauri::command]
+fn spawn_local_shell(
+    app: AppHandle,
+    pty: State<'_, PtyManager>,
+    cols: u16,
+    rows: u16,
+) -> Result<SpawnedSession, String> {
+    pty.spawn_local_shell(&app, cols, rows)
+}
+
+/// Spawns a saved connection (SSH / SFTP / Telnet / MOSH) inside a PTY using `rustconn-core`,
+/// wiring vault credentials through `SSH_ASKPASS` when available.
+#[tauri::command]
+async fn spawn_connection(
+    app: AppHandle,
+    pty: State<'_, PtyManager>,
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<SpawnedSession, String> {
+    let launch = resolve_connection_launch(&connection_id)?;
+
+    let mut secret_env = Vec::new();
+    let mut cleanup_paths = Vec::new();
+
+    if launch.supports_ssh_askpass
+        && let Some((conn, groups, settings)) = launch.vault_context
+        && let Ok(Some(creds)) = vault
+            .resolve_for_connection(&conn, &groups, &settings)
+            .await
+        && let Some(password) = creds.password
+    {
+        match ssh_askpass::helper_script(AskpassSlot::Target) {
+            Ok(script) => {
+                let (env_entries, paths) = ssh_askpass::child_env(&[], Some((&password, &script)));
+                secret_env = env_entries;
+                cleanup_paths = paths;
+            }
+            Err(err) => {
+                tracing::warn!(%err, "Failed to prepare SSH_ASKPASS helper script");
+            }
+        }
+    }
+
+    let spawned = pty.spawn_command(
+        &app,
+        launch.title,
+        &launch.program,
+        &launch.args,
+        &launch.env,
+        &secret_env,
+        cleanup_paths,
+        cols,
+        rows,
+    )?;
+    if let Some(entry) = launch.history_entry {
+        append_history(entry);
+    }
+    Ok(spawned)
+}
+
+/// Spawns a Quick Connect session (`ssh`, `telnet`, `mosh`) from a target string (`user@host[:port]`),
+/// optionally passing a transient password/passphrase through `SSH_ASKPASS` (never on argv).
+#[tauri::command]
+fn spawn_quick_connect(
+    app: AppHandle,
+    pty: State<'_, PtyManager>,
+    target: String,
+    protocol: Option<String>,
+    password: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<SpawnedSession, String> {
+    let mut launch = parse_quick_connect(&target)?;
+    let proto_lower = protocol
+        .as_deref()
+        .unwrap_or("ssh")
+        .trim()
+        .to_ascii_lowercase();
+
+    if proto_lower == "telnet" {
+        let host_arg = launch.args.last().cloned().unwrap_or_default();
+        let host_only = host_arg
+            .rsplit_once('@')
+            .map_or(host_arg.as_str(), |(_, h)| h)
+            .to_string();
+        let port_arg = launch
+            .args
+            .windows(2)
+            .find(|w| w[0] == "-p")
+            .map_or_else(|| "23".to_string(), |w| w[1].clone());
+        launch.program = "telnet".to_string();
+        launch.args = vec![host_only, port_arg];
+        launch.supports_ssh_askpass = false;
+        if let Some(ref mut entry) = launch.history_entry {
+            entry.protocol = "telnet".to_string();
+        }
+    } else if proto_lower == "mosh" {
+        let dest = launch.args.last().cloned().unwrap_or_default();
+        let ssh_port = launch
+            .args
+            .windows(2)
+            .find(|w| w[0] == "-p")
+            .map(|w| w[1].clone());
+        let mut mosh_args = Vec::new();
+        if let Some(p) = ssh_port {
+            mosh_args.push("--ssh".to_string());
+            mosh_args.push(format!("ssh -p {p}"));
+        }
+        mosh_args.push(dest);
+        launch.program = "mosh".to_string();
+        launch.args = mosh_args;
+        if let Some(ref mut entry) = launch.history_entry {
+            entry.protocol = "mosh".to_string();
+        }
+    }
+
+    let mut secret_env = Vec::new();
+    let mut cleanup_paths = Vec::new();
+    if launch.supports_ssh_askpass
+        && let Some(raw_pw) = password.filter(|p| !p.is_empty())
+    {
+        let secret = SecretString::from(raw_pw);
+        if let Ok(script) = ssh_askpass::helper_script(AskpassSlot::Target) {
+            let (env_entries, paths) = ssh_askpass::child_env(&[], Some((&secret, &script)));
+            secret_env = env_entries;
+            cleanup_paths = paths;
+        }
+    }
+
+    let spawned = pty.spawn_command(
+        &app,
+        launch.title,
+        &launch.program,
+        &launch.args,
+        &launch.env,
+        &secret_env,
+        cleanup_paths,
+        cols,
+        rows,
+    )?;
+    if let Some(entry) = launch.history_entry {
+        append_history(entry);
+    }
+    Ok(spawned)
+}
+
+/// Sends keyboard input bytes to an active PTY session.
+#[tauri::command]
+fn write_pty(pty: State<'_, PtyManager>, session_id: String, data: String) -> Result<(), String> {
+    pty.write(&session_id, &data)
+}
+
+/// Resizes an active PTY session when xterm.js dimensions change.
+#[tauri::command]
+fn resize_pty(
+    pty: State<'_, PtyManager>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    pty.resize(&session_id, cols, rows)
+}
+
+/// Closes and terminates an active PTY session.
+#[tauri::command]
+fn close_pty(pty: State<'_, PtyManager>, session_id: String) -> Result<(), String> {
+    pty.close(&session_id)
+}
+
+/// Starts an embedded RDP (`IronRDP`) or VNC (`vnc-rs`) desktop session.
+#[tauri::command]
+async fn start_desktop_session(
+    desktop: State<'_, DesktopManager>,
+    vault: State<'_, VaultState>,
+    input: DesktopStartInput,
+    on_frame: Channel<Response>,
+    on_event: Channel<DesktopEvent>,
+) -> Result<StartedDesktopSession, String> {
+    desktop
+        .start_session(&vault, input, on_frame, on_event)
+        .await
+}
+
+/// Sends pointer motion to an active embedded desktop session.
+#[tauri::command]
+fn desktop_mouse_move(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    x: u16,
+    y: u16,
+    buttons: u8,
+) -> Result<(), String> {
+    desktop.mouse_move(&session_id, x, y, buttons)
+}
+
+/// Sends mouse button press/release events to an active embedded desktop session.
+#[tauri::command]
+fn desktop_mouse_button(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    x: u16,
+    y: u16,
+    button: u8,
+    pressed: bool,
+    vnc_buttons_mask: u8,
+) -> Result<(), String> {
+    desktop.mouse_button(&session_id, x, y, button, pressed, vnc_buttons_mask)
+}
+
+/// Sends scroll wheel events to an active embedded desktop session.
+#[tauri::command]
+fn desktop_wheel(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    x: u16,
+    y: u16,
+    horizontal: i16,
+    vertical: i16,
+    vnc_buttons_mask: u8,
+) -> Result<(), String> {
+    desktop.wheel(&session_id, x, y, horizontal, vertical, vnc_buttons_mask)
+}
+
+/// Sends a keyboard event to an active embedded desktop session.
+#[tauri::command]
+fn desktop_key(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    scancode: Option<u16>,
+    extended: bool,
+    unicode: Option<char>,
+    keysym: Option<u32>,
+    pressed: bool,
+) -> Result<(), String> {
+    desktop.key_event(&session_id, scancode, extended, unicode, keysym, pressed)
+}
+
+/// Sends Ctrl+Alt+Del to an active embedded desktop session.
+#[tauri::command]
+fn desktop_ctrl_alt_del(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+) -> Result<(), String> {
+    desktop.send_ctrl_alt_del(&session_id)
+}
+
+/// Requests a dynamic desktop resize (`MS-RDPEDISP` / RFB `ExtendedDesktopSize`).
+#[tauri::command]
+fn desktop_resize(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    width: u16,
+    height: u16,
+    scale_percent: Option<u32>,
+) -> Result<(), String> {
+    desktop.resize(&session_id, width, height, scale_percent)
+}
+
+/// Requests a full framebuffer repaint from the remote desktop server.
+#[tauri::command]
+fn desktop_refresh(desktop: State<'_, DesktopManager>, session_id: String) -> Result<(), String> {
+    desktop.refresh(&session_id)
+}
+
+/// Pushes local clipboard text to the remote desktop session.
+#[tauri::command]
+fn desktop_clipboard_set(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    text: String,
+) -> Result<(), String> {
+    desktop.set_clipboard(&session_id, text)
+}
+
+/// Types text into the remote desktop as synthetic keystrokes.
+#[tauri::command]
+fn desktop_type_text(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    text: String,
+) -> Result<(), String> {
+    desktop.type_text(&session_id, text)
+}
+
+/// Toggles view-only input gating for an active desktop session.
+#[tauri::command]
+fn desktop_set_view_only(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    desktop.set_view_only(&session_id, enabled)
+}
+
+/// Disconnects and cleans up an active embedded desktop session.
+#[tauri::command]
+fn close_desktop_session(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+) -> Result<(), String> {
+    desktop.close(&session_id)
+}
+
+/// Returns the current vault backend configuration, unlock states, and detected password managers.
+#[tauri::command]
+async fn get_vault_status(vault: State<'_, VaultState>) -> Result<VaultStatusDto, String> {
+    vault.get_status().await
+}
+
+/// Saves updated secret backend settings in `config.toml`.
+#[tauri::command]
+async fn save_vault_settings_cmd(
+    vault: State<'_, VaultState>,
+    input: SaveVaultSettingsInput,
+) -> Result<VaultStatusDto, String> {
+    Box::pin(vault.save_settings(input)).await
+}
+
+/// Unlocks a vault backend (Bitwarden, KeePass `.kdbx`, 1Password, Passbolt, Portable store).
+#[tauri::command]
+async fn unlock_vault_backend_cmd(
+    vault: State<'_, VaultState>,
+    backend: String,
+    secret: SecretString,
+) -> Result<VaultStatusDto, String> {
+    vault.unlock_backend(&backend, secret).await
+}
+
+/// Locks a vault backend and clears its runtime session secret.
+#[tauri::command]
+async fn lock_vault_backend_cmd(
+    vault: State<'_, VaultState>,
+    backend: String,
+) -> Result<VaultStatusDto, String> {
+    vault.lock_backend(&backend).await
+}
+
+/// Checks whether a saved connection has a password available in the vault (never returns the secret).
+#[tauri::command]
+async fn check_connection_secret_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+) -> Result<ConnectionSecretInfoDto, String> {
+    vault.check_connection_secret(&connection_id).await
+}
+
+/// Reveals a saved connection's password from the configured vault on explicit user request,
+/// unlocking the vault backend (e.g. Bitwarden) first when `unlock_secret` is provided.
+#[tauri::command]
+async fn reveal_connection_secret_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    unlock_secret: Option<SecretString>,
+) -> Result<RevealedSecretDto, String> {
+    Box::pin(vault.reveal_connection_secret(&connection_id, unlock_secret)).await
+}
+
+/// Stores or updates a connection's password in the configured secret backend.
+#[tauri::command]
+async fn store_connection_secret_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    username: Option<String>,
+    password: SecretString,
+    domain: Option<String>,
+) -> Result<String, String> {
+    vault
+        .store_for_connection(&connection_id, username, password, domain)
+        .await
+}
+
+/// Removes a connection's stored password from the configured secret backend.
+#[tauri::command]
+async fn delete_connection_secret_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+) -> Result<(), String> {
+    vault.delete_for_connection(&connection_id).await
+}
+
+/// Lists a local directory for the SFTP browser left pane.
+#[tauri::command]
+fn sftp_list_local_cmd(path: Option<String>) -> Result<DirListingDto, String> {
+    list_local_dir(path)
+}
+
+/// Creates a local directory.
+#[tauri::command]
+fn sftp_mkdir_local_cmd(path: String) -> Result<(), String> {
+    mkdir_local(&path)
+}
+
+/// Deletes a local file or directory.
+#[tauri::command]
+fn sftp_delete_local_cmd(path: String) -> Result<(), String> {
+    delete_local(&path)
+}
+
+/// Renames a local file or directory.
+#[tauri::command]
+fn sftp_rename_local_cmd(old_path: String, new_path: String) -> Result<(), String> {
+    rename_local(&old_path, &new_path)
+}
+
+/// Lists a remote directory over SFTP for the right pane.
+#[tauri::command]
+async fn sftp_list_remote_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    path: Option<String>,
+) -> Result<DirListingDto, String> {
+    list_remote_dir(&vault, &connection_id, path).await
+}
+
+/// Uploads a local file or folder to the remote host over SFTP.
+#[tauri::command]
+async fn sftp_upload_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    local_path: String,
+    remote_dir: String,
+    is_dir: bool,
+) -> Result<String, String> {
+    upload_to_remote(&vault, &connection_id, &local_path, &remote_dir, is_dir).await
+}
+
+/// Downloads a remote file or folder into a local directory over SFTP.
+#[tauri::command]
+async fn sftp_download_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    remote_path: String,
+    local_dir: String,
+    is_dir: bool,
+) -> Result<String, String> {
+    download_from_remote(&vault, &connection_id, &remote_path, &local_dir, is_dir).await
+}
+
+/// Creates a remote directory via SFTP.
+#[tauri::command]
+async fn sftp_mkdir_remote_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    remote_path: String,
+) -> Result<(), String> {
+    mkdir_remote(&vault, &connection_id, &remote_path).await
+}
+
+/// Deletes a remote file or empty directory via SFTP.
+#[tauri::command]
+async fn sftp_delete_remote_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    remote_path: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    delete_remote(&vault, &connection_id, &remote_path, is_dir).await
+}
+
+/// Renames a remote file or directory via SFTP.
+#[tauri::command]
+async fn sftp_rename_remote_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    old_path: String,
+    new_path: String,
+) -> Result<(), String> {
+    rename_remote(&vault, &connection_id, &old_path, &new_path).await
+}
+
+/// Opens a validated `http://` or `https://` URL in the system default browser.
+#[tauri::command]
+fn open_external_url_cmd(url: String) -> Result<(), String> {
+    open_external_url(&url)
+}
+
+/// Starts agentless SSH remote host monitoring (CPU/RAM/Disk/Net/Load) for a terminal session.
+#[tauri::command]
+async fn start_monitoring_cmd(
+    monitoring: State<'_, MonitoringManager>,
+    vault: State<'_, VaultState>,
+    session_id: String,
+    connection_id: String,
+    on_event: Channel<MonitoringEventDto>,
+) -> Result<(), String> {
+    monitoring
+        .start(&vault, session_id, connection_id, on_event)
+        .await
+}
+
+/// Stops remote host monitoring for a terminal session.
+#[tauri::command]
+async fn stop_monitoring_cmd(
+    monitoring: State<'_, MonitoringManager>,
+    session_id: String,
+) -> Result<(), String> {
+    monitoring.stop(&session_id).await;
+    Ok(())
+}
+
+/// Creates a Proxmox VE or custom script dynamic folder in `groups.toml`.
+#[tauri::command]
+fn create_dynamic_group_cmd(input: CreateDynamicGroupInput) -> Result<InventorySnapshot, String> {
+    create_dynamic_group(input)
+}
+
+/// Refreshes a Proxmox VE or script dynamic folder and updates its discovered hosts.
+#[tauri::command]
+async fn refresh_dynamic_folder_cmd(
+    vault: State<'_, VaultState>,
+    group_id: String,
+) -> Result<DynamicRefreshSummaryDto, String> {
+    refresh_dynamic_folder(&vault, &group_id).await
+}
+
+/// Detects installed protocol clients, Zero Trust CLIs, kubectl, and OpenH264.
+#[tauri::command]
+async fn detect_clients_tools_cmd() -> Result<ClientsToolsDto, String> {
+    tokio::task::spawn_blocking(detect_clients_and_tools)
+        .await
+        .map_err(|e| format!("Detection task failed: {e}"))
+}
+
+/// Returns SSH agent status, loaded keys, and available key files in `~/.ssh/`.
+#[tauri::command]
+async fn get_ssh_agent_info_cmd() -> Result<SshAgentInfoDto, String> {
+    tokio::task::spawn_blocking(get_ssh_agent_info)
+        .await
+        .map_err(|e| format!("SSH agent query failed: {e}"))
+}
+
+/// Starts `ssh-agent` and returns refreshed status.
+#[tauri::command]
+async fn start_ssh_agent_cmd() -> Result<SshAgentInfoDto, String> {
+    tokio::task::spawn_blocking(start_ssh_agent)
+        .await
+        .map_err(|e| format!("SSH agent start failed: {e}"))?
+}
+
+/// Loads a private key file into `ssh-agent`.
+#[tauri::command]
+async fn add_ssh_agent_key_cmd(path: String) -> Result<SshAgentInfoDto, String> {
+    tokio::task::spawn_blocking(move || add_ssh_agent_key(&path))
+        .await
+        .map_err(|e| format!("SSH agent add failed: {e}"))?
+}
+
+/// Removes a private key file from `ssh-agent`.
+#[tauri::command]
+async fn remove_ssh_agent_key_cmd(path: String) -> Result<SshAgentInfoDto, String> {
+    tokio::task::spawn_blocking(move || remove_ssh_agent_key(&path))
+        .await
+        .map_err(|e| format!("SSH agent remove failed: {e}"))?
+}
+
+/// Lists all keybinding categories with default and overridden accelerators.
+#[tauri::command]
+fn list_keybindings_cmd() -> Result<Vec<KeybindingGroupDto>, String> {
+    list_keybindings()
+}
+
+/// Sets or clears a keybinding override.
+#[tauri::command]
+fn set_keybinding_override_cmd(
+    action: String,
+    accel: Option<String>,
+) -> Result<Vec<KeybindingGroupDto>, String> {
+    set_keybinding_override(&action, accel)
+}
+
+/// Resets all keybinding overrides to defaults.
+#[tauri::command]
+fn reset_all_keybindings_cmd() -> Result<Vec<KeybindingGroupDto>, String> {
+    reset_all_keybindings()
+}
+
+/// Clears per-connection monitoring overrides across all saved connections.
+#[tauri::command]
+fn reset_monitoring_overrides_cmd() -> Result<usize, String> {
+    reset_monitoring_overrides()
+}
+
+/// Returns Cloud Sync directory status, synced groups, and cloud `.rcn` files.
+#[tauri::command]
+fn get_cloud_sync_status_cmd() -> Result<CloudSyncStatusDto, String> {
+    get_cloud_sync_status()
+}
+
+/// Creates a ZIP backup archive of configuration files.
+#[tauri::command]
+fn backup_settings_archive_cmd(
+    dest_path: Option<String>,
+) -> Result<BackupArchiveResultDto, String> {
+    backup_settings_archive(dest_path)
+}
+
+/// Restores configuration files from a ZIP backup archive.
+#[tauri::command]
+fn restore_settings_archive_cmd(src_path: String) -> Result<u32, String> {
+    restore_settings_archive(&src_path)
+}
+
+/// Resets all application settings to factory defaults.
+#[tauri::command]
+fn reset_all_settings_cmd() -> Result<SettingsDto, String> {
+    reset_all_settings()
+}
+
+/// Returns available terminal theme names (including `Follow System`).
+#[tauri::command]
+fn list_terminal_themes_cmd() -> Vec<String> {
+    list_terminal_themes()
+}
+
+/// Toggles the pinned/favorite status of a saved connection.
+#[tauri::command]
+fn toggle_connection_favorite_cmd(connection_id: String) -> Result<InventorySnapshot, String> {
+    toggle_connection_favorite(&connection_id)
+}
+
+/// Renames a saved connection in place.
+#[tauri::command]
+fn rename_connection_cmd(
+    connection_id: String,
+    new_name: String,
+) -> Result<InventorySnapshot, String> {
+    rename_connection(&connection_id, &new_name)
+}
+
+/// Duplicates a saved connection.
+#[tauri::command]
+fn duplicate_connection_cmd(connection_id: String) -> Result<InventorySnapshot, String> {
+    duplicate_connection(&connection_id)
+}
+
+/// Duplicates a saved connection across a numeric range.
+#[tauri::command]
+fn duplicate_connection_range_cmd(
+    connection_id: String,
+    name_template: String,
+    host_template: String,
+    start: u32,
+    end: u32,
+) -> Result<InventorySnapshot, String> {
+    duplicate_connection_range(&connection_id, &name_template, &host_template, start, end)
+}
+
+/// Returns the formatted CLI command preview for a saved connection.
+#[tauri::command]
+fn connection_command_preview_cmd(connection_id: String) -> Result<String, String> {
+    connection_command_preview(&connection_id)
+}
+
+/// Performs an async TCP reachability check ("Check if Online") for a saved connection.
+#[tauri::command]
+async fn check_connection_online_cmd(connection_id: String) -> Result<HostOnlineCheckDto, String> {
+    check_connection_online(&connection_id).await
+}
+
+/// Reads recent session log files matching a saved connection.
+#[tauri::command]
+fn read_connection_session_logs_cmd(connection_id: String) -> Result<SessionLogsDto, String> {
+    read_connection_session_logs(&connection_id)
+}
+
+/// Launches an SSH tool command (edit remote file, ssh-copy-id, run local script, browser tunnel)
+/// inside a new PTY terminal tab, using Vault `SSH_ASKPASS` when available.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri command handler receives AppHandle, two States, and five RPC parameters"
+)]
+#[tauri::command]
+async fn spawn_connection_tool_cmd(
+    app: AppHandle,
+    pty: State<'_, PtyManager>,
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    tool_kind: String,
+    arg: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<SpawnedSession, String> {
+    let launch = resolve_connection_tool_launch(&connection_id, &tool_kind, arg.as_deref())?;
+
+    let mut secret_env = Vec::new();
+    let mut cleanup_paths = Vec::new();
+
+    if launch.supports_ssh_askpass
+        && let Some((conn, groups, settings)) = launch.vault_context
+        && let Ok(Some(creds)) = vault
+            .resolve_for_connection(&conn, &groups, &settings)
+            .await
+        && let Some(password) = creds.password
+    {
+        match ssh_askpass::helper_script(AskpassSlot::Target) {
+            Ok(script) => {
+                let (env_entries, paths) = ssh_askpass::child_env(&[], Some((&password, &script)));
+                secret_env = env_entries;
+                cleanup_paths = paths;
+            }
+            Err(err) => {
+                tracing::warn!(%err, "Failed to prepare SSH_ASKPASS helper script");
+            }
+        }
+    }
+
+    pty.spawn_command(
+        &app,
+        launch.title,
+        &launch.program,
+        &launch.args,
+        &launch.env,
+        &secret_env,
+        cleanup_paths,
+        cols,
+        rows,
+    )
+}
+
+/// Loads full 6-section details for an existing saved connection.
+#[tauri::command]
+fn get_connection_detail_cmd(connection_id: String) -> Result<ConnectionDetailDto, String> {
+    get_connection_detail(&connection_id)
+}
+
+/// Saves full 6-section details for a new or existing connection.
+#[tauri::command]
+fn save_connection_detail_cmd(
+    input: ConnectionDetailDto,
+) -> Result<SaveConnectionDetailResult, String> {
+    save_connection_detail(input)
+}
+
+/// Tests raw TCP reachability for a host & port before saving a connection.
+#[tauri::command]
+async fn test_host_port_cmd(host: String, port: u16) -> Result<HostOnlineCheckDto, String> {
+    test_host_port(&host, port).await
+}
+
+/// Lists all supported connection import sources with live availability detection.
+#[tauri::command]
+async fn list_import_sources_cmd() -> Result<Vec<ImportSourceDto>, String> {
+    tokio::task::spawn_blocking(list_import_sources)
+        .await
+        .map_err(|e| format!("Failed to probe import sources: {e}"))
+}
+
+/// Opens a native OS file picker and returns the chosen path (or `None` if cancelled).
+#[tauri::command]
+async fn pick_import_file_cmd(
+    title: String,
+    extensions: Vec<String>,
+) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || pick_import_file(&title, &extensions))
+        .await
+        .map_err(|e| format!("File picker failed: {e}"))?
+}
+
+/// Executes the chosen import source (auto-detected or from a selected file) and merges connections.
+#[tauri::command]
+async fn run_import_source_cmd(
+    source_id: String,
+    file_path: Option<String>,
+) -> Result<ImportAppliedDto, String> {
+    tokio::task::spawn_blocking(move || run_import_source(&source_id, file_path.as_deref()))
+        .await
+        .map_err(|e| format!("Import task failed: {e}"))?
+}
+
+/// Boots the Nook Tauri application.
+///
+/// # Panics
+/// Panics if Tauri fails to initialize the desktop runtime or main window.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Tauri Builder::invoke_handler! registers all IPC commands in one flat macro table"
+)]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .try_init();
+
+    tauri::Builder::default()
+        .manage(PtyManager::new())
+        .manage(DesktopManager::new())
+        .manage(VaultState::new())
+        .manage(MonitoringManager::new())
+        .invoke_handler(tauri::generate_handler![
+            get_inventory,
+            save_connection_cmd,
+            delete_connection_cmd,
+            create_group_cmd,
+            set_group_expanded_cmd,
+            update_group_cmd,
+            delete_group_cmd,
+            move_connection_cmd,
+            get_snippets,
+            save_snippet_cmd,
+            delete_snippet_cmd,
+            get_history,
+            clear_history_cmd,
+            get_settings,
+            save_settings_cmd,
+            preview_ssh_config_import_cmd,
+            apply_ssh_config_import_cmd,
+            spawn_local_shell,
+            spawn_connection,
+            spawn_quick_connect,
+            write_pty,
+            resize_pty,
+            close_pty,
+            start_desktop_session,
+            desktop_mouse_move,
+            desktop_mouse_button,
+            desktop_wheel,
+            desktop_key,
+            desktop_ctrl_alt_del,
+            desktop_resize,
+            desktop_refresh,
+            desktop_clipboard_set,
+            desktop_type_text,
+            desktop_set_view_only,
+            close_desktop_session,
+            get_vault_status,
+            save_vault_settings_cmd,
+            unlock_vault_backend_cmd,
+            lock_vault_backend_cmd,
+            check_connection_secret_cmd,
+            reveal_connection_secret_cmd,
+            store_connection_secret_cmd,
+            delete_connection_secret_cmd,
+            sftp_list_local_cmd,
+            sftp_mkdir_local_cmd,
+            sftp_delete_local_cmd,
+            sftp_rename_local_cmd,
+            sftp_list_remote_cmd,
+            sftp_upload_cmd,
+            sftp_download_cmd,
+            sftp_mkdir_remote_cmd,
+            sftp_delete_remote_cmd,
+            sftp_rename_remote_cmd,
+            open_external_url_cmd,
+            start_monitoring_cmd,
+            stop_monitoring_cmd,
+            create_dynamic_group_cmd,
+            refresh_dynamic_folder_cmd,
+            detect_clients_tools_cmd,
+            get_ssh_agent_info_cmd,
+            start_ssh_agent_cmd,
+            add_ssh_agent_key_cmd,
+            remove_ssh_agent_key_cmd,
+            list_keybindings_cmd,
+            set_keybinding_override_cmd,
+            reset_all_keybindings_cmd,
+            reset_monitoring_overrides_cmd,
+            get_cloud_sync_status_cmd,
+            backup_settings_archive_cmd,
+            restore_settings_archive_cmd,
+            reset_all_settings_cmd,
+            list_terminal_themes_cmd,
+            toggle_connection_favorite_cmd,
+            rename_connection_cmd,
+            duplicate_connection_cmd,
+            duplicate_connection_range_cmd,
+            connection_command_preview_cmd,
+            check_connection_online_cmd,
+            read_connection_session_logs_cmd,
+            spawn_connection_tool_cmd,
+            get_connection_detail_cmd,
+            save_connection_detail_cmd,
+            test_host_port_cmd,
+            list_import_sources_cmd,
+            pick_import_file_cmd,
+            run_import_source_cmd,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Nook");
+}

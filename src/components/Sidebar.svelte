@@ -1,0 +1,745 @@
+<script lang="ts">
+  import TreeNode from "./TreeNode.svelte";
+  import ConnectionIcon from "./ConnectionIcon.svelte";
+  import SnippetsPanel from "./SnippetsPanel.svelte";
+  import ActivitiesPanel from "./ActivitiesPanel.svelte";
+  import { store } from "../lib/stores.svelte";
+
+  let { searchInput = $bindable<HTMLInputElement | null>(null) } = $props();
+
+  const tree = $derived(store.buildTree());
+  const activeIds = $derived(store.activeConnectionIds());
+  const availableTags = $derived(store.availableFilterTags());
+  const filtersActive = $derived(store.hasActiveFilters());
+
+  let resizing = $state(false);
+  let filterMenuOpen = $state(false);
+  let dragOverRoot = $state(false);
+  let dragOverUngroupedId = $state<string | null>(null);
+
+  const TYPE_FILTERS: { id: "active" | "proxmox" | "ssh" | "vnc_rdp"; label: string }[] = [
+    { id: "active", label: "Active Sessions" },
+    { id: "proxmox", label: "Proxmox (PVE)" },
+    { id: "ssh", label: "SSH" },
+    { id: "vnc_rdp", label: "VNC / RDP" },
+  ];
+
+  function handleWindowClick(): void {
+    if (filterMenuOpen) {
+      filterMenuOpen = false;
+    }
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent): void {
+    if (e.key === "Escape" && filterMenuOpen) {
+      filterMenuOpen = false;
+    }
+  }
+
+  function startResize(e: MouseEvent): void {
+    e.preventDefault();
+    resizing = true;
+    const startX = e.clientX;
+    const startWidth = store.sidebarWidth;
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(440, Math.max(210, startWidth + (ev.clientX - startX)));
+      store.sidebarWidth = next;
+    };
+
+    const onUp = () => {
+      resizing = false;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+</script>
+
+<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
+
+{#if store.sidebarOpen && !store.settingsOpen}
+  <aside class="sidebar" style="width: {store.sidebarWidth}px">
+    {#if store.activeRail === "snippets"}
+      <SnippetsPanel />
+    {:else if store.activeRail === "activities"}
+      <ActivitiesPanel />
+    {:else}
+      <div class="search-row">
+        <div class="search-box">
+          <svg
+            class="search-icon"
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          >
+            <circle cx="7.2" cy="7.2" r="4.6" />
+            <path d="M10.8 10.8 14 14" stroke-linecap="round" />
+          </svg>
+          <input
+            bind:this={searchInput}
+            type="text"
+            placeholder="Search..."
+            bind:value={store.searchQuery}
+          />
+          {#if store.searchQuery}
+            <button
+              class="clear-btn"
+              aria-label="Clear search"
+              onclick={() => (store.searchQuery = "")}
+            >
+              ×
+            </button>
+          {/if}
+        </div>
+
+        <button
+          class={["tool-btn", store.sortMode !== "order" && "active"]}
+          title={`Sort connections (${store.sortMode})`}
+          aria-label="Sort connections"
+          onclick={() => store.cycleSortMode()}
+        >
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 3.5v9M3 10.5l2 2 2-2M11 12.5v-9M9 5.5l2-2 2 2" />
+          </svg>
+        </button>
+
+        <div class="filter-anchor">
+          <button
+            class={["tool-btn", (filtersActive || filterMenuOpen) && "active"]}
+            title="Filter connections"
+            aria-label="Filter connections"
+            aria-expanded={filterMenuOpen}
+            onclick={(e) => {
+              e.stopPropagation();
+              filterMenuOpen = !filterMenuOpen;
+            }}
+          >
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2.5 4h11M4.5 8h7M6.5 12h3" />
+            </svg>
+          </button>
+
+          {#if filterMenuOpen}
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="filter-popover" onclick={(e) => e.stopPropagation()}>
+              <div class="fp-section">
+                <div class="fp-head">FILTER BY TYPE</div>
+                <button
+                  type="button"
+                  class={["fp-item", !filtersActive && "checked"]}
+                  onclick={() => store.clearAllFilters()}
+                >
+                  <span class={["fp-check", !filtersActive && "on"]}>
+                    {#if !filtersActive}
+                      <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M2.2 6.4 4.8 9l5-5.6" />
+                      </svg>
+                    {/if}
+                  </span>
+                  <span>All</span>
+                </button>
+
+                {#each TYPE_FILTERS as item (item.id)}
+                  <button
+                    type="button"
+                    class={["fp-item", store.filterTypes.includes(item.id) && "checked"]}
+                    onclick={() => store.toggleFilterType(item.id)}
+                  >
+                    <span class={["fp-box", store.filterTypes.includes(item.id) && "on"]}>
+                      {#if store.filterTypes.includes(item.id)}
+                        <svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M2.2 6.4 4.8 9l5-5.6" />
+                        </svg>
+                      {/if}
+                    </span>
+                    <span>{item.label}</span>
+                  </button>
+                {/each}
+              </div>
+
+              <div class="fp-divider"></div>
+
+              <div class="fp-section">
+                <div class="fp-head">STATUS &amp; TAGS</div>
+                <button
+                  type="button"
+                  class={["fp-item", store.filterFavorites && "checked"]}
+                  onclick={() => (store.filterFavorites = !store.filterFavorites)}
+                >
+                  <span class={["fp-box", store.filterFavorites && "on"]}>
+                    {#if store.filterFavorites}
+                      <svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M2.2 6.4 4.8 9l5-5.6" />
+                      </svg>
+                    {/if}
+                  </span>
+                  <span>Favorites / Starred</span>
+                </button>
+
+                {#each availableTags.slice(0, 8) as tag (tag)}
+                  <button
+                    type="button"
+                    class={["fp-item", store.filterTags.includes(tag) && "checked"]}
+                    onclick={() => store.toggleFilterTag(tag)}
+                  >
+                    <span class={["fp-box", store.filterTags.includes(tag) && "on"]}>
+                      {#if store.filterTags.includes(tag)}
+                        <svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M2.2 6.4 4.8 9l5-5.6" />
+                        </svg>
+                      {/if}
+                    </span>
+                    <span class="fp-tag-label">{tag}</span>
+                  </button>
+                {/each}
+              </div>
+
+              <div class="fp-footer">
+                <button
+                  type="button"
+                  class="fp-clear"
+                  onclick={() => {
+                    store.clearAllFilters();
+                    filterMenuOpen = false;
+                  }}
+                >
+                  Clear Filters
+                </button>
+                <button
+                  type="button"
+                  class="fp-reset"
+                  onclick={() => store.clearAllFilters()}
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+          {/if}
+        </div>
+      </div>
+
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class={["tree-scroll", dragOverRoot && "drag-root"]}
+        ondragover={(e) => {
+          if (!store.draggingConnectionId) return;
+          e.preventDefault();
+          dragOverRoot = true;
+        }}
+        ondragleave={(e) => {
+          if (e.target === e.currentTarget) dragOverRoot = false;
+        }}
+        ondrop={(e) => {
+          e.preventDefault();
+          dragOverRoot = false;
+          const draggedId = store.draggingConnectionId || e.dataTransfer?.getData("text/plain");
+          store.draggingConnectionId = null;
+          if (!draggedId) return;
+          void store.moveConnectionToGroup(draggedId, null, null);
+        }}
+      >
+        {#if store.loading}
+          <div class="empty-state">Loading RustConn inventory…</div>
+        {:else if store.loadError}
+          <div class="empty-state error">
+            <p>Could not read RustConn config:</p>
+            <small>{store.loadError}</small>
+          </div>
+        {:else if tree.roots.length === 0 && tree.ungrouped.length === 0}
+          <div class="empty-state">
+            {#if store.searchQuery || filtersActive}
+              No matching connections.
+            {:else}
+              No saved connections found.
+            {/if}
+          </div>
+        {:else}
+          {#each tree.roots as node (node.group.id)}
+            <TreeNode {node} depth={0} {activeIds} />
+          {/each}
+
+          {#each tree.ungrouped as conn (conn.id)}
+            <button
+              class={[
+                "ungrouped-row",
+                store.selectedConnectionId === conn.id && "selected",
+                store.draggingConnectionId === conn.id && "dragging",
+                dragOverUngroupedId === conn.id && "drop-before",
+              ]}
+              style="padding-left: {tree.roots.length > 0 ? 28 : 12}px"
+              draggable="true"
+              ondragstart={(e) => {
+                store.draggingConnectionId = conn.id;
+                e.dataTransfer?.setData("text/plain", conn.id);
+              }}
+              ondragend={() => {
+                store.draggingConnectionId = null;
+                dragOverRoot = false;
+                dragOverUngroupedId = null;
+              }}
+              ondragover={(e) => {
+                if (!store.draggingConnectionId || store.draggingConnectionId === conn.id) return;
+                e.preventDefault();
+                e.stopPropagation();
+                dragOverUngroupedId = conn.id;
+              }}
+              ondragleave={() => {
+                if (dragOverUngroupedId === conn.id) dragOverUngroupedId = null;
+              }}
+              ondrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dragOverUngroupedId = null;
+                dragOverRoot = false;
+                const draggedId = store.draggingConnectionId || e.dataTransfer?.getData("text/plain");
+                store.draggingConnectionId = null;
+                if (!draggedId || draggedId === conn.id) return;
+                void store.moveConnectionToGroup(draggedId, null, conn.id);
+              }}
+              onclick={() => (store.selectedConnectionId = conn.id)}
+              ondblclick={() => void store.openConnection(conn)}
+              oncontextmenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                store.groupContextMenu = null;
+                store.tabContextMenu = null;
+                store.selectedConnectionId = conn.id;
+                store.contextMenu = { x: e.clientX, y: e.clientY, connection: conn };
+              }}
+              title={`${conn.name} (${conn.host}:${conn.port}) — Double-click to connect · Right-click for options · Drag to move`}
+            >
+              <span class="row-icon">
+                <ConnectionIcon {conn} />
+              </span>
+              <span class="label">{conn.name}</span>
+              {#if conn.is_pinned}
+                <span class="fav-star" title="Favorite">★</span>
+              {/if}
+              {#if activeIds.has(conn.id)}
+                <span class="live-dot" title="Connected"></span>
+              {:else if store.onlineCheckMap[conn.id] === "online"}
+                <span class="live-dot" title="Online"></span>
+              {:else if store.onlineCheckMap[conn.id] === "offline"}
+                <span class="offline-dot" title="Offline"></span>
+              {:else if store.onlineCheckMap[conn.id] === "checking"}
+                <span class="checking-dot" title="Checking…"></span>
+              {/if}
+            </button>
+          {/each}
+        {/if}
+      </div>
+
+      <footer class="sidebar-footer" title={store.configDir}>
+        <span>{store.connections.length} hosts · {store.groups.length} groups</span>
+        <div class="footer-btns">
+          <button
+            class="footer-btn"
+            title="New Connection (Ctrl+N)"
+            aria-label="New Connection"
+            onclick={() => store.openNewConnectionModal()}
+          >
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7">
+              <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button
+            class="footer-btn"
+            title="New Group"
+            aria-label="New Group"
+            onclick={() => store.openGroupModal("standard")}
+          >
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+              <path d="M2 4.5A1.2 1.2 0 0 1 3.2 3.3h3l1.3 1.3h5.3A1.2 1.2 0 0 1 14 5.8v5.9a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.7V4.5Z" />
+            </svg>
+          </button>
+          <button
+            class="footer-btn"
+            title="Reload RustConn config"
+            aria-label="Reload RustConn config"
+            onclick={() => void store.loadInventory()}
+          >
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <path d="M13 8a5 5 0 1 1-1.3-3.4M13 3v2.5h-2.5" />
+            </svg>
+          </button>
+        </div>
+      </footer>
+    {/if}
+
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class={["resize-handle", resizing && "active"]}
+      role="separator"
+      aria-orientation="vertical"
+      onmousedown={startResize}
+    ></div>
+  </aside>
+{/if}
+
+<style>
+  .sidebar {
+    position: relative;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-height: 0;
+  }
+
+  .search-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 10px 10px 8px;
+  }
+
+  .search-box {
+    flex: 1;
+    height: 30px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    gap: 6px;
+    min-width: 0;
+    transition: border-color 0.12s ease;
+  }
+
+  .search-box:focus-within {
+    border-color: var(--border-strong);
+  }
+
+  .search-icon {
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .search-box input {
+    background: transparent;
+    border: none;
+    outline: none;
+    width: 100%;
+    font-size: 12.5px;
+    color: var(--text-primary);
+  }
+
+  .search-box input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .clear-btn {
+    color: var(--text-muted);
+    font-size: 15px;
+    line-height: 1;
+    padding: 0 2px;
+  }
+
+  .clear-btn:hover {
+    color: var(--text-primary);
+  }
+
+  .tool-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  }
+
+  .tool-btn:hover {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
+  .tool-btn.active {
+    border-color: var(--accent-blue);
+    color: var(--text-primary);
+  }
+
+  .filter-anchor {
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .filter-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 196px;
+    border-radius: 9px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-strong);
+    box-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.58),
+      0 2px 6px rgba(0, 0, 0, 0.35);
+    padding: 6px;
+    z-index: 60;
+  }
+
+  .fp-section {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .fp-head {
+    padding: 5px 7px 4px;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    text-transform: uppercase;
+  }
+
+  .fp-item {
+    width: 100%;
+    height: 27px;
+    padding: 0 7px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    text-align: left;
+    transition: background-color 0.1s ease, color 0.1s ease;
+  }
+
+  .fp-item:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .fp-item.checked {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
+  .fp-check {
+    width: 13px;
+    height: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent-blue);
+    flex-shrink: 0;
+  }
+
+  .fp-box {
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    flex-shrink: 0;
+  }
+
+  .fp-box.on {
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
+  }
+
+  .fp-tag-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .fp-divider {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 5px 4px;
+  }
+
+  .fp-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 7px 3px;
+    margin-top: 4px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 11.5px;
+  }
+
+  .fp-clear {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+
+  .fp-clear:hover {
+    color: var(--accent-blue-hover);
+  }
+
+  .fp-reset {
+    color: var(--text-muted);
+  }
+
+  .fp-reset:hover {
+    color: var(--text-primary);
+  }
+
+  .tree-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 2px 6px 10px;
+  }
+
+  .tree-scroll.drag-root {
+    background: rgba(47, 109, 246, 0.05);
+  }
+
+  .ungrouped-row {
+    width: 100%;
+    height: 29px;
+    padding: 0 10px 0 12px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-secondary);
+    text-align: left;
+  }
+
+  .ungrouped-row.dragging {
+    opacity: 0.45;
+  }
+
+  .ungrouped-row.drop-before {
+    box-shadow: inset 0 2px 0 var(--accent-blue);
+  }
+
+  .ungrouped-row:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .ungrouped-row.selected {
+    background: var(--bg-active-row);
+    color: var(--text-primary);
+  }
+
+  .ungrouped-row .row-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .ungrouped-row .label {
+    font-size: 12.8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .live-dot {
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: var(--status-green);
+    flex-shrink: 0;
+  }
+
+  .empty-state {
+    padding: 20px 12px;
+    color: var(--text-muted);
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .empty-state.error {
+    color: var(--status-red);
+  }
+
+  .sidebar-footer {
+    height: 30px;
+    padding: 0 8px 0 10px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .footer-btns {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .footer-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+  }
+
+  .footer-btn:hover {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
+  .resize-handle {
+    position: absolute;
+    top: 0;
+    right: -3px;
+    width: 6px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 10;
+  }
+
+  .resize-handle:hover,
+  .resize-handle.active {
+    background: rgba(47, 109, 246, 0.35);
+  }
+
+  .fav-star {
+    font-size: 10.5px;
+    color: var(--status-amber);
+    flex-shrink: 0;
+    line-height: 1;
+  }
+
+  .offline-dot {
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: var(--status-red);
+    flex-shrink: 0;
+  }
+
+  .checking-dot {
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: var(--status-amber);
+    flex-shrink: 0;
+  }
+</style>

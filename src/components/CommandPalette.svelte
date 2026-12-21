@@ -1,0 +1,274 @@
+<script lang="ts">
+  import { store } from "../lib/stores.svelte";
+
+  interface PaletteItem {
+    id: string;
+    label: string;
+    detail: string;
+    badge: string;
+    run: () => void;
+  }
+
+  let query = $state("");
+  let selectedIdx = $state(0);
+  let inputEl = $state<HTMLInputElement | null>(null);
+
+  $effect(() => {
+    if (store.commandPaletteOpen) {
+      query = "";
+      selectedIdx = 0;
+      requestAnimationFrame(() => inputEl?.focus());
+    }
+  });
+
+  const items = $derived.by<PaletteItem[]>(() => {
+    const q = query.trim().toLowerCase();
+    const list: PaletteItem[] = [];
+
+    // Commands
+    const actions: PaletteItem[] = [
+      {
+        id: "cmd-local",
+        label: "Open Local Shell",
+        detail: "Start a new local interactive terminal tab",
+        badge: "Action",
+        run: () => void store.openLocalShell(),
+      },
+      {
+        id: "cmd-new-conn",
+        label: "New Connection",
+        detail: "Add a saved SSH, RDP, VNC, or SFTP host",
+        badge: "Action",
+        run: () => store.openNewConnectionModal(),
+      },
+      {
+        id: "cmd-new-group",
+        label: "New Group",
+        detail: "Create a folder to organize connections",
+        badge: "Action",
+        run: () => (store.groupModalOpen = true),
+      },
+      {
+        id: "cmd-qc",
+        label: "Quick Connect",
+        detail: "Connect immediately to user@host[:port]",
+        badge: "Action",
+        run: () => (store.quickConnectOpen = true),
+      },
+      {
+        id: "cmd-import",
+        label: "Import from ~/.ssh/config",
+        detail: "Preview and import OpenSSH hosts",
+        badge: "Action",
+        run: () => (store.importModalOpen = true),
+      },
+      {
+        id: "cmd-settings",
+        label: "Open Settings",
+        detail: "Configure terminal font, cursor, and network",
+        badge: "Action",
+        run: () => store.openSettingsTab(),
+      },
+      {
+        id: "cmd-split-r",
+        label: "Toggle Split Right",
+        detail: "Show two panes side by side",
+        badge: "Layout",
+        run: () => store.toggleSplit("right"),
+      },
+      {
+        id: "cmd-split-d",
+        label: "Toggle Split Down",
+        detail: "Stack two panes vertically",
+        badge: "Layout",
+        run: () => store.toggleSplit("down"),
+      },
+    ];
+
+    for (const c of store.connections) {
+      list.push({
+        id: `conn-${c.id}`,
+        label: c.name,
+        detail: `${c.username ? `${c.username}@` : ""}${c.host}:${c.port}`,
+        badge: c.protocol.toUpperCase(),
+        run: () => void store.openConnection(c),
+      });
+    }
+
+    for (const s of store.snippets) {
+      list.push({
+        id: `snip-${s.id}`,
+        label: `Run Snippet: ${s.name}`,
+        detail: s.command,
+        badge: "Snippet",
+        run: () => void store.runSnippetInActiveTerminal(s, true),
+      });
+    }
+
+    const combined = [...actions, ...list];
+    if (!q) return combined.slice(0, 30);
+
+    return combined
+      .filter(
+        (item) =>
+          item.label.toLowerCase().includes(q) ||
+          item.detail.toLowerCase().includes(q) ||
+          item.badge.toLowerCase().includes(q),
+      )
+      .slice(0, 30);
+  });
+
+  function execute(item: PaletteItem): void {
+    store.commandPaletteOpen = false;
+    item.run();
+  }
+
+  function handleKeydown(e: KeyboardEvent): void {
+    if (e.key === "Escape") {
+      store.commandPaletteOpen = false;
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      selectedIdx = Math.min(items.length - 1, selectedIdx + 1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      selectedIdx = Math.max(0, selectedIdx - 1);
+    } else if (e.key === "Enter" && items[selectedIdx]) {
+      e.preventDefault();
+      execute(items[selectedIdx]);
+    }
+  }
+</script>
+
+{#if store.commandPaletteOpen}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="backdrop"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) store.commandPaletteOpen = false;
+    }}
+  >
+    <div class="palette">
+      <input
+        bind:this={inputEl}
+        type="text"
+        placeholder="Type a host, snippet, or command…"
+        bind:value={query}
+        oninput={() => (selectedIdx = 0)}
+        onkeydown={handleKeydown}
+      />
+
+      <div class="results">
+        {#if items.length === 0}
+          <div class="empty">No matching commands or hosts.</div>
+        {:else}
+          {#each items as item, idx (item.id)}
+            <button
+              class={["row", idx === selectedIdx && "active"]}
+              onmouseenter={() => (selectedIdx = idx)}
+              onclick={() => execute(item)}
+            >
+              <div class="row-copy">
+                <strong>{item.label}</strong>
+                <span>{item.detail}</span>
+              </div>
+              <span class="badge">{item.badge}</span>
+            </button>
+          {/each}
+        {/if}
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.52);
+    backdrop-filter: blur(2px);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 13vh;
+    z-index: 120;
+  }
+
+  .palette {
+    width: min(560px, calc(100vw - 32px));
+    background: #1b1b20;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 28px 64px rgba(0, 0, 0, 0.65);
+  }
+
+  input {
+    width: 100%;
+    height: 44px;
+    padding: 0 16px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--border-subtle);
+    outline: none;
+    font-size: 14px;
+  }
+
+  .results {
+    max-height: 360px;
+    overflow-y: auto;
+    padding: 6px;
+  }
+
+  .empty {
+    padding: 20px;
+    text-align: center;
+    color: var(--text-muted);
+  }
+
+  .row {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    text-align: left;
+  }
+
+  .row.active {
+    background: var(--bg-elevated);
+  }
+
+  .row-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .row-copy strong {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .row-copy span {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+</style>

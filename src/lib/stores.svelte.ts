@@ -1,0 +1,1715 @@
+import {
+  DEFAULT_SETTINGS,
+  applySshConfigImport,
+  checkConnectionOnline,
+  clearHistory,
+  closeDesktopSession,
+  closePty,
+  createDynamicGroup,
+  createGroup,
+  deleteConnection,
+  deleteGroup,
+  deleteSnippet,
+  duplicateConnection,
+  duplicateConnectionRange,
+  getConnectionCommandPreview,
+  getHistory,
+  getInventory,
+  getSettings,
+  getSnippets,
+  getVaultStatus,
+  lockVaultBackend,
+  moveConnection,
+  refreshDynamicFolder,
+  renameConnection,
+  resetAllSettings,
+  runImportSource,
+  saveConnection,
+  saveConnectionDetail,
+  saveSettings,
+  saveSnippet,
+  saveVaultSettings,
+  setGroupExpanded,
+  spawnConnection,
+  spawnConnectionTool,
+  spawnLocalShell,
+  spawnQuickConnect,
+  stopMonitoring,
+  storeConnectionSecret,
+  toggleConnectionFavorite,
+  unlockVaultBackend,
+  updateGroup,
+  writePty,
+} from "./api";
+import type {
+  AppTab,
+  ConnectionDetailDto,
+  ConnectionDto,
+  CreateDynamicGroupInput,
+  DesktopTabConfig,
+  GroupDto,
+  GroupTreeNode,
+  HistoryDto,
+  InventorySnapshot,
+  ProtocolFilter,
+  RailSection,
+  SaveConnectionInput,
+  SaveSnippetInput,
+  SaveVaultSettingsInput,
+  SessionStatus,
+  SettingsDto,
+  SnippetDto,
+  SortMode,
+  SplitMode,
+  VaultStatusDto,
+} from "./types";
+
+class NookStore {
+  configDir = $state("");
+  platform = $state("macos");
+  loading = $state(true);
+  loadError = $state<string | null>(null);
+  toast = $state<{ message: string; kind: "info" | "error" } | null>(null);
+
+  groups = $state<GroupDto[]>([]);
+  connections = $state<ConnectionDto[]>([]);
+  expandedGroups = $state<Record<string, boolean>>({});
+  refreshingGroups = $state<Record<string, boolean>>({});
+
+  snippets = $state<SnippetDto[]>([]);
+  history = $state<HistoryDto[]>([]);
+  vaultStatus = $state<VaultStatusDto | null>(null);
+  settings = $state<SettingsDto>({ ...DEFAULT_SETTINGS });
+
+  sidebarOpen = $state(true);
+  sidebarWidth = $state(264);
+  activeRail = $state<RailSection>("connections");
+  searchQuery = $state("");
+  sortMode = $state<SortMode>("order");
+  protocolFilter = $state<ProtocolFilter>("all");
+  filterTypes = $state<string[]>([]);
+  filterFavorites = $state(false);
+  filterTags = $state<string[]>([]);
+
+  // Modals & full-workspace views
+  settingsOpen = $state(false);
+  quickConnectOpen = $state(false);
+  commandPaletteOpen = $state(false);
+  importModalOpen = $state(false);
+  groupModalOpen = $state(false);
+  groupModalInitialKind = $state<"standard" | "proxmox" | "script">("standard");
+  groupModalInitialParentId = $state<string | null>(null);
+  editingGroup = $state<GroupDto | null>(null);
+  newConnectionPickerOpen = $state(false);
+  newConnectionInitialProtocol = $state<{ id: string; port: number } | null>(null);
+  newConnectionInitialGroupId = $state<string | null>(null);
+  connectionModalOpen = $state(false);
+  editingConnection = $state<ConnectionDto | null>(null);
+
+  // Context menus & action modals
+  contextMenu = $state<{ x: number; y: number; connection: ConnectionDto } | null>(null);
+  groupContextMenu = $state<{ x: number; y: number; group: GroupDto } | null>(null);
+  tabContextMenu = $state<{ x: number; y: number; tab: AppTab } | null>(null);
+  draggingConnectionId = $state<string | null>(null);
+  tabActionModal = $state<{
+    kind: "rename_tab" | "set_group" | "share_ai" | "manage_access" | "terminal_theme";
+    tab: AppTab;
+  } | null>(null);
+  connectionActionModal = $state<{
+    kind:
+      | "rename"
+      | "move"
+      | "duplicate_range"
+      | "edit_remote_file"
+      | "setup_key_auth"
+      | "execute_snippet"
+      | "run_local_script"
+      | "session_log";
+    connection: ConnectionDto;
+  } | null>(null);
+  onlineCheckMap = $state<Record<string, "checking" | "online" | "offline">>({});
+
+  private terminalHandles = new Map<
+    string,
+    { getOutput: () => string; getSelection: () => string }
+  >();
+  private recordingBuffers = new Map<string, string[]>();
+  private ephemeralDesktopPasswords = new Map<string, string>();
+
+  // Tabs & Split View
+  tabs = $state<AppTab[]>([
+    {
+      id: "welcome",
+      kind: "welcome",
+      title: "Welcome",
+      status: "connected",
+    },
+  ]);
+  activeTabId = $state("welcome");
+  splitMode = $state<SplitMode>("none");
+  secondaryTabId = $state<string | null>(null);
+  focusedPane = $state<"primary" | "secondary">("primary");
+
+  selectedConnectionId = $state<string | null>(null);
+  activityEvents = $state<
+    {
+      id: string;
+      kind: "info" | "warn" | "success" | "error";
+      title: string;
+      detail: string;
+      timestamp: string;
+    }[]
+  >([]);
+  backgroundTasks = $state<
+    {
+      id: string;
+      title: string;
+      subtitle: string;
+      progress: number | null;
+    }[]
+  >([]);
+
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  pushActivityEvent(
+    title: string,
+    detail: string,
+    kind: "info" | "warn" | "success" | "error" = "info",
+  ): void {
+    const entry = {
+      id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind,
+      title,
+      detail,
+      timestamp: new Date().toISOString(),
+    };
+    this.activityEvents = [entry, ...this.activityEvents].slice(0, 30);
+  }
+
+  showToast(message: string, kind: "info" | "error" = "info"): void {
+    this.toast = { message, kind };
+    this.pushActivityEvent(
+      message,
+      kind === "error" ? "Error" : "Completed",
+      kind === "error" ? "error" : "success",
+    );
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+    }
+    this.toastTimer = setTimeout(() => {
+      this.toast = null;
+    }, 3800);
+  }
+
+  private applyInventory(snap: InventorySnapshot): void {
+    this.configDir = snap.config_dir;
+    this.platform = snap.platform;
+    this.groups = snap.groups;
+    this.connections = snap.connections;
+
+    const expanded: Record<string, boolean> = { ...this.expandedGroups };
+    for (const g of snap.groups) {
+      if (!(g.id in expanded)) {
+        expanded[g.id] = g.expanded;
+      }
+    }
+    this.expandedGroups = expanded;
+  }
+
+  async bootstrap(): Promise<void> {
+    await Promise.all([
+      this.loadInventory(),
+      this.loadSnippets(),
+      this.loadHistory(),
+      this.loadSettings(),
+    ]);
+    void this.loadVaultStatus();
+  }
+
+  async loadInventory(): Promise<void> {
+    this.loading = true;
+    this.loadError = null;
+    try {
+      const snap = await getInventory();
+      this.applyInventory(snap);
+      if (snap.warnings.length > 0) {
+        this.showToast(snap.warnings[0], "error");
+      }
+    } catch (err) {
+      this.loadError = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  async loadSnippets(): Promise<void> {
+    try {
+      this.snippets = await getSnippets();
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async loadHistory(): Promise<void> {
+    try {
+      this.history = await getHistory();
+    } catch {
+      // History is optional.
+    }
+  }
+
+  applyAppearanceSettings(s: SettingsDto = this.settings): void {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    let resolvedTheme: "dark" | "light" = "dark";
+    if (s.ui_color_scheme === "light") {
+      resolvedTheme = "light";
+    } else if (s.ui_color_scheme === "system" && typeof window !== "undefined") {
+      resolvedTheme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    }
+    root.dataset.theme = resolvedTheme;
+    root.dataset.compact = s.ui_compact_ui ? "true" : "false";
+    root.style.setProperty("--sidebar-row-margin", `${s.ui_sidebar_row_margin}px`);
+    const fontPx =
+      s.ui_sidebar_font_size === "small"
+        ? "12px"
+        : s.ui_sidebar_font_size === "large"
+          ? "14.5px"
+          : "13px";
+    root.style.setProperty("--sidebar-font-size", fontPx);
+    if (s.ui_sidebar_width >= 180 && s.ui_sidebar_width <= 500) {
+      this.sidebarWidth = s.ui_sidebar_width;
+    }
+  }
+
+  async loadSettings(): Promise<void> {
+    try {
+      this.settings = await getSettings();
+      this.applyAppearanceSettings(this.settings);
+    } catch {
+      this.applyAppearanceSettings(this.settings);
+    }
+  }
+
+  async loadVaultStatus(): Promise<void> {
+    try {
+      this.vaultStatus = await getVaultStatus();
+    } catch {
+      // Vault detection is best-effort.
+    }
+  }
+
+  async persistVaultSettings(input: SaveVaultSettingsInput): Promise<boolean> {
+    try {
+      this.vaultStatus = await saveVaultSettings(input);
+      this.showToast(`Vault backend saved (${this.vaultStatus.preferred_backend_label})`);
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async unlockVault(backend: string, secret: string): Promise<boolean> {
+    try {
+      this.vaultStatus = await unlockVaultBackend(backend, secret);
+      this.showToast("Vault unlocked for this session");
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async lockVault(backend: string): Promise<void> {
+    try {
+      this.vaultStatus = await lockVaultBackend(backend);
+      this.showToast("Vault locked");
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async persistConnection(
+    input: SaveConnectionInput,
+    vaultPassword?: string,
+  ): Promise<boolean> {
+    try {
+      const prevIds = input.id ? null : new Set(this.connections.map((c) => c.id));
+      const snap = await saveConnection(input);
+      this.applyInventory(snap);
+
+      const trimmedPw = vaultPassword ?? "";
+      if (trimmedPw.length > 0) {
+        const targetId =
+          input.id ?? snap.connections.find((c) => prevIds && !prevIds.has(c.id))?.id ?? null;
+        if (targetId) {
+          try {
+            const backendLabel = await storeConnectionSecret(
+              targetId,
+              input.username,
+              trimmedPw,
+              input.domain,
+            );
+            await this.loadInventory();
+            this.showToast(
+              `${input.id ? "Connection updated" : "Connection created"} · password stored in ${backendLabel}`,
+            );
+          } catch (vaultErr) {
+            this.showToast(
+              `Connection saved, but vault failed: ${vaultErr instanceof Error ? vaultErr.message : String(vaultErr)}`,
+              "error",
+            );
+          }
+        }
+      } else {
+        this.showToast(input.id ? "Connection updated" : "Connection created");
+      }
+
+      this.connectionModalOpen = false;
+      this.editingConnection = null;
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async persistConnectionDetail(
+    input: ConnectionDetailDto,
+    vaultPassword?: string,
+  ): Promise<boolean> {
+    try {
+      const res = await saveConnectionDetail(input);
+      this.applyInventory(res.inventory);
+
+      const trimmedPw = vaultPassword ?? "";
+      if (trimmedPw.length > 0) {
+        try {
+          const backendLabel = await storeConnectionSecret(
+            res.connection_id,
+            input.username,
+            trimmedPw,
+            input.domain,
+          );
+          this.showToast(
+            `${input.id ? "Updated" : "Saved"} "${input.name}" · password stored in ${backendLabel}`,
+          );
+        } catch (vaultErr) {
+          this.showToast(
+            `Saved "${input.name}", but vault store failed: ${vaultErr instanceof Error ? vaultErr.message : String(vaultErr)}`,
+            "error",
+          );
+        }
+      } else {
+        this.showToast(input.id ? `Updated "${input.name}"` : `Added "${input.name}"`);
+      }
+
+      this.connectionModalOpen = false;
+      this.editingConnection = null;
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async removeConnection(conn: ConnectionDto): Promise<void> {
+    try {
+      const snap = await deleteConnection(conn.id);
+      this.applyInventory(snap);
+      this.showToast(`Deleted "${conn.name}"`);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async addGroup(name: string, parentId: string | null, description: string | null): Promise<boolean> {
+    try {
+      const snap = await createGroup(name, parentId, description);
+      this.applyInventory(snap);
+      this.groupModalOpen = false;
+      this.showToast(`Group "${name.trim()}" created`);
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async addDynamicGroup(input: CreateDynamicGroupInput): Promise<boolean> {
+    try {
+      const snap = await createDynamicGroup(input);
+      this.applyInventory(snap);
+      this.groupModalOpen = false;
+      this.showToast(
+        `${input.source_kind === "proxmox" ? "Proxmox VE" : "Dynamic"} folder "${input.name.trim()}" created`,
+      );
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async refreshDynamicFolderById(groupId: string): Promise<void> {
+    if (this.refreshingGroups[groupId]) return;
+    this.refreshingGroups = { ...this.refreshingGroups, [groupId]: true };
+    try {
+      const summary = await refreshDynamicFolder(groupId);
+      this.applyInventory(summary.inventory);
+      this.expandedGroups = { ...this.expandedGroups, [groupId]: true };
+      this.showToast(
+        `Refreshed "${summary.group_name}": ${summary.discovered_count} hosts (${summary.duration_ms} ms)`,
+      );
+    } catch (err) {
+      await this.loadInventory();
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      this.refreshingGroups = { ...this.refreshingGroups, [groupId]: false };
+    }
+  }
+
+  async persistSnippet(input: SaveSnippetInput): Promise<boolean> {
+    try {
+      this.snippets = await saveSnippet(input);
+      this.showToast(input.id ? "Snippet updated" : "Snippet saved");
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async removeSnippet(snippetId: string): Promise<void> {
+    try {
+      this.snippets = await deleteSnippet(snippetId);
+      this.showToast("Snippet deleted");
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async runSnippetInActiveTerminal(snippet: SnippetDto, execute = true): Promise<void> {
+    const focusedTabId =
+      this.splitMode !== "none" && this.focusedPane === "secondary" && this.secondaryTabId
+        ? this.secondaryTabId
+        : this.activeTabId;
+    const active = this.tabs.find((t) => t.id === focusedTabId);
+    const target =
+      active?.kind === "terminal" && active.sessionId && active.status === "connected"
+        ? active
+        : this.tabs.find((t) => t.kind === "terminal" && t.sessionId && t.status === "connected");
+
+    if (!target?.sessionId) {
+      this.showToast("Open a terminal or SSH session first to run snippets", "error");
+      return;
+    }
+
+    try {
+      const payload = execute ? `${snippet.command}\r` : snippet.command;
+      await writePty(target.sessionId, payload);
+      this.showToast(`Sent "${snippet.name}" to ${target.title}`);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async wipeHistory(): Promise<void> {
+    try {
+      await clearHistory();
+      this.history = [];
+      this.showToast("Connection history cleared");
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async persistSettings(next: SettingsDto, silent = false): Promise<boolean> {
+    try {
+      this.settings = await saveSettings(next);
+      this.applyAppearanceSettings(this.settings);
+      if (!silent) {
+        this.showToast("Settings saved");
+      }
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async resetSettingsToDefaults(): Promise<boolean> {
+    try {
+      this.settings = await resetAllSettings();
+      this.applyAppearanceSettings(this.settings);
+      this.showToast("All preferences reset to factory defaults");
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async runSshConfigImport(): Promise<{ imported: number; skipped: number } | null> {
+    try {
+      const res = await applySshConfigImport();
+      this.applyInventory(res.inventory);
+      this.showToast(`Imported ${res.imported_count} hosts from ~/.ssh/config`);
+      return { imported: res.imported_count, skipped: res.skipped_duplicates };
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return null;
+    }
+  }
+
+  async runConnectionImport(
+    sourceId: string,
+    sourceName: string,
+    filePath: string | null = null,
+  ): Promise<boolean> {
+    try {
+      const res = await runImportSource(sourceId, filePath);
+      this.applyInventory(res.inventory);
+      const dupText =
+        res.skipped_duplicates > 0 ? ` (${res.skipped_duplicates} duplicates skipped)` : "";
+      this.showToast(
+        res.imported_count > 0
+          ? `Imported ${res.imported_count} connection${res.imported_count === 1 ? "" : "s"} from ${sourceName}${dupText}`
+          : `No new connections imported from ${sourceName}${dupText}`,
+      );
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  openNewConnectionModal(initialGroupId: string | null = null): void {
+    this.editingConnection = null;
+    this.newConnectionInitialGroupId = initialGroupId;
+    this.newConnectionPickerOpen = true;
+  }
+
+  openConnectionFormWithProtocol(protocolId: string, defaultPort: number): void {
+    this.editingConnection = null;
+    this.newConnectionInitialProtocol = { id: protocolId, port: defaultPort };
+    this.connectionModalOpen = true;
+  }
+
+  openGroupModal(
+    kind: "standard" | "proxmox" | "script" = "standard",
+    parentId: string | null = null,
+  ): void {
+    this.editingGroup = null;
+    this.groupModalInitialKind = kind;
+    this.groupModalInitialParentId = parentId;
+    this.groupModalOpen = true;
+  }
+
+  openEditGroupModal(group: GroupDto): void {
+    this.editingGroup = group;
+    this.groupModalInitialKind = "standard";
+    this.groupModalInitialParentId = group.parent_id;
+    this.groupModalOpen = true;
+  }
+
+  async updateGroupById(
+    groupId: string,
+    name: string,
+    parentId: string | null,
+    description: string | null,
+  ): Promise<boolean> {
+    try {
+      const snap = await updateGroup(groupId, name, parentId, description);
+      this.applyInventory(snap);
+      this.groupModalOpen = false;
+      this.editingGroup = null;
+      this.showToast(`Group "${name.trim()}" updated`);
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async deleteGroupById(group: GroupDto): Promise<void> {
+    try {
+      const snap = await deleteGroup(group.id);
+      this.applyInventory(snap);
+      this.showToast(`Deleted group "${group.name}"`);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  openEditConnectionModal(conn: ConnectionDto): void {
+    this.newConnectionInitialProtocol = null;
+    this.editingConnection = conn;
+    this.connectionModalOpen = true;
+  }
+
+  openDuplicateWizardModal(conn: ConnectionDto): void {
+    this.editingConnection = { ...conn, id: "", name: `${conn.name} (Copy)` };
+    this.connectionModalOpen = true;
+  }
+
+  openConnectionActionModal(
+    kind:
+      | "rename"
+      | "move"
+      | "duplicate_range"
+      | "edit_remote_file"
+      | "setup_key_auth"
+      | "execute_snippet"
+      | "run_local_script"
+      | "session_log",
+    connection: ConnectionDto,
+  ): void {
+    this.connectionActionModal = { kind, connection };
+  }
+
+  async toggleFavorite(conn: ConnectionDto): Promise<void> {
+    try {
+      const snap = await toggleConnectionFavorite(conn.id);
+      this.applyInventory(snap);
+      this.showToast(
+        conn.is_pinned ? `Removed "${conn.name}" from Favorites` : `Added "${conn.name}" to Favorites`,
+      );
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async renameConnectionById(connectionId: string, newName: string): Promise<boolean> {
+    try {
+      const snap = await renameConnection(connectionId, newName);
+      this.applyInventory(snap);
+      this.showToast(`Renamed to "${newName.trim()}"`);
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async moveConnectionToGroup(
+    connectionId: string,
+    targetGroupId: string | null,
+    beforeConnectionId: string | null = null,
+  ): Promise<boolean> {
+    try {
+      const snap = await moveConnection(connectionId, targetGroupId, beforeConnectionId);
+      this.applyInventory(snap);
+      if (targetGroupId) {
+        this.expandedGroups = { ...this.expandedGroups, [targetGroupId]: true };
+      }
+      this.showToast(beforeConnectionId ? "Connection reordered" : "Connection moved");
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async duplicateConnectionById(conn: ConnectionDto): Promise<void> {
+    try {
+      const snap = await duplicateConnection(conn.id);
+      this.applyInventory(snap);
+      this.showToast(`Duplicated "${conn.name}"`);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async duplicateConnectionRangeById(
+    connectionId: string,
+    nameTemplate: string,
+    hostTemplate: string,
+    start: number,
+    end: number,
+  ): Promise<boolean> {
+    try {
+      const snap = await duplicateConnectionRange(
+        connectionId,
+        nameTemplate,
+        hostTemplate,
+        start,
+        end,
+      );
+      this.applyInventory(snap);
+      const count = Math.max(0, end - start + 1);
+      this.showToast(`Created ${count} connection${count === 1 ? "" : "s"}`);
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async checkOnline(conn: ConnectionDto): Promise<void> {
+    this.onlineCheckMap = { ...this.onlineCheckMap, [conn.id]: "checking" };
+    try {
+      const res = await checkConnectionOnline(conn.id);
+      this.onlineCheckMap = {
+        ...this.onlineCheckMap,
+        [conn.id]: res.online ? "online" : "offline",
+      };
+      this.showToast(res.message, res.online ? "info" : "error");
+    } catch (err) {
+      this.onlineCheckMap = { ...this.onlineCheckMap, [conn.id]: "offline" };
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async copyText(label: string, text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showToast(`Copied ${label}`);
+    } catch {
+      this.showToast("Unable to write to clipboard", "error");
+    }
+  }
+
+  async copyConnectionCommand(conn: ConnectionDto): Promise<void> {
+    try {
+      const cmd = await getConnectionCommandPreview(conn.id);
+      await this.copyText("connection command", cmd);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async openConnectionTool(
+    conn: ConnectionDto,
+    toolKind: "edit_remote_file" | "setup_key_auth" | "browser_tunnel" | "run_local_script",
+    arg: string | null = null,
+  ): Promise<boolean> {
+    try {
+      const spawned = await spawnConnectionTool(conn.id, toolKind, arg, 110, 32);
+      const tabId = `tool-${spawned.session_id}`;
+      this.activateNewTab({
+        id: tabId,
+        kind: "terminal",
+        title: spawned.title,
+        sessionId: spawned.session_id,
+        connectionId: conn.id,
+        protocol: conn.protocol,
+        commandPreview: spawned.command_preview,
+        status: "connected",
+      });
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async executeSnippetOnConnection(conn: ConnectionDto, snippet: SnippetDto): Promise<void> {
+    const existing = this.tabs.find(
+      (t) =>
+        t.kind === "terminal" &&
+        t.connectionId === conn.id &&
+        t.sessionId &&
+        t.status === "connected",
+    );
+    if (existing?.sessionId) {
+      this.selectTab(existing.id);
+      try {
+        await writePty(existing.sessionId, `${snippet.command}\n`);
+        this.showToast(`Sent "${snippet.name}" to ${conn.name}`);
+      } catch (err) {
+        this.showToast(err instanceof Error ? err.message : String(err), "error");
+      }
+      return;
+    }
+
+    await this.openConnection(conn);
+    const opened = this.tabs.find(
+      (t) =>
+        t.kind === "terminal" &&
+        t.connectionId === conn.id &&
+        t.sessionId &&
+        t.status === "connected",
+    );
+    if (opened?.sessionId) {
+      const sid = opened.sessionId;
+      setTimeout(() => {
+        void writePty(sid, `${snippet.command}\n`).catch(() => {});
+      }, 900);
+      this.showToast(`Opened ${conn.name} and queued "${snippet.name}"`);
+    }
+  }
+
+  toggleGroup(groupId: string): void {
+    const next = !this.expandedGroups[groupId];
+    this.expandedGroups = {
+      ...this.expandedGroups,
+      [groupId]: next,
+    };
+    void setGroupExpanded(groupId, next).catch(() => {});
+  }
+
+  cycleSortMode(): void {
+    if (this.sortMode === "order") {
+      this.sortMode = "name-asc";
+      this.showToast("Sorted A → Z");
+    } else if (this.sortMode === "name-asc") {
+      this.sortMode = "name-desc";
+      this.showToast("Sorted Z → A");
+    } else {
+      this.sortMode = "order";
+      this.showToast("Default order");
+    }
+  }
+
+  cycleProtocolFilter(): void {
+    const order: ProtocolFilter[] = ["all", "ssh", "rdp", "vnc", "other"];
+    const next = order[(order.indexOf(this.protocolFilter) + 1) % order.length];
+    this.protocolFilter = next;
+    this.showToast(next === "all" ? "Showing all protocols" : `Filter: ${next.toUpperCase()}`);
+  }
+
+  hasActiveFilters(): boolean {
+    return (
+      this.protocolFilter !== "all" ||
+      this.filterTypes.length > 0 ||
+      this.filterFavorites ||
+      this.filterTags.length > 0
+    );
+  }
+
+  toggleFilterType(kind: "active" | "proxmox" | "ssh" | "vnc_rdp"): void {
+    if (this.filterTypes.includes(kind)) {
+      this.filterTypes = this.filterTypes.filter((k) => k !== kind);
+    } else {
+      this.filterTypes = [...this.filterTypes, kind];
+    }
+  }
+
+  toggleFilterTag(tag: string): void {
+    if (this.filterTags.includes(tag)) {
+      this.filterTags = this.filterTags.filter((t) => t !== tag);
+    } else {
+      this.filterTags = [...this.filterTags, tag];
+    }
+  }
+
+  clearAllFilters(): void {
+    this.protocolFilter = "all";
+    this.filterTypes = [];
+    this.filterFavorites = false;
+    this.filterTags = [];
+  }
+
+  availableFilterTags(): string[] {
+    const seen = new Map<string, string>();
+    for (const c of this.connections) {
+      for (const t of c.tags) {
+        const trimmed = t.trim();
+        if (trimmed && !seen.has(trimmed.toLowerCase())) {
+          seen.set(trimmed.toLowerCase(), trimmed);
+        }
+      }
+    }
+    for (const g of this.groups) {
+      if (g.parent_id === null) {
+        const trimmed = g.name.trim();
+        if (trimmed && !seen.has(trimmed.toLowerCase())) {
+          seen.set(trimmed.toLowerCase(), trimmed);
+        }
+      }
+    }
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }
+
+  activeConnectionIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const tab of this.tabs) {
+      if (tab.connectionId && tab.status === "connected") {
+        ids.add(tab.connectionId);
+      }
+    }
+    return ids;
+  }
+
+  sharedConnectionIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const tab of this.tabs) {
+      if (
+        tab.connectionId &&
+        tab.status === "connected" &&
+        tab.shareMode &&
+        tab.shareMode !== "none"
+      ) {
+        ids.add(tab.connectionId);
+      }
+    }
+    return ids;
+  }
+
+  buildTree(): { roots: GroupTreeNode[]; ungrouped: ConnectionDto[] } {
+    const q = this.searchQuery.trim().toLowerCase();
+    const hasFilters = this.hasActiveFilters();
+    const activeIds = this.activeConnectionIds();
+    const groupById = new Map<string, GroupDto>(this.groups.map((g) => [g.id, g]));
+
+    const isUnderProxmox = (groupId: string | null): boolean => {
+      let cur = groupId;
+      let guard = 0;
+      while (cur && guard < 16) {
+        const g = groupById.get(cur);
+        if (!g) break;
+        if (g.is_proxmox || g.name.toLowerCase().includes("proxmox")) return true;
+        cur = g.parent_id;
+        guard += 1;
+      }
+      return false;
+    };
+
+    const ancestorNames = (groupId: string | null): Set<string> => {
+      const names = new Set<string>();
+      let cur = groupId;
+      let guard = 0;
+      while (cur && guard < 16) {
+        const g = groupById.get(cur);
+        if (!g) break;
+        names.add(g.name.trim().toLowerCase());
+        cur = g.parent_id;
+        guard += 1;
+      }
+      return names;
+    };
+
+    const matchesFilter = (c: ConnectionDto): boolean => {
+      if (this.protocolFilter !== "all") {
+        if (this.protocolFilter === "other") {
+          if (["ssh", "rdp", "vnc"].includes(c.protocol)) return false;
+        } else if (c.protocol !== this.protocolFilter) {
+          return false;
+        }
+      }
+      if (this.filterTypes.length > 0) {
+        const matchesType = this.filterTypes.some((ft) => {
+          if (ft === "active") return activeIds.has(c.id);
+          if (ft === "proxmox") return isUnderProxmox(c.group_id);
+          if (ft === "ssh") return c.protocol === "ssh";
+          if (ft === "vnc_rdp") {
+            return c.protocol === "vnc" || c.protocol === "rdp" || c.protocol === "spice";
+          }
+          return true;
+        });
+        if (!matchesType) return false;
+      }
+      if (this.filterFavorites && !c.is_pinned) {
+        return false;
+      }
+      if (this.filterTags.length > 0) {
+        const connTags = new Set(c.tags.map((t) => t.trim().toLowerCase()));
+        const ancestors = ancestorNames(c.group_id);
+        const matchesTag = this.filterTags.some((ft) => {
+          const low = ft.toLowerCase();
+          return connTags.has(low) || ancestors.has(low);
+        });
+        if (!matchesTag) return false;
+      }
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.host.toLowerCase().includes(q) ||
+        c.protocol.toLowerCase().includes(q) ||
+        c.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    };
+
+    const sortConns = (list: ConnectionDto[]): ConnectionDto[] => {
+      const copy = [...list];
+      if (this.sortMode === "name-asc") {
+        copy.sort((a, b) => a.name.localeCompare(b.name));
+      } else if (this.sortMode === "name-desc") {
+        copy.sort((a, b) => b.name.localeCompare(a.name));
+      } else {
+        copy.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+      }
+      return copy;
+    };
+
+    const sortGroups = (list: GroupDto[]): GroupDto[] => {
+      const copy = [...list];
+      if (this.sortMode === "name-asc") {
+        copy.sort((a, b) => a.name.localeCompare(b.name));
+      } else if (this.sortMode === "name-desc") {
+        copy.sort((a, b) => b.name.localeCompare(a.name));
+      } else {
+        copy.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+      }
+      return copy;
+    };
+
+    const byGroup = new Map<string, ConnectionDto[]>();
+    const ungrouped: ConnectionDto[] = [];
+
+    for (const conn of this.connections) {
+      if (!matchesFilter(conn)) continue;
+      if (conn.group_id) {
+        const list = byGroup.get(conn.group_id) ?? [];
+        list.push(conn);
+        byGroup.set(conn.group_id, list);
+      } else {
+        ungrouped.push(conn);
+      }
+    }
+
+    const childrenByParent = new Map<string | null, GroupDto[]>();
+    for (const g of this.groups) {
+      const key = g.parent_id;
+      const list = childrenByParent.get(key) ?? [];
+      list.push(g);
+      childrenByParent.set(key, list);
+    }
+
+    const buildNode = (group: GroupDto): GroupTreeNode | null => {
+      const childGroups = sortGroups(childrenByParent.get(group.id) ?? []);
+      const children: GroupTreeNode[] = [];
+      for (const cg of childGroups) {
+        const built = buildNode(cg);
+        if (built) children.push(built);
+      }
+      const conns = sortConns(byGroup.get(group.id) ?? []);
+
+      if (q || hasFilters) {
+        const groupNameMatches = q && !hasFilters && group.name.toLowerCase().includes(q);
+        if (children.length === 0 && conns.length === 0 && !groupNameMatches) {
+          return null;
+        }
+      }
+
+      return { group, children, connections: conns };
+    };
+
+    const roots: GroupTreeNode[] = [];
+    for (const rg of sortGroups(childrenByParent.get(null) ?? [])) {
+      const node = buildNode(rg);
+      if (node) roots.push(node);
+    }
+
+    return { roots, ungrouped: sortConns(ungrouped) };
+  }
+
+  selectTab(tabId: string): void {
+    this.settingsOpen = false;
+    if (this.splitMode !== "none" && this.focusedPane === "secondary") {
+      if (tabId === this.activeTabId) {
+        this.focusedPane = "primary";
+        return;
+      }
+      this.secondaryTabId = tabId;
+      return;
+    }
+    if (this.splitMode !== "none" && tabId === this.secondaryTabId) {
+      this.focusedPane = "secondary";
+      return;
+    }
+    this.activeTabId = tabId;
+  }
+
+  toggleSplit(mode: "right" | "down"): void {
+    this.settingsOpen = false;
+    if (this.splitMode === mode) {
+      this.splitMode = "none";
+      this.secondaryTabId = null;
+      this.focusedPane = "primary";
+      return;
+    }
+    this.splitMode = mode;
+    if (!this.secondaryTabId || this.secondaryTabId === this.activeTabId) {
+      const other = this.tabs.find((t) => t.id !== this.activeTabId);
+      this.secondaryTabId = other ? other.id : null;
+    }
+    this.focusedPane = "secondary";
+  }
+
+  closeSplit(): void {
+    this.splitMode = "none";
+    this.secondaryTabId = null;
+    this.focusedPane = "primary";
+  }
+
+  private activateNewTab(tab: AppTab): void {
+    this.settingsOpen = false;
+    this.tabs = [...this.tabs, tab];
+    if (this.splitMode !== "none" && this.focusedPane === "secondary") {
+      this.secondaryTabId = tab.id;
+    } else {
+      this.activeTabId = tab.id;
+    }
+  }
+
+  openWelcomeTab(): void {
+    this.settingsOpen = false;
+    const existing = this.tabs.find((t) => t.kind === "welcome");
+    if (existing) {
+      this.selectTab(existing.id);
+      return;
+    }
+    const tab: AppTab = {
+      id: "welcome",
+      kind: "welcome",
+      title: "Welcome",
+      status: "connected",
+    };
+    this.tabs = [tab, ...this.tabs];
+    this.selectTab(tab.id);
+  }
+
+  openSettingsTab(): void {
+    void this.loadSettings();
+    this.settingsOpen = true;
+  }
+
+  toggleSettings(): void {
+    if (this.settingsOpen) {
+      this.settingsOpen = false;
+    } else {
+      this.openSettingsTab();
+    }
+  }
+
+  closeSettings(): void {
+    this.settingsOpen = false;
+  }
+
+  async openLocalShell(): Promise<void> {
+    try {
+      const spawned = await spawnLocalShell(100, 30);
+      const tab: AppTab = {
+        id: `pty-${spawned.session_id}`,
+        kind: "terminal",
+        title: spawned.title,
+        sessionId: spawned.session_id,
+        protocol: "local",
+        commandPreview: spawned.command_preview,
+        status: "connected",
+        startedAt: new Date().toISOString(),
+      };
+      this.activateNewTab(tab);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async openConnection(conn: ConnectionDto, forceNew = false): Promise<void> {
+    this.selectedConnectionId = conn.id;
+
+    if (conn.protocol === "sftp") {
+      this.openSftpBrowser(conn);
+      return;
+    }
+
+    if (conn.protocol === "web") {
+      this.openWebBookmark(conn);
+      return;
+    }
+
+    if (!forceNew && !this.settings.ui_double_click_opens_new_session) {
+      const existing = this.tabs.find(
+        (t) => t.connectionId === conn.id && t.kind !== "sftp" && t.status !== "exited",
+      );
+      if (existing) {
+        this.selectTab(existing.id);
+        return;
+      }
+    }
+
+    if (conn.protocol === "rdp" || conn.protocol === "vnc") {
+      const desktopConfig: DesktopTabConfig = {
+        connectionId: conn.id,
+        protocol: conn.protocol,
+        host: conn.host,
+        port: conn.port,
+        username: conn.username,
+        domain: conn.domain,
+        ignoreCertificate: conn.rdp_ignore_cert,
+        nlaEnabled: !conn.rdp_disable_nla,
+        viewOnly: conn.view_only,
+        scaleToFit: conn.vnc_scaling,
+      };
+      const tab: AppTab = {
+        id: `desktop-${conn.id}-${Date.now()}`,
+        kind: "desktop",
+        title: conn.name,
+        connectionId: conn.id,
+        protocol: conn.protocol,
+        commandPreview: `${conn.protocol}://${conn.host}:${conn.port}`,
+        status: "connecting",
+        startedAt: new Date().toISOString(),
+        desktopConfig,
+      };
+      this.activateNewTab(tab);
+      return;
+    }
+
+    try {
+      const spawned = await spawnConnection(conn.id, 100, 30);
+      const tab: AppTab = {
+        id: `pty-${spawned.session_id}`,
+        kind: "terminal",
+        title: spawned.title,
+        connectionId: conn.id,
+        sessionId: spawned.session_id,
+        protocol: conn.protocol,
+        commandPreview: spawned.command_preview,
+        status: "connected",
+        startedAt: new Date().toISOString(),
+      };
+      this.activateNewTab(tab);
+      void this.loadHistory();
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  openSftpBrowser(conn: ConnectionDto): void {
+    const existing = this.tabs.find((t) => t.kind === "sftp" && t.connectionId === conn.id);
+    if (existing) {
+      this.selectTab(existing.id);
+      return;
+    }
+    const tab: AppTab = {
+      id: `sftp-${conn.id}-${Date.now()}`,
+      kind: "sftp",
+      title: `SFTP: ${conn.name}`,
+      connectionId: conn.id,
+      protocol: "sftp",
+      commandPreview: `sftp://${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port}`,
+      status: "connected",
+      startedAt: new Date().toISOString(),
+    };
+    this.activateNewTab(tab);
+  }
+
+  openWebBookmark(conn: ConnectionDto): void {
+    const existing = this.tabs.find((t) => t.kind === "web" && t.connectionId === conn.id);
+    if (existing) {
+      this.selectTab(existing.id);
+      return;
+    }
+    const rawHost = conn.host.trim();
+    let url: string;
+    if (rawHost.startsWith("http://") || rawHost.startsWith("https://")) {
+      url = rawHost;
+    } else {
+      const scheme = conn.port === 80 || conn.port === 8080 ? "http" : "https";
+      const defaultPort = scheme === "https" ? 443 : 80;
+      const hostWithPort =
+        rawHost.includes(":") || conn.port === defaultPort ? rawHost : `${rawHost}:${conn.port}`;
+      url = `${scheme}://${hostWithPort}`;
+    }
+    const tab: AppTab = {
+      id: `web-${conn.id}-${Date.now()}`,
+      kind: "web",
+      title: conn.name,
+      connectionId: conn.id,
+      protocol: "web",
+      commandPreview: url,
+      status: "connected",
+      startedAt: new Date().toISOString(),
+      webConfig: {
+        url,
+        connectionId: conn.id,
+      },
+    };
+    this.activateNewTab(tab);
+  }
+
+  consumeDesktopPassword(tabId: string): string | null {
+    const pw = this.ephemeralDesktopPasswords.get(tabId) ?? null;
+    this.ephemeralDesktopPasswords.delete(tabId);
+    return pw;
+  }
+
+  openQuickDesktop(
+    protocol: "rdp" | "vnc",
+    target: string,
+    initialPassword: string | null = null,
+  ): boolean {
+    const trimmed = target.trim();
+    if (!trimmed) {
+      this.showToast("Enter a hostname or IP address", "error");
+      return false;
+    }
+
+    let username: string | null = null;
+    let hostPort = trimmed;
+    const atIdx = trimmed.indexOf("@");
+    if (atIdx > 0 && atIdx < trimmed.length - 1) {
+      username = trimmed.slice(0, atIdx);
+      hostPort = trimmed.slice(atIdx + 1);
+    }
+
+    const defaultPort = protocol === "rdp" ? 3389 : 5900;
+    let host = hostPort;
+    let port = defaultPort;
+
+    if (hostPort.startsWith("[")) {
+      const closeIdx = hostPort.indexOf("]");
+      if (closeIdx === -1) {
+        this.showToast("Invalid IPv6 host syntax", "error");
+        return false;
+      }
+      host = hostPort.slice(1, closeIdx);
+      const rest = hostPort.slice(closeIdx + 1);
+      if (rest.startsWith(":")) {
+        const parsed = Number.parseInt(rest.slice(1), 10);
+        if (!Number.isNaN(parsed) && parsed > 0 && parsed <= 65535) {
+          port = parsed;
+        }
+      }
+    } else {
+      const colonIdx = hostPort.lastIndexOf(":");
+      if (colonIdx > 0) {
+        const parsed = Number.parseInt(hostPort.slice(colonIdx + 1), 10);
+        if (!Number.isNaN(parsed) && parsed > 0 && parsed <= 65535) {
+          host = hostPort.slice(0, colonIdx);
+          port = parsed;
+        }
+      }
+    }
+
+    if (!host) {
+      this.showToast("Host cannot be empty", "error");
+      return false;
+    }
+
+    const desktopConfig: DesktopTabConfig = {
+      connectionId: null,
+      protocol,
+      host,
+      port,
+      username,
+      domain: null,
+      ignoreCertificate: false,
+      nlaEnabled: true,
+      viewOnly: false,
+      scaleToFit: true,
+    };
+
+    const tab: AppTab = {
+      id: `desktop-quick-${Date.now()}`,
+      kind: "desktop",
+      title: host,
+      protocol,
+      commandPreview: `${protocol}://${host}:${port}`,
+      status: "connecting",
+      startedAt: new Date().toISOString(),
+      desktopConfig,
+    };
+    if (initialPassword && initialPassword.length > 0) {
+      this.ephemeralDesktopPasswords.set(tab.id, initialPassword);
+    }
+    this.activateNewTab(tab);
+    this.quickConnectOpen = false;
+    return true;
+  }
+
+  updateTabState(
+    tabId: string,
+    patch: { sessionId?: string | undefined; status?: SessionStatus; commandPreview?: string },
+  ): void {
+    this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, ...patch } : t));
+  }
+
+  async openQuickConnect(
+    target: string,
+    protocol = "ssh",
+    password: string | null = null,
+  ): Promise<boolean> {
+    try {
+      const spawned = await spawnQuickConnect(target, 100, 30, protocol, password);
+      const tab: AppTab = {
+        id: `pty-${spawned.session_id}`,
+        kind: "terminal",
+        title: spawned.title,
+        sessionId: spawned.session_id,
+        protocol,
+        commandPreview: spawned.command_preview,
+        status: "connected",
+        startedAt: new Date().toISOString(),
+      };
+      this.activateNewTab(tab);
+      this.quickConnectOpen = false;
+      void this.loadHistory();
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  markSessionExited(sessionId: string): void {
+    this.tabs = this.tabs.map((t) =>
+      t.sessionId === sessionId ? { ...t, status: "exited" } : t,
+    );
+  }
+
+  async closeTab(tabId: string): Promise<void> {
+    const idx = this.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
+
+    const tab = this.tabs[idx];
+    if (tab.sessionId) {
+      try {
+        if (tab.kind === "desktop") {
+          await closeDesktopSession(tab.sessionId);
+        } else {
+          await stopMonitoring(tab.sessionId);
+          await closePty(tab.sessionId);
+        }
+      } catch {
+        // Ignore already-closed session errors.
+      }
+    }
+
+    const nextTabs = this.tabs.filter((t) => t.id !== tabId);
+    if (nextTabs.length === 0) {
+      this.tabs = [
+        {
+          id: "welcome",
+          kind: "welcome",
+          title: "Welcome",
+          status: "connected",
+        },
+      ];
+      this.activeTabId = "welcome";
+      this.closeSplit();
+      return;
+    }
+
+    this.tabs = nextTabs;
+    this.terminalHandles.delete(tabId);
+    this.recordingBuffers.delete(tabId);
+    if (this.activeTabId === tabId) {
+      const fallback = nextTabs[Math.max(0, idx - 1)];
+      this.activeTabId = fallback.id;
+    }
+    if (this.secondaryTabId === tabId) {
+      const fallback = nextTabs.find((t) => t.id !== this.activeTabId);
+      this.secondaryTabId = fallback ? fallback.id : null;
+    }
+  }
+
+  registerTerminalHandle(
+    tabId: string,
+    handle: { getOutput: () => string; getSelection: () => string },
+  ): () => void {
+    this.terminalHandles.set(tabId, handle);
+    return () => {
+      this.terminalHandles.delete(tabId);
+    };
+  }
+
+  appendRecordingChunk(tabId: string, chunk: string): void {
+    const buf = this.recordingBuffers.get(tabId);
+    if (buf) {
+      buf.push(chunk);
+    }
+  }
+
+  private triggerTextDownload(filename: string, content: string): void {
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  togglePinTab(tabId: string): void {
+    const target = this.tabs.find((t) => t.id === tabId);
+    if (!target) return;
+    const nextPinned = !target.pinned;
+    const updated = this.tabs.map((t) => (t.id === tabId ? { ...t, pinned: nextPinned } : t));
+    const pinned = updated.filter((t) => t.pinned);
+    const regular = updated.filter((t) => !t.pinned);
+    this.tabs = [...pinned, ...regular];
+    this.showToast(nextPinned ? `Pinned "${target.title}"` : `Unpinned "${target.title}"`);
+  }
+
+  renameTab(tabId: string, newTitle: string): void {
+    const trimmed = newTitle.trim();
+    if (!trimmed) return;
+    this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, title: trimmed } : t));
+    this.showToast(`Renamed tab to "${trimmed}"`);
+  }
+
+  setTabGroup(tabId: string, group: { name: string; color: string } | null): void {
+    this.tabs = this.tabs.map((t) =>
+      t.id === tabId ? { ...t, tabGroup: group ?? undefined } : t,
+    );
+    this.showToast(group ? `Assigned tab to group "${group.name}"` : "Removed tab group");
+  }
+
+  toggleTabBroadcast(tabId: string): void {
+    const target = this.tabs.find((t) => t.id === tabId);
+    if (!target) return;
+    const next = !target.broadcast;
+    this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, broadcast: next } : t));
+    const count = this.tabs.filter((t) => t.broadcast).length;
+    this.showToast(
+      next
+        ? `Broadcast Input enabled (${count} tab${count === 1 ? "" : "s"} active)`
+        : `Removed "${target.title}" from Broadcast Input`,
+    );
+  }
+
+  broadcastInput(sourceTabId: string, data: string): void {
+    const src = this.tabs.find((t) => t.id === sourceTabId);
+    if (!src?.broadcast) return;
+    for (const tab of this.tabs) {
+      if (
+        tab.id !== sourceTabId &&
+        tab.broadcast &&
+        tab.kind === "terminal" &&
+        tab.sessionId &&
+        tab.status === "connected"
+      ) {
+        void writePty(tab.sessionId, data).catch(() => {});
+      }
+    }
+  }
+
+  setTabActivityMonitor(
+    tabId: string,
+    mode: "off" | "activity" | "silence" | "command",
+  ): void {
+    this.tabs = this.tabs.map((t) =>
+      t.id === tabId ? { ...t, activityMonitorMode: mode } : t,
+    );
+    const label =
+      mode === "off"
+        ? "Activity Monitor off"
+        : mode === "activity"
+          ? "Monitoring for terminal activity"
+          : mode === "silence"
+            ? "Monitoring for terminal silence"
+            : "Monitoring for command completion";
+    this.showToast(label);
+  }
+
+  setTabShareMode(tabId: string, mode: "none" | "read_only" | "read_write"): void {
+    const target = this.tabs.find((t) => t.id === tabId);
+    if (!target) return;
+    this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, shareMode: mode } : t));
+    if (mode === "none") {
+      this.showToast(`Stopped sharing "${target.title}"`);
+    } else if (mode === "read_only") {
+      this.showToast(`Sharing "${target.title}" (Read-Only)`);
+    } else {
+      this.showToast(`Sharing "${target.title}" (Read-Write)`);
+    }
+  }
+
+  toggleTabRecording(tabId: string): void {
+    const target = this.tabs.find((t) => t.id === tabId);
+    if (!target) return;
+    if (target.recording) {
+      const chunks = this.recordingBuffers.get(tabId) ?? [];
+      this.recordingBuffers.delete(tabId);
+      this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, recording: false } : t));
+      const safeName = target.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      this.triggerTextDownload(`${safeName}-recording-${stamp}.log`, chunks.join(""));
+      this.showToast(`Saved recording for "${target.title}"`);
+    } else {
+      this.recordingBuffers.set(tabId, []);
+      this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, recording: true } : t));
+      this.showToast(`Recording session output for "${target.title}"…`);
+    }
+  }
+
+  saveTabOutput(tabId: string): void {
+    const target = this.tabs.find((t) => t.id === tabId);
+    const handle = this.terminalHandles.get(tabId);
+    if (!target || !handle) {
+      this.showToast("No terminal output available to save", "error");
+      return;
+    }
+    const text = handle.getOutput();
+    const safeName = target.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    this.triggerTextDownload(`${safeName}-output-${stamp}.log`, text);
+    this.showToast(`Saved output for "${target.title}"`);
+  }
+
+  async copyTabSelection(tabId: string): Promise<void> {
+    const handle = this.terminalHandles.get(tabId);
+    const sel = handle?.getSelection() ?? "";
+    if (!sel) {
+      this.showToast("No text selected in terminal", "error");
+      return;
+    }
+    await this.copyText("terminal selection", sel);
+  }
+
+  splitWithTab(tabId: string, mode: "right" | "down", otherTabId?: string): void {
+    this.activeTabId = tabId;
+    this.splitMode = mode;
+    if (otherTabId && otherTabId !== tabId) {
+      this.secondaryTabId = otherTabId;
+      this.focusedPane = "secondary";
+    } else {
+      const other = this.tabs.find((t) => t.id !== tabId);
+      this.secondaryTabId = other ? other.id : null;
+      this.focusedPane = "primary";
+    }
+  }
+
+  async duplicateTab(tab: AppTab): Promise<void> {
+    if (tab.connectionId) {
+      const conn = this.connections.find((c) => c.id === tab.connectionId);
+      if (conn) {
+        if (tab.kind === "sftp") {
+          this.openSftpBrowser(conn);
+          return;
+        }
+        await this.openConnection(conn, true);
+        return;
+      }
+    }
+    if (tab.kind === "terminal") {
+      await this.openLocalShell();
+    } else {
+      this.showToast("This tab cannot be duplicated", "error");
+    }
+  }
+
+  async closeOtherTabs(keepTabId: string): Promise<void> {
+    const toClose = this.tabs.filter((t) => t.id !== keepTabId && !t.pinned).map((t) => t.id);
+    for (const id of toClose) {
+      await this.closeTab(id);
+    }
+  }
+
+  async closeTabsToSide(tabId: string, side: "left" | "right"): Promise<void> {
+    const idx = this.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
+    const targets = this.tabs
+      .filter((t, i) => !t.pinned && (side === "left" ? i < idx : i > idx))
+      .map((t) => t.id);
+    for (const id of targets) {
+      await this.closeTab(id);
+    }
+  }
+
+  async closeAllTabs(): Promise<void> {
+    const toClose = this.tabs.filter((t) => !t.pinned).map((t) => t.id);
+    for (const id of toClose) {
+      await this.closeTab(id);
+    }
+  }
+}
+
+export const store = new NookStore();

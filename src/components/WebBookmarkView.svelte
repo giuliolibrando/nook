@@ -1,0 +1,233 @@
+<script lang="ts">
+  import { openExternalUrl } from "../lib/api";
+  import { store } from "../lib/stores.svelte";
+  import type { AppTab } from "../lib/types";
+
+  let {
+    tab,
+    visible,
+  }: {
+    tab: AppTab;
+    visible: boolean;
+  } = $props();
+
+  const initialUrl = $derived(tab.webConfig?.url ?? "https://example.com");
+
+  let addressInput = $state("");
+  let activeUrl = $state("");
+  let frameKey = $state(0);
+  let showEmbedTip = $state(true);
+
+  $effect(() => {
+    if (!activeUrl && initialUrl) {
+      activeUrl = initialUrl;
+      addressInput = initialUrl;
+    }
+  });
+
+  function normalizeAddress(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return activeUrl;
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+      return trimmed;
+    }
+    return `https://${trimmed}`;
+  }
+
+  function navigate(e: Event): void {
+    e.preventDefault();
+    const next = normalizeAddress(addressInput);
+    activeUrl = next;
+    addressInput = next;
+    frameKey += 1;
+  }
+
+  function reload(): void {
+    frameKey += 1;
+  }
+
+  async function launchExternal(): Promise<void> {
+    try {
+      await openExternalUrl(activeUrl || initialUrl);
+      store.showToast("Opened in system browser");
+    } catch (err) {
+      store.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async function copyUrl(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(activeUrl || initialUrl);
+      store.showToast("URL copied to clipboard");
+    } catch {
+      store.showToast("Could not copy URL", "error");
+    }
+  }
+</script>
+
+<div class={["web-root", !visible && "hidden"]}>
+  <header class="web-bar">
+    <button class="bar-btn" title="Reload" onclick={reload}>↻</button>
+
+    <form class="addr-form" onsubmit={navigate}>
+      <span class="scheme-dot">{activeUrl.startsWith("https://") ? "🔒" : "🌐"}</span>
+      <input
+        type="text"
+        class="addr-input"
+        placeholder="https://…"
+        bind:value={addressInput}
+      />
+      <button type="submit" class="bar-btn">Go</button>
+    </form>
+
+    <button class="bar-btn" title="Copy URL" onclick={() => void copyUrl()}>Copy URL</button>
+    <button
+      class="bar-btn primary"
+      title="Open in default system browser"
+      onclick={() => void launchExternal()}
+    >
+      Open External ↗
+    </button>
+  </header>
+
+  {#if showEmbedTip}
+    <div class="embed-note">
+      <span>
+        Some web apps (or self-signed HTTPS consoles) block embedded frames via CSP/X-Frame-Options.
+        Use <strong>Open External ↗</strong> if the page stays blank.
+      </span>
+      <button class="dismiss-btn" onclick={() => (showEmbedTip = false)}>×</button>
+    </div>
+  {/if}
+
+  <div class="frame-host">
+    {#key frameKey}
+      <iframe
+        title={tab.title}
+        src={activeUrl || initialUrl}
+        class="web-frame"
+        referrerpolicy="no-referrer"
+      ></iframe>
+    {/key}
+  </div>
+</div>
+
+<style>
+  .web-root {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-app);
+  }
+
+  .web-root.hidden {
+    display: none;
+  }
+
+  .web-bar {
+    height: 40px;
+    padding: 0 10px;
+    background: var(--bg-chrome);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .addr-form {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    padding: 0 4px 0 9px;
+    height: 28px;
+  }
+
+  .addr-form:focus-within {
+    border-color: var(--accent-blue);
+  }
+
+  .scheme-dot {
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+
+  .addr-input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    outline: none;
+  }
+
+  .bar-btn {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 6px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .bar-btn:hover {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
+  .bar-btn.primary {
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
+    color: #fff;
+  }
+
+  .embed-note {
+    padding: 5px 12px;
+    background: rgba(47, 109, 246, 0.1);
+    border-bottom: 1px solid rgba(47, 109, 246, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .dismiss-btn {
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    color: var(--text-muted);
+    font-size: 14px;
+  }
+
+  .dismiss-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+  }
+
+  .frame-host {
+    flex: 1;
+    min-height: 0;
+    background: #fff;
+  }
+
+  .web-frame {
+    width: 100%;
+    height: 100%;
+    border: none;
+    display: block;
+  }
+</style>

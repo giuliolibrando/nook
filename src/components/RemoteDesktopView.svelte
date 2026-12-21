@@ -1,0 +1,1247 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import {
+    checkConnectionSecret,
+    closeDesktopSession,
+    desktopClipboardSet,
+    desktopCtrlAltDel,
+    desktopKey,
+    desktopMouseButton,
+    desktopMouseMove,
+    desktopRefresh,
+    desktopResize,
+    desktopSetViewOnly,
+    desktopTypeText,
+    desktopWheel,
+    startDesktopSession,
+  } from "../lib/api";
+  import {
+    domButtonToRdp,
+    domButtonsToVncMask,
+    domCodeToRdpScancode,
+    domKeyToX11Keysym,
+  } from "../lib/keymap";
+  import { store } from "../lib/stores.svelte";
+  import type { AppTab, DesktopEvent } from "../lib/types";
+
+  let {
+    tab,
+    visible,
+    focused = false,
+  }: {
+    tab: AppTab;
+    visible: boolean;
+    focused?: boolean;
+  } = $props();
+
+  type Phase = "auth" | "connecting" | "connected" | "disconnected";
+
+  const cfg = $derived(tab.desktopConfig);
+  const protocol = $derived(cfg?.protocol ?? "rdp");
+
+  let phase = $state<Phase>("auth");
+  let sessionId = $state<string | null>(null);
+  let errorMessage = $state<string | null>(null);
+  let certMismatch = $state<{
+    host: string;
+    port: number;
+    newFingerprint: string;
+    oldFingerprint: string;
+  } | null>(null);
+
+  // Auth form fields (initialized from tab.desktopConfig on mount)
+  let username = $state("");
+  let password = $state("");
+  let domain = $state("");
+  let ignoreCertificate = $state(false);
+  let nlaEnabled = $state(true);
+  let viewOnly = $state(false);
+  let savePasswordToVault = $state(false);
+  let vaultHasPassword = $state(false);
+  let vaultBackendLabel = $state("");
+
+  // Canvas & display state
+  let rootEl = $state<HTMLDivElement | null>(null);
+  let viewportEl = $state<HTMLDivElement | null>(null);
+  let canvasEl = $state<HTMLCanvasElement | null>(null);
+  let ctx: CanvasRenderingContext2D | null = null;
+  let fbWidth = $state(1280);
+  let fbHeight = $state(720);
+  let scaleMode = $state<"fit" | "actual">("fit");
+  let autoResize = $state(true);
+  let displayControlReady = $state(false);
+  let rttMs = $state<number | null>(null);
+  let toolbarPinned = $state(true);
+  let toolbarHover = $state(false);
+  let isFullscreen = $state(false);
+  let hasFrames = $state(false);
+
+  let resizeObserver: ResizeObserver | null = null;
+  let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingMove: { x: number; y: number; buttons: number } | null = null;
+  let moveRafId: number | null = null;
+  let passwordInputEl = $state<HTMLInputElement | null>(null);
+  let usernameInputEl = $state<HTMLInputElement | null>(null);
+
+  function ensureContext(): CanvasRenderingContext2D | null {
+    if (!canvasEl) return null;
+    if (!ctx) {
+      ctx = canvasEl.getContext("2d", { alpha: false });
+    }
+    return ctx;
+  }
+
+  function resizeCanvas(width: number, height: number, preserve = false): void {
+    if (!canvasEl || width <= 0 || height <= 0) return;
+    if (canvasEl.width === width && canvasEl.height === height) {
+      fbWidth = width;
+      fbHeight = height;
+      return;
+    }
+
+    let snapshot: HTMLCanvasElement | null = null;
+    if (preserve && canvasEl.width > 0 && canvasEl.height > 0 && hasFrames) {
+      snapshot = document.createElement("canvas");
+      snapshot.width = canvasEl.width;
+      snapshot.height = canvasEl.height;
+      const snapCtx = snapshot.getContext("2d");
+      snapCtx?.drawImage(canvasEl, 0, 0);
+    }
+
+    canvasEl.width = width;
+    canvasEl.height = height;
+    fbWidth = width;
+    fbHeight = height;
+    ctx = canvasEl.getContext("2d", { alpha: false });
+    if (ctx) {
+      ctx.fillStyle = "#0b0b0d";
+      ctx.fillRect(0, 0, width, height);
+      if (snapshot) {
+        ctx.drawImage(snapshot, 0, 0);
+      }
+    }
+  }
+
+  function desiredViewportResolution(): { width: number; height: number } {
+    const rect = viewportEl?.getBoundingClientRect();
+    const rawW = rect && rect.width >= 320 ? Math.floor(rect.width) : 1280;
+    const rawH = rect && rect.height >= 240 ? Math.floor(rect.height) : 720;
+    const width = Math.max(640, Math.min(4096, rawW)) & ~1;
+    const height = Math.max(480, Math.min(2160, rawH)) & ~1;
+    return { width, height };
+  }
+
+  function handleFrame(buf: ArrayBuffer): void {
+    if (buf.byteLength < 12) return;
+    const view = new DataView(buf);
+    const kind = view.getUint8(0);
+
+    if (kind === 1) {
+      const x = view.getUint16(2, true);
+      const y = view.getUint16(4, true);
+      const w = view.getUint16(6, true);
+      const h = view.getUint16(8, true);
+      const expected = w * h * 4;
+      if (w === 0 || h === 0 || buf.byteLength < 12 + expected) return;
+
+      if (!canvasEl) return;
+      if (x + w > canvasEl.width || y + h > canvasEl.height) {
+        resizeCanvas(Math.max(canvasEl.width, x + w), Math.max(canvasEl.height, y + h), true);
+      }
+      const context = ensureContext();
+      if (!context) return;
+
+      const pixels = new Uint8ClampedArray(buf, 12, expected);
+      const img = new ImageData(pixels, w, h);
+      context.putImageData(img, x, y);
+      hasFrames = true;
+    } else if (kind === 2 && buf.byteLength >= 14) {
+      const dx = view.getUint16(2, true);
+      const dy = view.getUint16(4, true);
+      const w = view.getUint16(6, true);
+      const h = view.getUint16(8, true);
+      const sx = view.getUint16(10, true);
+      const sy = view.getUint16(12, true);
+      const context = ensureContext();
+      if (!context || !canvasEl || w === 0 || h === 0) return;
+      context.drawImage(canvasEl, sx, sy, w, h, dx, dy, w, h);
+      hasFrames = true;
+    }
+  }
+
+  function handleDesktopEvent(ev: DesktopEvent): void {
+    switch (ev.type) {
+      case "connected": {
+        phase = "connected";
+        errorMessage = null;
+        certMismatch = null;
+        if (ev.width > 0 && ev.height > 0) {
+          resizeCanvas(ev.width, ev.height, false);
+        }
+        store.updateTabState(tab.id, { status: "connected" });
+        void store.loadHistory();
+        requestAnimationFrame(() => canvasEl?.focus());
+        break;
+      }
+      case "resolution_changed": {
+        if (ev.width > 0 && ev.height > 0) {
+          resizeCanvas(ev.width, ev.height, false);
+        }
+        break;
+      }
+      case "clipboard_text": {
+        if (ev.text && navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(ev.text).catch(() => {});
+        }
+        break;
+      }
+      case "rtt": {
+        rttMs = ev.rtt_ms;
+        break;
+      }
+      case "display_control_ready": {
+        displayControlReady = true;
+        if (autoResize) {
+          scheduleDynamicResize();
+        }
+        break;
+      }
+      case "certificate_changed": {
+        certMismatch = {
+          host: ev.host,
+          port: ev.port,
+          newFingerprint: ev.new_fingerprint,
+          oldFingerprint: ev.old_fingerprint,
+        };
+        errorMessage = `TLS certificate changed for ${ev.host}:${ev.port}`;
+        break;
+      }
+      case "error": {
+        errorMessage = ev.message;
+        break;
+      }
+      case "disconnected": {
+        const wasConnected = phase === "connected";
+        if (ev.reason && !errorMessage) {
+          errorMessage = ev.reason;
+        }
+        sessionId = null;
+        displayControlReady = false;
+        rttMs = null;
+        store.updateTabState(tab.id, { sessionId: undefined, status: "exited" });
+        phase = wasConnected ? "disconnected" : "auth";
+        break;
+      }
+    }
+  }
+
+  async function connect(overrideIgnoreCert?: boolean, useVault = false): Promise<void> {
+    if (!cfg || phase === "connecting") return;
+    if (overrideIgnoreCert !== undefined) {
+      ignoreCertificate = overrideIgnoreCert;
+    }
+
+    errorMessage = null;
+    certMismatch = null;
+    displayControlReady = false;
+    rttMs = null;
+    hasFrames = false;
+    phase = "connecting";
+    store.updateTabState(tab.id, { status: "connecting" });
+
+    const { width, height } = desiredViewportResolution();
+    resizeCanvas(width, height, false);
+
+    const typedPassword = password || null;
+    const shouldUseVault = useVault || (!typedPassword && vaultHasPassword);
+    const shouldSaveToVault = Boolean(cfg.connectionId && typedPassword && savePasswordToVault);
+
+    try {
+      const started = await startDesktopSession(
+        {
+          connection_id: cfg.connectionId,
+          protocol: cfg.protocol,
+          host: cfg.host,
+          port: cfg.port,
+          username: username.trim() || null,
+          password: typedPassword,
+          domain: domain.trim() || null,
+          width,
+          height,
+          ignore_certificate: ignoreCertificate,
+          nla_enabled: nlaEnabled,
+          view_only: viewOnly,
+          use_vault_credentials: shouldUseVault,
+          save_password_to_vault: shouldSaveToVault,
+        },
+        handleFrame,
+        handleDesktopEvent,
+      );
+      if (shouldSaveToVault) {
+        vaultHasPassword = true;
+        savePasswordToVault = false;
+        password = "";
+      }
+      sessionId = started.session_id;
+      store.updateTabState(tab.id, {
+        sessionId: started.session_id,
+        commandPreview: started.target_preview,
+      });
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : String(err);
+      phase = "auth";
+      store.updateTabState(tab.id, { sessionId: undefined, status: "exited" });
+    }
+  }
+
+  async function disconnect(): Promise<void> {
+    const sid = sessionId;
+    sessionId = null;
+    if (sid) {
+      try {
+        await closeDesktopSession(sid);
+      } catch {
+        // Ignore already-closed errors.
+      }
+    }
+    phase = "disconnected";
+    store.updateTabState(tab.id, { sessionId: undefined, status: "exited" });
+  }
+
+  function scheduleDynamicResize(): void {
+    if (!autoResize || phase !== "connected" || !sessionId || !visible) return;
+    if (protocol === "rdp" && !displayControlReady) return;
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (!sessionId || phase !== "connected" || !autoResize) return;
+      const { width, height } = desiredViewportResolution();
+      if (Math.abs(width - fbWidth) < 8 && Math.abs(height - fbHeight) < 8) return;
+      void desktopResize(sessionId, width, height, null);
+    }, 450);
+  }
+
+  function fitResolutionNow(): void {
+    if (!sessionId || phase !== "connected") return;
+    const { width, height } = desiredViewportResolution();
+    void desktopResize(sessionId, width, height, null);
+    store.showToast(`Requested resize to ${width}×${height}`);
+  }
+
+  function canvasCoords(e: MouseEvent): [number, number] {
+    if (!canvasEl || fbWidth <= 0 || fbHeight <= 0) return [0, 0];
+    const rect = canvasEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return [0, 0];
+    const x = Math.round(((e.clientX - rect.left) / rect.width) * fbWidth);
+    const y = Math.round(((e.clientY - rect.top) / rect.height) * fbHeight);
+    return [
+      Math.max(0, Math.min(fbWidth - 1, x)),
+      Math.max(0, Math.min(fbHeight - 1, y)),
+    ];
+  }
+
+  function flushPendingMove(): void {
+    moveRafId = null;
+    if (!pendingMove || !sessionId || phase !== "connected" || viewOnly) {
+      pendingMove = null;
+      return;
+    }
+    const { x, y, buttons } = pendingMove;
+    pendingMove = null;
+    void desktopMouseMove(sessionId, x, y, buttons);
+  }
+
+  function handleMouseMove(e: MouseEvent): void {
+    if (!sessionId || phase !== "connected" || viewOnly) return;
+    const [x, y] = canvasCoords(e);
+    const buttons = protocol === "vnc" ? domButtonsToVncMask(e.buttons) : e.buttons;
+    pendingMove = { x, y, buttons };
+    if (moveRafId === null) {
+      moveRafId = requestAnimationFrame(flushPendingMove);
+    }
+  }
+
+  function handleMouseDown(e: MouseEvent): void {
+    canvasEl?.focus();
+    if (!sessionId || phase !== "connected" || viewOnly) return;
+    e.preventDefault();
+    const [x, y] = canvasCoords(e);
+    const rdpBtn = domButtonToRdp(e.button);
+    const vncMask = domButtonsToVncMask(e.buttons);
+    void desktopMouseButton(sessionId, x, y, rdpBtn, true, vncMask);
+  }
+
+  function handleMouseUp(e: MouseEvent): void {
+    if (!sessionId || phase !== "connected" || viewOnly) return;
+    e.preventDefault();
+    const [x, y] = canvasCoords(e);
+    const rdpBtn = domButtonToRdp(e.button);
+    const vncMask = domButtonsToVncMask(e.buttons);
+    void desktopMouseButton(sessionId, x, y, rdpBtn, false, vncMask);
+  }
+
+  function handleWheel(e: WheelEvent): void {
+    if (!sessionId || phase !== "connected" || viewOnly) return;
+    e.preventDefault();
+    const [x, y] = canvasCoords(e);
+    // DOM deltaY > 0 is scroll down; RDP positive vertical is scroll up.
+    const vertical = e.deltaY === 0 ? 0 : e.deltaY < 0 ? 120 : -120;
+    const horizontal = e.deltaX === 0 ? 0 : e.deltaX > 0 ? 120 : -120;
+    const vncMask = domButtonsToVncMask(e.buttons);
+    void desktopWheel(sessionId, x, y, horizontal, vertical, vncMask);
+  }
+
+  function forwardKey(e: KeyboardEvent, pressed: boolean): void {
+    if (!sessionId || phase !== "connected" || viewOnly) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (protocol === "rdp") {
+      const mapped = domCodeToRdpScancode(e.code);
+      if (mapped) {
+        void desktopKey(sessionId, mapped[0], mapped[1], null, null, pressed);
+      } else if (e.key.length === 1) {
+        void desktopKey(sessionId, null, false, e.key, null, pressed);
+      }
+    } else {
+      const sym = domKeyToX11Keysym(e);
+      if (sym !== null) {
+        void desktopKey(sessionId, null, false, null, sym, pressed);
+      }
+    }
+  }
+
+  async function sendCtrlAltDel(): Promise<void> {
+    if (!sessionId) return;
+    try {
+      await desktopCtrlAltDel(sessionId);
+      store.showToast("Sent Ctrl+Alt+Del");
+    } catch (err) {
+      store.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async function pushLocalClipboard(typeDirectly = false): Promise<void> {
+    if (!sessionId) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        store.showToast("Local clipboard is empty");
+        return;
+      }
+      if (typeDirectly) {
+        await desktopTypeText(sessionId, text);
+        store.showToast(`Typed ${text.length} chars into remote session`);
+      } else {
+        await desktopClipboardSet(sessionId, text);
+        store.showToast("Synced local clipboard to remote");
+      }
+    } catch (err) {
+      store.showToast(
+        err instanceof Error ? err.message : "Could not read local clipboard",
+        "error",
+      );
+    }
+  }
+
+  async function toggleViewOnly(): Promise<void> {
+    viewOnly = !viewOnly;
+    if (sessionId) {
+      await desktopSetViewOnly(sessionId, viewOnly);
+    }
+    store.showToast(viewOnly ? "View-only mode enabled" : "Interactive control enabled");
+  }
+
+  async function toggleFullscreen(): Promise<void> {
+    if (!rootEl) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await rootEl.requestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial in restricted environments.
+    }
+  }
+
+  function handleFullscreenChange(): void {
+    isFullscreen = document.fullscreenElement === rootEl;
+    if (autoResize) {
+      scheduleDynamicResize();
+    }
+  }
+
+  onMount(() => {
+    if (cfg) {
+      username = cfg.username ?? "";
+      domain = cfg.domain ?? "";
+      ignoreCertificate = cfg.ignoreCertificate;
+      nlaEnabled = cfg.nlaEnabled;
+      viewOnly = cfg.viewOnly;
+      scaleMode = cfg.scaleToFit ? "fit" : "actual";
+    }
+
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+
+    if (viewportEl) {
+      resizeObserver = new ResizeObserver(() => {
+        if (phase === "connected" && autoResize) {
+          scheduleDynamicResize();
+        }
+      });
+      resizeObserver.observe(viewportEl);
+    }
+
+    if (cfg?.connectionId) {
+      void checkConnectionSecret(cfg.connectionId)
+        .then((info) => {
+          vaultHasPassword = info.has_password;
+          vaultBackendLabel = info.backend_label;
+          if (!username && info.username) username = info.username;
+          if (!domain && info.domain) domain = info.domain;
+          if (info.has_password && phase === "auth") {
+            void connect(undefined, true);
+            return;
+          }
+          focusAuthInput();
+        })
+        .catch(() => {
+          focusAuthInput();
+        });
+    } else {
+      const quickPw = store.consumeDesktopPassword(tab.id);
+      if (quickPw) {
+        password = quickPw;
+        if (protocol === "vnc" || username.trim().length > 0) {
+          void connect(undefined, false);
+          return;
+        }
+      }
+      focusAuthInput();
+    }
+  });
+
+  function focusAuthInput(): void {
+    requestAnimationFrame(() => {
+      if (protocol === "rdp" && !username) {
+        usernameInputEl?.focus();
+      } else {
+        passwordInputEl?.focus();
+      }
+    });
+  }
+
+  $effect(() => {
+    if (visible && focused && phase === "connected") {
+      requestAnimationFrame(() => canvasEl?.focus());
+    }
+  });
+
+  onDestroy(() => {
+    document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    resizeObserver?.disconnect();
+    if (resizeTimer) clearTimeout(resizeTimer);
+    if (moveRafId !== null) cancelAnimationFrame(moveRafId);
+    if (sessionId) {
+      void closeDesktopSession(sessionId);
+    }
+  });
+</script>
+
+<div class={["desktop-root", !visible && "hidden"]} bind:this={rootEl}>
+  <!-- Top hover sensor to reveal unpinned floating toolbar -->
+  {#if phase === "connected" && !toolbarPinned}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="toolbar-sensor"
+      onmouseenter={() => (toolbarHover = true)}
+      onmouseleave={() => (toolbarHover = false)}
+    ></div>
+  {/if}
+
+  {#if phase === "connected"}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class={["floating-toolbar", (toolbarPinned || toolbarHover) && "visible"]}
+      onmouseenter={() => (toolbarHover = true)}
+      onmouseleave={() => (toolbarHover = false)}
+    >
+      <span class={["proto-pill", protocol === "rdp" ? "rdp" : "vnc"]}>
+        {protocol.toUpperCase()}
+      </span>
+      <span class="meta-text">{fbWidth}×{fbHeight}</span>
+      {#if rttMs !== null}
+        <span class="meta-text rtt">{rttMs} ms</span>
+      {/if}
+
+      <div class="tb-sep"></div>
+
+      <button class="tb-btn" title="Send Ctrl+Alt+Del" onclick={() => void sendCtrlAltDel()}>
+        Ctrl+Alt+Del
+      </button>
+
+      <button
+        class={["tb-btn", scaleMode === "fit" && "active"]}
+        title="Toggle Fit / 1:1 Scaling"
+        onclick={() => (scaleMode = scaleMode === "fit" ? "actual" : "fit")}
+      >
+        {scaleMode === "fit" ? "Fit" : "1:1"}
+      </button>
+
+      <button
+        class={["tb-btn", autoResize && "active"]}
+        title="Auto-resize remote desktop with window"
+        onclick={() => {
+          autoResize = !autoResize;
+          if (autoResize) fitResolutionNow();
+        }}
+      >
+        Auto-Resize
+      </button>
+
+      <button
+        class="tb-btn"
+        title="Sync local clipboard to remote (Shift+Click to auto-type text)"
+        onclick={(e) => void pushLocalClipboard(e.shiftKey)}
+      >
+        Clipboard
+      </button>
+
+      <button
+        class={["tb-btn", viewOnly && "warn"]}
+        title="Toggle View-Only mode"
+        onclick={() => void toggleViewOnly()}
+      >
+        {viewOnly ? "View Only" : "Control"}
+      </button>
+
+      <button
+        class="tb-btn"
+        title="Request full screen refresh"
+        onclick={() => sessionId && void desktopRefresh(sessionId)}
+      >
+        Refresh
+      </button>
+
+      <button
+        class={["tb-btn", isFullscreen && "active"]}
+        title="Toggle Fullscreen"
+        onclick={() => void toggleFullscreen()}
+      >
+        {isFullscreen ? "Exit FS" : "Fullscreen"}
+      </button>
+
+      <button
+        class={["tb-btn", toolbarPinned && "active"]}
+        title={toolbarPinned ? "Auto-hide toolbar" : "Pin toolbar"}
+        onclick={() => (toolbarPinned = !toolbarPinned)}
+      >
+        {toolbarPinned ? "Pinned" : "Pin"}
+      </button>
+
+      <div class="tb-sep"></div>
+
+      <button class="tb-btn danger" title="Disconnect session" onclick={() => void disconnect()}>
+        Disconnect
+      </button>
+    </div>
+  {/if}
+
+  <div class={["viewport", scaleMode === "actual" && "scrollable"]} bind:this={viewportEl}>
+    <canvas
+      bind:this={canvasEl}
+      class={[
+        "desktop-canvas",
+        scaleMode === "fit" ? "mode-fit" : "mode-actual",
+        phase !== "connected" && !hasFrames && "invisible",
+        viewOnly && "view-only",
+      ]}
+      tabindex="0"
+      data-remote-canvas="true"
+      onmousemove={handleMouseMove}
+      onmousedown={handleMouseDown}
+      onmouseup={handleMouseUp}
+      onwheel={handleWheel}
+      oncontextmenu={(e) => e.preventDefault()}
+      onkeydown={(e) => forwardKey(e, true)}
+      onkeyup={(e) => forwardKey(e, false)}
+    ></canvas>
+
+    {#if phase === "auth"}
+      <div class="overlay">
+        <form
+          class="connect-card"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void connect();
+          }}
+        >
+          <div class="card-header">
+            <span class={["proto-pill", protocol === "rdp" ? "rdp" : "vnc"]}>
+              {protocol.toUpperCase()}
+            </span>
+            <div class="card-titles">
+              <h3>{tab.title}</h3>
+              <span class="target-sub">{cfg?.host}:{cfg?.port}</span>
+            </div>
+          </div>
+
+          {#if certMismatch}
+            <div class="cert-alert">
+              <strong>TLS Certificate Changed (TOFU)</strong>
+              <p>The server certificate fingerprint differs from the previously trusted key.</p>
+              <div class="fp-row">
+                <span>Previous:</span>
+                <code>{certMismatch.oldFingerprint}</code>
+              </div>
+              <div class="fp-row">
+                <span>New:</span>
+                <code>{certMismatch.newFingerprint}</code>
+              </div>
+              <button
+                type="button"
+                class="btn warn-btn"
+                onclick={() => void connect(true)}
+              >
+                Trust &amp; Reconnect (Ignore Cert)
+              </button>
+            </div>
+          {:else if errorMessage}
+            <div class="error-banner">{errorMessage}</div>
+          {/if}
+
+          {#if protocol === "rdp"}
+            <div class="field-grid">
+              <label class="field">
+                <span>Username</span>
+                <input
+                  bind:this={usernameInputEl}
+                  type="text"
+                  placeholder="Administrator"
+                  autocomplete="username"
+                  bind:value={username}
+                />
+              </label>
+
+              <label class="field">
+                <span>Domain (optional)</span>
+                <input type="text" placeholder="WORKGROUP" bind:value={domain} />
+              </label>
+            </div>
+          {/if}
+
+          <label class="field">
+            <span>
+              {vaultHasPassword
+                ? `Password (stored in ${vaultBackendLabel || "Vault"} — leave empty to use it)`
+                : protocol === "vnc"
+                  ? "Password (leave empty if none)"
+                  : "Password"}
+            </span>
+            <input
+              bind:this={passwordInputEl}
+              type="password"
+              placeholder={vaultHasPassword ? "Using stored vault password" : "••••••••"}
+              autocomplete="current-password"
+              bind:value={password}
+            />
+          </label>
+
+          <div class="check-row">
+            {#if protocol === "rdp"}
+              <label class="check">
+                <input type="checkbox" bind:checked={nlaEnabled} />
+                <span>Enable NLA (CredSSP)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" bind:checked={ignoreCertificate} />
+                <span>Ignore TLS certificate</span>
+              </label>
+            {/if}
+            <label class="check">
+              <input type="checkbox" bind:checked={viewOnly} />
+              <span>View only</span>
+            </label>
+            {#if cfg?.connectionId}
+              <label class="check">
+                <input type="checkbox" bind:checked={savePasswordToVault} />
+                <span>Save password to Vault</span>
+              </label>
+            {/if}
+          </div>
+
+          <div class="card-footer">
+            <span class="hint">
+              {vaultHasPassword
+                ? `Vault ready (${vaultBackendLabel || "Keyring"})`
+                : "Passwords never touch config files"}
+            </span>
+            <div class="card-actions">
+              <button type="button" class="btn" onclick={() => void store.closeTab(tab.id)}>
+                Close
+              </button>
+              <button type="submit" class="btn primary">
+                {vaultHasPassword && !password ? "Connect with Vault" : "Connect"}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    {:else if phase === "connecting"}
+      <div class="overlay">
+        <div class="status-card">
+          <div class="spinner"></div>
+          <div class="status-text">
+            <strong>Connecting to {tab.title}…</strong>
+            <span>{protocol.toUpperCase()} · {cfg?.host}:{cfg?.port}</span>
+          </div>
+          <button type="button" class="btn" onclick={() => void disconnect()}>Cancel</button>
+        </div>
+      </div>
+    {:else if phase === "disconnected"}
+      <div class="overlay dimmed">
+        <div class="status-card">
+          <div class="status-text">
+            <strong>Session Disconnected</strong>
+            <span>{errorMessage ?? `${protocol.toUpperCase()} · ${cfg?.host}:${cfg?.port}`}</span>
+          </div>
+          <div class="card-actions">
+            <button type="button" class="btn" onclick={() => (phase = "auth")}>
+              Credentials
+            </button>
+            <button type="button" class="btn primary" onclick={() => void connect()}>
+              Reconnect
+            </button>
+            <button type="button" class="btn" onclick={() => void store.closeTab(tab.id)}>
+              Close Tab
+            </button>
+          </div>
+        </div>
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .desktop-root {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: #0b0b0d;
+    overflow: hidden;
+  }
+
+  .desktop-root.hidden {
+    display: none;
+  }
+
+  .toolbar-sensor {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 14px;
+    z-index: 25;
+  }
+
+  .floating-toolbar {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translate(-50%, -140%);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.16s ease, opacity 0.16s ease;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    border-radius: 10px;
+    background: rgba(24, 24, 29, 0.9);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    max-width: calc(100% - 20px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .floating-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .floating-toolbar.visible {
+    transform: translate(-50%, 0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .proto-pill {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    padding: 2px 6px;
+    border-radius: 5px;
+    flex-shrink: 0;
+  }
+
+  .proto-pill.rdp {
+    background: rgba(47, 109, 246, 0.22);
+    color: #7aa7ff;
+  }
+
+  .proto-pill.vnc {
+    background: rgba(56, 211, 153, 0.18);
+    color: #5eead4;
+  }
+
+  .meta-text {
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+
+  .meta-text.rtt {
+    color: var(--status-green);
+  }
+
+  .tb-sep {
+    width: 1px;
+    height: 16px;
+    background: rgba(255, 255, 255, 0.12);
+    margin: 0 2px;
+    flex-shrink: 0;
+  }
+
+  .tb-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .tb-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-primary);
+  }
+
+  .tb-btn.active {
+    background: rgba(47, 109, 246, 0.24);
+    color: #fff;
+  }
+
+  .tb-btn.warn {
+    background: rgba(245, 185, 66, 0.2);
+    color: #fcd34d;
+  }
+
+  .tb-btn.danger {
+    color: #fca5a5;
+  }
+
+  .tb-btn.danger:hover {
+    background: rgba(241, 92, 92, 0.22);
+    color: #fff;
+  }
+
+  .viewport {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .viewport.scrollable {
+    overflow: auto;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+
+  .desktop-canvas {
+    display: block;
+    outline: none;
+    background: #0b0b0d;
+    image-rendering: auto;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .desktop-canvas.mode-fit {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+  }
+
+  .desktop-canvas.mode-actual {
+    flex-shrink: 0;
+  }
+
+  .desktop-canvas.invisible {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .desktop-canvas.view-only {
+    cursor: default;
+  }
+
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(11, 11, 13, 0.72);
+    z-index: 20;
+  }
+
+  .overlay.dimmed {
+    backdrop-filter: blur(3px);
+  }
+
+  .connect-card {
+    width: min(460px, 100%);
+    background: #18181d;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 18px 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+  }
+
+  .card-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .card-titles {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .card-titles h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .target-sub {
+    font-size: 12px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+  }
+
+  .error-banner {
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: rgba(241, 92, 92, 0.14);
+    border: 1px solid rgba(241, 92, 92, 0.35);
+    color: #fca5a5;
+    font-size: 12px;
+    line-height: 1.45;
+    word-break: break-word;
+  }
+
+  .cert-alert {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(245, 185, 66, 0.12);
+    border: 1px solid rgba(245, 185, 66, 0.4);
+    color: #fde68a;
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .cert-alert p {
+    margin: 0;
+    color: var(--text-secondary);
+  }
+
+  .fp-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+  }
+
+  .fp-row code {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-primary);
+    word-break: break-all;
+  }
+
+  .field-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .field span {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  .field input {
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 7px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font-size: 13px;
+    outline: none;
+  }
+
+  .field input:focus {
+    border-color: var(--accent-blue);
+  }
+
+  .check-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .check input {
+    accent-color: var(--accent-blue);
+  }
+
+  .card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 2px;
+  }
+
+  .hint {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .card-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .status-card {
+    min-width: 300px;
+    max-width: 440px;
+    background: #18181d;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 20px 22px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 14px;
+  }
+
+  .status-text {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .status-text strong {
+    font-size: 14px;
+    color: var(--text-primary);
+  }
+
+  .status-text span {
+    font-size: 12px;
+    color: var(--text-muted);
+    word-break: break-word;
+  }
+
+  .spinner {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2.5px solid rgba(255, 255, 255, 0.14);
+    border-top-color: var(--accent-blue);
+    animation: spin 0.75s linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .btn {
+    height: 32px;
+    padding: 0 13px;
+    border-radius: 7px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  .btn:hover {
+    background: #2c2c34;
+  }
+
+  .btn.primary {
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
+    color: #fff;
+  }
+
+  .btn.primary:hover {
+    background: var(--accent-blue-hover);
+  }
+
+  .btn.warn-btn {
+    align-self: flex-start;
+    background: rgba(245, 185, 66, 0.22);
+    border-color: rgba(245, 185, 66, 0.5);
+    color: #fde68a;
+  }
+</style>

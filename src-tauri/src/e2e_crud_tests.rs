@@ -1,0 +1,1279 @@
+//! Isolated backend CRUD tests (Block 5) covering `conn_detail`, `inventory`,
+//! `extras`, and `settings_ext` against temporary `ConfigManager` directories.
+//!
+//! 100% offline and sandbox-safe; zero side effects on user config files.
+
+use std::path::PathBuf;
+
+use rustconn_core::config::ConfigManager;
+use rustconn_core::models::{ConnectionGroup, ConnectionHistoryEntry};
+use rustconn_core::sync::SyncMode;
+use uuid::Uuid;
+
+use crate::conn_detail::{
+    CommandMacroDto, ConnectionDetailDto, CustomPropDto, ExpectRuleDto, LocalVarDto,
+    get_connection_detail_with_cm, save_connection_detail_with_cm,
+};
+use crate::extras::{
+    HighlightRuleDto, SaveSnippetInput, clear_history_with_cm, delete_snippet_with_cm,
+    load_history_with_cm, load_settings_with_cm, load_snippets_with_cm, save_settings_with_cm,
+    save_snippet_with_cm,
+};
+use crate::importers::run_import_source_with_cm;
+use crate::inventory::{
+    append_history_with_cm, connection_command_preview_with_cm, create_group_with_cm,
+    delete_group_with_cm, duplicate_connection_range_with_cm, duplicate_connection_with_cm,
+    move_connection_with_cm, rename_connection_with_cm, resolve_connection_launch_with_cm,
+    resolve_connection_tool_launch_with_cm, toggle_connection_favorite_with_cm,
+    update_group_with_cm,
+};
+use crate::ops::{
+    CreateDynamicGroupInput, create_dynamic_group_with_cm, refresh_dynamic_folder_with_cm,
+};
+use crate::settings_ext::{
+    backup_settings_archive_with_cm, get_cloud_sync_status_with_cm, list_keybindings_with_cm,
+    read_connection_session_logs_with_cm, reset_all_keybindings_with_cm,
+    reset_all_settings_with_cm, reset_monitoring_overrides_with_cm,
+    restore_settings_archive_with_cm, set_keybinding_override_with_cm,
+};
+use crate::vault::VaultState;
+
+struct TempConfigDir {
+    path: PathBuf,
+    cm: ConfigManager,
+}
+
+impl TempConfigDir {
+    fn new(label: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "nook-crud-{label}-{}",
+            &Uuid::new_v4().to_string()[..8]
+        ));
+        std::fs::create_dir_all(&path).expect("create temp config dir");
+        let cm = ConfigManager::with_config_dir(path.clone());
+        Self { path, cm }
+    }
+}
+
+impl Drop for TempConfigDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "test fixture populates every ConnectionDetailDto field"
+)]
+fn sample_full_ssh_detail(name: &str, host: &str, group_id: Option<String>) -> ConnectionDetailDto {
+    ConnectionDetailDto {
+        id: None,
+        name: name.to_string(),
+        icon: Some("server".to_string()),
+        protocol: "ssh".to_string(),
+        host: host.to_string(),
+        port: 2222,
+        network_mode: "direct".to_string(),
+        offer_as_jump_host: true,
+        username: Some("ops".to_string()),
+        domain: Some("prod.local".to_string()),
+        password_source: "vault".to_string(),
+        secret_backend: None,
+        secret_backend_off: false,
+        tags: vec!["prod".to_string(), "eu".to_string()],
+        group_id,
+        description: Some("Primary app server".to_string()),
+        ssh_auth_method: "public_key".to_string(),
+        ssh_key_path: Some("~/.ssh/id_ed25519".to_string()),
+        ssh_jump_host_id: None,
+        ssh_proxy_jump: Some("bastion.example.com:2200".to_string()),
+        ssh_proxy_command: None,
+        ssh_identities_only: true,
+        ssh_use_control_master: true,
+        ssh_keep_alive_interval: 30,
+        ssh_keep_alive_count_max: 5,
+        ssh_agent_forwarding: true,
+        ssh_waypipe: false,
+        ssh_x11_forwarding: true,
+        ssh_compression: true,
+        ssh_verbose: false,
+        ssh_mptcp: false,
+        ssh_startup_command: Some("tmux attach || tmux".to_string()),
+        rdp_ignore_cert: false,
+        rdp_disable_nla: false,
+        view_only: false,
+        vnc_scaling: true,
+        local_variables: vec![LocalVarDto {
+            name: "ENV".to_string(),
+            value: "production".to_string(),
+            is_secret: false,
+            description: Some("Deployment environment".to_string()),
+        }],
+        custom_properties: vec![CustomPropDto {
+            name: "Runbook".to_string(),
+            value: "https://wiki.internal/app01".to_string(),
+            property_type: "url".to_string(),
+        }],
+        log_enabled: true,
+        log_path_template: "${connection_name}_${date}.log".to_string(),
+        log_timestamp_format: "%H:%M:%S".to_string(),
+        log_max_size_mb: 25,
+        log_retention_days: 14,
+        log_max_files: 5,
+        log_activity: true,
+        log_input: true,
+        log_output: true,
+        log_timestamps: true,
+        auto_username_prompt: Some("login:".to_string()),
+        auto_password_prompt: Some("Password:".to_string()),
+        auto_login_timeout_secs: 15,
+        expect_rules: vec![ExpectRuleDto {
+            id: Uuid::new_v4().to_string(),
+            pattern: r"\$ $".to_string(),
+            response: "uptime\n".to_string(),
+            priority: 10,
+            enabled: true,
+        }],
+        auto_scripts: vec!["df -h".to_string()],
+        command_macros: vec![CommandMacroDto {
+            name: "Tail Logs".to_string(),
+            command: "journalctl -f".to_string(),
+            keybind: Some("Ctrl+Shift+L".to_string()),
+            send_newline: true,
+        }],
+        pre_connect_command: Some("echo pre".to_string()),
+        post_disconnect_command: Some("echo post".to_string()),
+        output_filter_command: Some("grep --line-buffered ERROR".to_string()),
+        output_filter_enabled: true,
+        theme_bg: Some("#101218".to_string()),
+        theme_fg: Some("#eef2ff".to_string()),
+        theme_cursor: Some("#2f6df6".to_string()),
+        monitoring_override: "enabled".to_string(),
+        session_recording_enabled: true,
+        activity_mode: "activity".to_string(),
+        retry_enabled: true,
+        retry_max_attempts: 4,
+        skip_port_check: true,
+        port_knock_sequence: Some("7000/tcp 8000/udp 9000/tcp".to_string()),
+        wol_mac_address: Some("AA:BB:CC:DD:EE:FF".to_string()),
+        wol_broadcast_address: "192.168.1.255".to_string(),
+        wol_port: 9,
+        highlight_rules: vec![HighlightRuleDto {
+            id: Uuid::new_v4().to_string(),
+            name: "Errors".to_string(),
+            pattern: "ERROR|FATAL".to_string(),
+            foreground_color: Some("#ff5555".to_string()),
+            background_color: None,
+            enabled: true,
+        }],
+    }
+}
+
+#[test]
+fn connection_detail_six_section_crud_roundtrip() {
+    let tmp = TempConfigDir::new("conn-detail");
+    let group_snap = create_group_with_cm(&tmp.cm, "Prod", None, None).expect("create group");
+    let group_id = group_snap.groups[0].id.clone();
+
+    let created = save_connection_detail_with_cm(
+        &tmp.cm,
+        sample_full_ssh_detail("App-01", "10.0.1.10", Some(group_id.clone())),
+    )
+    .expect("save full detail");
+    assert_eq!(created.inventory.connections.len(), 1);
+
+    let loaded =
+        get_connection_detail_with_cm(&tmp.cm, &created.connection_id).expect("reload detail");
+    assert_eq!(loaded.name, "App-01");
+    assert_eq!(loaded.host, "10.0.1.10");
+    assert_eq!(loaded.port, 2222);
+    assert_eq!(loaded.group_id.as_deref(), Some(group_id.as_str()));
+    assert_eq!(loaded.username.as_deref(), Some("ops"));
+    assert_eq!(loaded.tags, vec!["prod", "eu"]);
+    assert_eq!(loaded.ssh_auth_method, "public_key");
+    assert_eq!(
+        loaded.ssh_proxy_jump.as_deref(),
+        Some("bastion.example.com:2200")
+    );
+    assert!(loaded.ssh_identities_only);
+    assert!(loaded.ssh_use_control_master);
+    assert_eq!(loaded.ssh_keep_alive_interval, 30);
+    assert_eq!(loaded.local_variables.len(), 1);
+    assert_eq!(loaded.local_variables[0].name, "ENV");
+    assert_eq!(loaded.custom_properties.len(), 1);
+    assert_eq!(loaded.custom_properties[0].property_type, "url");
+    assert!(loaded.log_enabled);
+    assert_eq!(loaded.log_max_size_mb, 25);
+    assert_eq!(loaded.expect_rules.len(), 1);
+    assert_eq!(loaded.auto_scripts, vec!["df -h"]);
+    assert_eq!(loaded.command_macros.len(), 1);
+    assert_eq!(loaded.pre_connect_command.as_deref(), Some("echo pre"));
+    assert_eq!(loaded.post_disconnect_command.as_deref(), Some("echo post"));
+    assert!(loaded.output_filter_enabled);
+    assert_eq!(loaded.theme_bg.as_deref(), Some("#101218"));
+    assert_eq!(loaded.monitoring_override, "enabled");
+    assert!(loaded.session_recording_enabled);
+    assert_eq!(loaded.activity_mode, "activity");
+    assert!(loaded.retry_enabled);
+    assert_eq!(loaded.retry_max_attempts, 4);
+    assert!(loaded.skip_port_check);
+    assert_eq!(
+        loaded.port_knock_sequence.as_deref(),
+        Some("7000, 8000/udp, 9000")
+    );
+    assert_eq!(loaded.wol_mac_address.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+    assert_eq!(loaded.highlight_rules.len(), 1);
+
+    // Update existing connection and verify persistence + monitoring override reset
+    let mut updated = loaded;
+    updated.name = "App-01-Renamed".to_string();
+    updated.monitoring_override = "disabled".to_string();
+    let res = save_connection_detail_with_cm(&tmp.cm, updated).expect("update detail");
+    assert_eq!(res.inventory.connections.len(), 1);
+    assert_eq!(res.inventory.connections[0].name, "App-01-Renamed");
+
+    let reset_count = reset_monitoring_overrides_with_cm(&tmp.cm).expect("reset monitoring");
+    assert_eq!(reset_count, 1);
+    let after_reset =
+        get_connection_detail_with_cm(&tmp.cm, &created.connection_id).expect("reload after reset");
+    assert_eq!(after_reset.monitoring_override, "inherit");
+}
+
+#[test]
+fn group_hierarchy_cycle_guard_and_delete_promotion() {
+    let tmp = TempConfigDir::new("groups");
+
+    let s1 = create_group_with_cm(&tmp.cm, "Root", None, None).expect("root");
+    let root_id = s1.groups[0].id.clone();
+
+    let s2 = create_group_with_cm(&tmp.cm, "Child", Some(root_id.clone()), None).expect("child");
+    let child_id = s2
+        .groups
+        .iter()
+        .find(|g| g.name == "Child")
+        .expect("child group")
+        .id
+        .clone();
+
+    let s3 = create_group_with_cm(&tmp.cm, "Leaf", Some(child_id.clone()), None).expect("leaf");
+    let leaf_id = s3
+        .groups
+        .iter()
+        .find(|g| g.name == "Leaf")
+        .expect("leaf group")
+        .id
+        .clone();
+
+    // Moving Root into Leaf must be rejected to prevent a cycle
+    let cycle_err = update_group_with_cm(&tmp.cm, &root_id, "Root", Some(leaf_id.clone()), None)
+        .expect_err("cycle must fail");
+    assert!(cycle_err.to_lowercase().contains("inside itself"));
+
+    // Place a connection inside Child, then delete Child -> Leaf & connection promoted to Root
+    let conn = save_connection_detail_with_cm(
+        &tmp.cm,
+        sample_full_ssh_detail("Inside-Child", "10.0.2.1", Some(child_id.clone())),
+    )
+    .expect("save conn");
+
+    let after_del = delete_group_with_cm(&tmp.cm, &child_id).expect("delete child");
+    assert_eq!(after_del.groups.len(), 2);
+    let leaf = after_del
+        .groups
+        .iter()
+        .find(|g| g.id == leaf_id)
+        .expect("leaf preserved");
+    assert_eq!(leaf.parent_id.as_deref(), Some(root_id.as_str()));
+
+    let moved_conn = after_del
+        .connections
+        .iter()
+        .find(|c| c.id == conn.connection_id)
+        .expect("conn preserved");
+    assert_eq!(moved_conn.group_id.as_deref(), Some(root_id.as_str()));
+}
+
+#[test]
+fn connection_org_move_reorder_rename_favorite_duplicate_and_range() {
+    let tmp = TempConfigDir::new("conn-org");
+
+    let g1 = create_group_with_cm(&tmp.cm, "Alpha", None, None).expect("alpha");
+    let alpha_id = g1.groups[0].id.clone();
+    let g2 = create_group_with_cm(&tmp.cm, "Beta", None, None).expect("beta");
+    let beta_id = g2
+        .groups
+        .iter()
+        .find(|g| g.name == "Beta")
+        .expect("beta")
+        .id
+        .clone();
+
+    let c1 = save_connection_detail_with_cm(
+        &tmp.cm,
+        sample_full_ssh_detail("Web-1", "10.0.3.1", Some(alpha_id.clone())),
+    )
+    .expect("c1")
+    .connection_id;
+    let c2 = save_connection_detail_with_cm(
+        &tmp.cm,
+        sample_full_ssh_detail("Web-2", "10.0.3.2", Some(alpha_id)),
+    )
+    .expect("c2")
+    .connection_id;
+
+    // Move c2 before c1 inside Alpha -> c2 gets lower sort_order than c1
+    let reordered = move_connection_with_cm(
+        &tmp.cm,
+        &c2,
+        Some(g1.groups[0].id.clone()),
+        Some(c1.clone()),
+    )
+    .expect("reorder");
+    let order_c1 = reordered
+        .connections
+        .iter()
+        .find(|c| c.id == c1)
+        .expect("c1")
+        .sort_order;
+    let order_c2 = reordered
+        .connections
+        .iter()
+        .find(|c| c.id == c2)
+        .expect("c2")
+        .sort_order;
+    assert!(
+        order_c2 < order_c1,
+        "expected c2 ({order_c2}) < c1 ({order_c1})"
+    );
+
+    // Move c1 to Beta, rename, toggle favorite
+    let moved = move_connection_with_cm(&tmp.cm, &c1, Some(beta_id.clone()), None).expect("move");
+    assert_eq!(
+        moved
+            .connections
+            .iter()
+            .find(|c| c.id == c1)
+            .expect("c1")
+            .group_id
+            .as_deref(),
+        Some(beta_id.as_str())
+    );
+
+    let renamed = rename_connection_with_cm(&tmp.cm, &c1, "Web-Primary").expect("rename");
+    assert_eq!(
+        renamed
+            .connections
+            .iter()
+            .find(|c| c.id == c1)
+            .expect("c1")
+            .name,
+        "Web-Primary"
+    );
+
+    let fav = toggle_connection_favorite_with_cm(&tmp.cm, &c1).expect("fav");
+    assert!(
+        fav.connections
+            .iter()
+            .find(|c| c.id == c1)
+            .expect("c1")
+            .is_pinned
+    );
+
+    // Duplicate single
+    let dup = duplicate_connection_with_cm(&tmp.cm, &c1).expect("dup");
+    assert!(
+        dup.connections
+            .iter()
+            .any(|c| c.name == "Web-Primary (Copy)")
+    );
+
+    // Duplicate range with {n}
+    let range = duplicate_connection_range_with_cm(&tmp.cm, &c1, "node-{n}", "10.0.10.{n}", 1, 3)
+        .expect("range");
+    assert!(
+        range
+            .connections
+            .iter()
+            .any(|c| c.name == "node-1" && c.host == "10.0.10.1")
+    );
+    assert!(
+        range
+            .connections
+            .iter()
+            .any(|c| c.name == "node-3" && c.host == "10.0.10.3")
+    );
+
+    // Validation errors on invalid range / oversized range
+    assert!(duplicate_connection_range_with_cm(&tmp.cm, &c1, "x-{n}", "1.1.1.{n}", 5, 2).is_err());
+    assert!(
+        duplicate_connection_range_with_cm(&tmp.cm, &c1, "x-{n}", "1.1.1.{n}", 1, 105).is_err()
+    );
+}
+
+#[test]
+fn ssh_tool_launches_and_command_preview_resolve_cleanly() {
+    let tmp = TempConfigDir::new("tools");
+    let conn = save_connection_detail_with_cm(
+        &tmp.cm,
+        sample_full_ssh_detail("ToolHost", "10.10.10.5", None),
+    )
+    .expect("save conn")
+    .connection_id;
+
+    let preview = connection_command_preview_with_cm(&tmp.cm, &conn).expect("preview");
+    assert!(preview.starts_with("ssh "));
+    assert!(preview.contains("ops@10.10.10.5"));
+
+    let base = resolve_connection_launch_with_cm(&tmp.cm, &conn).expect("base launch");
+    assert_eq!(base.program, "ssh");
+    assert!(base.supports_ssh_askpass);
+
+    let edit = resolve_connection_tool_launch_with_cm(
+        &tmp.cm,
+        &conn,
+        "edit_remote_file",
+        Some("/etc/nginx/nginx.conf"),
+    )
+    .expect("edit_remote_file");
+    assert_eq!(edit.args.first().map(String::as_str), Some("-t"));
+    assert!(edit.args.last().is_some_and(|a| a.contains("nginx.conf")));
+
+    let key_setup = resolve_connection_tool_launch_with_cm(
+        &tmp.cm,
+        &conn,
+        "setup_key_auth",
+        Some("~/.ssh/id_ed25519.pub"),
+    )
+    .expect("setup_key_auth");
+    assert_eq!(key_setup.program, "ssh-copy-id");
+    assert!(
+        !key_setup.args[1].starts_with("~/"),
+        "tilde must be expanded in ssh-copy-id key path, got {}",
+        key_setup.args[1]
+    );
+
+    let tunnel =
+        resolve_connection_tool_launch_with_cm(&tmp.cm, &conn, "browser_tunnel", Some("8123"))
+            .expect("browser_tunnel");
+    assert_eq!(&tunnel.args[0..3], &["-v", "-D", "127.0.0.1:8123"]);
+
+    let script_path = tmp.path.join("hello.sh");
+    std::fs::write(&script_path, "echo hello-from-script\n").expect("write script");
+    let run_script = resolve_connection_tool_launch_with_cm(
+        &tmp.cm,
+        &conn,
+        "run_local_script",
+        script_path.to_str(),
+    )
+    .expect("run_local_script");
+    assert!(
+        run_script
+            .args
+            .last()
+            .is_some_and(|a| a.contains("sh -c") && a.contains("hello-from-script"))
+    );
+}
+
+#[test]
+fn snippets_history_settings_and_keybindings_crud_roundtrip() {
+    let tmp = TempConfigDir::new("extras");
+
+    // Snippets create / update / delete
+    let created = save_snippet_with_cm(
+        &tmp.cm,
+        SaveSnippetInput {
+            id: None,
+            name: "Check Disk".to_string(),
+            description: Some("Show disk usage".to_string()),
+            command: "df -h".to_string(),
+            category: Some("System".to_string()),
+            tags: vec!["ops".to_string(), "disk".to_string()],
+            confirm_before_run: false,
+        },
+    )
+    .expect("create snippet");
+    assert_eq!(created.len(), 1);
+    let sid = created[0].id.clone();
+
+    let updated = save_snippet_with_cm(
+        &tmp.cm,
+        SaveSnippetInput {
+            id: Some(sid.clone()),
+            name: "Check Disk Full".to_string(),
+            description: None,
+            command: "df -hT".to_string(),
+            category: Some("System".to_string()),
+            tags: vec!["ops".to_string()],
+            confirm_before_run: true,
+        },
+    )
+    .expect("update snippet");
+    assert_eq!(updated[0].name, "Check Disk Full");
+    assert!(updated[0].confirm_before_run);
+
+    let after_del = delete_snippet_with_cm(&tmp.cm, &sid).expect("delete snippet");
+    assert!(after_del.is_empty());
+    assert!(load_snippets_with_cm(&tmp.cm).expect("reload").is_empty());
+
+    // History append / load / clear
+    let entry = ConnectionHistoryEntry::new(
+        Uuid::new_v4(),
+        "Edge-01".to_string(),
+        "10.0.0.5".to_string(),
+        22,
+        "ssh".to_string(),
+        Some("root".to_string()),
+    );
+    append_history_with_cm(&tmp.cm, entry);
+    let hist = load_history_with_cm(&tmp.cm).expect("load history");
+    assert_eq!(hist.len(), 1);
+    assert_eq!(hist[0].connection_name, "Edge-01");
+
+    clear_history_with_cm(&tmp.cm).expect("clear history");
+    assert!(
+        load_history_with_cm(&tmp.cm)
+            .expect("empty history")
+            .is_empty()
+    );
+
+    // Settings 12-section save / reload / reset
+    let mut settings = load_settings_with_cm(&tmp.cm);
+    settings.ui_sidebar_width = 340;
+    settings.terminal_font_size = 15;
+    settings.terminal_local_shell_command = "/bin/zsh".to_string();
+    settings.monitoring_enabled = true;
+    settings.monitoring_interval_secs = 5;
+    settings.activity_default_mode = "silence".to_string();
+    settings.highlight_rules.push(HighlightRuleDto {
+        id: Uuid::new_v4().to_string(),
+        name: "Warn".to_string(),
+        pattern: "WARN".to_string(),
+        foreground_color: Some("#f59e0b".to_string()),
+        background_color: None,
+        enabled: true,
+    });
+
+    let saved = save_settings_with_cm(&tmp.cm, settings).expect("save settings");
+    assert_eq!(saved.ui_sidebar_width, 340);
+    assert_eq!(saved.terminal_font_size, 15);
+    assert_eq!(saved.terminal_local_shell_command, "/bin/zsh");
+    assert!(saved.monitoring_enabled);
+    assert_eq!(saved.monitoring_interval_secs, 5);
+    assert_eq!(saved.activity_default_mode, "silence");
+    assert_eq!(saved.highlight_rules.len(), 1);
+
+    let reset = reset_all_settings_with_cm(&tmp.cm).expect("reset settings");
+    assert!(reset.highlight_rules.is_empty());
+    assert!(reset.terminal_local_shell_command.is_empty());
+
+    // Keybindings override / reset
+    let kb_groups = list_keybindings_with_cm(&tmp.cm);
+    assert!(!kb_groups.is_empty());
+    let sample_action = kb_groups[0].items[0].action.clone();
+    let overridden =
+        set_keybinding_override_with_cm(&tmp.cm, &sample_action, Some("<Ctrl><Alt>k".to_string()))
+            .expect("override keybinding");
+    let item = overridden
+        .iter()
+        .flat_map(|g| &g.items)
+        .find(|i| i.action == sample_action)
+        .expect("find action");
+    assert!(item.is_overridden);
+    assert_eq!(item.current_accel, "<Ctrl><Alt>k");
+
+    let cleared = reset_all_keybindings_with_cm(&tmp.cm).expect("reset keybindings");
+    let item_after = cleared
+        .iter()
+        .flat_map(|g| &g.items)
+        .find(|i| i.action == sample_action)
+        .expect("find action");
+    assert!(!item_after.is_overridden);
+}
+
+#[test]
+fn all_protocols_detail_roundtrip_group_username_inheritance_and_launch_matrix() {
+    let tmp = TempConfigDir::new("all-protos");
+
+    // Create parent group with inherited username and nested child group without username
+    let mut parent = ConnectionGroup::new("Corp".to_string());
+    parent.username = Some("corp-admin".to_string());
+    let parent_id = parent.id;
+    let mut child = ConnectionGroup::new("Prod".to_string());
+    child.parent_id = Some(parent_id);
+    let child_id = child.id;
+    tmp.cm
+        .save_groups(&[parent, child])
+        .expect("save groups with inherited username");
+
+    let matrix: &[(&str, &str, u16, Option<&str>)] = &[
+        ("ssh", "10.0.0.1", 22, Some("ssh")),
+        ("sftp", "10.0.0.2", 2222, Some("sftp")),
+        ("mosh", "10.0.0.3", 2200, Some("mosh")),
+        ("telnet", "10.0.0.4", 23, Some("telnet")),
+        ("kubernetes", "web-pod-0", 0, Some("kubectl")),
+        ("serial", "/dev/ttyUSB0", 0, Some("picocom")),
+        ("zerotrust", "echo hello-zt", 0, Some("sh")),
+        ("winrm", "10.0.0.5", 5986, Some("evil-winrm")),
+        ("rdp", "10.0.0.6", 3389, None),
+        ("vnc", "10.0.0.7", 5900, None),
+        ("spice", "10.0.0.8", 5930, None),
+        ("web", "https://status.internal", 443, None),
+    ];
+
+    for &(proto, host, port, expected_prog) in matrix {
+        let mut dto =
+            sample_full_ssh_detail(&format!("Test-{proto}"), host, Some(child_id.to_string()));
+        dto.protocol = proto.to_string();
+        dto.port = port;
+        dto.username = None; // verify group inheritance!
+        dto.rdp_ignore_cert = proto == "rdp";
+        dto.rdp_disable_nla = proto == "rdp";
+        dto.view_only = proto == "vnc";
+        dto.vnc_scaling = false;
+
+        let saved = save_connection_detail_with_cm(&tmp.cm, dto)
+            .unwrap_or_else(|e| panic!("save {proto}: {e}"));
+        let reloaded = get_connection_detail_with_cm(&tmp.cm, &saved.connection_id)
+            .unwrap_or_else(|e| panic!("reload {proto}: {e}"));
+
+        assert_eq!(reloaded.protocol, proto);
+        assert_eq!(reloaded.host, host);
+        assert_eq!(reloaded.port, port);
+        if proto == "rdp" {
+            assert!(reloaded.rdp_ignore_cert);
+            assert!(reloaded.rdp_disable_nla);
+        }
+        if proto == "vnc" {
+            assert!(reloaded.view_only);
+            assert!(!reloaded.vnc_scaling);
+        }
+
+        let launch_res = resolve_connection_launch_with_cm(&tmp.cm, &saved.connection_id);
+        if let Some(prog) = expected_prog {
+            let launch = launch_res.unwrap_or_else(|e| panic!("launch {proto}: {e}"));
+            assert_eq!(launch.program, prog, "wrong program for {proto}");
+            if proto == "ssh" || proto == "sftp" {
+                assert!(
+                    launch.args.iter().any(|a| a.contains("corp-admin@")),
+                    "{proto} must inherit parent group username, got {:?}",
+                    launch.args
+                );
+            }
+        } else {
+            assert!(
+                launch_res.is_err(),
+                "non-PTY protocol {proto} must not resolve to a terminal launch"
+            );
+            // Preview must still succeed with proto://host:port
+            let preview = connection_command_preview_with_cm(&tmp.cm, &saved.connection_id)
+                .expect("non-PTY preview");
+            assert!(preview.contains(proto));
+        }
+    }
+}
+
+#[test]
+fn run_import_source_merges_deduplicates_and_rejects_bad_inputs() {
+    let tmp = TempConfigDir::new("import-merge");
+
+    let csv_path = tmp.path.join("hosts.csv");
+    std::fs::write(
+        &csv_path,
+        "name,host,port,protocol,username,tags\n\
+         web-01,10.1.0.1,22,ssh,ops,prod\n\
+         win-01,10.1.0.2,3389,rdp,Admin,windows\n",
+    )
+    .expect("write csv");
+
+    let first = run_import_source_with_cm(&tmp.cm, "csv_file", csv_path.to_str())
+        .expect("first CSV import");
+    assert_eq!(first.imported_count, 2);
+    assert_eq!(first.skipped_duplicates, 0);
+    assert_eq!(first.inventory.connections.len(), 2);
+    assert!(
+        first
+            .inventory
+            .groups
+            .iter()
+            .any(|g| g.name == "CSV Import")
+    );
+
+    // Re-importing the exact same CSV skips 100% as duplicates
+    let second = run_import_source_with_cm(&tmp.cm, "csv_file", csv_path.to_str())
+        .expect("second CSV import");
+    assert_eq!(second.imported_count, 0);
+    assert_eq!(second.skipped_duplicates, 2);
+    assert_eq!(second.inventory.connections.len(), 2);
+
+    // Error paths
+    assert!(run_import_source_with_cm(&tmp.cm, "unknown_format", None).is_err());
+    assert!(run_import_source_with_cm(&tmp.cm, "csv_file", Some("/nonexistent/file.csv")).is_err());
+}
+
+#[tokio::test]
+async fn dynamic_script_folder_full_lifecycle_refresh_prune_and_error_recording() {
+    let tmp = TempConfigDir::new("dyn-script");
+    let state_file = tmp.path.join("hosts.json");
+    std::fs::write(
+        &state_file,
+        r#"[{"name":"dyn-a","host":"10.9.0.1","port":22,"protocol":"ssh"},
+            {"name":"dyn-b","host":"10.9.0.2","port":22,"protocol":"ssh"}]"#,
+    )
+    .expect("write initial hosts json");
+
+    let created = create_dynamic_group_with_cm(
+        &tmp.cm,
+        CreateDynamicGroupInput {
+            name: "Fleet Script".to_string(),
+            parent_id: None,
+            description: Some("Dynamic test".to_string()),
+            source_kind: "script".to_string(),
+            proxmox_host: None,
+            proxmox_port: None,
+            proxmox_username: None,
+            proxmox_ssh_through_host: true,
+            proxmox_serial_fallback: true,
+            #[cfg(unix)]
+            script: Some(format!("cat '{}'", state_file.display())),
+            #[cfg(windows)]
+            script: Some(format!("type \"{}\"", state_file.display())),
+            working_directory: None,
+        },
+    )
+    .expect("create dynamic script group");
+    let group_id = created.groups[0].id.clone();
+    assert!(created.groups[0].is_dynamic);
+
+    let vault = VaultState::new();
+    let r1 = refresh_dynamic_folder_with_cm(&tmp.cm, &vault, &group_id)
+        .await
+        .expect("first refresh");
+    assert_eq!(r1.discovered_count, 2);
+    assert_eq!(r1.inventory.connections.len(), 2);
+
+    // Second refresh removes dyn-a and adds dyn-c -> dyn-a pruned!
+    std::fs::write(
+        &state_file,
+        r#"[{"name":"dyn-b","host":"10.9.0.2","port":22,"protocol":"ssh"},
+            {"name":"dyn-c","host":"10.9.0.3","port":22,"protocol":"ssh"}]"#,
+    )
+    .expect("update hosts json");
+    let r2 = refresh_dynamic_folder_with_cm(&tmp.cm, &vault, &group_id)
+        .await
+        .expect("second refresh");
+    assert_eq!(r2.discovered_count, 2);
+    assert!(r2.inventory.connections.iter().any(|c| c.name == "dyn-c"));
+    assert!(!r2.inventory.connections.iter().any(|c| c.name == "dyn-a"));
+
+    // Failing script must persist dynamic_last_error in groups.toml
+    std::fs::remove_file(&state_file).expect("remove file to trigger script failure");
+    let err = refresh_dynamic_folder_with_cm(&tmp.cm, &vault, &group_id)
+        .await
+        .expect_err("failing script must return error");
+    assert!(!err.is_empty());
+    let reloaded_groups = tmp.cm.load_groups().expect("reload groups");
+    let last_err = reloaded_groups[0]
+        .dynamic_folder
+        .as_ref()
+        .and_then(|df| df.last_error.as_deref());
+    assert!(
+        last_err.is_some(),
+        "expected dynamic_last_error to be persisted after failed refresh"
+    );
+}
+
+#[test]
+fn cloud_sync_status_session_logs_and_zip_backup_restore_settings_ext() {
+    let tmp = TempConfigDir::new("settings-ext");
+    let sync_dir = tmp.path.join("cloud-sync");
+    std::fs::create_dir_all(&sync_dir).expect("create sync dir");
+    std::fs::write(sync_dir.join("work-team.rcn"), "{}").expect("write rcn");
+    std::fs::write(sync_dir.join("ignore.txt"), "hi").expect("write txt");
+
+    let mut settings = load_settings_with_cm(&tmp.cm);
+    settings.sync_dir = Some(sync_dir.display().to_string());
+    settings.sync_device_name = "macbook-pro".to_string();
+    settings.sync_simple_enabled = true;
+    settings.logging_enabled = true;
+    save_settings_with_cm(&tmp.cm, settings).expect("save sync/logging settings");
+
+    let mut g_master = ConnectionGroup::new("Shared Master".to_string());
+    g_master.sync_mode = SyncMode::Master;
+    let mut g_import = ConnectionGroup::new("Shared Import".to_string());
+    g_import.sync_mode = SyncMode::Import;
+    let g_local = ConnectionGroup::new("Local Only".to_string());
+    tmp.cm
+        .save_groups(&[g_master, g_import, g_local])
+        .expect("save sync groups");
+
+    let sync_status = get_cloud_sync_status_with_cm(&tmp.cm);
+    assert!(sync_status.sync_dir_exists);
+    assert_eq!(sync_status.device_name, "macbook-pro");
+    assert!(sync_status.simple_sync_enabled);
+    assert_eq!(sync_status.synced_groups.len(), 2);
+    assert_eq!(sync_status.available_cloud_files, vec!["work-team.rcn"]);
+
+    // Session logs reader: 150-line file matched by connection name must return 120-line tail
+    let conn_id = save_connection_detail_with_cm(
+        &tmp.cm,
+        sample_full_ssh_detail("Log Host", "10.20.30.40", None),
+    )
+    .expect("save log host")
+    .connection_id;
+    let logs_dir = tmp.path.join("logs");
+    std::fs::create_dir_all(&logs_dir).expect("create logs dir");
+    let long_log: String = (1..=150)
+        .map(|i| format!("line-{i:03}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(logs_dir.join("log_host_2026-12-21.log"), &long_log).expect("write log");
+    std::fs::write(logs_dir.join("unrelated.log"), "noise").expect("write unrelated");
+
+    let logs = read_connection_session_logs_with_cm(&tmp.cm, &conn_id).expect("read logs");
+    assert!(logs.logging_enabled);
+    assert_eq!(logs.files.len(), 1);
+    assert_eq!(logs.files[0].tail.lines().count(), 120);
+    assert!(logs.files[0].tail.starts_with("line-031"));
+    assert!(logs.files[0].tail.ends_with("line-150"));
+
+    // Direct backup_settings_archive_with_cm -> restore_settings_archive_with_cm into a fresh dir
+    let archive_path = tmp.path.join("backups/nook-test.zip");
+    let backed = backup_settings_archive_with_cm(&tmp.cm, Some(archive_path.display().to_string()))
+        .expect("backup archive");
+    assert!(backed.files_count >= 2);
+    assert!(archive_path.is_file());
+
+    let restore_tmp = TempConfigDir::new("settings-ext-restore");
+    let restored_count =
+        restore_settings_archive_with_cm(&restore_tmp.cm, &archive_path.display().to_string())
+            .expect("restore archive");
+    assert!(restored_count >= 2);
+    assert_eq!(
+        restore_tmp
+            .cm
+            .load_connections()
+            .expect("restored conns")
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Full VaultState portable encrypted backend lifecycle: configure, unlock, store, check, resolve, lock, re-unlock, delete"
+)]
+async fn vault_state_portable_lifecycle_unlock_store_check_resolve_lock_delete() {
+    use rustconn_core::config::{AppSettings, SecretBackendType};
+    use secrecy::{ExposeSecret, SecretString};
+
+    use crate::inventory::{SaveConnectionInput, save_connection_with_cm};
+    use crate::vault::{SaveVaultSettingsInput, VaultState};
+
+    let tmp = TempConfigDir::new("vault-state");
+    let portable_path = tmp.path.join("portable-vault.enc");
+
+    // Configure portable encrypted file backend pointing inside temp dir
+    let mut base_settings = AppSettings::default();
+    base_settings.secrets.preferred_backend = SecretBackendType::PortableEncryptedFile;
+    base_settings.secrets.portable_file_path = Some(portable_path.clone());
+    tmp.cm
+        .save_settings(&base_settings)
+        .expect("save portable vault path");
+
+    let snap = save_connection_with_cm(
+        &tmp.cm,
+        SaveConnectionInput {
+            id: None,
+            name: "VaultHost".to_string(),
+            host: "10.88.0.1".to_string(),
+            port: 22,
+            username: Some("vaultuser".to_string()),
+            domain: None,
+            protocol: "ssh".to_string(),
+            group_id: None,
+            tags: vec![],
+            description: None,
+            ssh_key_path: None,
+            ssh_proxy_jump: None,
+            ssh_startup_command: None,
+            rdp_ignore_cert: false,
+            rdp_disable_nla: false,
+            view_only: false,
+            vnc_scaling: true,
+            password_source: Some("prompt".to_string()),
+        },
+    )
+    .expect("save vault test connection");
+    let conn_id = snap.connections[0].id.clone();
+
+    let vault = VaultState::new();
+    let st_locked = vault
+        .save_settings_with_cm(
+            &tmp.cm,
+            SaveVaultSettingsInput {
+                preferred_backend: "portable_encrypted_file".to_string(),
+                enable_fallback: false,
+                kdbx_enabled: false,
+                kdbx_path: None,
+                bitwarden_server_url: None,
+                pass_store_dir: None,
+            },
+        )
+        .await
+        .expect("save vault settings");
+    assert_eq!(st_locked.preferred_backend, "portable_encrypted_file");
+    assert!(!st_locked.portable_unlocked);
+
+    // Reject empty unlock secret
+    assert!(
+        vault
+            .unlock_backend_with_cm(&tmp.cm, "portable_encrypted_file", SecretString::from(""))
+            .await
+            .is_err()
+    );
+
+    // Unlock portable vault
+    let st_unlocked = vault
+        .unlock_backend_with_cm(
+            &tmp.cm,
+            "portable_encrypted_file",
+            SecretString::from("master-pass-2026!"),
+        )
+        .await
+        .expect("unlock portable backend");
+    assert!(st_unlocked.portable_unlocked);
+
+    // Store connection secret -> must auto-upgrade password_source from "prompt" to "vault"
+    let label = vault
+        .store_for_connection_with_cm(
+            &tmp.cm,
+            &conn_id,
+            Some("vaultuser".to_string()),
+            SecretString::from("super-secret-host-pw"),
+            None,
+        )
+        .await
+        .expect("store connection secret");
+    assert!(!label.is_empty());
+    assert!(portable_path.is_file());
+
+    // Non-secret metadata check reports has_password = true & password_source = "vault"
+    let info = vault
+        .check_connection_secret_with_cm(&tmp.cm, &conn_id)
+        .await
+        .expect("check connection secret");
+    assert!(info.has_password);
+    assert_eq!(info.password_source, "vault");
+    assert_eq!(info.username.as_deref(), Some("vaultuser"));
+
+    // Resolve actual password via VaultState::resolve_for_connection
+    let conns = tmp.cm.load_connections().expect("load conns");
+    let settings = tmp.cm.load_settings().expect("load settings");
+    let resolved = vault
+        .resolve_for_connection(&conns[0], &[], &settings)
+        .await
+        .expect("resolve secret")
+        .expect("credentials present");
+    assert_eq!(
+        resolved.password.as_ref().map(ExposeSecret::expose_secret),
+        Some("super-secret-host-pw")
+    );
+
+    // Lock -> check_connection_secret & reveal_connection_secret report needs_unlock = true
+    let _ = vault
+        .lock_backend_with_cm(&tmp.cm, "portable_encrypted_file")
+        .await;
+    let locked_info = vault
+        .check_connection_secret_with_cm(&tmp.cm, &conn_id)
+        .await
+        .expect("locked check");
+    assert!(locked_info.needs_unlock);
+    assert!(!locked_info.has_password);
+
+    let locked_reveal = vault
+        .reveal_connection_secret_with_cm(&tmp.cm, &conn_id, None)
+        .await
+        .expect("locked reveal");
+    assert!(locked_reveal.needs_unlock);
+    assert!(locked_reveal.password.is_none());
+
+    // Unlock + reveal in a single step returns the stored secret
+    let unlocked_reveal = vault
+        .reveal_connection_secret_with_cm(
+            &tmp.cm,
+            &conn_id,
+            Some(SecretString::from("master-pass-2026!")),
+        )
+        .await
+        .expect("unlock and reveal");
+    assert!(!unlocked_reveal.needs_unlock);
+    assert!(unlocked_reveal.found);
+    assert_eq!(
+        unlocked_reveal.password.as_deref().map(String::as_str),
+        Some("super-secret-host-pw")
+    );
+
+    // Lock clears in-memory secret -> check reports has_password = false
+    let st_relocked = vault
+        .lock_backend_with_cm(&tmp.cm, "portable_encrypted_file")
+        .await;
+    assert!(!st_relocked.portable_unlocked);
+    let info_locked = vault
+        .check_connection_secret_with_cm(&tmp.cm, &conn_id)
+        .await
+        .expect("check while locked");
+    assert!(!info_locked.has_password);
+
+    // Re-unlock & delete secret -> password_source resets to "none"
+    vault
+        .unlock_backend_with_cm(
+            &tmp.cm,
+            "portable_encrypted_file",
+            SecretString::from("master-pass-2026!"),
+        )
+        .await
+        .expect("re-unlock");
+    vault
+        .delete_for_connection_with_cm(&tmp.cm, &conn_id)
+        .await
+        .expect("delete secret");
+    let info_deleted = vault
+        .check_connection_secret_with_cm(&tmp.cm, &conn_id)
+        .await
+        .expect("check after delete");
+    assert!(!info_deleted.has_password);
+    assert_eq!(info_deleted.password_source, "none");
+}
+
+#[tokio::test]
+async fn validation_guards_quick_crud_and_manager_unknown_session_errors() {
+    use crate::desktop::DesktopManager;
+    use crate::inventory::{
+        SaveConnectionInput, delete_connection_with_cm, parse_quick_connect,
+        save_connection_with_cm,
+    };
+    use crate::pty::PtyManager;
+
+    let tmp = TempConfigDir::new("validation-guards");
+
+    // 1. ConnectionDetailDto negative validation guards
+    let mut bad_name = sample_full_ssh_detail("   ", "10.0.0.1", None);
+    assert!(save_connection_detail_with_cm(&tmp.cm, bad_name.clone()).is_err());
+
+    bad_name.name = "ValidName".to_string();
+    bad_name.host = "   ".to_string();
+    assert!(save_connection_detail_with_cm(&tmp.cm, bad_name).is_err());
+
+    let mut bad_knock = sample_full_ssh_detail("BadKnock", "10.0.0.1", None);
+    bad_knock.port_knock_sequence = Some("not-a-port".to_string());
+    assert!(save_connection_detail_with_cm(&tmp.cm, bad_knock).is_err());
+
+    let mut bad_mac = sample_full_ssh_detail("BadMac", "10.0.0.1", None);
+    bad_mac.wol_mac_address = Some("ZZ:ZZ:ZZ".to_string());
+    assert!(save_connection_detail_with_cm(&tmp.cm, bad_mac).is_err());
+
+    let mut bad_regex = sample_full_ssh_detail("BadRegex", "10.0.0.1", None);
+    bad_regex.highlight_rules.push(HighlightRuleDto {
+        id: Uuid::new_v4().to_string(),
+        name: "Broken".to_string(),
+        pattern: "[unclosed".to_string(),
+        foreground_color: Some("#ff0000".to_string()),
+        background_color: None,
+        enabled: true,
+    });
+    assert!(save_connection_detail_with_cm(&tmp.cm, bad_regex).is_err());
+
+    let mut bad_jump = sample_full_ssh_detail("BadJump", "10.0.0.1", None);
+    bad_jump.ssh_jump_host_id = Some("not-a-uuid".to_string());
+    assert!(save_connection_detail_with_cm(&tmp.cm, bad_jump).is_err());
+
+    // 2. Quick save -> update -> delete roundtrip
+    let created = save_connection_with_cm(
+        &tmp.cm,
+        SaveConnectionInput {
+            id: None,
+            name: "QuickHost".to_string(),
+            host: "10.2.2.2".to_string(),
+            port: 22,
+            username: Some("admin".to_string()),
+            domain: None,
+            protocol: "ssh".to_string(),
+            group_id: None,
+            tags: vec!["fast".to_string()],
+            description: None,
+            ssh_key_path: None,
+            ssh_proxy_jump: None,
+            ssh_startup_command: None,
+            rdp_ignore_cert: false,
+            rdp_disable_nla: false,
+            view_only: false,
+            vnc_scaling: true,
+            password_source: None,
+        },
+    )
+    .expect("quick save");
+    assert_eq!(created.connections.len(), 1);
+    let cid = created.connections[0].id.clone();
+
+    let after_delete = delete_connection_with_cm(&tmp.cm, &cid).expect("delete conn");
+    assert!(after_delete.connections.is_empty());
+    assert!(delete_connection_with_cm(&tmp.cm, &cid).is_err());
+
+    // 3. Quick Connect parser edge cases (IPv6, Telnet URI, empty target)
+    let ipv6 = parse_quick_connect("ops@[::1]:2222").expect("ipv6 ssh");
+    assert_eq!(ipv6.program, "ssh");
+    assert!(ipv6.args.contains(&"2222".to_string()));
+    assert!(ipv6.args.iter().any(|a| a.contains("ops@::1")));
+
+    let telnet = parse_quick_connect("telnet://192.168.1.1:2323").expect("telnet");
+    assert_eq!(telnet.program, "telnet");
+    assert_eq!(telnet.args, vec!["192.168.1.1", "2323"]);
+
+    assert!(parse_quick_connect("   ").is_err());
+
+    // 4. PtyManager & DesktopManager error guards for unknown session IDs
+    let pty = PtyManager::new();
+    assert!(pty.write("missing-session", "ls\n").is_err());
+    assert!(pty.resize("missing-session", 80, 24).is_err());
+    assert!(pty.close("missing-session").is_ok());
+
+    let desktop = DesktopManager::new();
+    assert!(desktop.send_ctrl_alt_del("missing-session").is_err());
+    assert!(desktop.resize("missing-session", 1280, 720, None).is_ok());
+    assert!(desktop.refresh("missing-session").is_ok());
+    assert!(
+        desktop
+            .set_clipboard("missing-session", "hi".to_string())
+            .is_ok()
+    );
+    assert!(desktop.close("missing-session").is_ok());
+}
+
+#[test]
+fn ssh_startup_command_allocates_pty_and_jump_host_id_resolves_proxy_jump() {
+    use rustconn_core::models::{Connection, ProtocolConfig, SshConfig};
+
+    let tmp = TempConfigDir::new("ssh_pty_and_jump_host");
+
+    let mut pve_node = Connection::new_ssh("proxmox1".to_string(), "192.168.177.2".to_string(), 22);
+    pve_node.username = Some("root".to_string());
+    let pve_node_id = pve_node.id;
+
+    let mut lxc = Connection::new(
+        "technitiumdns-siena (119)".to_string(),
+        "192.168.177.2".to_string(),
+        22,
+        ProtocolConfig::Ssh(SshConfig {
+            startup_command: Some("exec pct enter 119".to_string()),
+            ..SshConfig::default()
+        }),
+    );
+    lxc.username = Some("root".to_string());
+    lxc.is_dynamic = true;
+    let lxc_id = lxc.id.to_string();
+
+    let mut user_ssh = Connection::new(
+        "app-server".to_string(),
+        "10.0.0.50".to_string(),
+        22,
+        ProtocolConfig::Ssh(SshConfig {
+            startup_command: Some("cd /srv/app".to_string()),
+            jump_host_id: Some(pve_node_id),
+            ..SshConfig::default()
+        }),
+    );
+    user_ssh.username = Some("deploy".to_string());
+    let user_ssh_id = user_ssh.id.to_string();
+
+    tmp.cm
+        .save_connections(&[pve_node, lxc, user_ssh])
+        .expect("save connections");
+
+    // 1. Proxmox LXC container gets `-t` right before destination and preserves `exec pct enter 119`
+    let lxc_launch = resolve_connection_launch_with_cm(&tmp.cm, &lxc_id).expect("lxc launch");
+    assert_eq!(lxc_launch.program, "ssh");
+    let t_pos = lxc_launch
+        .args
+        .iter()
+        .position(|a| a == "-t")
+        .expect("Proxmox container SSH launch must include -t for remote PTY");
+    assert_eq!(lxc_launch.args[t_pos + 1], "root@192.168.177.2");
+    assert_eq!(lxc_launch.args[t_pos + 2], "exec pct enter 119");
+
+    // 2. Non-dynamic SSH with startup_command gets `-t`, wraps interactive shell, and resolves jump_host_id
+    let user_launch =
+        resolve_connection_launch_with_cm(&tmp.cm, &user_ssh_id).expect("user launch");
+    assert_eq!(user_launch.program, "ssh");
+    let j_pos = user_launch
+        .args
+        .iter()
+        .position(|a| a == "-J")
+        .expect("jump_host_id must resolve to -J");
+    assert_eq!(user_launch.args[j_pos + 1], "root@192.168.177.2");
+    assert!(user_launch.args.iter().any(|a| a == "-t"));
+    assert_eq!(
+        user_launch.args.last().map(String::as_str),
+        Some("cd /srv/app; exec $SHELL -l")
+    );
+}
+
+#[test]
+fn secret_backend_system_keyring_override_in_bitwarden_group() {
+    use rustconn_core::config::{SecretBackendProfile, SecretBackendType};
+    use rustconn_core::secret::resolve_secret_backend;
+
+    let tmp = TempConfigDir::new("secret_backend_override");
+
+    // Configure a named Bitwarden profile and attach it to a group
+    let bw_profile = SecretBackendProfile::new(
+        "Vaultwarden Casa".to_string(),
+        SecretBackendType::Bitwarden,
+        &tmp.path,
+    );
+    let bw_id = bw_profile.id;
+    let mut settings = tmp.cm.load_settings().unwrap_or_default();
+    settings.secrets.preferred_backend = SecretBackendType::Bitwarden;
+    settings.secrets.backend_profiles.push(bw_profile);
+    tmp.cm.save_settings(&settings).expect("save settings");
+
+    let mut group = ConnectionGroup::new("Casa".to_string());
+    group.secret_backend = Some(bw_id);
+    let group_id = group.id;
+    tmp.cm.save_groups(&[group]).expect("save groups");
+
+    // Save a connection inside that Bitwarden group explicitly targeting "__system_keyring__"
+    let mut detail =
+        sample_full_ssh_detail("Host-Keychain", "192.168.1.50", Some(group_id.to_string()));
+    detail.secret_backend = Some("__system_keyring__".to_string());
+    let saved = save_connection_detail_with_cm(&tmp.cm, detail).expect("save detail");
+
+    // Verify a system keyring profile was created and bound to the connection
+    let updated_settings = tmp.cm.load_settings().expect("reload settings");
+    let loaded_conns = tmp.cm.load_connections().expect("reload connections");
+    let loaded_groups = tmp.cm.load_groups().expect("reload groups");
+    let conn = loaded_conns
+        .iter()
+        .find(|c| c.id.to_string() == saved.connection_id)
+        .expect("saved connection");
+
+    let resolved_id = resolve_secret_backend(conn, &loaded_groups)
+        .expect("connection should override group Bitwarden profile");
+    assert_ne!(resolved_id, bw_id);
+    let resolved_profile = updated_settings
+        .secrets
+        .backend_profiles
+        .iter()
+        .find(|p| p.id == resolved_id)
+        .expect("resolved profile must exist in settings");
+    assert_eq!(
+        resolved_profile.settings.preferred_backend,
+        crate::vault::native_system_keyring_backend()
+    );
+
+    // Verify get_connection_detail round-trips the profile UUID
+    let reloaded =
+        get_connection_detail_with_cm(&tmp.cm, &saved.connection_id).expect("get detail");
+    assert_eq!(reloaded.secret_backend, Some(resolved_id.to_string()));
+    assert!(!reloaded.secret_backend_off);
+}

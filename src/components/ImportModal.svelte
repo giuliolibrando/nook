@@ -1,0 +1,616 @@
+<script lang="ts">
+  import { listImportSources, pickImportFile } from "../lib/api";
+  import { store } from "../lib/stores.svelte";
+  import type { ImportSourceDto } from "../lib/types";
+
+  let sources = $state<ImportSourceDto[]>([]);
+  let loading = $state(false);
+  let busy = $state(false);
+  let query = $state("");
+  let selectedId = $state<string>("rustconn_native");
+  let manualPathOpen = $state(false);
+  let manualPath = $state("");
+  let searchEl = $state<HTMLInputElement | null>(null);
+
+  const filteredSources = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return sources;
+    return sources.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.description.toLowerCase().includes(q) ||
+        s.extensions.some((ext) => ext.includes(q)),
+    );
+  });
+
+  const selectedSource = $derived(
+    filteredSources.find((s) => s.id === selectedId) ?? filteredSources[0] ?? null,
+  );
+
+  $effect(() => {
+    if (!store.importModalOpen) return;
+    query = "";
+    manualPathOpen = false;
+    manualPath = "";
+    loading = true;
+    void listImportSources()
+      .then((list) => {
+        sources = list;
+        if (list.length > 0 && !list.some((s) => s.id === selectedId)) {
+          selectedId = list[0].id;
+        }
+      })
+      .catch((err) => {
+        store.showToast(err instanceof Error ? err.message : String(err), "error");
+      })
+      .finally(() => {
+        loading = false;
+        requestAnimationFrame(() => searchEl?.focus());
+      });
+  });
+
+  function close(): void {
+    store.importModalOpen = false;
+  }
+
+  async function executeSelected(): Promise<void> {
+    const src = selectedSource;
+    if (!src || busy) return;
+    if (!src.available) {
+      store.showToast(`${src.name} was not detected automatically on this system`, "error");
+      return;
+    }
+
+    busy = true;
+    try {
+      let chosenPath: string | null = null;
+      if (src.requires_file) {
+        if (manualPathOpen && manualPath.trim()) {
+          chosenPath = manualPath.trim();
+        } else {
+          chosenPath = await pickImportFile(`Import from ${src.name}`, src.extensions);
+          if (!chosenPath) {
+            busy = false;
+            return;
+          }
+        }
+      }
+
+      const ok = await store.runConnectionImport(src.id, src.name, chosenPath);
+      if (ok) {
+        close();
+      }
+    } catch (err) {
+      store.showToast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      busy = false;
+    }
+  }
+
+  function handleKeydown(e: KeyboardEvent): void {
+    if (!store.importModalOpen) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+      return;
+    }
+    if (filteredSources.length === 0) return;
+
+    const currentIdx = Math.max(
+      0,
+      filteredSources.findIndex((s) => s.id === selectedSource?.id),
+    );
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      selectedId = filteredSources[(currentIdx + 1) % filteredSources.length].id;
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      selectedId =
+        filteredSources[(currentIdx - 1 + filteredSources.length) % filteredSources.length].id;
+    } else if (e.key === "Enter" && !manualPathOpen) {
+      e.preventDefault();
+      void executeSelected();
+    }
+  }
+</script>
+
+<svelte:window onkeydown={handleKeydown} />
+
+{#if store.importModalOpen}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="imp-backdrop"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) close();
+    }}
+  >
+    <div class="imp-modal" onclick={(e) => e.stopPropagation()}>
+      <header class="imp-header">
+        <div>
+          <h2>Import Connections</h2>
+          <p>Choose the source from which to import connections</p>
+        </div>
+        <button type="button" class="imp-x" aria-label="Close" onclick={close}>×</button>
+      </header>
+
+      <div class="search-wrap">
+        <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45">
+          <circle cx="7.2" cy="7.2" r="4.6" />
+          <path d="m10.7 10.7 3 3" stroke-linecap="round" />
+        </svg>
+        <input
+          bind:this={searchEl}
+          type="text"
+          placeholder="Search import sources..."
+          bind:value={query}
+          aria-label="Search import sources"
+        />
+        {#if query}
+          <button
+            type="button"
+            class="clear-btn"
+            aria-label="Clear search"
+            onclick={() => {
+              query = "";
+              searchEl?.focus();
+            }}
+          >
+            ×
+          </button>
+        {/if}
+      </div>
+
+      <div class="imp-body">
+        <div class="section-caption">Select Import Source</div>
+
+        {#if loading}
+          <div class="empty-msg">Scanning available import sources…</div>
+        {:else if filteredSources.length === 0}
+          <div class="empty-msg">No import sources match "{query}"</div>
+        {:else}
+          <div class="source-list">
+            {#each filteredSources as src (src.id)}
+              <button
+                type="button"
+                class={[
+                  "source-card",
+                  selectedSource?.id === src.id && "selected",
+                  !src.available && "unavailable",
+                ]}
+                onclick={() => (selectedId = src.id)}
+                ondblclick={() => {
+                  selectedId = src.id;
+                  void executeSelected();
+                }}
+              >
+                <span class="src-ico" aria-hidden="true">
+                  {#if src.icon === "code-file"}
+                    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                      <path d="M4.2 2.5h6.2l3.4 3.4v9.6H4.2v-13Z" stroke-linejoin="round" />
+                      <path d="m7.3 9.2-1.4 1.4 1.4 1.4M10.7 9.2l1.4 1.4-1.4 1.4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  {:else if src.icon === "terminal"}
+                    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                      <rect x="2.2" y="3" width="13.6" height="12" rx="2" />
+                      <path d="m5.5 7.4 2.4 1.9-2.4 1.9M9.2 11.2h3.2" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  {:else if src.icon === "table"}
+                    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                      <rect x="2.4" y="3" width="13.2" height="12" rx="1.8" />
+                      <path d="M2.4 7.2h13.2M2.4 11.2h13.2M7.2 7.2V15" />
+                    </svg>
+                  {:else if src.icon === "desktop"}
+                    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                      <rect x="2.2" y="3" width="13.6" height="9.4" rx="1.6" />
+                      <path d="M6.2 15h5.6M9 12.4V15" stroke-linecap="round" />
+                    </svg>
+                  {:else}
+                    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                      <path d="M4.2 2.5h6.2l3.4 3.4v9.6H4.2v-13Z" stroke-linejoin="round" />
+                      <path d="M6.5 9h5M6.5 11.8h3.5" stroke-linecap="round" />
+                    </svg>
+                  {/if}
+                </span>
+
+                <span class="src-meta">
+                  <strong>{src.name}</strong>
+                  <span>{src.description}</span>
+                </span>
+
+                <span class={["src-badge", src.available ? "available" : "missing"]}>
+                  {src.available ? "Available" : "Not Found"}
+                </span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        {#if manualPathOpen && selectedSource?.requires_file}
+          <div class="manual-row">
+            <input
+              type="text"
+              placeholder="/path/to/export-file…"
+              bind:value={manualPath}
+              onkeydown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void executeSelected();
+                }
+              }}
+            />
+          </div>
+        {/if}
+      </div>
+
+      <footer class="imp-footer">
+        <div class="foot-left">
+          {#if selectedSource?.requires_file}
+            <button
+              type="button"
+              class="path-toggle"
+              onclick={() => (manualPathOpen = !manualPathOpen)}
+            >
+              {manualPathOpen ? "Use OS file dialog" : "Enter path manually…"}
+            </button>
+          {/if}
+        </div>
+
+        <div class="foot-right">
+          <button type="button" class="btn-cancel" onclick={close}>Cancel</button>
+          <button
+            type="button"
+            class="btn-import"
+            disabled={busy || !selectedSource || !selectedSource.available}
+            onclick={() => void executeSelected()}
+          >
+            {#if busy}
+              Importing…
+            {:else if selectedSource?.requires_file}
+              Import File…
+            {:else}
+              Import Now
+            {/if}
+          </button>
+        </div>
+      </footer>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .imp-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 120;
+    background: rgba(0, 0, 0, 0.62);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  .imp-modal {
+    width: 100%;
+    max-width: 590px;
+    max-height: min(86vh, 660px);
+    border-radius: 13px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-strong);
+    box-shadow:
+      0 26px 70px rgba(0, 0, 0, 0.72),
+      0 2px 10px rgba(0, 0, 0, 0.4);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .imp-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 20px 12px;
+    flex-shrink: 0;
+  }
+
+  .imp-header h2 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--text-primary);
+  }
+
+  .imp-header p {
+    margin: 3px 0 0;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .imp-x {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    color: var(--text-muted);
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .imp-x:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .search-wrap {
+    position: relative;
+    margin: 0 20px 14px;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .search-ico {
+    position: absolute;
+    left: 11px;
+    width: 14px;
+    height: 14px;
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
+  .search-wrap input {
+    width: 100%;
+    height: 34px;
+    padding: 0 30px 0 33px;
+    border-radius: 8px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    font-size: 13px;
+    outline: none;
+    transition: border-color 120ms ease;
+  }
+
+  .search-wrap input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .search-wrap input:focus {
+    border-color: var(--accent-blue);
+  }
+
+  .clear-btn {
+    position: absolute;
+    right: 8px;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    color: var(--text-muted);
+    font-size: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .clear-btn:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+  }
+
+  .imp-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 2px 20px 16px;
+    min-height: 0;
+  }
+
+  .section-caption {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    margin-bottom: 10px;
+  }
+
+  .source-list {
+    display: flex;
+    flex-direction: column;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .source-card {
+    position: relative;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 13px 16px;
+    background: transparent;
+    border: none;
+    border-top: 1px solid var(--border-subtle);
+    text-align: left;
+    transition: background-color 110ms ease;
+  }
+
+  .source-card:first-child {
+    border-top: none;
+  }
+
+  .source-card:hover {
+    background: var(--bg-hover);
+  }
+
+  .source-card.selected {
+    background: rgba(47, 109, 246, 0.14);
+  }
+
+  .source-card.selected::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: var(--accent-blue);
+  }
+
+  .source-card.unavailable {
+    opacity: 0.72;
+  }
+
+  .src-ico {
+    width: 20px;
+    height: 20px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .src-ico svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .src-meta {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .src-meta strong {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.25;
+  }
+
+  .src-meta span {
+    display: block;
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .src-badge {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .src-badge.available {
+    background: rgba(56, 211, 153, 0.14);
+    color: var(--status-green);
+  }
+
+  .src-badge.missing {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-muted);
+  }
+
+  .manual-row {
+    margin-top: 12px;
+  }
+
+  .manual-row input {
+    width: 100%;
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 8px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    outline: none;
+  }
+
+  .manual-row input:focus {
+    border-color: var(--accent-blue);
+  }
+
+  .empty-msg {
+    padding: 32px 16px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .imp-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 20px;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-chrome);
+    flex-shrink: 0;
+  }
+
+  .foot-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .path-toggle {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .path-toggle:hover {
+    color: var(--text-primary);
+    text-decoration: underline;
+  }
+
+  .btn-cancel {
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 7px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  .btn-cancel:hover {
+    background: var(--bg-elevated);
+  }
+
+  .btn-import {
+    height: 32px;
+    padding: 0 15px;
+    border-radius: 7px;
+    background: var(--accent-blue);
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .btn-import:hover:not(:disabled) {
+    background: var(--accent-blue-hover);
+  }
+
+  .btn-import:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+</style>

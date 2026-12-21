@@ -1,0 +1,708 @@
+//! Extended Settings backend commands: Clients & Tools detection, SSH Agent,
+//! Keybindings, Cloud Sync inspection, Monitoring override reset, and ZIP Backup/Restore.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use chrono::Local;
+use rustconn_core::config::keybindings::{KeybindingCategory, default_keybindings};
+use rustconn_core::config::{AppSettings, ConfigManager};
+use rustconn_core::protocol::{
+    ClientInfo, detect_aws_cli, detect_azure_cli, detect_boundary, detect_cloudflared,
+    detect_component, detect_gcloud_cli, detect_hoop, detect_kubectl, detect_mosh,
+    detect_rdp_client, detect_spice_client, detect_ssh_client, detect_tailscale, detect_teleport,
+    detect_telnet_client, detect_vnc_client, detect_waypipe,
+};
+use rustconn_core::rdp_client::openh264_download;
+use rustconn_core::ssh_agent::SshAgentManager;
+use rustconn_core::sync::SyncMode;
+use rustconn_core::terminal_themes::TerminalTheme;
+use serde::Serialize;
+
+use crate::extras::{SettingsDto, load_settings_with_cm};
+
+/// One detected external binary or CLI tool.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct DetectedToolDto {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) installed: bool,
+    pub(crate) path: Option<String>,
+    pub(crate) version: Option<String>,
+    pub(crate) source: String,
+    pub(crate) install_hint: Option<String>,
+}
+
+/// Full detection snapshot for the Clients & Tools settings section.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ClientsToolsDto {
+    pub(crate) core_clients: Vec<DetectedToolDto>,
+    pub(crate) zero_trust_clients: Vec<DetectedToolDto>,
+    pub(crate) container_clients: Vec<DetectedToolDto>,
+    pub(crate) openh264_available: bool,
+}
+
+/// Loaded SSH key inside the running agent.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct AgentKeyDto {
+    pub(crate) fingerprint: String,
+    pub(crate) bits: u32,
+    pub(crate) key_type: String,
+    pub(crate) comment: String,
+}
+
+/// Available SSH private key file found in `~/.ssh/`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct AvailableKeyFileDto {
+    pub(crate) name: String,
+    pub(crate) path: String,
+}
+
+/// Snapshot of SSH Agent runtime status and keys.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct SshAgentInfoDto {
+    pub(crate) running: bool,
+    pub(crate) socket_path: Option<String>,
+    pub(crate) loaded_keys: Vec<AgentKeyDto>,
+    pub(crate) available_keys: Vec<AvailableKeyFileDto>,
+    pub(crate) error: Option<String>,
+}
+
+/// One keybinding row with default and effective accelerator.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct KeybindingItemDto {
+    pub(crate) action: String,
+    pub(crate) label: String,
+    pub(crate) default_accel: String,
+    pub(crate) current_accel: String,
+    pub(crate) is_overridden: bool,
+}
+
+/// Grouped keybinding category for the Shortcuts accordion.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct KeybindingGroupDto {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) subtitle: String,
+    pub(crate) items: Vec<KeybindingItemDto>,
+}
+
+/// One group participating in Cloud Sync.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct SyncedGroupDto {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) mode: String,
+}
+
+/// Status snapshot for the Cloud Sync settings section.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct CloudSyncStatusDto {
+    pub(crate) sync_dir: Option<String>,
+    pub(crate) sync_dir_exists: bool,
+    pub(crate) device_name: String,
+    pub(crate) simple_sync_enabled: bool,
+    pub(crate) synced_groups: Vec<SyncedGroupDto>,
+    pub(crate) available_cloud_files: Vec<String>,
+}
+
+/// Outcome of creating a ZIP settings backup.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct BackupArchiveResultDto {
+    pub(crate) path: String,
+    pub(crate) files_count: u32,
+}
+
+fn info_to_dto(id: &str, label: &str, info: ClientInfo) -> DetectedToolDto {
+    DetectedToolDto {
+        id: id.to_string(),
+        label: label.to_string(),
+        installed: info.installed,
+        path: info.path.map(|p| p.display().to_string()),
+        version: info.version,
+        source: "System".to_string(),
+        install_hint: info.install_hint,
+    }
+}
+
+fn detect_sftp_binary() -> ClientInfo {
+    rustconn_core::which::find_in_path("sftp").map_or_else(
+        || ClientInfo::not_installed("SFTP Client", "Install OpenSSH client (`sftp`)"),
+        |path| ClientInfo::installed("OpenSSH SFTP", path, Some("OpenSSH".to_string())),
+    )
+}
+
+/// Detects installed protocol clients, Zero Trust CLIs, `kubectl`, and OpenH264.
+pub(crate) fn detect_clients_and_tools() -> ClientsToolsDto {
+    let ssm = detect_component("session-manager-plugin").unwrap_or_else(|| {
+        ClientInfo::not_installed("AWS SSM Plugin", "Required for AWS SSM sessions")
+    });
+
+    let core_clients = vec![
+        info_to_dto("ssh", "SSH Client", detect_ssh_client()),
+        info_to_dto("rdp", "RDP Client", detect_rdp_client()),
+        info_to_dto("vnc", "VNC Client", detect_vnc_client()),
+        info_to_dto("spice", "SPICE Client", detect_spice_client()),
+        info_to_dto("waypipe", "Waypipe", detect_waypipe()),
+        info_to_dto("telnet", "Telnet Client", detect_telnet_client()),
+        info_to_dto("sftp", "SFTP Client", detect_sftp_binary()),
+        info_to_dto("mosh", "MOSH Client", detect_mosh()),
+    ];
+
+    let zero_trust_clients = vec![
+        info_to_dto("aws", "AWS CLI", detect_aws_cli()),
+        info_to_dto("aws-ssm", "AWS SSM Plugin", ssm),
+        info_to_dto("tailscale", "Tailscale CLI", detect_tailscale()),
+        info_to_dto("cloudflared", "Cloudflare CLI", detect_cloudflared()),
+        info_to_dto("gcloud", "Google Cloud CLI", detect_gcloud_cli()),
+        info_to_dto("az", "Azure CLI", detect_azure_cli()),
+        info_to_dto("tsh", "Teleport CLI", detect_teleport()),
+        info_to_dto("boundary", "Boundary CLI", detect_boundary()),
+        info_to_dto("hoop", "Hoop CLI", detect_hoop()),
+    ];
+
+    let container_clients = vec![info_to_dto("kubectl", "kubectl", detect_kubectl())];
+    let openh264_available = openh264_download::cached_openh264_path().is_some()
+        || Path::new("/opt/homebrew/lib/libopenh264.dylib").exists()
+        || Path::new("/usr/local/lib/libopenh264.dylib").exists()
+        || Path::new("/usr/lib/libopenh264.so").exists()
+        || Path::new("/usr/lib64/libopenh264.so").exists();
+
+    ClientsToolsDto {
+        core_clients,
+        zero_trust_clients,
+        container_clients,
+        openh264_available,
+    }
+}
+
+/// Queries the active SSH agent status, loaded keys, and available `~/.ssh/` key files.
+pub(crate) fn get_ssh_agent_info() -> SshAgentInfoDto {
+    let custom_socket = ConfigManager::new()
+        .ok()
+        .and_then(|cm| cm.load_settings().ok())
+        .and_then(|s| s.ssh_agent_socket)
+        .filter(|s| !s.trim().is_empty());
+
+    let manager = custom_socket.map_or_else(SshAgentManager::from_env, |sock| {
+        SshAgentManager::new(Some(sock))
+    });
+
+    let available_keys = SshAgentManager::list_key_files()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| AvailableKeyFileDto {
+            name: p.file_name().map_or_else(
+                || p.display().to_string(),
+                |n| n.to_string_lossy().to_string(),
+            ),
+            path: p.display().to_string(),
+        })
+        .collect();
+
+    match manager.get_status_timeout(Duration::from_secs(2)) {
+        Ok(status) => SshAgentInfoDto {
+            running: status.running,
+            socket_path: status.socket_path,
+            loaded_keys: status
+                .keys
+                .into_iter()
+                .map(|k| AgentKeyDto {
+                    fingerprint: k.fingerprint,
+                    bits: k.bits,
+                    key_type: k.key_type,
+                    comment: k.comment,
+                })
+                .collect(),
+            available_keys,
+            error: None,
+        },
+        Err(err) => SshAgentInfoDto {
+            running: false,
+            socket_path: manager.socket_path().map(str::to_string),
+            loaded_keys: Vec::new(),
+            available_keys,
+            error: Some(err.to_string()),
+        },
+    }
+}
+
+/// Starts `ssh-agent` and returns the refreshed agent status.
+pub(crate) fn start_ssh_agent() -> Result<SshAgentInfoDto, String> {
+    let _socket =
+        SshAgentManager::start_agent().map_err(|e| format!("Failed to start SSH agent: {e}"))?;
+    Ok(get_ssh_agent_info())
+}
+
+/// Adds a key file to the running SSH agent (unencrypted keys or keys unlocked via agent).
+pub(crate) fn add_ssh_agent_key(path: &str) -> Result<SshAgentInfoDto, String> {
+    let key_path = Path::new(path.trim());
+    if !key_path.exists() {
+        return Err(format!("Key file not found: {}", key_path.display()));
+    }
+    let custom_socket = ConfigManager::new()
+        .ok()
+        .and_then(|cm| cm.load_settings().ok())
+        .and_then(|s| s.ssh_agent_socket)
+        .filter(|s| !s.trim().is_empty());
+    let manager = custom_socket.map_or_else(SshAgentManager::from_env, |sock| {
+        SshAgentManager::new(Some(sock))
+    });
+    manager
+        .add_own_key(key_path)
+        .map_err(|e| format!("Failed to load key into agent: {e}"))?;
+    Ok(get_ssh_agent_info())
+}
+
+/// Removes a key file from the running SSH agent.
+pub(crate) fn remove_ssh_agent_key(path: &str) -> Result<SshAgentInfoDto, String> {
+    let custom_socket = ConfigManager::new()
+        .ok()
+        .and_then(|cm| cm.load_settings().ok())
+        .and_then(|s| s.ssh_agent_socket)
+        .filter(|s| !s.trim().is_empty());
+    let manager = custom_socket.map_or_else(SshAgentManager::from_env, |sock| {
+        SshAgentManager::new(Some(sock))
+    });
+    manager
+        .remove_key(Path::new(path.trim()))
+        .map_err(|e| format!("Failed to remove key from agent: {e}"))?;
+    Ok(get_ssh_agent_info())
+}
+
+const fn category_id(cat: KeybindingCategory) -> &'static str {
+    match cat {
+        KeybindingCategory::Application => "application",
+        KeybindingCategory::Connections => "connections",
+        KeybindingCategory::Navigation => "navigation",
+        KeybindingCategory::Terminal => "terminal",
+        KeybindingCategory::SplitView => "split_view",
+        KeybindingCategory::View => "view",
+    }
+}
+
+const fn category_subtitle(cat: KeybindingCategory) -> &'static str {
+    match cat {
+        KeybindingCategory::Application => "Global app shortcuts, settings, command palette, quit",
+        KeybindingCategory::Connections => {
+            "New connection, quick connect, disconnect, reconnect, duplicate tab"
+        }
+        KeybindingCategory::Navigation => "Switch tabs, move panes, focus next, search connections",
+        KeybindingCategory::Terminal => "Copy, paste, clear scrollback, find, zoom, reset zoom",
+        KeybindingCategory::SplitView => {
+            "Split horizontally, split vertically, close pane, toggle maximize"
+        }
+        KeybindingCategory::View => "Toggle sidebar, toggle fullscreen, zoom UI, reload interface",
+    }
+}
+
+/// Returns all keybinding groups merged with persisted overrides from `config.toml`.
+pub(crate) fn list_keybindings() -> Result<Vec<KeybindingGroupDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Ok(list_keybindings_with_cm(&cm))
+}
+
+pub(crate) fn list_keybindings_with_cm(cm: &ConfigManager) -> Vec<KeybindingGroupDto> {
+    let settings = cm
+        .load_settings()
+        .unwrap_or_else(|_| AppSettings::default());
+    let defs = default_keybindings();
+
+    KeybindingCategory::all()
+        .iter()
+        .map(|&cat| {
+            let items = defs
+                .iter()
+                .filter(|d| d.category == cat)
+                .map(|d| {
+                    let current = settings.keybindings.get_accel(d).to_string();
+                    let is_overridden = settings.keybindings.overrides.contains_key(&d.action);
+                    KeybindingItemDto {
+                        action: d.action.clone(),
+                        label: d.label.clone(),
+                        default_accel: d.default_accels.clone(),
+                        current_accel: current,
+                        is_overridden,
+                    }
+                })
+                .collect();
+            KeybindingGroupDto {
+                id: category_id(cat).to_string(),
+                label: cat.label().to_string(),
+                subtitle: category_subtitle(cat).to_string(),
+                items,
+            }
+        })
+        .collect()
+}
+
+/// Updates or resets one keybinding override in `config.toml`.
+pub(crate) fn set_keybinding_override(
+    action: &str,
+    accel: Option<String>,
+) -> Result<Vec<KeybindingGroupDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    set_keybinding_override_with_cm(&cm, action, accel)
+}
+
+pub(crate) fn set_keybinding_override_with_cm(
+    cm: &ConfigManager,
+    action: &str,
+    accel: Option<String>,
+) -> Result<Vec<KeybindingGroupDto>, String> {
+    let mut settings = cm
+        .load_settings()
+        .unwrap_or_else(|_| AppSettings::default());
+
+    if let Some(value) = accel
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+    {
+        settings
+            .keybindings
+            .overrides
+            .insert(action.to_string(), value);
+    } else {
+        settings.keybindings.reset(action);
+    }
+
+    cm.save_settings(&settings)
+        .map_err(|e| format!("Failed to save keybindings: {e}"))?;
+    Ok(list_keybindings_with_cm(cm))
+}
+
+/// Resets all keybinding overrides back to defaults.
+pub(crate) fn reset_all_keybindings() -> Result<Vec<KeybindingGroupDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    reset_all_keybindings_with_cm(&cm)
+}
+
+pub(crate) fn reset_all_keybindings_with_cm(
+    cm: &ConfigManager,
+) -> Result<Vec<KeybindingGroupDto>, String> {
+    let mut settings = cm
+        .load_settings()
+        .unwrap_or_else(|_| AppSettings::default());
+    settings.keybindings.reset_all();
+    cm.save_settings(&settings)
+        .map_err(|e| format!("Failed to save keybindings: {e}"))?;
+    Ok(list_keybindings_with_cm(cm))
+}
+
+/// Clears per-connection monitoring enabled overrides so every connection follows the global switch.
+pub(crate) fn reset_monitoring_overrides() -> Result<usize, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    reset_monitoring_overrides_with_cm(&cm)
+}
+
+pub(crate) fn reset_monitoring_overrides_with_cm(cm: &ConfigManager) -> Result<usize, String> {
+    let mut conns = cm.load_connections().unwrap_or_default();
+    let mut count = 0usize;
+    for conn in &mut conns {
+        if conn.reset_monitoring_override() {
+            count += 1;
+        }
+    }
+    if count > 0 {
+        cm.save_connections(&conns)
+            .map_err(|e| format!("Failed to save connections: {e}"))?;
+    }
+    Ok(count)
+}
+
+/// Inspects Cloud Sync status, synced groups, and unimported `.rcn` files in the sync folder.
+pub(crate) fn get_cloud_sync_status() -> Result<CloudSyncStatusDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Ok(get_cloud_sync_status_with_cm(&cm))
+}
+
+pub(crate) fn get_cloud_sync_status_with_cm(cm: &ConfigManager) -> CloudSyncStatusDto {
+    let settings = cm
+        .load_settings()
+        .unwrap_or_else(|_| AppSettings::default());
+    let groups = cm.load_groups().unwrap_or_default();
+
+    let synced_groups: Vec<SyncedGroupDto> = groups
+        .iter()
+        .filter(|g| g.sync_mode != SyncMode::None)
+        .map(|g| SyncedGroupDto {
+            id: g.id.to_string(),
+            name: g.name.clone(),
+            mode: match g.sync_mode {
+                SyncMode::Master => "Master".to_string(),
+                SyncMode::Import => "Import".to_string(),
+                SyncMode::None => "None".to_string(),
+            },
+        })
+        .collect();
+
+    let sync_dir = settings.sync.sync_dir.clone();
+    let sync_dir_exists = sync_dir.as_ref().is_some_and(|p| p.is_dir());
+
+    let mut available_cloud_files = Vec::new();
+    if let Some(dir) = sync_dir.as_ref().filter(|p| p.is_dir())
+        && let Ok(entries) = std::fs::read_dir(dir)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("rcn")
+                && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            {
+                available_cloud_files.push(name.to_string());
+            }
+        }
+        available_cloud_files.sort();
+    }
+
+    CloudSyncStatusDto {
+        sync_dir: sync_dir.map(|p| p.display().to_string()),
+        sync_dir_exists,
+        device_name: settings.sync.device_name,
+        simple_sync_enabled: settings.sync.simple_sync_enabled,
+        synced_groups,
+        available_cloud_files,
+    }
+}
+
+/// Creates a ZIP archive of all RustConn/Nook configuration files.
+pub(crate) fn backup_settings_archive(
+    dest_path: Option<String>,
+) -> Result<BackupArchiveResultDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    backup_settings_archive_with_cm(&cm, dest_path)
+}
+
+pub(crate) fn backup_settings_archive_with_cm(
+    cm: &ConfigManager,
+    dest_path: Option<String>,
+) -> Result<BackupArchiveResultDto, String> {
+    let dest = dest_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map_or_else(default_backup_path, PathBuf::from);
+
+    if let Some(parent) = dest.parent()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create destination directory: {e}"))?;
+    }
+
+    let files_count = cm
+        .backup_to_archive(&dest)
+        .map_err(|e| format!("Backup failed: {e}"))?;
+
+    Ok(BackupArchiveResultDto {
+        path: dest.display().to_string(),
+        files_count,
+    })
+}
+
+fn default_backup_path() -> PathBuf {
+    let ts = Local::now().format("%Y%m%d-%H%M%S");
+    let filename = format!("nook-settings-backup-{ts}.zip");
+    dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(filename)
+}
+
+/// Restores configuration files from a ZIP backup archive.
+pub(crate) fn restore_settings_archive(src_path: &str) -> Result<u32, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    restore_settings_archive_with_cm(&cm, src_path)
+}
+
+pub(crate) fn restore_settings_archive_with_cm(
+    cm: &ConfigManager,
+    src_path: &str,
+) -> Result<u32, String> {
+    let src = Path::new(src_path.trim());
+    if !src.is_file() {
+        return Err(format!("Backup archive not found: {}", src.display()));
+    }
+    cm.restore_from_archive(src)
+        .map_err(|e| format!("Restore failed: {e}"))
+}
+
+/// Resets `AppSettings` in `config.toml` back to factory defaults.
+pub(crate) fn reset_all_settings() -> Result<SettingsDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    reset_all_settings_with_cm(&cm)
+}
+
+pub(crate) fn reset_all_settings_with_cm(cm: &ConfigManager) -> Result<SettingsDto, String> {
+    let defaults = AppSettings::default();
+    cm.save_settings(&defaults)
+        .map_err(|e| format!("Failed to reset settings: {e}"))?;
+    Ok(load_settings_with_cm(cm))
+}
+
+/// Lists all terminal theme names from `rustconn-core` (including `"Follow System"`).
+pub(crate) fn list_terminal_themes() -> Vec<String> {
+    TerminalTheme::theme_names()
+}
+
+/// Result of a TCP reachability check ("Check if Online").
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct HostOnlineCheckDto {
+    pub(crate) online: bool,
+    pub(crate) latency_ms: u64,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) message: String,
+}
+
+/// Probes whether a saved connection's host:port accepts TCP connections.
+pub(crate) async fn check_connection_online(
+    connection_id: &str,
+) -> Result<HostOnlineCheckDto, String> {
+    let target_uuid =
+        uuid::Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let connections = cm.load_connections().unwrap_or_default();
+    let settings = cm
+        .load_settings()
+        .unwrap_or_else(|_| AppSettings::default());
+    let conn = connections
+        .iter()
+        .find(|c| c.id == target_uuid)
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+
+    let host = conn.host.clone();
+    let port = conn.port;
+    let timeout_secs = u64::from(settings.connection.port_check_timeout_secs.clamp(1, 30));
+
+    let started = std::time::Instant::now();
+    match rustconn_core::host_check::check_host_online(&host, port, timeout_secs).await {
+        Ok(true) => {
+            let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
+            Ok(HostOnlineCheckDto {
+                online: true,
+                latency_ms,
+                host: host.clone(),
+                port,
+                message: format!("{host}:{port} is online ({latency_ms} ms)"),
+            })
+        }
+        Ok(false) => {
+            let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
+            Ok(HostOnlineCheckDto {
+                online: false,
+                latency_ms,
+                host: host.clone(),
+                port,
+                message: format!("{host}:{port} is offline or unreachable"),
+            })
+        }
+        Err(err) => {
+            let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
+            Ok(HostOnlineCheckDto {
+                online: false,
+                latency_ms,
+                host,
+                port,
+                message: err.to_string(),
+            })
+        }
+    }
+}
+
+/// One log file found for a connection.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct SessionLogFileDto {
+    pub(crate) filename: String,
+    pub(crate) path: String,
+    pub(crate) size_bytes: u64,
+    pub(crate) tail: String,
+}
+
+/// Snapshot of session logs for a saved connection.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct SessionLogsDto {
+    pub(crate) logging_enabled: bool,
+    pub(crate) log_dir: String,
+    pub(crate) files: Vec<SessionLogFileDto>,
+}
+
+/// Reads recent session log files matching a connection from RustConn's log directory.
+pub(crate) fn read_connection_session_logs(connection_id: &str) -> Result<SessionLogsDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    read_connection_session_logs_with_cm(&cm, connection_id)
+}
+
+pub(crate) fn read_connection_session_logs_with_cm(
+    cm: &ConfigManager,
+    connection_id: &str,
+) -> Result<SessionLogsDto, String> {
+    let target_uuid =
+        uuid::Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let connections = cm.load_connections().unwrap_or_default();
+    let settings = cm
+        .load_settings()
+        .unwrap_or_else(|_| AppSettings::default());
+    let conn = connections
+        .iter()
+        .find(|c| c.id == target_uuid)
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+
+    let log_dir = if settings.logging.log_directory.is_absolute() {
+        settings.logging.log_directory
+    } else {
+        cm.config_dir().join(settings.logging.log_directory)
+    };
+
+    let name_needle = conn
+        .name
+        .to_lowercase()
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let host_needle = conn.host.to_lowercase();
+    let id_needle = conn.id.to_string().to_lowercase();
+
+    let mut files = Vec::new();
+    if log_dir.is_dir()
+        && let Ok(entries) = std::fs::read_dir(&log_dir)
+    {
+        let mut matched: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .filter(|p| {
+                let fname = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                (!name_needle.is_empty() && fname.contains(&name_needle))
+                    || (!host_needle.is_empty() && fname.contains(&host_needle))
+                    || fname.contains(&id_needle)
+            })
+            .collect();
+        matched.sort();
+        matched.reverse();
+        matched.truncate(15);
+
+        for path in matched {
+            let size_bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+            let content = std::fs::read_to_string(&path).unwrap_or_default();
+            let lines: Vec<&str> = content.lines().collect();
+            let start = lines.len().saturating_sub(120);
+            let tail = lines[start..].join("\n");
+            let filename = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().to_string(),
+            );
+            files.push(SessionLogFileDto {
+                filename,
+                path: path.display().to_string(),
+                size_bytes,
+                tail,
+            });
+        }
+    }
+
+    Ok(SessionLogsDto {
+        logging_enabled: settings.logging.enabled,
+        log_dir: log_dir.display().to_string(),
+        files,
+    })
+}

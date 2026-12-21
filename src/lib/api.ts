@@ -1,0 +1,830 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  BackupArchiveResultDto,
+  ClientsToolsDto,
+  CloudSyncStatusDto,
+  ConnectionDetailDto,
+  ConnectionSecretInfoDto,
+  CreateDynamicGroupInput,
+  DesktopEvent,
+  DesktopStartInput,
+  DirListingDto,
+  DynamicRefreshSummaryDto,
+  HistoryDto,
+  HostOnlineCheckDto,
+  ImportAppliedDto,
+  ImportPreviewDto,
+  ImportSourceDto,
+  InventorySnapshot,
+  KeybindingGroupDto,
+  MonitoringEventDto,
+  RevealedSecretDto,
+  PtyDataEvent,
+  PtyExitEvent,
+  SaveConnectionDetailResult,
+  SaveConnectionInput,
+  SaveSnippetInput,
+  SaveVaultSettingsInput,
+  SessionLogsDto,
+  SettingsDto,
+  SnippetDto,
+  SpawnedSession,
+  SshAgentInfoDto,
+  StartedDesktopSession,
+  VaultStatusDto,
+} from "./types";
+
+export const DEFAULT_SETTINGS: SettingsDto = {
+  config_dir: "",
+  ui_color_scheme: "dark",
+  ui_language: "system",
+  ui_renderer: "auto",
+  ui_sidebar_width: 308,
+  ui_sidebar_drag_resize: true,
+  ui_sidebar_row_margin: 7,
+  ui_sidebar_font_size: "medium",
+  ui_compact_ui: false,
+  ui_compact_auto: false,
+  ui_reveal_session_toolbar_on_hover: true,
+  ui_session_toolbar_position: "top_centre",
+  ui_remember_window_geometry: true,
+  ui_window_title_shows_connection: false,
+  ui_window_title_shows_path: false,
+  ui_tab_title_format: "connection_name",
+  ui_show_directional_tab_close: false,
+  ui_confirm_close_connected_tab: true,
+  ui_show_split_pane_labels: true,
+  ui_hide_split_pane_hover_controls: false,
+  ui_double_click_opens_new_session: false,
+  ui_auto_hide_sidebar_on_connect: false,
+  ui_startup_action: "none",
+  ui_show_welcome_on_startup: true,
+  ui_session_restore_enabled: false,
+  ui_session_restore_prompt: true,
+  ui_enable_tray_icon: true,
+  ui_minimize_to_tray: false,
+  ui_open_tunnelled_browser_in_embedded: true,
+  ui_tunnel_browser_start_url: "https://www.google.com",
+  ui_terminal_passthrough_ctrl: true,
+  ui_keyboard_passthrough: false,
+  ui_remote_desktop_auto_capture_shortcuts: false,
+  terminal_font_family: "Monospace",
+  terminal_font_size: 12,
+  terminal_color_theme: "Follow System",
+  terminal_scrollback_lines: 10000,
+  terminal_cursor_shape: "Block",
+  terminal_cursor_blink: "On",
+  terminal_keep_history_on_reconnect: true,
+  terminal_scroll_on_output: false,
+  terminal_scroll_on_keystroke: true,
+  terminal_show_scrollbar: true,
+  terminal_copy_on_select: false,
+  terminal_right_click_pastes: false,
+  terminal_right_click_menu_when_captured: false,
+  terminal_disable_app_mouse_capture: false,
+  terminal_wheel_pages_on_alt_screen: false,
+  terminal_allow_osc52_clipboard: false,
+  terminal_confirm_multiline_paste: true,
+  terminal_allow_hyperlinks: true,
+  terminal_mouse_autohide: true,
+  terminal_audible_bell: false,
+  terminal_sftp_use_mc: false,
+  terminal_close_on_clean_exit: false,
+  terminal_option_is_meta: false,
+  terminal_local_shell_command: "",
+  logging_enabled: false,
+  logging_directory: "logs",
+  logging_retention_days: 30,
+  logging_log_activity: true,
+  logging_log_input: false,
+  logging_log_output: false,
+  terminal_log_timestamps: false,
+  highlight_builtin_enabled: true,
+  highlight_rules: [],
+  connection_use_openh264: true,
+  network_jump_host_id: null,
+  network_proxy_jump: null,
+  pre_connect_port_check: true,
+  port_check_timeout_secs: 3,
+  ssh_agent_socket: null,
+  monitoring_enabled: true,
+  monitoring_interval_secs: 3,
+  monitoring_show_cpu: true,
+  monitoring_show_memory: true,
+  monitoring_show_disk: true,
+  monitoring_show_network: true,
+  monitoring_show_load: true,
+  monitoring_show_system_info: true,
+  activity_default_mode: "off",
+  activity_quiet_period_secs: 10,
+  activity_silence_timeout_secs: 30,
+  sync_dir: null,
+  sync_device_name: "local",
+  sync_simple_enabled: false,
+  sync_auto_import_on_start: true,
+};
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export async function getInventory(): Promise<InventorySnapshot> {
+  if (!isTauriRuntime()) {
+    return {
+      config_dir: "(browser preview)",
+      platform: "macos",
+      groups: [],
+      connections: [],
+      warnings: [],
+    };
+  }
+  return invoke<InventorySnapshot>("get_inventory");
+}
+
+export async function saveConnection(input: SaveConnectionInput): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("save_connection_cmd", { input });
+}
+
+export async function deleteConnection(connectionId: string): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("delete_connection_cmd", { connectionId });
+}
+
+export async function createGroup(
+  name: string,
+  parentId: string | null,
+  description: string | null,
+): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("create_group_cmd", { name, parentId, description });
+}
+
+export async function getSnippets(): Promise<SnippetDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SnippetDto[]>("get_snippets");
+}
+
+export async function saveSnippet(input: SaveSnippetInput): Promise<SnippetDto[]> {
+  return invoke<SnippetDto[]>("save_snippet_cmd", { input });
+}
+
+export async function deleteSnippet(snippetId: string): Promise<SnippetDto[]> {
+  return invoke<SnippetDto[]>("delete_snippet_cmd", { snippetId });
+}
+
+export async function getHistory(): Promise<HistoryDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<HistoryDto[]>("get_history");
+}
+
+export async function clearHistory(): Promise<void> {
+  return invoke<void>("clear_history_cmd");
+}
+
+export async function getSettings(): Promise<SettingsDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_SETTINGS, config_dir: "(browser preview)" };
+  }
+  return invoke<SettingsDto>("get_settings");
+}
+
+export async function saveSettings(input: SettingsDto): Promise<SettingsDto> {
+  return invoke<SettingsDto>("save_settings_cmd", { input });
+}
+
+export async function previewSshConfigImport(): Promise<ImportPreviewDto> {
+  return invoke<ImportPreviewDto>("preview_ssh_config_import_cmd");
+}
+
+export async function applySshConfigImport(): Promise<ImportAppliedDto> {
+  return invoke<ImportAppliedDto>("apply_ssh_config_import_cmd");
+}
+
+export async function spawnLocalShell(cols: number, rows: number): Promise<SpawnedSession> {
+  return invoke<SpawnedSession>("spawn_local_shell", { cols, rows });
+}
+
+export async function spawnConnection(
+  connectionId: string,
+  cols: number,
+  rows: number,
+): Promise<SpawnedSession> {
+  return invoke<SpawnedSession>("spawn_connection", {
+    connectionId,
+    cols,
+    rows,
+  });
+}
+
+export async function spawnQuickConnect(
+  target: string,
+  cols: number,
+  rows: number,
+  protocol = "ssh",
+  password: string | null = null,
+): Promise<SpawnedSession> {
+  return invoke<SpawnedSession>("spawn_quick_connect", {
+    target,
+    protocol,
+    password,
+    cols,
+    rows,
+  });
+}
+
+export async function writePty(sessionId: string, data: string): Promise<void> {
+  return invoke<void>("write_pty", { sessionId, data });
+}
+
+export async function resizePty(sessionId: string, cols: number, rows: number): Promise<void> {
+  return invoke<void>("resize_pty", { sessionId, cols, rows });
+}
+
+export async function closePty(sessionId: string): Promise<void> {
+  return invoke<void>("close_pty", { sessionId });
+}
+
+export async function onPtyData(cb: (event: PtyDataEvent) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<PtyDataEvent>("pty:data", (ev) => cb(ev.payload));
+}
+
+export async function onPtyExit(cb: (event: PtyExitEvent) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<PtyExitEvent>("pty:exit", (ev) => cb(ev.payload));
+}
+
+export function decodeBase64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export async function startDesktopSession(
+  input: DesktopStartInput,
+  onFrame: (buffer: ArrayBuffer) => void,
+  onEvent: (event: DesktopEvent) => void,
+): Promise<StartedDesktopSession> {
+  const frameChannel = new Channel<ArrayBuffer>(onFrame);
+  const eventChannel = new Channel<DesktopEvent>(onEvent);
+  return invoke<StartedDesktopSession>("start_desktop_session", {
+    input,
+    onFrame: frameChannel,
+    onEvent: eventChannel,
+  });
+}
+
+export async function desktopMouseMove(
+  sessionId: string,
+  x: number,
+  y: number,
+  buttons: number,
+): Promise<void> {
+  return invoke<void>("desktop_mouse_move", { sessionId, x, y, buttons });
+}
+
+export async function desktopMouseButton(
+  sessionId: string,
+  x: number,
+  y: number,
+  button: number,
+  pressed: boolean,
+  vncButtonsMask: number,
+): Promise<void> {
+  return invoke<void>("desktop_mouse_button", {
+    sessionId,
+    x,
+    y,
+    button,
+    pressed,
+    vncButtonsMask,
+  });
+}
+
+export async function desktopWheel(
+  sessionId: string,
+  x: number,
+  y: number,
+  horizontal: number,
+  vertical: number,
+  vncButtonsMask: number,
+): Promise<void> {
+  return invoke<void>("desktop_wheel", {
+    sessionId,
+    x,
+    y,
+    horizontal,
+    vertical,
+    vncButtonsMask,
+  });
+}
+
+export async function desktopKey(
+  sessionId: string,
+  scancode: number | null,
+  extended: boolean,
+  unicode: string | null,
+  keysym: number | null,
+  pressed: boolean,
+): Promise<void> {
+  return invoke<void>("desktop_key", {
+    sessionId,
+    scancode,
+    extended,
+    unicode,
+    keysym,
+    pressed,
+  });
+}
+
+export async function desktopCtrlAltDel(sessionId: string): Promise<void> {
+  return invoke<void>("desktop_ctrl_alt_del", { sessionId });
+}
+
+export async function desktopResize(
+  sessionId: string,
+  width: number,
+  height: number,
+  scalePercent: number | null = null,
+): Promise<void> {
+  return invoke<void>("desktop_resize", { sessionId, width, height, scalePercent });
+}
+
+export async function desktopRefresh(sessionId: string): Promise<void> {
+  return invoke<void>("desktop_refresh", { sessionId });
+}
+
+export async function desktopClipboardSet(sessionId: string, text: string): Promise<void> {
+  return invoke<void>("desktop_clipboard_set", { sessionId, text });
+}
+
+export async function desktopTypeText(sessionId: string, text: string): Promise<void> {
+  return invoke<void>("desktop_type_text", { sessionId, text });
+}
+
+export async function desktopSetViewOnly(sessionId: string, enabled: boolean): Promise<void> {
+  return invoke<void>("desktop_set_view_only", { sessionId, enabled });
+}
+
+export async function closeDesktopSession(sessionId: string): Promise<void> {
+  return invoke<void>("close_desktop_session", { sessionId });
+}
+
+export async function getVaultStatus(): Promise<VaultStatusDto> {
+  if (!isTauriRuntime()) {
+    return {
+      preferred_backend: "macos_keychain",
+      preferred_backend_label: "macOS Keychain",
+      enable_fallback: true,
+      kdbx_enabled: false,
+      kdbx_path: null,
+      kdbx_unlocked: false,
+      bitwarden_unlocked: false,
+      bitwarden_server_url: null,
+      onepassword_unlocked: false,
+      passbolt_unlocked: false,
+      portable_unlocked: false,
+      pass_store_dir: null,
+      available_backends: [],
+      detected_managers: [],
+      backend_profiles: [],
+    };
+  }
+  return invoke<VaultStatusDto>("get_vault_status");
+}
+
+export async function saveVaultSettings(input: SaveVaultSettingsInput): Promise<VaultStatusDto> {
+  return invoke<VaultStatusDto>("save_vault_settings_cmd", { input });
+}
+
+export async function unlockVaultBackend(
+  backend: string,
+  secret: string,
+): Promise<VaultStatusDto> {
+  return invoke<VaultStatusDto>("unlock_vault_backend_cmd", { backend, secret });
+}
+
+export async function lockVaultBackend(backend: string): Promise<VaultStatusDto> {
+  return invoke<VaultStatusDto>("lock_vault_backend_cmd", { backend });
+}
+
+export async function checkConnectionSecret(
+  connectionId: string,
+): Promise<ConnectionSecretInfoDto> {
+  return invoke<ConnectionSecretInfoDto>("check_connection_secret_cmd", { connectionId });
+}
+
+export async function revealConnectionSecret(
+  connectionId: string,
+  unlockSecret?: string,
+): Promise<RevealedSecretDto> {
+  return invoke<RevealedSecretDto>("reveal_connection_secret_cmd", {
+    connectionId,
+    unlockSecret: unlockSecret && unlockSecret.length > 0 ? unlockSecret : null,
+  });
+}
+
+export async function storeConnectionSecret(
+  connectionId: string,
+  username: string | null,
+  password: string,
+  domain: string | null,
+): Promise<string> {
+  return invoke<string>("store_connection_secret_cmd", {
+    connectionId,
+    username,
+    password,
+    domain,
+  });
+}
+
+export async function deleteConnectionSecret(connectionId: string): Promise<void> {
+  return invoke<void>("delete_connection_secret_cmd", { connectionId });
+}
+
+export async function sftpListLocal(path: string | null = null): Promise<DirListingDto> {
+  return invoke<DirListingDto>("sftp_list_local_cmd", { path });
+}
+
+export async function sftpMkdirLocal(path: string): Promise<void> {
+  return invoke<void>("sftp_mkdir_local_cmd", { path });
+}
+
+export async function sftpDeleteLocal(path: string): Promise<void> {
+  return invoke<void>("sftp_delete_local_cmd", { path });
+}
+
+export async function sftpRenameLocal(oldPath: string, newPath: string): Promise<void> {
+  return invoke<void>("sftp_rename_local_cmd", { oldPath, newPath });
+}
+
+export async function sftpListRemote(
+  connectionId: string,
+  path: string | null = null,
+): Promise<DirListingDto> {
+  return invoke<DirListingDto>("sftp_list_remote_cmd", { connectionId, path });
+}
+
+export async function sftpUpload(
+  connectionId: string,
+  localPath: string,
+  remoteDir: string,
+  isDir: boolean,
+): Promise<string> {
+  return invoke<string>("sftp_upload_cmd", { connectionId, localPath, remoteDir, isDir });
+}
+
+export async function sftpDownload(
+  connectionId: string,
+  remotePath: string,
+  localDir: string,
+  isDir: boolean,
+): Promise<string> {
+  return invoke<string>("sftp_download_cmd", { connectionId, remotePath, localDir, isDir });
+}
+
+export async function sftpMkdirRemote(connectionId: string, remotePath: string): Promise<void> {
+  return invoke<void>("sftp_mkdir_remote_cmd", { connectionId, remotePath });
+}
+
+export async function sftpDeleteRemote(
+  connectionId: string,
+  remotePath: string,
+  isDir: boolean,
+): Promise<void> {
+  return invoke<void>("sftp_delete_remote_cmd", { connectionId, remotePath, isDir });
+}
+
+export async function sftpRenameRemote(
+  connectionId: string,
+  oldPath: string,
+  newPath: string,
+): Promise<void> {
+  return invoke<void>("sftp_rename_remote_cmd", { connectionId, oldPath, newPath });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  return invoke<void>("open_external_url_cmd", { url });
+}
+
+export async function startMonitoring(
+  sessionId: string,
+  connectionId: string,
+  onEvent: (ev: MonitoringEventDto) => void,
+): Promise<void> {
+  const channel = new Channel<MonitoringEventDto>(onEvent);
+  return invoke<void>("start_monitoring_cmd", { sessionId, connectionId, onEvent: channel });
+}
+
+export async function stopMonitoring(sessionId: string): Promise<void> {
+  return invoke<void>("stop_monitoring_cmd", { sessionId });
+}
+
+export async function createDynamicGroup(
+  input: CreateDynamicGroupInput,
+): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("create_dynamic_group_cmd", { input });
+}
+
+export async function refreshDynamicFolder(groupId: string): Promise<DynamicRefreshSummaryDto> {
+  return invoke<DynamicRefreshSummaryDto>("refresh_dynamic_folder_cmd", { groupId });
+}
+
+export async function setGroupExpanded(groupId: string, expanded: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("set_group_expanded_cmd", { groupId, expanded });
+}
+
+export async function updateGroup(
+  groupId: string,
+  name: string,
+  parentId: string | null,
+  description: string | null,
+): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("update_group_cmd", { groupId, name, parentId, description });
+}
+
+export async function deleteGroup(groupId: string): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("delete_group_cmd", { groupId });
+}
+
+export async function moveConnection(
+  connectionId: string,
+  targetGroupId: string | null,
+  beforeConnectionId: string | null = null,
+): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("move_connection_cmd", {
+    connectionId,
+    targetGroupId,
+    beforeConnectionId,
+  });
+}
+
+export async function detectClientsTools(): Promise<ClientsToolsDto> {
+  if (!isTauriRuntime()) {
+    return {
+      core_clients: [],
+      zero_trust_clients: [],
+      container_clients: [],
+      openh264_available: false,
+    };
+  }
+  return invoke<ClientsToolsDto>("detect_clients_tools_cmd");
+}
+
+export async function getSshAgentInfo(): Promise<SshAgentInfoDto> {
+  if (!isTauriRuntime()) {
+    return {
+      running: false,
+      socket_path: null,
+      loaded_keys: [],
+      available_keys: [],
+      error: null,
+    };
+  }
+  return invoke<SshAgentInfoDto>("get_ssh_agent_info_cmd");
+}
+
+export async function startSshAgent(): Promise<SshAgentInfoDto> {
+  return invoke<SshAgentInfoDto>("start_ssh_agent_cmd");
+}
+
+export async function addSshAgentKey(path: string): Promise<SshAgentInfoDto> {
+  return invoke<SshAgentInfoDto>("add_ssh_agent_key_cmd", { path });
+}
+
+export async function removeSshAgentKey(path: string): Promise<SshAgentInfoDto> {
+  return invoke<SshAgentInfoDto>("remove_ssh_agent_key_cmd", { path });
+}
+
+export async function listKeybindings(): Promise<KeybindingGroupDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<KeybindingGroupDto[]>("list_keybindings_cmd");
+}
+
+export async function setKeybindingOverride(
+  action: string,
+  accel: string | null,
+): Promise<KeybindingGroupDto[]> {
+  return invoke<KeybindingGroupDto[]>("set_keybinding_override_cmd", { action, accel });
+}
+
+export async function resetAllKeybindings(): Promise<KeybindingGroupDto[]> {
+  return invoke<KeybindingGroupDto[]>("reset_all_keybindings_cmd");
+}
+
+export async function resetMonitoringOverrides(): Promise<number> {
+  return invoke<number>("reset_monitoring_overrides_cmd");
+}
+
+export async function getCloudSyncStatus(): Promise<CloudSyncStatusDto> {
+  if (!isTauriRuntime()) {
+    return {
+      sync_dir: null,
+      sync_dir_exists: false,
+      device_name: "local",
+      simple_sync_enabled: false,
+      synced_groups: [],
+      available_cloud_files: [],
+    };
+  }
+  return invoke<CloudSyncStatusDto>("get_cloud_sync_status_cmd");
+}
+
+export async function backupSettingsArchive(
+  destPath: string | null = null,
+): Promise<BackupArchiveResultDto> {
+  return invoke<BackupArchiveResultDto>("backup_settings_archive_cmd", { destPath });
+}
+
+export async function restoreSettingsArchive(srcPath: string): Promise<number> {
+  return invoke<number>("restore_settings_archive_cmd", { srcPath });
+}
+
+export async function resetAllSettings(): Promise<SettingsDto> {
+  return invoke<SettingsDto>("reset_all_settings_cmd");
+}
+
+export async function listTerminalThemes(): Promise<string[]> {
+  if (!isTauriRuntime()) return ["Follow System", "Dark", "Light"];
+  return invoke<string[]>("list_terminal_themes_cmd");
+}
+
+export async function toggleConnectionFavorite(connectionId: string): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("toggle_connection_favorite_cmd", { connectionId });
+}
+
+export async function renameConnection(
+  connectionId: string,
+  newName: string,
+): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("rename_connection_cmd", { connectionId, newName });
+}
+
+export async function duplicateConnection(connectionId: string): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("duplicate_connection_cmd", { connectionId });
+}
+
+export async function duplicateConnectionRange(
+  connectionId: string,
+  nameTemplate: string,
+  hostTemplate: string,
+  start: number,
+  end: number,
+): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("duplicate_connection_range_cmd", {
+    connectionId,
+    nameTemplate,
+    hostTemplate,
+    start,
+    end,
+  });
+}
+
+export async function getConnectionCommandPreview(connectionId: string): Promise<string> {
+  return invoke<string>("connection_command_preview_cmd", { connectionId });
+}
+
+export async function checkConnectionOnline(connectionId: string): Promise<HostOnlineCheckDto> {
+  return invoke<HostOnlineCheckDto>("check_connection_online_cmd", { connectionId });
+}
+
+export async function readConnectionSessionLogs(connectionId: string): Promise<SessionLogsDto> {
+  return invoke<SessionLogsDto>("read_connection_session_logs_cmd", { connectionId });
+}
+
+export async function spawnConnectionTool(
+  connectionId: string,
+  toolKind: "edit_remote_file" | "setup_key_auth" | "browser_tunnel" | "run_local_script",
+  arg: string | null,
+  cols: number,
+  rows: number,
+): Promise<SpawnedSession> {
+  return invoke<SpawnedSession>("spawn_connection_tool_cmd", {
+    connectionId,
+    toolKind,
+    arg,
+    cols,
+    rows,
+  });
+}
+
+export function createEmptyConnectionDetail(
+  protocol = "ssh",
+  port = 22,
+): ConnectionDetailDto {
+  return {
+    id: null,
+    name: "",
+    icon: null,
+    protocol,
+    host: "",
+    port,
+    network_mode: "inherit",
+    offer_as_jump_host: true,
+    username: null,
+    domain: null,
+    password_source: "prompt",
+    secret_backend: null,
+    secret_backend_off: false,
+    tags: [],
+    group_id: null,
+    description: null,
+    ssh_auth_method: "password",
+    ssh_key_path: null,
+    ssh_jump_host_id: null,
+    ssh_proxy_jump: null,
+    ssh_proxy_command: null,
+    ssh_identities_only: false,
+    ssh_use_control_master: false,
+    ssh_keep_alive_interval: 0,
+    ssh_keep_alive_count_max: 3,
+    ssh_agent_forwarding: false,
+    ssh_waypipe: false,
+    ssh_x11_forwarding: false,
+    ssh_compression: false,
+    ssh_verbose: false,
+    ssh_mptcp: false,
+    ssh_startup_command: null,
+    rdp_ignore_cert: false,
+    rdp_disable_nla: false,
+    view_only: false,
+    vnc_scaling: true,
+    local_variables: [],
+    custom_properties: [],
+    log_enabled: false,
+    log_path_template: "${connection_name}_${date}.log",
+    log_timestamp_format: "%Y-%m-%d %H:%M:%S",
+    log_max_size_mb: 10,
+    log_retention_days: 30,
+    log_max_files: 0,
+    log_activity: true,
+    log_input: false,
+    log_output: false,
+    log_timestamps: false,
+    auto_username_prompt: null,
+    auto_password_prompt: null,
+    auto_login_timeout_secs: 0,
+    expect_rules: [],
+    auto_scripts: [],
+    command_macros: [],
+    pre_connect_command: null,
+    post_disconnect_command: null,
+    output_filter_command: null,
+    output_filter_enabled: true,
+    theme_bg: null,
+    theme_fg: null,
+    theme_cursor: null,
+    monitoring_override: "inherit",
+    session_recording_enabled: false,
+    activity_mode: "inherit",
+    retry_enabled: false,
+    retry_max_attempts: 3,
+    skip_port_check: false,
+    port_knock_sequence: null,
+    wol_mac_address: null,
+    wol_broadcast_address: "255.255.255.255",
+    wol_port: 9,
+    highlight_rules: [],
+  };
+}
+
+export async function getConnectionDetail(connectionId: string): Promise<ConnectionDetailDto> {
+  return invoke<ConnectionDetailDto>("get_connection_detail_cmd", { connectionId });
+}
+
+export async function saveConnectionDetail(
+  input: ConnectionDetailDto,
+): Promise<SaveConnectionDetailResult> {
+  return invoke<SaveConnectionDetailResult>("save_connection_detail_cmd", { input });
+}
+
+export async function testHostPort(host: string, port: number): Promise<HostOnlineCheckDto> {
+  return invoke<HostOnlineCheckDto>("test_host_port_cmd", { host, port });
+}
+
+export async function listImportSources(): Promise<ImportSourceDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<ImportSourceDto[]>("list_import_sources_cmd");
+}
+
+export async function pickImportFile(
+  title: string,
+  extensions: string[],
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("pick_import_file_cmd", { title, extensions });
+}
+
+export async function runImportSource(
+  sourceId: string,
+  filePath: string | null = null,
+): Promise<ImportAppliedDto> {
+  return invoke<ImportAppliedDto>("run_import_source_cmd", { sourceId, filePath });
+}
