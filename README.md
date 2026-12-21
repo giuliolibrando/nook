@@ -17,10 +17,10 @@
 
 ---
 
-**Nook** is a fast, native desktop connection manager built with **Tauri 2**, **Svelte 5**, and **Rust**, powered by the headless [`rustconn-core`](crates/rustconn-core/) engine. Designed with a clean dark workspace inspired by modern code editors, Nook brings your terminals, remote desktops, SFTP file transfers, credential vaults, and dynamic infrastructure (such as Proxmox VE clusters) into one unified, responsive desktop application.
+**Nook** is a fast, native desktop connection manager built with **Tauri 2**, **Svelte 5**, and **Rust**, powered by the headless [`rustconn-core`](crates/rustconn-core/) engine originally created for **[RustConn](https://github.com/totoshko88/RustConn)** by [Anton Isaiev (`totoshko88`)](https://github.com/totoshko88). Designed with a clean dark workspace inspired by modern code editors, Nook brings your terminals, remote desktops, SFTP file transfers, credential vaults, and dynamic infrastructure (such as Proxmox VE clusters) into one unified, responsive desktop application.
 
+- **Built on [RustConn](https://github.com/totoshko88/RustConn):** Shares the core connection, protocol, vault, import/export, and sync engine of RustConn (`rustconn-core`) with full TOML config compatibility (`connections.toml`, `groups.toml`, `config.toml`), paired with a native Tauri 2 + Svelte 5 desktop UI.
 - **Supported platforms:** macOS (Apple Silicon & Intel) and Linux (`x86_64` `.deb` / `.AppImage`). Windows support is planned once Unix-specific dependencies in `rustconn-core` are gated under `cfg(unix)`.
-- **Standard config format:** Reads and writes standard TOML configuration (`connections.toml`, `groups.toml`, `config.toml`) compatible with existing RustConn inventories.
 
 <p align="center">
   <img src="assets/screenshots/welcome.jpg" alt="Nook Welcome workspace and connection tree" width="880">
@@ -179,8 +179,13 @@ nook/
 
 ---
 
-## License & Credits
+## Credits & Upstream Attribution
 
-Nook is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) and [NOTICE](NOTICE) for details.
+Nook stands on the shoulders of **[RustConn](https://github.com/totoshko88/RustConn)**, created and maintained by **[Anton Isaiev (`totoshko88`)](https://github.com/totoshko88)** and the RustConn contributors.
 
-Powered by a fork of [`rustconn-core`](https://github.com/totoshko88/RustConn) from **RustConn**.
+- The headless engine in [`crates/rustconn-core/`](crates/rustconn-core/) is derived from upstream `rustconn-core` (protocol builders, embedded IronRDP & VNC clients, credential vault backends, importers/exporters, monitoring, automation, and cloud sync), extended with additional local features (such as Proxmox VE discovery, dynamic folders, multi-profile vaults, and session sharing).
+- If you are looking for the original GTK4 / libadwaita desktop application and `rustconn-cli`, please visit and support the upstream **[RustConn repository](https://github.com/totoshko88/RustConn)**.
+
+## License
+
+Nook is free software licensed under the **GNU General Public License v3.0 or later (GPL-3.0-or-later)** — see [LICENSE](LICENSE) and [NOTICE](NOTICE) for full copyright and attribution notices.
