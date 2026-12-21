@@ -181,6 +181,10 @@ fn wrapper_root() -> PathBuf {
 
 /// Why the wrapper root is not used.
 #[derive(Debug, thiserror::Error)]
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "Unix-only wrapper root safety variants")
+)]
 enum UnsafeRoot {
     /// A symlink could send the wrapper's files anywhere.
     #[error("it is a symbolic link")]

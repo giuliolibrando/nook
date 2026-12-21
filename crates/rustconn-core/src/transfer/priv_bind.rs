@@ -774,16 +774,31 @@ mod unix {
 #[cfg(unix)]
 pub use unix::{check_helper, request_bound_socket, serve_bind_request};
 
+/// Checks whether the privileged bind helper is available (no-op on non-Unix).
+///
+/// # Errors
+///
+/// Never returns an error on non-Unix platforms.
 #[cfg(not(unix))]
 pub fn check_helper() -> Result<(), PrivBindError> {
     Ok(())
 }
 
+/// Requests a bound privileged UDP socket (unsupported on non-Unix).
+///
+/// # Errors
+///
+/// Always returns [`PrivBindError::Unavailable`] on non-Unix platforms.
 #[cfg(not(unix))]
 pub fn request_bound_socket(_addr: SocketAddr) -> Result<std::net::UdpSocket, PrivBindError> {
     Err(PrivBindError::Unavailable)
 }
 
+/// Serves a privileged bind request over a socket (unsupported on non-Unix).
+///
+/// # Errors
+///
+/// Always returns [`PrivBindError::Unavailable`] on non-Unix platforms.
 #[cfg(not(unix))]
 pub fn serve_bind_request(
     _socket_path: &std::path::Path,

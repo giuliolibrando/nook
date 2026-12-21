@@ -136,7 +136,7 @@ pub fn script_contents(slot: AskpassSlot) -> String {
     let env_var_name = slot.env_var_name();
     #[cfg(windows)]
     {
-        return format!(
+        format!(
             "@echo off\r\n\
              setlocal enabledelayedexpansion\r\n\
              set \"p=%~1\"\r\n\
@@ -146,7 +146,7 @@ pub fn script_contents(slot: AskpassSlot) -> String {
              set \"sf=%{env_var_name}%\"\r\n\
              if not defined sf exit /b 1\r\n\
              type \"!sf!\"\r\n"
-        );
+        )
     }
     #[cfg(not(windows))]
     {

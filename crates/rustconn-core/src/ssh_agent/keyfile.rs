@@ -227,6 +227,10 @@ impl KeyFileBlobs {
     /// add replaces the constraints (the lifetime, a confirmation) of a copy
     /// the agent already holds. `false` when the key file does not name the
     /// key.
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "used by Unix SSH agent key tracking")
+    )]
     pub(super) fn held_in(&self, held: &[Vec<u8>]) -> bool {
         let Some(key) = self.key_file.as_deref() else {
             return false;
@@ -349,6 +353,10 @@ pub fn openssh_public_key_line(contents: &str) -> AgentResult<String> {
 ///
 /// Callers pass only a `.pub` path. The text is wiped on drop all the same,
 /// in case a private key is passed by mistake.
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "used by Unix SSH agent key tracking")
+)]
 pub(super) fn pub_file_blob(path: &std::path::Path) -> Option<Vec<u8>> {
     let contents = Zeroizing::new(std::fs::read_to_string(path).ok()?);
     pub_line_blob(contents.lines().next()?.trim()).ok()
@@ -362,6 +370,10 @@ pub(super) fn pub_file_blob(path: &std::path::Path) -> Option<Vec<u8>> {
 /// `string nonce`, then the same public fields in the same encoding, then the
 /// serial and the rest. Only the type and those fields are compared, the way
 /// `ssh-add -d` compares them before it removes a certificate.
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "used by Unix SSH agent key tracking")
+)]
 pub(super) fn certifies(cert: &[u8], key: &[u8]) -> bool {
     let Some((key_type, fields_at)) = read_ssh_string(key, 0) else {
         return false;

@@ -117,6 +117,7 @@ impl OwnKeys {
     }
 
     /// Records that RustConn added `blob` to the agent at `socket_path`.
+    #[cfg(any(unix, test))]
     fn record(&self, socket_path: &str, blob: Vec<u8>) {
         self.lock().push_unique(OwnKey {
             socket_path: socket_path.to_owned(),
@@ -214,6 +215,10 @@ impl OwnKeys {
     /// No agent socket protocol off Unix: whether the agent already holds the
     /// key cannot be told, so nothing is added.
     #[cfg(not(unix))]
+    #[expect(
+        clippy::unused_self,
+        reason = "keeps non-Unix stub signature identical to Unix add_and_record"
+    )]
     pub(crate) fn add_and_record(
         &self,
         _socket_path: &str,
