@@ -44,8 +44,12 @@ jobs:
             artifact_paths: |
               target/release/bundle/deb/*.deb
               target/release/bundle/appimage/*.AppImage
-          # Windows (`windows-latest`, msi/nsis) will be enabled once `crates/rustconn-core`
-          # gates Unix-only dependencies (`nix`, `std::os::unix`, `oo7`) under `cfg(unix)`.
+          - name: Windows-x86_64
+            os: windows-latest
+            bundles: "msi,nsis"
+            artifact_paths: |
+              target/release/bundle/msi/*.msi
+              target/release/bundle/nsis/*.exe
 
     steps:
       - uses: actions/checkout@v4
@@ -115,7 +119,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          mapfile -t ASSETS < <(find release-artifacts -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) | sort)
+          mapfile -t ASSETS < <(find release-artifacts -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' \) | sort)
           if [ "${#ASSETS[@]}" -eq 0 ]; then
             echo "No release assets found" >&2
             exit 1
@@ -123,11 +127,12 @@ jobs:
           NOTES=$(cat <<EOF
           ## Nook ${TAG}
 
-          First release of **Nook** — modern Tauri 2 + Svelte 5 + Rust desktop connection manager.
+          Release of **Nook** — modern Tauri 2 + Svelte 5 + Rust desktop connection manager.
 
           ### Included Bundles
           - **macOS (Apple Silicon):** \`.dmg\` installer (unsigned — run \`xattr -cr /Applications/Nook.app\` after copying to Applications if Gatekeeper prompts)
           - **Linux (x86_64):** \`.deb\` package and portable \`.AppImage\`
+          - **Windows (x86_64):** \`.msi\` and NSIS \`.exe\` installers
           EOF
           )
           if gh release view "$TAG" >/dev/null 2>&1; then

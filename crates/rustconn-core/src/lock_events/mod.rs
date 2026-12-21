@@ -25,10 +25,10 @@
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-#[cfg(all(feature = "lock-events", not(target_os = "macos")))]
+#[cfg(all(feature = "lock-events", unix, not(target_os = "macos")))]
 mod dbus;
 
-#[cfg(all(feature = "lock-events", not(target_os = "macos")))]
+#[cfg(all(feature = "lock-events", unix, not(target_os = "macos")))]
 pub use dbus::start;
 
 /// Something the user's session just did that state should react to.

@@ -511,15 +511,17 @@ pub fn resolve_key_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
 
 /// Writes content to a file and sets 0600 permissions (owner read/write only).
 fn copy_and_set_permissions(content: &[u8], dest: &std::path::Path) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-
     if let Err(e) = std::fs::write(dest, content) {
         tracing::warn!(?e, path = %dest.display(), "Failed to copy key file");
         return None;
     }
-    // SSH requires key files to be 0600
-    if let Err(e) = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o600)) {
-        tracing::warn!(?e, path = %dest.display(), "Failed to set key file permissions");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // SSH requires key files to be 0600
+        if let Err(e) = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o600)) {
+            tracing::warn!(?e, path = %dest.display(), "Failed to set key file permissions");
+        }
     }
     tracing::info!(path = %dest.display(), "Copied key file to Flatpak SSH dir");
     Some(dest.to_path_buf())

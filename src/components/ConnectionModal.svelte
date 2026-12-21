@@ -82,10 +82,18 @@
   );
 
   const nativeKeyringLabel = $derived(
-    store.platform === "macos" ? "macOS Keychain" : "System Keyring (libsecret)",
+    store.platform === "macos"
+      ? "macOS Keychain"
+      : store.platform === "windows"
+        ? "Encrypted File (Local)"
+        : "System Keyring (libsecret)",
   );
   const nativeKeyringType = $derived(
-    store.platform === "macos" ? "macos_keychain" : "libsecret",
+    store.platform === "macos"
+      ? "macos_keychain"
+      : store.platform === "windows"
+        ? "encrypted_file"
+        : "libsecret",
   );
   const backendProfiles = $derived(store.vaultStatus?.backend_profiles ?? []);
 

@@ -115,12 +115,15 @@ fn kill_registered_tunnels() {
         .map(|mut live| std::mem::take(&mut *live))
         .unwrap_or_default();
     for (pid, files) in drained {
+        #[cfg(unix)]
         if let Ok(raw) = i32::try_from(pid) {
             let _ = nix::sys::signal::kill(
                 nix::unistd::Pid::from_raw(raw),
                 nix::sys::signal::Signal::SIGTERM,
             );
         }
+        #[cfg(not(unix))]
+        let _ = pid;
         for path in &files {
             cleanup_askpass_script(path);
         }

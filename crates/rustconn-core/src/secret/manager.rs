@@ -247,8 +247,10 @@ impl SecretManager {
                 // R10.2). Non-macOS keeps the oo7-backed libsecret client.
                 #[cfg(all(feature = "system-keyring", target_os = "macos"))]
                 backends.push(Arc::new(super::MacOsKeychainBackend::new()));
-                #[cfg(all(feature = "system-keyring", not(target_os = "macos")))]
+                #[cfg(all(feature = "system-keyring", unix, not(target_os = "macos")))]
                 backends.push(Arc::new(super::LibSecretBackend::default_app()));
+                #[cfg(all(feature = "system-keyring", not(unix)))]
+                backends.push(Arc::new(super::EncryptedFileBackend::new()));
                 #[cfg(not(feature = "system-keyring"))]
                 tracing::warn!(
                     "System keyring backend selected but rustconn-core/system-keyring is disabled; \
@@ -271,8 +273,10 @@ impl SecretManager {
                 // the Keychain (LibSecretBackend is not compiled there).
                 #[cfg(all(feature = "system-keyring", target_os = "macos"))]
                 backends.push(Arc::new(super::MacOsKeychainBackend::new()));
-                #[cfg(all(feature = "system-keyring", not(target_os = "macos")))]
+                #[cfg(all(feature = "system-keyring", unix, not(target_os = "macos")))]
                 backends.push(Arc::new(super::LibSecretBackend::default_app()));
+                #[cfg(all(feature = "system-keyring", not(unix)))]
+                backends.push(Arc::new(super::EncryptedFileBackend::new()));
                 #[cfg(not(feature = "system-keyring"))]
                 tracing::warn!(
                     "KDBX backend selected without system-keyring; only direct KDBX \
@@ -283,10 +287,14 @@ impl SecretManager {
             SecretBackendType::MacOsKeychain => {
                 backends.push(Arc::new(super::MacOsKeychainBackend::new()));
             }
-            #[cfg(all(feature = "system-keyring", not(target_os = "macos")))]
+            #[cfg(all(feature = "system-keyring", unix, not(target_os = "macos")))]
             SecretBackendType::MacOsKeychain => {
-                // Fallback to libsecret on non-macOS platforms
+                // Fallback to libsecret on non-macOS Unix platforms
                 backends.push(Arc::new(super::LibSecretBackend::default_app()));
+            }
+            #[cfg(all(feature = "system-keyring", not(unix)))]
+            SecretBackendType::MacOsKeychain => {
+                backends.push(Arc::new(super::EncryptedFileBackend::new()));
             }
             #[cfg(not(feature = "system-keyring"))]
             SecretBackendType::MacOsKeychain => {

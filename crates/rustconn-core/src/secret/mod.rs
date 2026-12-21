@@ -26,7 +26,7 @@ mod kdbx_backend;
 mod kdbx_keyring;
 mod kdbx_move;
 pub mod keyring;
-#[cfg(all(feature = "system-keyring", not(target_os = "macos")))]
+#[cfg(all(feature = "system-keyring", unix, not(target_os = "macos")))]
 mod libsecret;
 pub(crate) mod local_crypto;
 #[cfg(all(feature = "system-keyring", target_os = "macos"))]
@@ -102,7 +102,7 @@ pub use kdbx_keyring::{
     delete_kdbx_password_from_keyring_scoped, get_kdbx_password_from_keyring_scoped,
     store_kdbx_password_in_keyring_scoped,
 };
-#[cfg(all(feature = "system-keyring", not(target_os = "macos")))]
+#[cfg(all(feature = "system-keyring", unix, not(target_os = "macos")))]
 pub use libsecret::LibSecretBackend;
 #[cfg(all(feature = "system-keyring", target_os = "macos"))]
 pub use macos_keychain::MacOsKeychainBackend;

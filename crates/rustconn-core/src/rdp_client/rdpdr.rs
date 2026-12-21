@@ -13,6 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -902,6 +903,7 @@ impl RustConnRdpdrBackend {
             .unwrap_or_default();
         let file_attrs = get_file_attributes(&meta, &file_name);
 
+        let (ctime_secs, atime_secs, mtime_secs) = metadata_times_unix(&meta);
         #[expect(
             clippy::cast_possible_wrap,
             reason = "value range fits the target signed type by construction in this code path"
@@ -909,18 +911,18 @@ impl RustConnRdpdrBackend {
         let buffer = match req.file_info_class_lvl {
             FileInformationClassLevel::FILE_BASIC_INFORMATION => {
                 Some(FileInformationClass::Basic(FileBasicInformation {
-                    creation_time: unix_to_filetime(meta.ctime()),
-                    last_access_time: unix_to_filetime(meta.atime()),
-                    last_write_time: unix_to_filetime(meta.mtime()),
-                    change_time: unix_to_filetime(meta.ctime()),
+                    creation_time: unix_to_filetime(ctime_secs),
+                    last_access_time: unix_to_filetime(atime_secs),
+                    last_write_time: unix_to_filetime(mtime_secs),
+                    change_time: unix_to_filetime(ctime_secs),
                     file_attributes: file_attrs,
                 }))
             }
             FileInformationClassLevel::FILE_STANDARD_INFORMATION => {
                 Some(FileInformationClass::Standard(FileStandardInformation {
-                    allocation_size: meta.size() as i64,
-                    end_of_file: meta.size() as i64,
-                    number_of_links: meta.nlink() as u32,
+                    allocation_size: meta.len() as i64,
+                    end_of_file: meta.len() as i64,
+                    number_of_links: metadata_nlink(&meta),
                     delete_pending: Boolean::False,
                     directory: if meta.is_dir() {
                         Boolean::True
@@ -1275,6 +1277,7 @@ impl RustConnRdpdrBackend {
     /// permissions would surprise the user with mode changes on their files.
     /// Reporting failure here would break copying *into* a share, since
     /// Windows stamps the destination once the data is written.
+    #[cfg(unix)]
     #[cfg_attr(
         target_pointer_width = "64",
         expect(
@@ -1303,6 +1306,37 @@ impl RustConnRdpdrBackend {
         ) {
             // Non-fatal: the bytes are already correct, only the metadata is
             // stale, and failing the IRP would abort the whole copy.
+            warn!("Failed to set timestamps for file_id {file_id}: {e}");
+        }
+
+        NtStatus::SUCCESS
+    }
+
+    #[cfg(not(unix))]
+    fn apply_times(&self, file_id: u32, basic: &FileBasicInformation) -> NtStatus {
+        let Some(file) = self.file_handles.get(&file_id) else {
+            warn!("Set basic information requested for unknown file_id {file_id}");
+            return NtStatus::NO_SUCH_FILE;
+        };
+
+        let mut times = std::fs::FileTimes::new();
+        let to_system_time = |filetime: i64| {
+            filetime_to_unix(filetime).and_then(|secs| {
+                if secs >= 0 {
+                    std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(secs as u64))
+                } else {
+                    std::time::UNIX_EPOCH
+                        .checked_sub(std::time::Duration::from_secs(secs.unsigned_abs()))
+                }
+            })
+        };
+        if let Some(t) = to_system_time(basic.last_access_time) {
+            times = times.set_accessed(t);
+        }
+        if let Some(t) = to_system_time(basic.last_write_time) {
+            times = times.set_modified(t);
+        }
+        if let Err(e) = file.set_times(times) {
             warn!("Failed to set timestamps for file_id {file_id}: {e}");
         }
 
@@ -1459,17 +1493,51 @@ fn wildcard_match(pattern: &str, value: &str) -> bool {
     previous[value.len()]
 }
 
+/// Returns `(ctime, atime, mtime)` in Unix seconds, cross-platform.
+fn metadata_times_unix(meta: &std::fs::Metadata) -> (i64, i64, i64) {
+    #[cfg(unix)]
+    {
+        (meta.ctime(), meta.atime(), meta.mtime())
+    }
+    #[cfg(not(unix))]
+    {
+        let to_secs = |t: std::io::Result<std::time::SystemTime>| -> i64 {
+            t.ok()
+                .and_then(|st| st.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        };
+        let mtime = to_secs(meta.modified());
+        let ctime = to_secs(meta.created());
+        let atime = to_secs(meta.accessed());
+        (if ctime != 0 { ctime } else { mtime }, atime, mtime)
+    }
+}
+
+/// Returns link count for a file (1 on non-Unix platforms).
+fn metadata_nlink(meta: &std::fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        meta.nlink() as u32
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        1
+    }
+}
+
 /// Builds the exact directory information class requested by the server.
 fn directory_information(
     level: &FileInformationClassLevel,
     metadata: &std::fs::Metadata,
     file_name: String,
 ) -> Option<FileInformationClass> {
-    let creation_time = unix_to_filetime(metadata.ctime());
-    let last_access_time = unix_to_filetime(metadata.atime());
-    let last_write_time = unix_to_filetime(metadata.mtime());
-    let change_time = unix_to_filetime(metadata.ctime());
-    let file_size = i64::try_from(metadata.size()).unwrap_or(i64::MAX);
+    let (ctime_secs, atime_secs, mtime_secs) = metadata_times_unix(metadata);
+    let creation_time = unix_to_filetime(ctime_secs);
+    let last_access_time = unix_to_filetime(atime_secs);
+    let last_write_time = unix_to_filetime(mtime_secs);
+    let change_time = unix_to_filetime(ctime_secs);
+    let file_size = i64::try_from(metadata.len()).unwrap_or(i64::MAX);
     let attributes = get_file_attributes(metadata, &file_name);
 
     if level == &FileInformationClassLevel::FILE_DIRECTORY_INFORMATION {
@@ -1523,6 +1591,7 @@ fn directory_information(
 /// Values are normalized to 4096-byte allocation units (8 sectors × 512 bytes)
 /// to match the `sectors_per_alloc_unit` and `bytes_per_sector` reported to Windows.
 /// Falls back to hardcoded defaults if the statvfs call fails.
+#[cfg(unix)]
 #[cfg_attr(
     target_pointer_width = "64",
     expect(
@@ -1552,6 +1621,11 @@ fn get_disk_stats(path: &str) -> (i64, i64) {
             (1_000_000, 500_000)
         }
     }
+}
+
+#[cfg(not(unix))]
+fn get_disk_stats(_path: &str) -> (i64, i64) {
+    (1_000_000, 500_000)
 }
 
 /// Maps a filesystem error onto the closest NTSTATUS.

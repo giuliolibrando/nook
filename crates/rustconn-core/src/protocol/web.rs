@@ -192,11 +192,15 @@ fn browser_profile_base() -> std::path::PathBuf {
 
 /// A new owner-only profile directory under [`browser_profile_base`].
 fn new_proxy_profile() -> std::io::Result<BrowserProfile> {
-    use std::os::unix::fs::DirBuilderExt;
-
     let dir =
         browser_profile_base().join(format!("rustconn-proxy-browser-{}", uuid::Uuid::new_v4()));
-    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir)?;
     Ok(BrowserProfile { dir })
 }
 

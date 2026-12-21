@@ -294,11 +294,14 @@ fn non_empty_opt(value: Option<String>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Returns the native OS system keyring backend (`macOS Keychain` on macOS, `libsecret` elsewhere).
+/// Returns the native OS system keyring backend (`macOS Keychain` on macOS,
+/// `EncryptedFile` on Windows, `libsecret` on Linux/BSD).
 #[must_use]
 pub(crate) const fn native_system_keyring_backend() -> SecretBackendType {
     if cfg!(target_os = "macos") {
         SecretBackendType::MacOsKeychain
+    } else if cfg!(target_os = "windows") {
+        SecretBackendType::EncryptedFile
     } else {
         SecretBackendType::LibSecret
     }

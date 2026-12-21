@@ -1239,6 +1239,11 @@ fn build_ssh_launch(
     let agent_socket = resolve_ssh_agent_socket(connection, groups);
 
     let startup_cmd = if let ProtocolConfig::Ssh(ref mut ssh_cfg) = effective.protocol_config {
+        // Windows OpenSSH does not support Unix-socket ControlMaster multiplexing.
+        #[cfg(windows)]
+        {
+            ssh_cfg.use_control_master = false;
+        }
         if ssh_cfg.key_path.is_none() {
             ssh_cfg.key_path = key_path;
         }

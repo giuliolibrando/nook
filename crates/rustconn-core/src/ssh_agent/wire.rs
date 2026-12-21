@@ -27,9 +27,13 @@
 //! `string` is a `uint32` length followed by that many bytes. All integers are
 //! big-endian.
 
+#[cfg(unix)]
 use std::io::{Read as _, Write as _};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::path::Path;
+#[cfg(unix)]
 use std::time::Duration;
 
 use super::{AgentError, AgentKey, AgentResult};
@@ -52,6 +56,7 @@ const SUCCESS: u8 = 6;
 /// millisecond; this only bounds a wedged or launchd-throttled agent so the
 /// caller (often the GTK thread) never parks on it. Matches the spirit of the
 /// `ssh-add` timeout the shell-out path already used.
+#[cfg(unix)]
 const AGENT_IO_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A reply larger than this is treated as a broken or hostile agent and
@@ -59,6 +64,7 @@ const AGENT_IO_TIMEOUT: Duration = Duration::from_secs(3);
 ///
 /// A real agent holds a handful of keys at a few hundred bytes each; 1 MiB is
 /// orders of magnitude above any legitimate reply and still cheap to reject.
+#[cfg(unix)]
 const MAX_REPLY_BYTES: u32 = 1024 * 1024;
 
 /// Reads the identities an agent at `socket_path` holds, over the native
@@ -164,6 +170,7 @@ fn parse_status_reply(body: &[u8]) -> AgentResult<bool> {
 ///
 /// The connect's own error, kind preserved (`NotFound`, `ConnectionRefused`
 /// and so on), or `ErrorKind::TimedOut` when `budget` ran out first.
+#[cfg(unix)]
 fn connect_bounded(socket_path: &str, budget: Duration) -> std::io::Result<UnixStream> {
     let address = socket2::SockAddr::unix(Path::new(socket_path))?;
     let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
@@ -184,6 +191,7 @@ fn connect_bounded(socket_path: &str, budget: Duration) -> std::io::Result<UnixS
 /// Sends one framed request and reads one framed reply, returning the reply
 /// body (type byte + payload). The connect and every read and write are each
 /// bounded by [`AGENT_IO_TIMEOUT`].
+#[cfg(unix)]
 fn round_trip(socket_path: &str, request: &[u8]) -> AgentResult<Vec<u8>> {
     let mut stream = connect_bounded(socket_path, AGENT_IO_TIMEOUT)?;
     stream.set_read_timeout(Some(AGENT_IO_TIMEOUT))?;
@@ -204,6 +212,14 @@ fn round_trip(socket_path: &str, request: &[u8]) -> AgentResult<Vec<u8>> {
     let mut body = vec![0u8; reply_len as usize];
     stream.read_exact(&mut body)?;
     Ok(body)
+}
+
+#[cfg(not(unix))]
+fn round_trip(_socket_path: &str, _request: &[u8]) -> AgentResult<Vec<u8>> {
+    Err(AgentError::Io(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Unix-socket SSH agent wire protocol is not supported on this platform",
+    )))
 }
 
 /// Parses the body of an `SSH_AGENT_IDENTITIES_ANSWER` (type byte + payload).

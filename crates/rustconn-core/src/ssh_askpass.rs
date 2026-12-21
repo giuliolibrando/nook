@@ -134,55 +134,72 @@ pub enum AskpassError {
 #[must_use]
 pub fn script_contents(slot: AskpassSlot) -> String {
     let env_var_name = slot.env_var_name();
-    // One `*"fragment"*` alternative per entry, four to a line. The fragments are
-    // lowercase and shell-safe (tested in `ssh_prompt`), and match the `tr`-folded
-    // `$lc` (see `PASSWORD_CHANGE_FRAGMENTS` on the Cyrillic tails).
-    let change_patterns = crate::connection::PASSWORD_CHANGE_FRAGMENTS
-        .chunks(4)
-        .map(|line| {
-            line.iter()
-                .map(|fragment| format!("*\"{fragment}\"*"))
-                .collect::<Vec<_>>()
-                .join("|")
-        })
-        .collect::<Vec<_>>()
-        .join("|\\\n  ");
-    format!(
-        "#!/bin/sh\n\
-         prompt=\"${{1-}}\"\n\
-         lc=$(printf '%s' \"$prompt\" | tr '[:upper:]' '[:lower:]')\n\
-         case \"$lc\" in\n\
-         \x20\x20# Not the account password — stay silent (passphrase, host-key, OTP).\n\
-         \x20\x20*passphrase*|*\"verification code\"*)\n\
-         \x20\x20\x20\x20exit 1 ;;\n\
-         \x20\x20# A password-change prompt, in any language the matcher accepts.\n\
-         \x20\x20{change_patterns})\n\
-         \x20\x20\x20\x20exit 1 ;;\n\
-         esac\n\
-         case \"$lc\" in\n\
-         \x20\x20# OpenSSH `password` auth + ASCII PAM/keyboard-interactive account prompts.\n\
-         \x20\x20*\"'s password:\"*|*\"password:\"|*\"password: \"|*\"pass:\"|*\"pass: \"|\\\n\
-         \x20\x20*\"passwort:\"|*\"passwort: \"|*\"kennwort:\"|*\"kennwort: \"|\\\n\
-         \x20\x20*\"mot de passe:\"|*\"mot de passe :\")\n\
-         \x20\x20\x20\x20_rc_emit=1 ;;\n\
-         \x20\x20*) _rc_emit=0 ;;\n\
-         esac\n\
-         if [ \"$_rc_emit\" = 0 ]; then\n\
-         \x20\x20case \"$prompt\" in\n\
-         \x20\x20\x20\x20# Non-ASCII account prompts, matched raw (first-letter-agnostic where cased).\n\
-         \x20\x20\x20\x20*\"ontraseña:\"|*\"enha:\"|*\"ароль:\"|*\"ароль: \"|*\"asło:\"|*\"eslo:\"|\\\n\
-         \x20\x20\x20\x20*\"achtwoord:\"|*\"ösenord:\"|*\"dgangskode:\"|\\\n\
-         \x20\x20\x20\x20*\"密码:\"|*\"密码：\"|*\"密碼:\"|*\"密碼：\"|\\\n\
-         \x20\x20\x20\x20*\"パスワード:\"|*\"パスワード：\"|*\"비밀번호:\"|*\"비밀번호：\")\n\
-         \x20\x20\x20\x20\x20\x20_rc_emit=1 ;;\n\
-         \x20\x20esac\n\
-         fi\n\
-         [ \"$_rc_emit\" = 1 ] || exit 1\n\
-         secret_file=\"${{{env_var_name}}}\"\n\
-         [ -n \"$secret_file\" ] || exit 1\n\
-         exec 3<\"$secret_file\" || exit 1\n\
-         cat <&3\n"
-    )
+    #[cfg(windows)]
+    {
+        return format!(
+            "@echo off\r\n\
+             setlocal enabledelayedexpansion\r\n\
+             set \"p=%~1\"\r\n\
+             if not defined p exit /b 1\r\n\
+             echo !p! | findstr /i /c:\"passphrase\" /c:\"verification code\" /c:\"yes/no\" /c:\"old \" /c:\"new \" /c:\"current \" /c:\"retype\" /c:\"confirm\" >nul && exit /b 1\r\n\
+             echo !p! | findstr /i /c:\"password:\" /c:\"pass:\" >nul || exit /b 1\r\n\
+             set \"sf=%{env_var_name}%\"\r\n\
+             if not defined sf exit /b 1\r\n\
+             type \"!sf!\"\r\n"
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        // One `*"fragment"*` alternative per entry, four to a line. The fragments are
+        // lowercase and shell-safe (tested in `ssh_prompt`), and match the `tr`-folded
+        // `$lc` (see `PASSWORD_CHANGE_FRAGMENTS` on the Cyrillic tails).
+        let change_patterns = crate::connection::PASSWORD_CHANGE_FRAGMENTS
+            .chunks(4)
+            .map(|line| {
+                line.iter()
+                    .map(|fragment| format!("*\"{fragment}\"*"))
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .collect::<Vec<_>>()
+            .join("|\\\n  ");
+        format!(
+            "#!/bin/sh\n\
+             prompt=\"${{1-}}\"\n\
+             lc=$(printf '%s' \"$prompt\" | tr '[:upper:]' '[:lower:]')\n\
+             case \"$lc\" in\n\
+             \x20\x20# Not the account password — stay silent (passphrase, host-key, OTP).\n\
+             \x20\x20*passphrase*|*\"verification code\"*)\n\
+             \x20\x20\x20\x20exit 1 ;;\n\
+             \x20\x20# A password-change prompt, in any language the matcher accepts.\n\
+             \x20\x20{change_patterns})\n\
+             \x20\x20\x20\x20exit 1 ;;\n\
+             esac\n\
+             case \"$lc\" in\n\
+             \x20\x20# OpenSSH `password` auth + ASCII PAM/keyboard-interactive account prompts.\n\
+             \x20\x20*\"'s password:\"*|*\"password:\"|*\"password: \"|*\"pass:\"|*\"pass: \"|\\\n\
+             \x20\x20*\"passwort:\"|*\"passwort: \"|*\"kennwort:\"|*\"kennwort: \"|\\\n\
+             \x20\x20*\"mot de passe:\"|*\"mot de passe :\")\n\
+             \x20\x20\x20\x20_rc_emit=1 ;;\n\
+             \x20\x20*) _rc_emit=0 ;;\n\
+             esac\n\
+             if [ \"$_rc_emit\" = 0 ]; then\n\
+             \x20\x20case \"$prompt\" in\n\
+             \x20\x20\x20\x20# Non-ASCII account prompts, matched raw (first-letter-agnostic where cased).\n\
+             \x20\x20\x20\x20*\"ontraseña:\"|*\"enha:\"|*\"ароль:\"|*\"ароль: \"|*\"asło:\"|*\"eslo:\"|\\\n\
+             \x20\x20\x20\x20*\"achtwoord:\"|*\"ösenord:\"|*\"dgangskode:\"|\\\n\
+             \x20\x20\x20\x20*\"密码:\"|*\"密码：\"|*\"密碼:\"|*\"密碼：\"|\\\n\
+             \x20\x20\x20\x20*\"パスワード:\"|*\"パスワード：\"|*\"비밀번호:\"|*\"비밀번호：\")\n\
+             \x20\x20\x20\x20\x20\x20_rc_emit=1 ;;\n\
+             \x20\x20esac\n\
+             fi\n\
+             [ \"$_rc_emit\" = 1 ] || exit 1\n\
+             secret_file=\"${{{env_var_name}}}\"\n\
+             [ -n \"$secret_file\" ] || exit 1\n\
+             exec 3<\"$secret_file\" || exit 1\n\
+             cat <&3\n"
+        )
+    }
 }
 
 /// Returns the path of the cached prompt-aware helper for `slot`, writing it on
@@ -324,14 +341,15 @@ fn secret_dir() -> PathBuf {
 /// Picks the helper script path: a stable per-slot name inside `dir`, or a
 /// randomized `temp_dir()` name when there is no private directory.
 fn script_path_in(dir: Option<&Path>, slot: AskpassSlot) -> PathBuf {
+    let ext = if cfg!(windows) { "cmd" } else { "sh" };
     match dir {
         Some(dir) => match slot {
-            AskpassSlot::Target => dir.join("rustconn-target-askpass.sh"),
-            AskpassSlot::JumpHost(0) => dir.join("rustconn-jh-askpass.sh"),
+            AskpassSlot::Target => dir.join(format!("rustconn-target-askpass.{ext}")),
+            AskpassSlot::JumpHost(0) => dir.join(format!("rustconn-jh-askpass.{ext}")),
             // Unique file per hop index: rustconn-jh-askpass-1.sh, etc.
-            AskpassSlot::JumpHost(index) => dir.join(format!("rustconn-jh-askpass-{index}.sh")),
+            AskpassSlot::JumpHost(index) => dir.join(format!("rustconn-jh-askpass-{index}.{ext}")),
         },
-        None => std::env::temp_dir().join(format!("rc-askpass-{}.sh", Uuid::new_v4())),
+        None => std::env::temp_dir().join(format!("rc-askpass-{}.{ext}", Uuid::new_v4())),
     }
 }
 

@@ -66,8 +66,18 @@ pub type DynamicFolderResult2 = Result<DynamicFolderResult, DynamicFolderError>;
 pub async fn execute_script(config: &DynamicFolderConfig) -> DynamicFolderResult2 {
     let start = Instant::now();
 
-    let mut cmd = tokio::process::Command::new("sh");
-    cmd.arg("-c").arg(&config.script);
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = tokio::process::Command::new("cmd");
+        c.arg("/C").arg(&config.script);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = tokio::process::Command::new("sh");
+        c.arg("-c").arg(&config.script);
+        c
+    };
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     // Prevent the script from inheriting stdin

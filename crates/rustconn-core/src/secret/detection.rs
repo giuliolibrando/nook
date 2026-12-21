@@ -830,7 +830,11 @@ pub fn url_open_command() -> &'static str {
     {
         "open"
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        "explorer"
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         "xdg-open"
     }
