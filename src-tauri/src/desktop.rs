@@ -139,8 +139,8 @@ impl DesktopManager {
     ) -> Result<StartedDesktopSession, String> {
         let proto = input.protocol.trim().to_ascii_lowercase();
         match proto.as_str() {
-            "rdp" => self.start_rdp(vault, input, on_frame, on_event).await,
-            "vnc" => self.start_vnc(vault, input, on_frame, on_event).await,
+            "rdp" => Box::pin(self.start_rdp(vault, input, on_frame, on_event)).await,
+            "vnc" => Box::pin(self.start_vnc(vault, input, on_frame, on_event)).await,
             other => Err(format!(
                 "Protocol '{other}' does not have an embedded canvas client yet"
             )),
@@ -155,7 +155,7 @@ impl DesktopManager {
         on_event: Channel<DesktopEvent>,
     ) -> Result<StartedDesktopSession, String> {
         let initial_view_only = input.view_only;
-        let (title, config, history_entry) = build_rdp_config(vault, input).await?;
+        let (title, config, history_entry) = Box::pin(build_rdp_config(vault, input)).await?;
         let target_preview = format!("rdp://{}:{}", config.host, config.port);
 
         let mut client = RdpClient::new(config);
@@ -213,7 +213,7 @@ impl DesktopManager {
         on_event: Channel<DesktopEvent>,
     ) -> Result<StartedDesktopSession, String> {
         let initial_view_only = input.view_only;
-        let (title, config, history_entry) = build_vnc_config(vault, input).await?;
+        let (title, config, history_entry) = Box::pin(build_vnc_config(vault, input)).await?;
         let target_preview = format!("vnc://{}:{}", config.host, config.port);
 
         let mut client = VncClient::new(config);

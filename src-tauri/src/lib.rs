@@ -365,9 +365,7 @@ async fn start_desktop_session(
     on_frame: Channel<Response>,
     on_event: Channel<DesktopEvent>,
 ) -> Result<StartedDesktopSession, String> {
-    desktop
-        .start_session(&vault, input, on_frame, on_event)
-        .await
+    Box::pin(desktop.start_session(&vault, input, on_frame, on_event)).await
 }
 
 /// Sends pointer motion to an active embedded desktop session.
