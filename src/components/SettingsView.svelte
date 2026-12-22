@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { getVersion } from "@tauri-apps/api/app";
   import { listTerminalThemes } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import type { HighlightRuleDto, SettingsDto } from "../lib/types";
@@ -119,6 +120,7 @@
   let draft = $state<SettingsDto>({ ...store.settings });
   let saveState = $state<"idle" | "saving" | "saved">("idle");
   let terminalThemes = $state<string[]>(["Follow System", "Dark", "Light"]);
+  let appVersion = $state("…");
 
   // Expandable sub-panels in Local Shell & Logs
   let sessionLoggingOpen = $state(false);
@@ -143,6 +145,13 @@
     void listTerminalThemes().then((themes) => {
       if (themes.length > 0) terminalThemes = themes;
     });
+    void getVersion()
+      .then((v) => {
+        appVersion = v;
+      })
+      .catch(() => {
+        appVersion = "dev";
+      });
   });
 
   const filteredNav = $derived.by(() => {
@@ -288,7 +297,7 @@
     </div>
 
     <div class="sidebar-footer">
-      <span>Version 2.0.0 · Tauri 2 + Svelte</span>
+      <span>Version {appVersion}</span>
     </div>
   </aside>
 
