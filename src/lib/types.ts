@@ -85,6 +85,17 @@ export interface SaveSnippetInput {
   confirm_before_run: boolean;
 }
 
+export interface ScriptDto {
+  id: string;
+  content: string;
+  path: string;
+}
+
+export interface SaveScriptInput {
+  id: string;
+  content: string;
+}
+
 export interface HistoryDto {
   id: string;
   connection_id: string;
@@ -577,6 +588,19 @@ export interface SecretBackendProfileDto {
   name: string;
   backend_type: string;
   backend_label: string;
+  kdbx_path?: string | null;
+  bitwarden_server_url?: string | null;
+  pass_store_dir?: string | null;
+  unlocked?: boolean;
+}
+
+export interface SaveVaultProfileInput {
+  id: string | null;
+  name: string;
+  backend_type: string;
+  kdbx_path: string | null;
+  bitwarden_server_url: string | null;
+  pass_store_dir: string | null;
 }
 
 export interface VaultStatusDto {
@@ -625,6 +649,12 @@ export interface RevealedSecretDto {
   backend_id: string;
   backend_label: string;
   account_hint?: string | null;
+}
+
+export interface CopyPasswordResultDto {
+  copied: boolean;
+  needs_unlock: boolean;
+  message: string;
 }
 
 export interface StartedDesktopSession {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { store } from "../lib/stores.svelte";
-  import type { SnippetDto } from "../lib/types";
+  import type { ScriptDto, SnippetDto } from "../lib/types";
 
   const DEFAULT_FOLDER = "General";
   const STORAGE_KEY = "nook.snippetFolders";
@@ -26,9 +26,20 @@
     }
   }
 
+  let activeTab = $state<"snippets" | "scripts">("snippets");
   let query = $state("");
   let editorOpen = $state(false);
   let folderEditorOpen = $state(false);
+
+  // Scripts (.rsc) state
+  let scriptEditorOpen = $state(false);
+  let scriptIdInput = $state("");
+  let scriptCategoryInput = $state("");
+  let scriptContentInput = $state("");
+  let editingScriptId = $state<string | null>(null);
+  let selectedScriptId = $state<string | null>(null);
+  let collapsedScriptFolders = $state<Record<string, boolean>>({});
+  let scriptBusy = $state(false);
   let newFolderName = $state("");
   let customFolders = $state<string[]>(loadStoredFolders());
   let collapsedFolders = $state<Record<string, boolean>>({});
@@ -64,6 +75,101 @@
         (s.description?.toLowerCase().includes(q) ?? false),
     );
   });
+
+  function extractScriptCategory(content: string): string {
+    const match = /^\s*#\s*(?:category|folder)\s*:\s*(.+?)\s*$/im.exec(content);
+    return match?.[1]?.trim() || DEFAULT_FOLDER;
+  }
+
+  function stripScriptCategoryHeader(content: string): string {
+    return content.replace(/^\s*#\s*(?:category|folder)\s*:[^\r\n]*\r?\n?/i, "");
+  }
+
+  function formatBytes(content: string): string {
+    const bytes = new TextEncoder().encode(content).length;
+    if (bytes < 1024) return `${bytes} B`;
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+
+  const filteredScripts = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return store.scripts;
+    return store.scripts.filter(
+      (sc) =>
+        sc.id.toLowerCase().includes(q) ||
+        sc.content.toLowerCase().includes(q) ||
+        extractScriptCategory(sc.content).toLowerCase().includes(q),
+    );
+  });
+
+  const groupedScriptFolders = $derived.by(() => {
+    const map = new Map<string, ScriptDto[]>();
+    for (const sc of filteredScripts) {
+      const cat = extractScriptCategory(sc.content);
+      const list = map.get(cat) ?? [];
+      list.push(sc);
+      map.set(cat, list);
+    }
+    return Array.from(map.entries())
+      .map(([folder, items]) => ({ folder, items }))
+      .sort((a, b) => {
+        if (a.folder === DEFAULT_FOLDER) return 1;
+        if (b.folder === DEFAULT_FOLDER) return -1;
+        return a.folder.localeCompare(b.folder);
+      });
+  });
+
+  function isScriptFolderOpen(folder: string): boolean {
+    if (query.trim().length > 0) return true;
+    return !collapsedScriptFolders[folder];
+  }
+
+  function toggleScriptFolder(folder: string): void {
+    collapsedScriptFolders = {
+      ...collapsedScriptFolders,
+      [folder]: !collapsedScriptFolders[folder],
+    };
+  }
+
+  function startNewScript(): void {
+    editingScriptId = null;
+    scriptIdInput = "";
+    scriptCategoryInput = "";
+    scriptContentInput = "# expect \"\\$\"\n# send \"uname -a\\n\"\n";
+    editorOpen = false;
+    folderEditorOpen = false;
+    scriptEditorOpen = true;
+  }
+
+  function startEditScript(sc: ScriptDto): void {
+    editingScriptId = sc.id;
+    scriptIdInput = sc.id;
+    const cat = extractScriptCategory(sc.content);
+    scriptCategoryInput = cat === DEFAULT_FOLDER ? "" : cat;
+    scriptContentInput = stripScriptCategoryHeader(sc.content);
+    editorOpen = false;
+    folderEditorOpen = false;
+    scriptEditorOpen = true;
+  }
+
+  async function saveScriptForm(e: Event): Promise<void> {
+    e.preventDefault();
+    const id = (editingScriptId ?? scriptIdInput).trim();
+    if (!id || !scriptContentInput.trim() || scriptBusy) return;
+    const cat = scriptCategoryInput.trim();
+    const body = stripScriptCategoryHeader(scriptContentInput);
+    const content = cat ? `# category: ${cat}\n${body}` : body;
+    scriptBusy = true;
+    const ok = await store.persistScript({ id, content });
+    scriptBusy = false;
+    if (ok) {
+      if (cat) {
+        collapsedScriptFolders = { ...collapsedScriptFolders, [cat]: false };
+      }
+      scriptEditorOpen = false;
+      editingScriptId = null;
+    }
+  }
 
   const groupedFolders = $derived.by(() => {
     const map = new Map<string, SnippetDto[]>();
@@ -256,37 +362,80 @@
   <div class="panel-header">
     <span class="panel-title">Snippets &amp; Scripts</span>
     <div class="header-actions">
-      <button
-        type="button"
-        class="hdr-btn"
-        onclick={() => startNew()}
-        title="New Snippet"
-      >
-        <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8">
-          <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
-        </svg>
-        <span>Snippet</span>
-      </button>
-      <button
-        type="button"
-        class={["hdr-btn", folderEditorOpen && "active"]}
-        onclick={() => {
-          editorOpen = false;
-          folderEditorOpen = !folderEditorOpen;
-        }}
-        title="New Folder"
-      >
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
-          <path d="M2 4.3A1.2 1.2 0 0 1 3.2 3.1h3l1.3 1.3h5.3A1.2 1.2 0 0 1 14 5.6v6.2a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.3Z" />
-        </svg>
-        <span>Folder</span>
-      </button>
+      {#if activeTab === "scripts"}
+        <button
+          type="button"
+          class="hdr-btn"
+          onclick={startNewScript}
+          title="New Script (.rsc)"
+        >
+          <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
+          </svg>
+          <span>Script</span>
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="hdr-btn"
+          onclick={() => startNew()}
+          title="New Snippet"
+        >
+          <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
+          </svg>
+          <span>Snippet</span>
+        </button>
+        <button
+          type="button"
+          class={["hdr-btn", folderEditorOpen && "active"]}
+          onclick={() => {
+            editorOpen = false;
+            scriptEditorOpen = false;
+            folderEditorOpen = !folderEditorOpen;
+          }}
+          title="New Folder"
+        >
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+            <path d="M2 4.3A1.2 1.2 0 0 1 3.2 3.1h3l1.3 1.3h5.3A1.2 1.2 0 0 1 14 5.6v6.2a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.3Z" />
+          </svg>
+          <span>Folder</span>
+        </button>
+      {/if}
     </div>
+  </div>
+
+  <div class="tab-switch" role="tablist" aria-label="Library view">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={activeTab === "snippets"}
+      class={["tab-pill", activeTab === "snippets" && "active"]}
+      onclick={() => (activeTab = "snippets")}
+    >
+      Snippets <span class="tab-cnt">{store.snippets.length}</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={activeTab === "scripts"}
+      class={["tab-pill", activeTab === "scripts" && "active"]}
+      onclick={() => {
+        activeTab = "scripts";
+        void store.loadScripts();
+      }}
+    >
+      Scripts <span class="tab-cnt">{store.scripts.length}</span>
+    </button>
   </div>
 
   <div class="search-wrap">
     <div class="search-box">
-      <input type="text" placeholder="Filter snippets..." bind:value={query} />
+      <input
+        type="text"
+        placeholder={activeTab === "scripts" ? "Filter scripts..." : "Filter snippets..."}
+        bind:value={query}
+      />
       {#if query}
         <button type="button" class="clear-x" aria-label="Clear filter" onclick={() => (query = "")}>
           ×
@@ -381,6 +530,146 @@
     </form>
   {/if}
 
+  {#if activeTab === "scripts"}
+    {#if scriptEditorOpen}
+      <form class="editor" onsubmit={saveScriptForm}>
+        <span class="field-lbl">Script ID (.rsc)</span>
+        <input
+          type="text"
+          placeholder="e.g. bootstrap-host"
+          bind:value={scriptIdInput}
+          disabled={editingScriptId !== null}
+          required
+        />
+        <span class="field-lbl">Folder / Category (optional)</span>
+        <input
+          type="text"
+          placeholder="e.g. Backups & Maintenance"
+          bind:value={scriptCategoryInput}
+        />
+        <span class="field-lbl">Script Source</span>
+        <textarea
+          rows="6"
+          placeholder='expect "$"&#10;send "uname -a\n"'
+          bind:value={scriptContentInput}
+          required
+        ></textarea>
+        <div class="editor-actions">
+          <button type="button" class="btn-ghost" onclick={() => (scriptEditorOpen = false)}>
+            Cancel
+          </button>
+          <button type="submit" class="btn-primary" disabled={scriptBusy}>
+            {editingScriptId ? "Update" : "Save"}
+          </button>
+        </div>
+      </form>
+    {/if}
+
+    <div class="list scripts-list">
+      {#if groupedScriptFolders.length === 0}
+        <div class="empty">
+          {#if query}
+            No matching scripts.
+          {:else}
+            No saved <code>.rsc</code> scripts yet. Click <strong>+ Script</strong> to create automation scripts stored in your scripts library.
+          {/if}
+        </div>
+      {:else}
+        {#each groupedScriptFolders as group (group.folder)}
+          <div class="script-group-card">
+            <button
+              type="button"
+              class="script-group-head"
+              aria-expanded={isScriptFolderOpen(group.folder)}
+              onclick={() => toggleScriptFolder(group.folder)}
+            >
+              <svg class={["chev", isScriptFolderOpen(group.folder) && "open"]} viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M4.2 2.8 7.8 6l-3.6 3.2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <svg class="folder-ico-filled" viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
+                <path d="M2 3.8A1.3 1.3 0 0 1 3.3 2.5h3.1l1.4 1.5h4.9A1.3 1.3 0 0 1 14 5.3v6.9a1.3 1.3 0 0 1-1.3 1.3H3.3A1.3 1.3 0 0 1 2 12.2V3.8Z" />
+              </svg>
+              <span class="script-group-name">{group.folder}</span>
+              <span class="script-group-count">({group.items.length})</span>
+            </button>
+
+            {#if isScriptFolderOpen(group.folder)}
+              <div class="script-group-body">
+                {#each group.items as sc (sc.id)}
+                  <div
+                    class={["script-row", selectedScriptId === sc.id && "selected"]}
+                    role="button"
+                    tabindex="0"
+                    onclick={() => (selectedScriptId = sc.id)}
+                    onkeydown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        selectedScriptId = sc.id;
+                      }
+                    }}
+                  >
+                    <svg class="script-file-ico" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
+                      <path d="M4 1.8h5.3L12.5 5v9.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1Z" />
+                      <path d="M9.2 1.8V5h3.3" />
+                    </svg>
+                    <div class="script-meta">
+                      <span class="script-name">{sc.id}.rsc</span>
+                      <span class="script-sub">RSC · {formatBytes(sc.content)}</span>
+                    </div>
+                    <div class="script-actions">
+                      <button
+                        type="button"
+                        class={["script-play-btn", selectedScriptId === sc.id && "active"]}
+                        title="Copy script ID for Connection Automation"
+                        aria-label={`Copy ID for ${sc.id}`}
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          selectedScriptId = sc.id;
+                          void store.copyText("script ID", sc.id);
+                        }}
+                      >
+                        <svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor">
+                          <path d="M4.5 3.1 12.6 8l-8.1 4.9V3.1Z" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        class="script-icon-btn"
+                        title="Edit script"
+                        aria-label={`Edit ${sc.id}`}
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          startEditScript(sc);
+                        }}
+                      >
+                        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
+                          <path d="M11.2 2.6a1.6 1.6 0 0 1 2.2 2.2L5.6 12.6l-3 .8.8-3 7.8-7.8Z" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        class="script-icon-btn danger"
+                        title="Delete script"
+                        aria-label={`Delete ${sc.id}`}
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          void store.removeScript(sc.id);
+                        }}
+                      >
+                        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M3 4.5h10M6 4.5V3.1a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.5l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      {/if}
+    </div>
+  {:else}
   <div class="list">
     {#if groupedFolders.length === 0}
       <div class="empty">
@@ -513,6 +802,7 @@
       {/each}
     {/if}
   </div>
+  {/if}
 
   {#if folderMenu}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -580,6 +870,56 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .tab-switch {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px;
+    margin: 0 10px 8px;
+    padding: 3px;
+    border-radius: 8px;
+    background: #141519;
+    border: 1px solid var(--border-subtle);
+  }
+
+  .tab-pill {
+    height: 26px;
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-muted);
+    font-size: 11.8px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .tab-pill:hover {
+    color: var(--text-primary);
+  }
+
+  .tab-pill.active {
+    background: #22242b;
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #f8fafc;
+    font-weight: 600;
+  }
+
+  .tab-cnt {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-muted);
+  }
+
+  .tab-pill.active .tab-cnt {
+    background: rgba(255, 255, 255, 0.16);
+    color: #f1f5f9;
   }
 
   .header-actions {
@@ -767,6 +1107,158 @@
 
   .btn-primary:hover:not(:disabled) {
     background: var(--accent-blue-hover);
+  }
+
+  .scripts-list {
+    gap: 8px;
+    padding: 2px 10px 14px;
+  }
+
+  .script-group-card {
+    border-radius: 9px;
+    background: #141519;
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+  }
+
+  .script-group-head {
+    width: 100%;
+    height: 36px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-primary);
+    text-align: left;
+  }
+
+  .script-group-head:hover {
+    background: rgba(255, 255, 255, 0.03);
+  }
+
+  .folder-ico-filled {
+    color: #9ca3af;
+    flex-shrink: 0;
+  }
+
+  .script-group-name {
+    font-size: 12.6px;
+    font-weight: 600;
+    color: #f1f5f9;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .script-group-count {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+
+  .script-group-body {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+  }
+
+  .script-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    border-left: 2px solid transparent;
+    cursor: pointer;
+    background: transparent;
+  }
+
+  .script-row:first-child {
+    border-top: none;
+  }
+
+  .script-row:hover {
+    background: rgba(255, 255, 255, 0.03);
+  }
+
+  .script-row.selected {
+    background: #1d252b;
+    border-left-color: #22c55e;
+    box-shadow: inset 0 0 0 1px rgba(100, 140, 155, 0.35);
+  }
+
+  .script-file-ico {
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .script-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .script-name {
+    font-size: 12.4px;
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .script-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .script-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .script-play-btn {
+    width: 24px;
+    height: 22px;
+    border-radius: 5px;
+    background: #272930;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #d1d5db;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .script-play-btn:hover,
+  .script-play-btn.active {
+    background: #22c55e;
+    border-color: #22c55e;
+    color: #052e16;
+  }
+
+  .script-icon-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .script-icon-btn:hover {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
+  .script-icon-btn.danger:hover {
+    background: rgba(241, 92, 92, 0.16);
+    color: var(--status-red);
   }
 
   .list {

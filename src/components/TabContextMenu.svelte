@@ -692,6 +692,17 @@
               onclick={() => {
                 const target = conn;
                 close();
+                void store.copyConnectionPassword(target);
+              }}
+            >
+              <span class="lbl">Copy Password</span>
+            </button>
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const target = conn;
+                close();
                 void store.copyConnectionCommand(target);
               }}
             >

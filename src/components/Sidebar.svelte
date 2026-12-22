@@ -7,10 +7,44 @@
 
   let { searchInput = $bindable<HTMLInputElement | null>(null) } = $props();
 
+  let searchInputValue = $state(store.searchQuery);
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  $effect(() => {
+    const ext = store.searchQuery;
+    if (ext === "" && searchInputValue !== "") {
+      searchInputValue = "";
+    }
+  });
+
+  function applySearchImmediate(val: string): void {
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+    searchInputValue = val;
+    store.searchQuery = val;
+  }
+
+  function handleSearchInput(val: string): void {
+    searchInputValue = val;
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    if (!val.trim()) {
+      store.searchQuery = "";
+      return;
+    }
+    searchDebounceTimer = setTimeout(() => {
+      store.searchQuery = val;
+      searchDebounceTimer = null;
+    }, 120);
+  }
+
   const tree = $derived(store.buildTree());
   const activeIds = $derived(store.activeConnectionIds());
+  const sharedIds = $derived(store.sharedConnectionIds());
   const availableTags = $derived(store.availableFilterTags());
   const filtersActive = $derived(store.hasActiveFilters());
+  const searchActive = $derived(store.searchQuery.trim().length > 0);
 
   let resizing = $state(false);
   let filterMenuOpen = $state(false);
@@ -85,13 +119,22 @@
             bind:this={searchInput}
             type="text"
             placeholder="Search..."
-            bind:value={store.searchQuery}
+            value={searchInputValue}
+            oninput={(e) => handleSearchInput(e.currentTarget.value)}
+            onkeydown={(e) => {
+              if (e.key === "Enter") {
+                applySearchImmediate(searchInputValue);
+              } else if (e.key === "Escape" && searchInputValue) {
+                e.stopPropagation();
+                applySearchImmediate("");
+              }
+            }}
           />
-          {#if store.searchQuery}
+          {#if searchInputValue}
             <button
               class="clear-btn"
               aria-label="Clear search"
-              onclick={() => (store.searchQuery = "")}
+              onclick={() => applySearchImmediate("")}
             >
               ×
             </button>
@@ -262,7 +305,14 @@
           </div>
         {:else}
           {#each tree.roots as node (node.group.id)}
-            <TreeNode {node} depth={0} {activeIds} />
+            <TreeNode
+              {node}
+              depth={0}
+              {activeIds}
+              {sharedIds}
+              {searchActive}
+              {filtersActive}
+            />
           {/each}
 
           {#each tree.ungrouped as conn (conn.id)}
@@ -325,7 +375,7 @@
               {#if activeIds.has(conn.id)}
                 <span class="live-dot" title="Connected"></span>
               {:else if store.onlineCheckMap[conn.id] === "online"}
-                <span class="live-dot" title="Online"></span>
+                <span class="online-ring-dot" title="Reachable (not connected)"></span>
               {:else if store.onlineCheckMap[conn.id] === "offline"}
                 <span class="offline-dot" title="Offline"></span>
               {:else if store.onlineCheckMap[conn.id] === "checking"}
@@ -602,6 +652,7 @@
     flex: 1;
     overflow-y: auto;
     padding: 2px 6px 10px;
+    contain: content;
   }
 
   .tree-scroll.drag-root {
@@ -659,6 +710,16 @@
     border-radius: 50%;
     background: var(--status-green);
     flex-shrink: 0;
+  }
+
+  .online-ring-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    border: 1.5px solid var(--status-green);
+    background: transparent;
+    flex-shrink: 0;
+    opacity: 0.9;
   }
 
   .empty-state {

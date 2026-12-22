@@ -1,8 +1,12 @@
 <script lang="ts">
+  import { resolveFaClass } from "../lib/iconCatalog";
   import { store } from "../lib/stores.svelte";
+  import IconPicker from "./connection/IconPicker.svelte";
 
   let kind = $state<"standard" | "proxmox" | "script">("standard");
   let name = $state("");
+  let icon = $state("");
+  let iconPickerOpen = $state(false);
   let parentId = $state("");
   let description = $state("");
   let pveHost = $state("");
@@ -16,6 +20,15 @@
 
   const isEdit = $derived(store.editingGroup !== null);
 
+  const iconPreview = $derived.by(() => {
+    const raw = icon.trim();
+    if (!raw) return null;
+    if (/[^\x20-\x7E]/.test(raw)) return { emoji: raw };
+    const faClass = resolveFaClass(raw);
+    if (faClass) return { faClass };
+    return null;
+  });
+
   const parentCandidates = $derived(
     store.groups.filter((g) => g.id !== store.editingGroup?.id),
   );
@@ -26,14 +39,17 @@
       if (editing) {
         kind = "standard";
         name = editing.name;
+        icon = editing.icon ?? "";
         parentId = editing.parent_id ?? "";
         description = editing.description ?? "";
       } else {
         kind = store.groupModalInitialKind;
         name = "";
+        icon = "";
         parentId = store.groupModalInitialParentId ?? "";
         description = "";
       }
+      iconPickerOpen = false;
       pveHost = "";
       pvePort = 22;
       pveUser = "root";
@@ -55,9 +71,15 @@
         name.trim(),
         parentId || null,
         description.trim() || null,
+        icon.trim() || null,
       );
     } else if (kind === "standard") {
-      await store.addGroup(name, parentId || null, description.trim() || null);
+      await store.addGroup(
+        name,
+        parentId || null,
+        description.trim() || null,
+        icon.trim() || null,
+      );
     } else {
       await store.addDynamicGroup({
         name: name.trim(),
@@ -129,6 +151,60 @@
           required
         />
       </label>
+
+      <div class="field">
+        <span>Icon</span>
+        <div class="icon-row">
+          <div class="icon-input-wrap">
+            <span class="icon-preview" aria-hidden="true">
+              {#if iconPreview?.emoji}
+                {iconPreview.emoji}
+              {:else if iconPreview?.faClass}
+                <i class={iconPreview.faClass}></i>
+              {:else}
+                <i class="fa-solid fa-folder"></i>
+              {/if}
+            </span>
+            <input
+              type="text"
+              placeholder="Emoji or Font Awesome icon name"
+              bind:value={icon}
+            />
+          </div>
+          <button
+            type="button"
+            class={["picker-btn", iconPickerOpen && "active"]}
+            title="Choose icon"
+            aria-label="Choose group icon"
+            onclick={() => (iconPickerOpen = !iconPickerOpen)}
+          >
+            <i class="fa-solid fa-grip" aria-hidden="true"></i>
+          </button>
+          {#if icon.trim()}
+            <button
+              type="button"
+              class="picker-btn"
+              title="Reset icon"
+              aria-label="Reset group icon"
+              onclick={() => (icon = "")}
+            >
+              ×
+            </button>
+          {/if}
+          {#if iconPickerOpen}
+            <div class="picker-anchor">
+              <IconPicker
+                selected={icon}
+                onselect={(val) => {
+                  icon = val;
+                  iconPickerOpen = false;
+                }}
+                onclose={() => (iconPickerOpen = false)}
+              />
+            </div>
+          {/if}
+        </div>
+      </div>
 
       {#if !isEdit && kind === "proxmox"}
         <div class="grid-host">
@@ -342,5 +418,77 @@
     background: var(--accent-blue);
     border-color: var(--accent-blue);
     color: #fff;
+  }
+
+  .icon-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .icon-input-wrap {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 7px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-strong);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .icon-input-wrap:focus-within {
+    border-color: var(--accent-blue);
+  }
+
+  .icon-input-wrap input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    outline: none;
+  }
+
+  .icon-preview {
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+
+  .picker-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 7px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-strong);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .picker-btn:hover,
+  .picker-btn.active {
+    border-color: var(--accent-blue);
+    color: var(--text-primary);
+  }
+
+  .picker-anchor {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 150;
   }
 </style>

@@ -5,20 +5,26 @@ import {
   clearHistory,
   closeDesktopSession,
   closePty,
+  copyConnectionPasswordNative,
+  copyTextNative,
   createDynamicGroup,
   createGroup,
   deleteConnection,
   deleteGroup,
+  deleteScript,
   deleteSnippet,
+  deleteVaultProfile,
   duplicateConnection,
   duplicateConnectionRange,
   getConnectionCommandPreview,
   getHistory,
   getInventory,
+  getScripts,
   getSettings,
   getSnippets,
   getVaultStatus,
   lockVaultBackend,
+  lockVaultProfile,
   moveConnection,
   refreshDynamicFolder,
   renameConnection,
@@ -26,8 +32,10 @@ import {
   runImportSource,
   saveConnection,
   saveConnectionDetail,
+  saveScript,
   saveSettings,
   saveSnippet,
+  saveVaultProfile,
   saveVaultSettings,
   setGroupExpanded,
   spawnConnection,
@@ -38,6 +46,7 @@ import {
   storeConnectionSecret,
   toggleConnectionFavorite,
   unlockVaultBackend,
+  unlockVaultProfile,
   updateGroup,
   writePty,
 } from "./api";
@@ -54,8 +63,11 @@ import type {
   ProtocolFilter,
   RailSection,
   SaveConnectionInput,
+  SaveScriptInput,
   SaveSnippetInput,
+  SaveVaultProfileInput,
   SaveVaultSettingsInput,
+  ScriptDto,
   SessionStatus,
   SettingsDto,
   SnippetDto,
@@ -77,6 +89,7 @@ class NookStore {
   refreshingGroups = $state<Record<string, boolean>>({});
 
   snippets = $state<SnippetDto[]>([]);
+  scripts = $state<ScriptDto[]>([]);
   history = $state<HistoryDto[]>([]);
   vaultStatus = $state<VaultStatusDto | null>(null);
   settings = $state<SettingsDto>({ ...DEFAULT_SETTINGS });
@@ -170,6 +183,7 @@ class NookStore {
   >([]);
 
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private onlineCheckTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   pushActivityEvent(
     title: string,
@@ -220,6 +234,7 @@ class NookStore {
     await Promise.all([
       this.loadInventory(),
       this.loadSnippets(),
+      this.loadScripts(),
       this.loadHistory(),
       this.loadSettings(),
     ]);
@@ -245,6 +260,34 @@ class NookStore {
   async loadSnippets(): Promise<void> {
     try {
       this.snippets = await getSnippets();
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async loadScripts(): Promise<void> {
+    try {
+      this.scripts = await getScripts();
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async persistScript(input: SaveScriptInput): Promise<boolean> {
+    try {
+      this.scripts = await saveScript(input);
+      this.showToast(`Saved script "${input.id}"`);
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async removeScript(scriptId: string): Promise<void> {
+    try {
+      this.scripts = await deleteScript(scriptId);
+      this.showToast(`Deleted script "${scriptId}"`);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -325,6 +368,48 @@ class NookStore {
     try {
       this.vaultStatus = await lockVaultBackend(backend);
       this.showToast("Vault locked");
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async saveVaultProfileById(input: SaveVaultProfileInput): Promise<boolean> {
+    try {
+      this.vaultStatus = await saveVaultProfile(input);
+      this.showToast(input.id ? `Updated backend "${input.name}"` : `Added backend "${input.name}"`);
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async removeVaultProfile(profileId: string, name: string): Promise<boolean> {
+    try {
+      this.vaultStatus = await deleteVaultProfile(profileId);
+      this.showToast(`Removed backend "${name}"`);
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async unlockVaultProfileById(profileId: string, secret: string): Promise<boolean> {
+    try {
+      this.vaultStatus = await unlockVaultProfile(profileId, secret);
+      this.showToast("Backend profile unlocked for this session");
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  async lockVaultProfileById(profileId: string): Promise<void> {
+    try {
+      this.vaultStatus = await lockVaultProfile(profileId);
+      this.showToast("Backend profile locked");
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -424,9 +509,14 @@ class NookStore {
     }
   }
 
-  async addGroup(name: string, parentId: string | null, description: string | null): Promise<boolean> {
+  async addGroup(
+    name: string,
+    parentId: string | null,
+    description: string | null,
+    icon: string | null = null,
+  ): Promise<boolean> {
     try {
-      const snap = await createGroup(name, parentId, description);
+      const snap = await createGroup(name, parentId, description, icon);
       this.applyInventory(snap);
       this.groupModalOpen = false;
       this.showToast(`Group "${name.trim()}" created`);
@@ -619,9 +709,10 @@ class NookStore {
     name: string,
     parentId: string | null,
     description: string | null,
+    icon: string | null = null,
   ): Promise<boolean> {
     try {
-      const snap = await updateGroup(groupId, name, parentId, description);
+      const snap = await updateGroup(groupId, name, parentId, description, icon);
       this.applyInventory(snap);
       this.groupModalOpen = false;
       this.editingGroup = null;
@@ -748,6 +839,11 @@ class NookStore {
   }
 
   async checkOnline(conn: ConnectionDto): Promise<void> {
+    const prevTimer = this.onlineCheckTimers.get(conn.id);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      this.onlineCheckTimers.delete(conn.id);
+    }
     this.onlineCheckMap = { ...this.onlineCheckMap, [conn.id]: "checking" };
     try {
       const res = await checkConnectionOnline(conn.id);
@@ -760,6 +856,24 @@ class NookStore {
       this.onlineCheckMap = { ...this.onlineCheckMap, [conn.id]: "offline" };
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
+    const timer = setTimeout(() => {
+      this.onlineCheckTimers.delete(conn.id);
+      if (conn.id in this.onlineCheckMap) {
+        const next = { ...this.onlineCheckMap };
+        delete next[conn.id];
+        this.onlineCheckMap = next;
+      }
+    }, 15_000);
+    this.onlineCheckTimers.set(conn.id, timer);
+  }
+
+  async copyConnectionPassword(conn: ConnectionDto): Promise<void> {
+    try {
+      const res = await copyConnectionPasswordNative(conn.id);
+      this.showToast(res.message, res.copied ? "info" : "error");
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
   }
 
   async copyText(label: string, text: string): Promise<void> {
@@ -767,7 +881,12 @@ class NookStore {
       await navigator.clipboard.writeText(text);
       this.showToast(`Copied ${label}`);
     } catch {
-      this.showToast("Unable to write to clipboard", "error");
+      try {
+        await copyTextNative(text);
+        this.showToast(`Copied ${label}`);
+      } catch {
+        this.showToast("Unable to write to clipboard", "error");
+      }
     }
   }
 

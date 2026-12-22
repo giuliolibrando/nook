@@ -59,6 +59,21 @@ pub(crate) struct SecretBackendProfileDto {
     pub(crate) name: String,
     pub(crate) backend_type: String,
     pub(crate) backend_label: String,
+    pub(crate) kdbx_path: Option<String>,
+    pub(crate) bitwarden_server_url: Option<String>,
+    pub(crate) pass_store_dir: Option<String>,
+    pub(crate) unlocked: bool,
+}
+
+/// Input payload to create or update a named secret backend profile.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct SaveVaultProfileInput {
+    pub(crate) id: Option<String>,
+    pub(crate) name: String,
+    pub(crate) backend_type: String,
+    pub(crate) kdbx_path: Option<String>,
+    pub(crate) bitwarden_server_url: Option<String>,
+    pub(crate) pass_store_dir: Option<String>,
 }
 
 /// Non-secret snapshot of the current vault configuration and unlock status.
@@ -889,11 +904,42 @@ impl VaultState {
                 .secrets
                 .backend_profiles
                 .iter()
-                .map(|p| SecretBackendProfileDto {
-                    id: p.id.to_string(),
-                    name: p.name.clone(),
-                    backend_type: backend_type_to_id(p.settings.preferred_backend).to_string(),
-                    backend_label: p.settings.preferred_backend.display_name().to_string(),
+                .map(|p| {
+                    let eff = self.hydrate_settings(&p.settings);
+                    let unlocked = match eff.preferred_backend {
+                        SecretBackendType::Bitwarden => {
+                            has_session_key_in(eff.bitwarden_data_dir.as_deref())
+                        }
+                        SecretBackendType::KdbxFile | SecretBackendType::KeePassXc => {
+                            eff.kdbx_password.is_some() || eff.kdbx_use_key_file
+                        }
+                        SecretBackendType::OnePassword => {
+                            eff.onepassword_service_account_token.is_some()
+                        }
+                        SecretBackendType::Passbolt => eff.passbolt_passphrase.is_some(),
+                        SecretBackendType::PortableEncryptedFile => {
+                            eff.portable_passphrase.is_some()
+                        }
+                        _ => true,
+                    };
+                    SecretBackendProfileDto {
+                        id: p.id.to_string(),
+                        name: p.name.clone(),
+                        backend_type: backend_type_to_id(p.settings.preferred_backend).to_string(),
+                        backend_label: p.settings.preferred_backend.display_name().to_string(),
+                        kdbx_path: p
+                            .settings
+                            .kdbx_path
+                            .as_ref()
+                            .map(|x| x.display().to_string()),
+                        bitwarden_server_url: p.settings.bitwarden_server_url.clone(),
+                        pass_store_dir: p
+                            .settings
+                            .pass_store_dir
+                            .as_ref()
+                            .map(|x| x.display().to_string()),
+                        unlocked,
+                    }
                 })
                 .collect();
             (effective, backend_profiles)
@@ -1100,6 +1146,144 @@ impl VaultState {
         }
 
         self.get_status_with_cm(cm).await
+    }
+
+    /// Creates or updates a named secret backend profile (e.g. a second Bitwarden/Vaultwarden server or KDBX).
+    pub(crate) async fn save_profile(
+        &self,
+        input: SaveVaultProfileInput,
+    ) -> Result<VaultStatusDto, String> {
+        let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+        let clean_name = input.name.trim().to_string();
+        if clean_name.is_empty() {
+            return Err("Profile name cannot be empty".to_string());
+        }
+        let backend = parse_backend_type(&input.backend_type);
+
+        {
+            let mut settings = cm
+                .load_settings()
+                .unwrap_or_else(|_| AppSettings::default());
+
+            if let Some(raw_id) = input.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let target_id =
+                    Uuid::parse_str(raw_id).map_err(|e| format!("Invalid profile ID: {e}"))?;
+                let profile = settings
+                    .secrets
+                    .backend_profiles
+                    .iter_mut()
+                    .find(|p| p.id == target_id)
+                    .ok_or_else(|| format!("Backend profile not found: {raw_id}"))?;
+                profile.name = clean_name;
+                profile.settings.preferred_backend = backend;
+                profile.settings.kdbx_enabled = matches!(
+                    backend,
+                    SecretBackendType::KdbxFile | SecretBackendType::KeePassXc
+                );
+                profile.settings.kdbx_path = non_empty_opt(input.kdbx_path).map(PathBuf::from);
+                profile.settings.bitwarden_server_url = non_empty_opt(input.bitwarden_server_url);
+                profile.settings.pass_store_dir =
+                    non_empty_opt(input.pass_store_dir).map(PathBuf::from);
+            } else {
+                let mut profile = SecretBackendProfile::new(clean_name, backend, cm.config_dir());
+                profile.settings.kdbx_enabled = matches!(
+                    backend,
+                    SecretBackendType::KdbxFile | SecretBackendType::KeePassXc
+                );
+                profile.settings.kdbx_path = non_empty_opt(input.kdbx_path).map(PathBuf::from);
+                profile.settings.bitwarden_server_url = non_empty_opt(input.bitwarden_server_url);
+                profile.settings.pass_store_dir =
+                    non_empty_opt(input.pass_store_dir).map(PathBuf::from);
+                settings.secrets.backend_profiles.push(profile);
+            }
+
+            cm.save_settings(&settings)
+                .map_err(|e| format!("Failed to save backend profile: {e}"))?;
+        }
+
+        Ok(self.get_status_with_cm(&cm).await)
+    }
+
+    /// Removes a named secret backend profile by ID.
+    pub(crate) async fn delete_profile(&self, profile_id: &str) -> Result<VaultStatusDto, String> {
+        let target_id =
+            Uuid::parse_str(profile_id).map_err(|e| format!("Invalid profile ID: {e}"))?;
+        let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+        {
+            let mut settings = cm
+                .load_settings()
+                .unwrap_or_else(|_| AppSettings::default());
+            let before = settings.secrets.backend_profiles.len();
+            settings
+                .secrets
+                .backend_profiles
+                .retain(|p| p.id != target_id);
+            if settings.secrets.backend_profiles.len() == before {
+                return Err(format!("Backend profile not found: {profile_id}"));
+            }
+            cm.save_settings(&settings)
+                .map_err(|e| format!("Failed to delete backend profile: {e}"))?;
+        }
+        Ok(self.get_status_with_cm(&cm).await)
+    }
+
+    /// Unlocks a specific named backend profile (e.g. a Bitwarden/Vaultwarden profile).
+    pub(crate) async fn unlock_profile(
+        &self,
+        profile_id: &str,
+        secret: SecretString,
+    ) -> Result<VaultStatusDto, String> {
+        if secret.expose_secret().is_empty() {
+            return Err("Unlock secret cannot be empty".to_string());
+        }
+        let target_id =
+            Uuid::parse_str(profile_id).map_err(|e| format!("Invalid profile ID: {e}"))?;
+        let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+        let (profile_name, effective) = {
+            let settings = cm
+                .load_settings()
+                .unwrap_or_else(|_| AppSettings::default());
+            let profile = settings
+                .secrets
+                .backend_profiles
+                .iter()
+                .find(|p| p.id == target_id)
+                .ok_or_else(|| format!("Backend profile not found: {profile_id}"))?;
+            (
+                profile.name.clone(),
+                self.hydrate_settings(&profile.settings),
+            )
+        };
+        Box::pin(self.unlock_effective_backend(Some(&profile_name), &effective, secret)).await?;
+        Ok(self.get_status_with_cm(&cm).await)
+    }
+
+    /// Locks a specific named backend profile.
+    pub(crate) async fn lock_profile(&self, profile_id: &str) -> Result<VaultStatusDto, String> {
+        let target_id =
+            Uuid::parse_str(profile_id).map_err(|e| format!("Invalid profile ID: {e}"))?;
+        let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+        let (backend_type, bw_dir) = {
+            let settings = cm
+                .load_settings()
+                .unwrap_or_else(|_| AppSettings::default());
+            let profile = settings
+                .secrets
+                .backend_profiles
+                .iter()
+                .find(|p| p.id == target_id)
+                .ok_or_else(|| format!("Backend profile not found: {profile_id}"))?;
+            (
+                profile.settings.preferred_backend,
+                profile.settings.bitwarden_data_dir.clone(),
+            )
+        };
+        if backend_type == SecretBackendType::Bitwarden {
+            let dir = bw_dir.as_deref();
+            clear_session_key_in(dir);
+            let _ = Box::pin(lock_vault_in(dir)).await;
+        }
+        Ok(self.get_status_with_cm(&cm).await)
     }
 }
 

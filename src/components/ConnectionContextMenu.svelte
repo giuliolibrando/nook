@@ -14,6 +14,17 @@
       ? (store.tabs.find((t) => t.connectionId === conn.id && t.status === "connected") ?? null)
       : null,
   );
+  const activeTunnelTab = $derived(
+    conn
+      ? (store.tabs.find(
+          (t) =>
+            t.kind === "terminal" &&
+            t.connectionId === conn.id &&
+            t.status !== "exited" &&
+            (t.title.startsWith("Tunnel :") || /\s-D\s/.test(t.commandPreview ?? "")),
+        ) ?? null)
+      : null,
+  );
   const isSshLike = $derived(
     conn !== null && ["ssh", "sftp", "mosh"].includes(conn.protocol.toLowerCase()),
   );
@@ -342,6 +353,18 @@
             onclick={() => {
               const target = conn;
               close();
+              void store.copyConnectionPassword(target);
+            }}
+          >
+            <span class="lbl">Copy Password</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            onclick={() => {
+              const target = conn;
+              close();
               void store.copyConnectionCommand(target);
             }}
           >
@@ -628,22 +651,39 @@
             <span class="lbl">Set Up Key Authentication…</span>
           </button>
 
-          <button
-            type="button"
-            class="ctx-item"
-            disabled={!isSshLike}
-            onclick={() => {
-              const target = conn;
-              close();
-              void store.openConnectionTool(target, "browser_tunnel", "1080");
-            }}
-          >
-            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-              <circle cx="8" cy="8" r="5.8" />
-              <path d="M2.3 8h11.4M8 2.2a8.5 8.5 0 0 1 0 11.6M8 2.2a8.5 8.5 0 0 0 0 11.6" />
-            </svg>
-            <span class="lbl">Open Browser via Tunnel</span>
-          </button>
+          {#if activeTunnelTab}
+            <button
+              type="button"
+              class="ctx-item danger"
+              onclick={() => {
+                const tid = activeTunnelTab.id;
+                close();
+                void store.closeTab(tid);
+              }}
+            >
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+                <rect x="4" y="4" width="8" height="8" rx="1.4" />
+              </svg>
+              <span class="lbl">Stop Browser Tunnel</span>
+            </button>
+          {:else}
+            <button
+              type="button"
+              class="ctx-item"
+              disabled={!isSshLike}
+              onclick={() => {
+                const target = conn;
+                close();
+                void store.openConnectionTool(target, "browser_tunnel", "1080");
+              }}
+            >
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+                <circle cx="8" cy="8" r="5.8" />
+                <path d="M2.3 8h11.4M8 2.2a8.5 8.5 0 0 1 0 11.6M8 2.2a8.5 8.5 0 0 0 0 11.6" />
+              </svg>
+              <span class="lbl">Open Browser via Tunnel</span>
+            </button>
+          {/if}
 
           <button
             type="button"
@@ -733,7 +773,6 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    backdrop-filter: blur(14px);
   }
 
   .ctx-menu {

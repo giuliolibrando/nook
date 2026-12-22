@@ -8,6 +8,7 @@
     reason = "Tauri command handlers take State and AppHandle by value per the macro signature"
 )]
 
+mod clipboard;
 mod conn_detail;
 mod desktop;
 #[cfg(test)]
@@ -31,9 +32,10 @@ use conn_detail::{
 };
 use desktop::{DesktopEvent, DesktopManager, DesktopStartInput, StartedDesktopSession};
 use extras::{
-    HistoryDto, ImportAppliedDto, ImportPreviewDto, SaveSnippetInput, SettingsDto, SnippetDto,
-    apply_ssh_config_import, clear_history, delete_snippet, load_history, load_settings,
-    load_snippets, preview_ssh_config_import, save_settings, save_snippet,
+    HistoryDto, ImportAppliedDto, ImportPreviewDto, SaveScriptInput, SaveSnippetInput, ScriptDto,
+    SettingsDto, SnippetDto, apply_ssh_config_import, clear_history, delete_script, delete_snippet,
+    load_history, load_scripts, load_settings, load_snippets, preview_ssh_config_import,
+    save_script, save_settings, save_snippet,
 };
 use importers::{ImportSourceDto, list_import_sources, pick_import_file, run_import_source};
 use inventory::{
@@ -47,7 +49,8 @@ use ops::{
     CreateDynamicGroupInput, DynamicRefreshSummaryDto, MonitoringEventDto, MonitoringManager,
     create_dynamic_group, refresh_dynamic_folder,
 };
-use pty::{PtyManager, SpawnedSession};
+use pty::{PtyLogConfig, PtyManager, SpawnedSession};
+use rustconn_core::config::ConfigManager;
 use rustconn_core::ssh_askpass::{self, AskpassSlot};
 use secrecy::SecretString;
 use settings_ext::{
@@ -67,8 +70,39 @@ use sftp_browser::{
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, State};
 use vault::{
-    ConnectionSecretInfoDto, RevealedSecretDto, SaveVaultSettingsInput, VaultState, VaultStatusDto,
+    ConnectionSecretInfoDto, RevealedSecretDto, SaveVaultProfileInput, SaveVaultSettingsInput,
+    VaultState, VaultStatusDto,
 };
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct CopyPasswordResultDto {
+    copied: bool,
+    needs_unlock: bool,
+    message: String,
+}
+
+fn build_session_log_config(connection_name: &str) -> Option<PtyLogConfig> {
+    let cm = ConfigManager::new().ok()?;
+    let settings = cm.load_settings().ok()?;
+    if !settings.logging.enabled {
+        return None;
+    }
+    let log_dir = if settings.logging.log_directory.is_absolute() {
+        settings.logging.log_directory
+    } else {
+        cm.config_dir().join(settings.logging.log_directory)
+    };
+    let safe_name = connection_name
+        .to_lowercase()
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+    let filename = format!("{safe_name}_{stamp}.log");
+    Some(PtyLogConfig {
+        path: log_dir.join(filename),
+        timestamps: settings.terminal.log_timestamps,
+        strip_ansi: true,
+    })
+}
 
 /// Loads the user's RustConn groups and connections.
 #[tauri::command]
@@ -94,8 +128,9 @@ fn create_group_cmd(
     name: String,
     parent_id: Option<String>,
     description: Option<String>,
+    icon: Option<String>,
 ) -> Result<InventorySnapshot, String> {
-    create_group(&name, parent_id, description)
+    create_group(&name, parent_id, description, icon)
 }
 
 /// Persists a group's expanded/collapsed state in `groups.toml`.
@@ -104,15 +139,16 @@ fn set_group_expanded_cmd(group_id: String, expanded: bool) -> Result<(), String
     set_group_expanded(&group_id, expanded)
 }
 
-/// Updates an existing group's name, parent, and description.
+/// Updates an existing group's name, parent, description, and icon.
 #[tauri::command]
 fn update_group_cmd(
     group_id: String,
     name: String,
     parent_id: Option<String>,
     description: Option<String>,
+    icon: Option<String>,
 ) -> Result<InventorySnapshot, String> {
-    update_group(&group_id, &name, parent_id, description)
+    update_group(&group_id, &name, parent_id, description, icon)
 }
 
 /// Deletes a group while promoting its children and connections to its parent.
@@ -147,6 +183,24 @@ fn save_snippet_cmd(input: SaveSnippetInput) -> Result<Vec<SnippetDto>, String> 
 #[tauri::command]
 fn delete_snippet_cmd(snippet_id: String) -> Result<Vec<SnippetDto>, String> {
     delete_snippet(&snippet_id)
+}
+
+/// Lists saved `.rsc` scripts.
+#[tauri::command]
+fn get_scripts() -> Result<Vec<ScriptDto>, String> {
+    load_scripts()
+}
+
+/// Creates or updates a `.rsc` script.
+#[tauri::command]
+fn save_script_cmd(input: SaveScriptInput) -> Result<Vec<ScriptDto>, String> {
+    save_script(input)
+}
+
+/// Deletes a `.rsc` script by ID.
+#[tauri::command]
+fn delete_script_cmd(script_id: String) -> Result<Vec<ScriptDto>, String> {
+    delete_script(&script_id)
 }
 
 /// Loads recent connection history entries.
@@ -231,7 +285,8 @@ async fn spawn_connection(
         }
     }
 
-    let spawned = pty.spawn_command(
+    let log_config = build_session_log_config(&launch.title);
+    let spawned = pty.spawn_command_with_log(
         &app,
         launch.title,
         &launch.program,
@@ -239,6 +294,7 @@ async fn spawn_connection(
         &launch.env,
         &secret_env,
         cleanup_paths,
+        log_config,
         cols,
         rows,
     )?;
@@ -317,7 +373,8 @@ fn spawn_quick_connect(
         }
     }
 
-    let spawned = pty.spawn_command(
+    let log_config = build_session_log_config(&launch.title);
+    let spawned = pty.spawn_command_with_log(
         &app,
         launch.title,
         &launch.program,
@@ -325,6 +382,7 @@ fn spawn_quick_connect(
         &launch.env,
         &secret_env,
         cleanup_paths,
+        log_config,
         cols,
         rows,
     )?;
@@ -523,6 +581,43 @@ async fn lock_vault_backend_cmd(
     vault.lock_backend(&backend).await
 }
 
+/// Creates or updates a named secret backend profile (e.g. Bitwarden/Vaultwarden server or KDBX).
+#[tauri::command]
+async fn save_vault_profile_cmd(
+    vault: State<'_, VaultState>,
+    input: SaveVaultProfileInput,
+) -> Result<VaultStatusDto, String> {
+    Box::pin(vault.save_profile(input)).await
+}
+
+/// Deletes a named secret backend profile by ID.
+#[tauri::command]
+async fn delete_vault_profile_cmd(
+    vault: State<'_, VaultState>,
+    profile_id: String,
+) -> Result<VaultStatusDto, String> {
+    Box::pin(vault.delete_profile(&profile_id)).await
+}
+
+/// Unlocks a specific named secret backend profile for this session.
+#[tauri::command]
+async fn unlock_vault_profile_cmd(
+    vault: State<'_, VaultState>,
+    profile_id: String,
+    secret: SecretString,
+) -> Result<VaultStatusDto, String> {
+    Box::pin(vault.unlock_profile(&profile_id, secret)).await
+}
+
+/// Locks a specific named secret backend profile and clears its session key.
+#[tauri::command]
+async fn lock_vault_profile_cmd(
+    vault: State<'_, VaultState>,
+    profile_id: String,
+) -> Result<VaultStatusDto, String> {
+    Box::pin(vault.lock_profile(&profile_id)).await
+}
+
 /// Checks whether a saved connection has a password available in the vault (never returns the secret).
 #[tauri::command]
 async fn check_connection_secret_cmd(
@@ -541,6 +636,84 @@ async fn reveal_connection_secret_cmd(
     unlock_secret: Option<SecretString>,
 ) -> Result<RevealedSecretDto, String> {
     Box::pin(vault.reveal_connection_secret(&connection_id, unlock_secret)).await
+}
+
+/// Copies arbitrary text to the native OS clipboard (fallback when WebView clipboard API blocks).
+#[tauri::command]
+fn copy_text_cmd(text: String) -> Result<(), String> {
+    clipboard::write_text(&text)
+}
+
+/// Resolves a connection's password inside Rust and copies it straight to the OS clipboard
+/// without sending the raw password across IPC to the WebView.
+#[tauri::command]
+async fn copy_connection_password_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+) -> Result<CopyPasswordResultDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let (conn_name, password_source) = {
+        let target_id =
+            uuid::Uuid::parse_str(&connection_id).map_err(|e| format!("Invalid ID: {e}"))?;
+        let connections = cm
+            .load_connections()
+            .map_err(|e| format!("Failed to load connections: {e}"))?;
+        let conn = connections
+            .into_iter()
+            .find(|c| c.id == target_id)
+            .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+        let src = match conn.password_source {
+            rustconn_core::models::PasswordSource::Prompt => "prompt",
+            rustconn_core::models::PasswordSource::None => "none",
+            rustconn_core::models::PasswordSource::Inherit => "inherit",
+            rustconn_core::models::PasswordSource::Vault => "vault",
+            rustconn_core::models::PasswordSource::Variable(_) => "variable",
+            rustconn_core::models::PasswordSource::Script(_) => "script",
+        };
+        (conn.name, src)
+    };
+
+    let revealed =
+        Box::pin(vault.reveal_connection_secret_with_cm(&cm, &connection_id, None)).await?;
+    if revealed.needs_unlock {
+        return Ok(CopyPasswordResultDto {
+            copied: false,
+            needs_unlock: true,
+            message: format!(
+                "Unlock {} first to copy password for \"{conn_name}\"",
+                revealed.backend_label
+            ),
+        });
+    }
+
+    if let Some(password) = revealed.password {
+        clipboard::write_text(password.as_str())?;
+        return Ok(CopyPasswordResultDto {
+            copied: true,
+            needs_unlock: false,
+            message: format!("Copied password ({})", revealed.backend_label),
+        });
+    }
+
+    let message = match password_source {
+        "prompt" => format!("Password source is set to Prompt for \"{conn_name}\""),
+        "none" => {
+            format!("Password source is None (SSH key / agent) for \"{conn_name}\"")
+        }
+        "inherit" => format!(
+            "No inherited password found in {} for \"{conn_name}\"",
+            revealed.backend_label
+        ),
+        _ => format!(
+            "No password found in {} for \"{conn_name}\"",
+            revealed.backend_label
+        ),
+    };
+    Ok(CopyPasswordResultDto {
+        copied: false,
+        needs_unlock: false,
+        message,
+    })
 }
 
 /// Stores or updates a connection's password in the configured secret backend.
@@ -1055,6 +1228,9 @@ pub fn run() {
             get_snippets,
             save_snippet_cmd,
             delete_snippet_cmd,
+            get_scripts,
+            save_script_cmd,
+            delete_script_cmd,
             get_history,
             clear_history_cmd,
             get_settings,
@@ -1083,8 +1259,14 @@ pub fn run() {
             save_vault_settings_cmd,
             unlock_vault_backend_cmd,
             lock_vault_backend_cmd,
+            save_vault_profile_cmd,
+            delete_vault_profile_cmd,
+            unlock_vault_profile_cmd,
+            lock_vault_profile_cmd,
             check_connection_secret_cmd,
             reveal_connection_secret_cmd,
+            copy_text_cmd,
+            copy_connection_password_cmd,
             store_connection_secret_cmd,
             delete_connection_secret_cmd,
             sftp_list_local_cmd,

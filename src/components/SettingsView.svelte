@@ -118,7 +118,6 @@
   let activeSection = $state<SectionId>("appearance");
   let searchQuery = $state("");
   let draft = $state<SettingsDto>({ ...store.settings });
-  let saveState = $state<"idle" | "saving" | "saved">("idle");
   let terminalThemes = $state<string[]>(["Follow System", "Dark", "Light"]);
   let appVersion = $state("…");
 
@@ -130,7 +129,6 @@
   let newRulePattern = $state("");
   let newRuleFg = $state("#f87171");
 
-  let savedBadgeTimer: ReturnType<typeof setTimeout> | null = null;
   let syncedVersion = "";
 
   $effect(() => {
@@ -184,7 +182,6 @@
   });
 
   async function commitSettings(): Promise<void> {
-    saveState = "saving";
     const payload: SettingsDto = {
       ...draft,
       network_proxy_jump: draft.network_proxy_jump?.trim() || null,
@@ -195,13 +192,6 @@
     const ok = await store.persistSettings(payload, true);
     if (ok) {
       syncedVersion = JSON.stringify(store.settings);
-      saveState = "saved";
-      if (savedBadgeTimer) clearTimeout(savedBadgeTimer);
-      savedBadgeTimer = setTimeout(() => {
-        saveState = "idle";
-      }, 1600);
-    } else {
-      saveState = "idle";
     }
   }
 
@@ -303,12 +293,6 @@
 
   <div class="settings-main">
     <div class="settings-inner">
-      {#if saveState !== "idle"}
-        <div class={["save-indicator", saveState === "saved" && "saved"]}>
-          {saveState === "saving" ? "Saving…" : "✓ Saved"}
-        </div>
-      {/if}
-
       {#if activeSection === "appearance"}
         <div class="sec-head">
           <div>
@@ -1538,26 +1522,6 @@
     position: relative;
     max-width: 780px;
     margin: 0 auto;
-  }
-
-  .save-indicator {
-    position: fixed;
-    right: 28px;
-    bottom: 22px;
-    z-index: 30;
-    padding: 5px 11px;
-    border-radius: 999px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-strong);
-    color: var(--text-secondary);
-    font-size: 11.5px;
-    font-weight: 500;
-    pointer-events: none;
-  }
-
-  .save-indicator.saved {
-    color: var(--status-green);
-    border-color: rgba(56, 211, 153, 0.35);
   }
 
   /* Shared Settings card & row tokens scoped to .settings-root */

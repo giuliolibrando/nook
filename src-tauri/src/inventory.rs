@@ -441,9 +441,10 @@ pub(crate) fn create_group(
     name: &str,
     parent_id: Option<String>,
     description: Option<String>,
+    icon: Option<String>,
 ) -> Result<InventorySnapshot, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    create_group_with_cm(&cm, name, parent_id, description)
+    create_group_with_cm(&cm, name, parent_id, description, icon)
 }
 
 pub(crate) fn create_group_with_cm(
@@ -451,6 +452,7 @@ pub(crate) fn create_group_with_cm(
     name: &str,
     parent_id: Option<String>,
     description: Option<String>,
+    icon: Option<String>,
 ) -> Result<InventorySnapshot, String> {
     let clean_name = name.trim().to_string();
     if clean_name.is_empty() {
@@ -468,6 +470,7 @@ pub(crate) fn create_group_with_cm(
     group.parent_id = parent_uuid;
     group.expanded = true;
     group.description = non_empty(description);
+    group.icon = non_empty(icon);
     groups.push(group);
 
     config_manager
@@ -492,15 +495,16 @@ pub(crate) fn set_group_expanded(group_id: &str, expanded: bool) -> Result<(), S
     Ok(())
 }
 
-/// Updates an existing group's name, parent (cycle-checked), and description.
+/// Updates an existing group's name, parent (cycle-checked), description, and icon.
 pub(crate) fn update_group(
     group_id: &str,
     name: &str,
     parent_id: Option<String>,
     description: Option<String>,
+    icon: Option<String>,
 ) -> Result<InventorySnapshot, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    update_group_with_cm(&cm, group_id, name, parent_id, description)
+    update_group_with_cm(&cm, group_id, name, parent_id, description, icon)
 }
 
 pub(crate) fn update_group_with_cm(
@@ -509,6 +513,7 @@ pub(crate) fn update_group_with_cm(
     name: &str,
     parent_id: Option<String>,
     description: Option<String>,
+    icon: Option<String>,
 ) -> Result<InventorySnapshot, String> {
     let target_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
     let clean_name = name.trim().to_string();
@@ -550,6 +555,7 @@ pub(crate) fn update_group_with_cm(
     group.name = clean_name;
     group.parent_id = parent_uuid;
     group.description = non_empty(description);
+    group.icon = non_empty(icon);
 
     cm.save_groups(&groups)
         .map_err(|e| format!("Failed to save groups: {e}"))?;

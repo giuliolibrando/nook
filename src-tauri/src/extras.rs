@@ -12,6 +12,7 @@ use rustconn_core::config::{
 };
 use rustconn_core::import::{ImportSource, SshConfigImporter};
 use rustconn_core::models::{ConnectionGroup, HighlightRule, Snippet};
+use rustconn_core::script::ScriptManager;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -1003,4 +1004,82 @@ pub(crate) fn apply_ssh_config_import() -> Result<ImportAppliedDto, String> {
         skipped_duplicates,
         inventory: load_inventory()?,
     })
+}
+
+/// Serializable `.rsc` script DTO for the Snippets & Scripts sidebar panel.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ScriptDto {
+    pub(crate) id: String,
+    pub(crate) content: String,
+    pub(crate) path: String,
+}
+
+/// Payload to create or update a `.rsc` script.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct SaveScriptInput {
+    pub(crate) id: String,
+    pub(crate) content: String,
+}
+
+/// Lists all saved `.rsc` scripts from `<config_dir>/scripts/`.
+pub(crate) fn load_scripts() -> Result<Vec<ScriptDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Ok(load_scripts_with_cm(&cm))
+}
+
+pub(crate) fn load_scripts_with_cm(cm: &ConfigManager) -> Vec<ScriptDto> {
+    let mgr = ScriptManager::new(cm.clone());
+    let dir = mgr.scripts_dir();
+    mgr.list_scripts()
+        .into_iter()
+        .map(|id| {
+            let content = mgr.load_script(&id).unwrap_or_default();
+            let path = dir.join(format!("{id}.rsc")).display().to_string();
+            ScriptDto { id, content, path }
+        })
+        .collect()
+}
+
+/// Saves a `.rsc` script after validating its id and syntax through `rustconn-core`.
+pub(crate) fn save_script(input: SaveScriptInput) -> Result<Vec<ScriptDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    save_script_with_cm(&cm, input)
+}
+
+pub(crate) fn save_script_with_cm(
+    cm: &ConfigManager,
+    input: SaveScriptInput,
+) -> Result<Vec<ScriptDto>, String> {
+    let clean_id = input
+        .id
+        .trim()
+        .strip_suffix(".rsc")
+        .unwrap_or_else(|| input.id.trim());
+    if clean_id.is_empty() {
+        return Err("Script ID cannot be empty".to_string());
+    }
+    let mgr = ScriptManager::new(cm.clone());
+    mgr.save_script(clean_id, &input.content)
+        .map_err(|e| format!("Failed to save script '{clean_id}': {e}"))?;
+    Ok(load_scripts_with_cm(cm))
+}
+
+/// Deletes a `.rsc` script by ID.
+pub(crate) fn delete_script(script_id: &str) -> Result<Vec<ScriptDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    delete_script_with_cm(&cm, script_id)
+}
+
+pub(crate) fn delete_script_with_cm(
+    cm: &ConfigManager,
+    script_id: &str,
+) -> Result<Vec<ScriptDto>, String> {
+    let clean_id = script_id
+        .trim()
+        .strip_suffix(".rsc")
+        .unwrap_or_else(|| script_id.trim());
+    let mgr = ScriptManager::new(cm.clone());
+    mgr.delete_script(clean_id)
+        .map_err(|e| format!("Failed to delete script '{clean_id}': {e}"))?;
+    Ok(load_scripts_with_cm(cm))
 }

@@ -6,6 +6,7 @@ import type {
   CloudSyncStatusDto,
   ConnectionDetailDto,
   ConnectionSecretInfoDto,
+  CopyPasswordResultDto,
   CreateDynamicGroupInput,
   DesktopEvent,
   DesktopStartInput,
@@ -24,8 +25,11 @@ import type {
   PtyExitEvent,
   SaveConnectionDetailResult,
   SaveConnectionInput,
+  SaveScriptInput,
   SaveSnippetInput,
+  SaveVaultProfileInput,
   SaveVaultSettingsInput,
+  ScriptDto,
   SessionLogsDto,
   SettingsDto,
   SnippetDto,
@@ -154,8 +158,9 @@ export async function createGroup(
   name: string,
   parentId: string | null,
   description: string | null,
+  icon: string | null = null,
 ): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("create_group_cmd", { name, parentId, description });
+  return invoke<InventorySnapshot>("create_group_cmd", { name, parentId, description, icon });
 }
 
 export async function getSnippets(): Promise<SnippetDto[]> {
@@ -169,6 +174,19 @@ export async function saveSnippet(input: SaveSnippetInput): Promise<SnippetDto[]
 
 export async function deleteSnippet(snippetId: string): Promise<SnippetDto[]> {
   return invoke<SnippetDto[]>("delete_snippet_cmd", { snippetId });
+}
+
+export async function getScripts(): Promise<ScriptDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<ScriptDto[]>("get_scripts");
+}
+
+export async function saveScript(input: SaveScriptInput): Promise<ScriptDto[]> {
+  return invoke<ScriptDto[]>("save_script_cmd", { input });
+}
+
+export async function deleteScript(scriptId: string): Promise<ScriptDto[]> {
+  return invoke<ScriptDto[]>("delete_script_cmd", { scriptId });
 }
 
 export async function getHistory(): Promise<HistoryDto[]> {
@@ -414,6 +432,25 @@ export async function lockVaultBackend(backend: string): Promise<VaultStatusDto>
   return invoke<VaultStatusDto>("lock_vault_backend_cmd", { backend });
 }
 
+export async function saveVaultProfile(input: SaveVaultProfileInput): Promise<VaultStatusDto> {
+  return invoke<VaultStatusDto>("save_vault_profile_cmd", { input });
+}
+
+export async function deleteVaultProfile(profileId: string): Promise<VaultStatusDto> {
+  return invoke<VaultStatusDto>("delete_vault_profile_cmd", { profileId });
+}
+
+export async function unlockVaultProfile(
+  profileId: string,
+  secret: string,
+): Promise<VaultStatusDto> {
+  return invoke<VaultStatusDto>("unlock_vault_profile_cmd", { profileId, secret });
+}
+
+export async function lockVaultProfile(profileId: string): Promise<VaultStatusDto> {
+  return invoke<VaultStatusDto>("lock_vault_profile_cmd", { profileId });
+}
+
 export async function checkConnectionSecret(
   connectionId: string,
 ): Promise<ConnectionSecretInfoDto> {
@@ -446,6 +483,16 @@ export async function storeConnectionSecret(
 
 export async function deleteConnectionSecret(connectionId: string): Promise<void> {
   return invoke<void>("delete_connection_secret_cmd", { connectionId });
+}
+
+export async function copyTextNative(text: string): Promise<void> {
+  return invoke<void>("copy_text_cmd", { text });
+}
+
+export async function copyConnectionPasswordNative(
+  connectionId: string,
+): Promise<CopyPasswordResultDto> {
+  return invoke<CopyPasswordResultDto>("copy_connection_password_cmd", { connectionId });
 }
 
 export async function sftpListLocal(path: string | null = null): Promise<DirListingDto> {
@@ -592,8 +639,15 @@ export async function updateGroup(
   name: string,
   parentId: string | null,
   description: string | null,
+  icon: string | null = null,
 ): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("update_group_cmd", { groupId, name, parentId, description });
+  return invoke<InventorySnapshot>("update_group_cmd", {
+    groupId,
+    name,
+    parentId,
+    description,
+    icon,
+  });
 }
 
 export async function deleteGroup(groupId: string): Promise<InventorySnapshot> {

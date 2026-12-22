@@ -3,16 +3,118 @@
 //! Works uniformly on macOS, Linux (POSIX PTY), and Windows (ConPTY).
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{BufWriter, Read, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use chrono::Local;
 use data_encoding::BASE64;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+/// Optional session log destination attached to a spawned PTY session.
+#[derive(Debug, Clone)]
+pub(crate) struct PtyLogConfig {
+    pub(crate) path: PathBuf,
+    pub(crate) timestamps: bool,
+    pub(crate) strip_ansi: bool,
+}
+
+fn open_session_log(cfg: &PtyLogConfig) -> Option<BufWriter<File>> {
+    if let Some(parent) = cfg.path.parent()
+        && let Err(err) = std::fs::create_dir_all(parent)
+    {
+        tracing::warn!(%err, dir = %parent.display(), "Failed to create session log directory");
+        return None;
+    }
+    match OpenOptions::new().create(true).append(true).open(&cfg.path) {
+        Ok(file) => {
+            let mut writer = BufWriter::new(file);
+            let stamp = Local::now().format("%Y-%m-%d %H:%M:%S");
+            let _ = writeln!(writer, "=== Session started at {stamp} ===");
+            let _ = writer.flush();
+            Some(writer)
+        }
+        Err(err) => {
+            tracing::warn!(%err, path = %cfg.path.display(), "Failed to open session log file");
+            None
+        }
+    }
+}
+
+fn strip_ansi_bytes(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0;
+    while i < input.len() {
+        if input[i] == 0x1b && i + 1 < input.len() && input[i + 1] == b'[' {
+            i += 2;
+            while i < input.len() && !(0x40..=0x7e).contains(&input[i]) {
+                i += 1;
+            }
+            if i < input.len() {
+                i += 1;
+            }
+        } else if input[i] == 0x1b && i + 1 < input.len() && input[i + 1] == b']' {
+            // Skip OSC sequence terminated by BEL (0x07) or ST (ESC \)
+            i += 2;
+            while i < input.len() {
+                if input[i] == 0x07 {
+                    i += 1;
+                    break;
+                }
+                if input[i] == 0x1b && i + 1 < input.len() && input[i + 1] == b'\\' {
+                    i += 2;
+                    break;
+                }
+                i += 1;
+            }
+        } else {
+            out.push(input[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn write_log_chunk(
+    writer: &mut BufWriter<File>,
+    chunk: &[u8],
+    timestamps: bool,
+    strip_ansi: bool,
+    at_line_start: &mut bool,
+) {
+    let owned;
+    let data: &[u8] = if strip_ansi {
+        owned = strip_ansi_bytes(chunk);
+        &owned
+    } else {
+        chunk
+    };
+
+    if timestamps {
+        for &byte in data {
+            if byte == b'\r' {
+                continue;
+            }
+            if *at_line_start && byte != b'\n' {
+                let ts = Local::now().format("[%Y-%m-%d %H:%M:%S] ");
+                let _ = write!(writer, "{ts}");
+                *at_line_start = false;
+            }
+            let _ = writer.write_all(&[byte]);
+            if byte == b'\n' {
+                *at_line_start = true;
+            }
+        }
+    } else {
+        let _ = writer.write_all(data);
+    }
+    let _ = writer.flush();
+}
 
 /// Payload emitted on the `pty:data` event whenever the PTY produces output.
 #[derive(Debug, Clone, Serialize)]
@@ -41,6 +143,63 @@ struct PtySession {
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
     cleanup_paths: Vec<PathBuf>,
+}
+
+fn spawn_pty_reader_thread(
+    app: AppHandle,
+    session_id: String,
+    mut reader: Box<dyn Read + Send>,
+    thread_cleanup: Vec<PathBuf>,
+    log_config: Option<PtyLogConfig>,
+) -> Result<(), String> {
+    let mut log_writer = log_config.as_ref().and_then(open_session_log);
+    let log_timestamps = log_config.as_ref().is_some_and(|c| c.timestamps);
+    let log_strip_ansi = log_config.as_ref().is_some_and(|c| c.strip_ansi);
+    std::thread::Builder::new()
+        .name(format!("nook-pty-{}", &session_id[..8]))
+        .spawn(move || {
+            let mut buf = [0u8; 4096];
+            let mut at_line_start = true;
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if let Some(ref mut lw) = log_writer {
+                            write_log_chunk(
+                                lw,
+                                &buf[..n],
+                                log_timestamps,
+                                log_strip_ansi,
+                                &mut at_line_start,
+                            );
+                        }
+                        let encoded = BASE64.encode(&buf[..n]);
+                        let _ = app.emit(
+                            "pty:data",
+                            PtyDataEvent {
+                                session_id: session_id.clone(),
+                                data_b64: encoded,
+                            },
+                        );
+                    }
+                }
+            }
+            if let Some(ref mut lw) = log_writer {
+                let stamp = Local::now().format("%Y-%m-%d %H:%M:%S");
+                let _ = writeln!(lw, "\n=== Session ended at {stamp} ===");
+                let _ = lw.flush();
+            }
+            cleanup_secret_files(&thread_cleanup);
+            let _ = app.emit(
+                "pty:exit",
+                PtyExitEvent {
+                    session_id,
+                    exit_code: None,
+                },
+            );
+        })
+        .map_err(|e| format!("Failed to start PTY reader thread: {e}"))?;
+    Ok(())
 }
 
 fn cleanup_secret_files(paths: &[PathBuf]) {
@@ -77,7 +236,7 @@ impl PtyManager {
         rows: u16,
     ) -> Result<SpawnedSession, String> {
         let (program, args, title) = default_shell_command();
-        self.spawn_command(
+        self.spawn_command_with_log(
             app,
             title,
             &program,
@@ -85,6 +244,7 @@ impl PtyManager {
             &HashMap::new(),
             &[],
             Vec::new(),
+            None,
             cols,
             rows,
         )
@@ -107,6 +267,38 @@ impl PtyManager {
         extra_env: &HashMap<String, String>,
         secret_env: &[Zeroizing<String>],
         cleanup_paths: Vec<PathBuf>,
+        cols: u16,
+        rows: u16,
+    ) -> Result<SpawnedSession, String> {
+        self.spawn_command_with_log(
+            app,
+            title,
+            program,
+            args,
+            extra_env,
+            secret_env,
+            cleanup_paths,
+            None,
+            cols,
+            rows,
+        )
+    }
+
+    /// Spawns a PTY command with an optional session log file destination.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "PTY spawn takes explicit command, args, env, askpass cleanup paths, log config, and geometry"
+    )]
+    pub(crate) fn spawn_command_with_log(
+        &self,
+        app: &AppHandle,
+        title: String,
+        program: &str,
+        args: &[String],
+        extra_env: &HashMap<String, String>,
+        secret_env: &[Zeroizing<String>],
+        cleanup_paths: Vec<PathBuf>,
+        log_config: Option<PtyLogConfig>,
         cols: u16,
         rows: u16,
     ) -> Result<SpawnedSession, String> {
@@ -148,7 +340,7 @@ impl PtyManager {
         // Close our handle to the slave side so EOF propagates when the child exits.
         drop(pair.slave);
 
-        let mut reader = pair.master.try_clone_reader().map_err(|e| {
+        let reader = pair.master.try_clone_reader().map_err(|e| {
             cleanup_secret_files(&cleanup_paths);
             format!("Failed to clone PTY reader: {e}")
         })?;
@@ -182,39 +374,13 @@ impl PtyManager {
             );
         }
 
-        // Background thread streaming PTY output to the frontend.
-        let emit_app = app.clone();
-        let emit_session_id = session_id.clone();
-        std::thread::Builder::new()
-            .name(format!("nook-pty-{}", &session_id[..8]))
-            .spawn(move || {
-                let mut buf = [0u8; 4096];
-                loop {
-                    match reader.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            let encoded = BASE64.encode(&buf[..n]);
-                            let _ = emit_app.emit(
-                                "pty:data",
-                                PtyDataEvent {
-                                    session_id: emit_session_id.clone(),
-                                    data_b64: encoded,
-                                },
-                            );
-                        }
-                        Err(_) => break,
-                    }
-                }
-                cleanup_secret_files(&thread_cleanup);
-                let _ = emit_app.emit(
-                    "pty:exit",
-                    PtyExitEvent {
-                        session_id: emit_session_id,
-                        exit_code: None,
-                    },
-                );
-            })
-            .map_err(|e| format!("Failed to start PTY reader thread: {e}"))?;
+        spawn_pty_reader_thread(
+            app.clone(),
+            session_id.clone(),
+            reader,
+            thread_cleanup,
+            log_config,
+        )?;
 
         Ok(SpawnedSession {
             session_id,

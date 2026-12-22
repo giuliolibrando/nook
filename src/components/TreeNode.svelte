@@ -1,6 +1,7 @@
 <script lang="ts">
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
+  import { resolveFaClass } from "../lib/iconCatalog";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto, GroupTreeNode } from "../lib/types";
 
@@ -14,23 +15,38 @@
     node,
     depth = 0,
     activeIds,
+    sharedIds,
+    searchActive,
+    filtersActive,
   }: {
     node: GroupTreeNode;
     depth?: number;
     activeIds: Set<string>;
+    sharedIds?: Set<string>;
+    searchActive?: boolean;
+    filtersActive?: boolean;
   } = $props();
 
   let dragOverGroup = $state(false);
   let dragOverConnId = $state<string | null>(null);
 
   const isExpanded = $derived(
-    store.searchQuery.trim().length > 0 ||
-      store.hasActiveFilters() ||
+    (searchActive ?? store.searchQuery.trim().length > 0) ||
+      (filtersActive ?? store.hasActiveFilters()) ||
       Boolean(store.expandedGroups[node.group.id]),
   );
 
   const isRefreshing = $derived(Boolean(store.refreshingGroups[node.group.id]));
-  const sharedIds = $derived(store.sharedConnectionIds());
+  const effectiveSharedIds = $derived(sharedIds ?? store.sharedConnectionIds());
+
+  const customGroupIcon = $derived.by(() => {
+    const raw = node.group.icon?.trim() ?? "";
+    if (!raw) return null;
+    if (/[^\x20-\x7E]/.test(raw)) return { kind: "emoji" as const, value: raw };
+    const faClass = resolveFaClass(raw);
+    if (faClass) return { kind: "fa" as const, value: faClass };
+    return null;
+  });
 
   function isProxmoxGroup(name: string, icon: string | null): boolean {
     if (node.group.is_proxmox) return true;
@@ -134,7 +150,11 @@
       </span>
 
       <span class="row-icon">
-        {#if isNodeGroup(node.group.name, node.group.icon)}
+        {#if customGroupIcon?.kind === "emoji"}
+          <span class="group-emoji" aria-hidden="true">{customGroupIcon.value}</span>
+        {:else if customGroupIcon?.kind === "fa"}
+          <i class={[customGroupIcon.value, "fa-group-icon"]} aria-hidden="true"></i>
+        {:else if isNodeGroup(node.group.name, node.group.icon)}
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35">
             <rect x="2.2" y="2.8" width="11.6" height="4.4" rx="1" />
             <rect x="2.2" y="8.8" width="11.6" height="4.4" rx="1" />
@@ -183,7 +203,14 @@
 
   {#if isExpanded}
     {#each node.children as child (child.group.id)}
-      <TreeNode node={child} depth={depth + 1} {activeIds} />
+      <TreeNode
+        node={child}
+        depth={depth + 1}
+        {activeIds}
+        sharedIds={effectiveSharedIds}
+        {searchActive}
+        {filtersActive}
+      />
     {/each}
 
     {#each node.connections as conn (conn.id)}
@@ -229,7 +256,7 @@
         {#if activeIds.has(conn.id)}
           <span class="live-dot" title="Connected"></span>
         {:else if store.onlineCheckMap[conn.id] === "online"}
-          <span class="live-dot" title="Online"></span>
+          <span class="online-ring-dot" title="Reachable (not connected)"></span>
         {:else if store.onlineCheckMap[conn.id] === "offline"}
           <span class="offline-dot" title="Offline"></span>
         {:else if store.onlineCheckMap[conn.id] === "checking"}
@@ -237,7 +264,7 @@
         {/if}
 
         <span class="row-trailing">
-          {#if sharedIds.has(conn.id)}
+          {#if effectiveSharedIds.has(conn.id)}
             <span class="shared-indicator" data-shared-indicator="true" title="Session shared">
               <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3">
                 <rect x="2" y="4" width="12" height="8" rx="1.2" />
@@ -254,6 +281,10 @@
 </div>
 
 <style>
+  .tree-group {
+    contain: layout style;
+  }
+
   .tree-row {
     width: 100%;
     height: 29px;
@@ -264,7 +295,6 @@
     gap: 7px;
     color: var(--text-secondary);
     text-align: left;
-    transition: background-color 0.1s ease, color 0.1s ease;
   }
 
   .tree-row:hover {
@@ -363,7 +393,6 @@
     align-items: center;
     justify-content: center;
     color: var(--text-muted);
-    transition: transform 0.14s ease;
     flex-shrink: 0;
   }
 
@@ -379,6 +408,18 @@
     flex-shrink: 0;
   }
 
+  .group-emoji {
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  .fa-group-icon {
+    font-size: 12.5px;
+    width: 14px;
+    text-align: center;
+    line-height: 1;
+  }
+
   .row-label {
     font-size: 12.8px;
     white-space: nowrap;
@@ -392,9 +433,19 @@
     height: 6.5px;
     border-radius: 50%;
     background: var(--status-green);
-    box-shadow: 0 0 6px rgba(56, 211, 153, 0.45);
     flex-shrink: 0;
     margin-left: 2px;
+  }
+
+  .online-ring-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    border: 1.5px solid var(--status-green);
+    background: transparent;
+    flex-shrink: 0;
+    margin-left: 2px;
+    opacity: 0.9;
   }
 
   .offline-dot {

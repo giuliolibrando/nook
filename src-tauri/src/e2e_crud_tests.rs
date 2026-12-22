@@ -172,7 +172,7 @@ fn sample_full_ssh_detail(name: &str, host: &str, group_id: Option<String>) -> C
 #[test]
 fn connection_detail_six_section_crud_roundtrip() {
     let tmp = TempConfigDir::new("conn-detail");
-    let group_snap = create_group_with_cm(&tmp.cm, "Prod", None, None).expect("create group");
+    let group_snap = create_group_with_cm(&tmp.cm, "Prod", None, None, None).expect("create group");
     let group_id = group_snap.groups[0].id.clone();
 
     let created = save_connection_detail_with_cm(
@@ -243,10 +243,11 @@ fn connection_detail_six_section_crud_roundtrip() {
 fn group_hierarchy_cycle_guard_and_delete_promotion() {
     let tmp = TempConfigDir::new("groups");
 
-    let s1 = create_group_with_cm(&tmp.cm, "Root", None, None).expect("root");
+    let s1 = create_group_with_cm(&tmp.cm, "Root", None, None, None).expect("root");
     let root_id = s1.groups[0].id.clone();
 
-    let s2 = create_group_with_cm(&tmp.cm, "Child", Some(root_id.clone()), None).expect("child");
+    let s2 =
+        create_group_with_cm(&tmp.cm, "Child", Some(root_id.clone()), None, None).expect("child");
     let child_id = s2
         .groups
         .iter()
@@ -255,7 +256,8 @@ fn group_hierarchy_cycle_guard_and_delete_promotion() {
         .id
         .clone();
 
-    let s3 = create_group_with_cm(&tmp.cm, "Leaf", Some(child_id.clone()), None).expect("leaf");
+    let s3 =
+        create_group_with_cm(&tmp.cm, "Leaf", Some(child_id.clone()), None, None).expect("leaf");
     let leaf_id = s3
         .groups
         .iter()
@@ -265,8 +267,9 @@ fn group_hierarchy_cycle_guard_and_delete_promotion() {
         .clone();
 
     // Moving Root into Leaf must be rejected to prevent a cycle
-    let cycle_err = update_group_with_cm(&tmp.cm, &root_id, "Root", Some(leaf_id.clone()), None)
-        .expect_err("cycle must fail");
+    let cycle_err =
+        update_group_with_cm(&tmp.cm, &root_id, "Root", Some(leaf_id.clone()), None, None)
+            .expect_err("cycle must fail");
     assert!(cycle_err.to_lowercase().contains("inside itself"));
 
     // Place a connection inside Child, then delete Child -> Leaf & connection promoted to Root
@@ -297,9 +300,9 @@ fn group_hierarchy_cycle_guard_and_delete_promotion() {
 fn connection_org_move_reorder_rename_favorite_duplicate_and_range() {
     let tmp = TempConfigDir::new("conn-org");
 
-    let g1 = create_group_with_cm(&tmp.cm, "Alpha", None, None).expect("alpha");
+    let g1 = create_group_with_cm(&tmp.cm, "Alpha", None, None, None).expect("alpha");
     let alpha_id = g1.groups[0].id.clone();
-    let g2 = create_group_with_cm(&tmp.cm, "Beta", None, None).expect("beta");
+    let g2 = create_group_with_cm(&tmp.cm, "Beta", None, None, None).expect("beta");
     let beta_id = g2
         .groups
         .iter()
