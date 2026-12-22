@@ -5,12 +5,13 @@
 <h1 align="center">Nook</h1>
 
 <p align="center">
-  <strong>Cross-platform connection manager for SSH, RDP, VNC, SFTP, and Proxmox VE — with built-in MCP support for AI agents.</strong>
+  <strong>Cross-platform connection manager for SSH, RDP, VNC, SPICE, MOSH, Telnet, Serial, Kubernetes, Proxmox VE, and Zero Trust — with built-in MCP support for AI agents.</strong>
 </p>
 
 <p align="center">
   <a href="https://github.com/giuliolibrando/nook/actions/workflows/ci.yml"><img src="https://github.com/giuliolibrando/nook/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-<a href="https://github.com/giuliolibrando/nook/releases"><img src="https://img.shields.io/github/v/release/giuliolibrando/nook?include_prereleases&label=release&color=2f6df6" alt="Release"></a>  <img src="https://img.shields.io/badge/Tauri%202-Svelte%205%20%2B%20Rust-ff5200" alt="Tauri 2 + Svelte 5 + Rust">
+  <a href="https://github.com/giuliolibrando/nook/releases"><img src="https://img.shields.io/github/v/release/giuliolibrando/nook?include_prereleases&label=release&color=2f6df6" alt="Release"></a>
+  <img src="https://img.shields.io/badge/Tauri%202-Svelte%205%20%2B%20Rust-ff5200" alt="Tauri 2 + Svelte 5 + Rust">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0 License"></a>
 </p>
 
@@ -45,9 +46,9 @@
 
 Download the latest build from [GitHub Releases](https://github.com/giuliolibrando/nook/releases):
 
-- **macOS (Apple Silicon):** Open `Nook_0.1.0_aarch64.dmg` and drag Nook to `/Applications`.  
+- **macOS (Apple Silicon):** Open `Nook_0.1.01_aarch64.dmg` and drag Nook to `/Applications`.  
   *(Unsigned build: if Gatekeeper blocks it, run `xattr -cr /Applications/Nook.app`.)*
-- **Linux (`x86_64`):** Install `.deb` (`sudo apt install ./Nook_0.1.0_amd64.deb`) or run the `.AppImage`.
+- **Linux (`x86_64`):** Install `.deb` (`sudo apt install ./Nook_0.1.01_amd64.deb`) or run the `.AppImage`.
 - **Windows (`x86_64`):** Run the `.msi` installer or `.exe` setup.
 
 ## Development
@@ -55,7 +56,7 @@ Download the latest build from [GitHub Releases](https://github.com/giuliolibran
 Requires **Rust** `1.99+` and **Node.js** `22+`.
 
 ```bash
-git clone https://github.com/giuliolibrando/nook.git
+git clone [https://github.com/giuliolibrando/nook.git](https://github.com/giuliolibrando/nook.git)
 cd nook
 npm ci
 npm run tauri dev
