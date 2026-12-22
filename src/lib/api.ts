@@ -509,6 +509,52 @@ export async function sftpRenameRemote(
   return invoke<void>("sftp_rename_remote_cmd", { connectionId, oldPath, newPath });
 }
 
+export async function sftpReadLocalFile(path: string): Promise<string> {
+  return invoke<string>("sftp_read_local_file_cmd", { path });
+}
+
+export async function sftpWriteLocalFile(path: string, content: string): Promise<void> {
+  return invoke<void>("sftp_write_local_file_cmd", { path, content });
+}
+
+export async function sftpOpenLocal(path: string): Promise<void> {
+  return invoke<void>("sftp_open_local_cmd", { path });
+}
+
+export async function sftpChmodLocal(path: string, modeOctal: string): Promise<void> {
+  return invoke<void>("sftp_chmod_local_cmd", { path, modeOctal });
+}
+
+export async function sftpReadRemoteFile(
+  connectionId: string,
+  remotePath: string,
+): Promise<string> {
+  return invoke<string>("sftp_read_remote_file_cmd", { connectionId, remotePath });
+}
+
+export async function sftpWriteRemoteFile(
+  connectionId: string,
+  remotePath: string,
+  content: string,
+): Promise<void> {
+  return invoke<void>("sftp_write_remote_file_cmd", { connectionId, remotePath, content });
+}
+
+export async function sftpOpenRemote(
+  connectionId: string,
+  remotePath: string,
+): Promise<string> {
+  return invoke<string>("sftp_open_remote_cmd", { connectionId, remotePath });
+}
+
+export async function sftpChmodRemote(
+  connectionId: string,
+  remotePath: string,
+  modeOctal: string,
+): Promise<void> {
+  return invoke<void>("sftp_chmod_remote_cmd", { connectionId, remotePath, modeOctal });
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   return invoke<void>("open_external_url_cmd", { url });
 }

@@ -46,6 +46,8 @@ const mockedApi = vi.hoisted(() => ({
   sftpUpload: vi.fn().mockResolvedValue("/home/ops/report.txt"),
   sftpDownload: vi.fn().mockResolvedValue("/tmp/local/deploy.sh"),
   sftpMkdirRemote: vi.fn().mockResolvedValue(undefined),
+  sftpReadRemoteFile: vi.fn().mockResolvedValue("#!/bin/sh\necho hi\n"),
+  sftpChmodRemote: vi.fn().mockResolvedValue(undefined),
   startDesktopSession: vi.fn().mockImplementation(
     async (_input: unknown, onEvent: (ev: DesktopEvent) => void) => {
       onEvent({ type: "connected", width: 1280, height: 720, protocol: "rdp" });
@@ -134,6 +136,8 @@ vi.mock("../lib/api", async (importOriginal) => {
     sftpUpload: mockedApi.sftpUpload,
     sftpDownload: mockedApi.sftpDownload,
     sftpMkdirRemote: mockedApi.sftpMkdirRemote,
+    sftpReadRemoteFile: mockedApi.sftpReadRemoteFile,
+    sftpChmodRemote: mockedApi.sftpChmodRemote,
     startDesktopSession: mockedApi.startDesktopSession,
   };
 });
@@ -202,9 +206,9 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     // Hidden file `.secret` is filtered out until toggled
     expect(screen.queryByText(".secret")).toBeNull();
 
-    // Select local file and trigger Upload
-    await fireEvent.click(screen.getByText("report.txt"));
-    await fireEvent.click(screen.getByRole("button", { name: /Upload/i }));
+    // Right-click local file and trigger Upload from context menu
+    await fireEvent.contextMenu(screen.getByText("report.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: /^Upload$/i }));
     await vi.waitFor(() => {
       expect(mockedApi.sftpUpload).toHaveBeenCalledWith(
         "conn-1",
@@ -213,6 +217,16 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
         false,
       );
     });
+
+    // Right-click remote file to verify all context menu actions & Properties modal
+    await fireEvent.contextMenu(screen.getByText("deploy.sh"));
+    expect(screen.getByRole("menuitem", { name: /^Download$/i })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Download to/i })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /View \/ Edit/i })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Open with/i })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Permissions \(chmod\)/i })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("menuitem", { name: /^Properties$/i }));
+    expect(await screen.findByText("/home/ops/deploy.sh")).toBeTruthy();
   });
 
   it("WebBookmarkView normalizes typed URLs and launches external system browser", async () => {

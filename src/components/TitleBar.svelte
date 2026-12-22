@@ -126,11 +126,11 @@
             height="13"
             fill="none"
             stroke="currentColor"
-            stroke-width="1.4"
+            stroke-width="1.45"
             stroke-linecap="round"
             stroke-linejoin="round"
           >
-            <path d="M2 4.5h4.2l1.3 1.5H14v6.5H2z" />
+            <path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13" />
           </svg>
         {:else if tab.kind === "web"}
           <svg

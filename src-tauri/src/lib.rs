@@ -59,9 +59,10 @@ use settings_ext::{
     reset_monitoring_overrides, restore_settings_archive, set_keybinding_override, start_ssh_agent,
 };
 use sftp_browser::{
-    DirListingDto, delete_local, delete_remote, download_from_remote, list_local_dir,
-    list_remote_dir, mkdir_local, mkdir_remote, open_external_url, rename_local, rename_remote,
-    upload_to_remote,
+    DirListingDto, chmod_local, chmod_remote, delete_local, delete_remote, download_from_remote,
+    list_local_dir, list_remote_dir, mkdir_local, mkdir_remote, open_external_url, open_local_path,
+    open_remote_file, read_local_file, read_remote_file, rename_local, rename_remote,
+    upload_to_remote, write_local_file, write_remote_file,
 };
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, State};
@@ -655,6 +656,72 @@ async fn sftp_rename_remote_cmd(
     rename_remote(&vault, &connection_id, &old_path, &new_path).await
 }
 
+/// Reads a local UTF-8 text file for inline View / Edit.
+#[tauri::command]
+fn sftp_read_local_file_cmd(path: String) -> Result<String, String> {
+    read_local_file(&path)
+}
+
+/// Writes UTF-8 text content back to a local file.
+#[tauri::command]
+fn sftp_write_local_file_cmd(path: String, content: String) -> Result<(), String> {
+    write_local_file(&path, &content)
+}
+
+/// Opens a local file or folder in the OS default application.
+#[tauri::command]
+fn sftp_open_local_cmd(path: String) -> Result<(), String> {
+    open_local_path(&path)
+}
+
+/// Updates permissions on a local file or directory (`644`, `0755`, etc.).
+#[tauri::command]
+fn sftp_chmod_local_cmd(path: String, mode_octal: String) -> Result<(), String> {
+    chmod_local(&path, &mode_octal)
+}
+
+/// Reads a remote UTF-8 text file via SFTP for inline View / Edit.
+#[tauri::command]
+async fn sftp_read_remote_file_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    remote_path: String,
+) -> Result<String, String> {
+    read_remote_file(&vault, &connection_id, &remote_path).await
+}
+
+/// Writes UTF-8 text content back to a remote file via SFTP.
+#[tauri::command]
+async fn sftp_write_remote_file_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    remote_path: String,
+    content: String,
+) -> Result<(), String> {
+    write_remote_file(&vault, &connection_id, &remote_path, &content).await
+}
+
+/// Downloads a remote file to a temp folder and opens it with the OS default application.
+#[tauri::command]
+async fn sftp_open_remote_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    remote_path: String,
+) -> Result<String, String> {
+    open_remote_file(&vault, &connection_id, &remote_path).await
+}
+
+/// Updates POSIX permissions on a remote path via SFTP `chmod`.
+#[tauri::command]
+async fn sftp_chmod_remote_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    remote_path: String,
+    mode_octal: String,
+) -> Result<(), String> {
+    chmod_remote(&vault, &connection_id, &remote_path, &mode_octal).await
+}
+
 /// Opens a validated `http://` or `https://` URL in the system default browser.
 #[tauri::command]
 fn open_external_url_cmd(url: String) -> Result<(), String> {
@@ -1030,6 +1097,14 @@ pub fn run() {
             sftp_mkdir_remote_cmd,
             sftp_delete_remote_cmd,
             sftp_rename_remote_cmd,
+            sftp_read_local_file_cmd,
+            sftp_write_local_file_cmd,
+            sftp_open_local_cmd,
+            sftp_chmod_local_cmd,
+            sftp_read_remote_file_cmd,
+            sftp_write_remote_file_cmd,
+            sftp_open_remote_cmd,
+            sftp_chmod_remote_cmd,
             open_external_url_cmd,
             start_monitoring_cmd,
             stop_monitoring_cmd,

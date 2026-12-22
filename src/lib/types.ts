@@ -478,6 +478,8 @@ export interface FileEntryDto {
   size: number;
   modified: string;
   permissions: string;
+  owner?: string;
+  group?: string;
 }
 
 export interface DirListingDto {

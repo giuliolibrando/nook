@@ -32,7 +32,11 @@ pub(crate) struct FileEntryDto {
     pub(crate) size: u64,
     pub(crate) modified: String,
     pub(crate) permissions: String,
+    pub(crate) owner: String,
+    pub(crate) group: String,
 }
+
+const MAX_INLINE_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Directory listing returned for either the local or remote SFTP pane.
 #[derive(Debug, Clone, Serialize)]
@@ -95,6 +99,8 @@ pub(crate) fn list_local_dir(path: Option<String>) -> Result<DirListingDto, Stri
             size,
             modified,
             permissions,
+            owner: String::new(),
+            group: String::new(),
         });
     }
 
@@ -136,6 +142,96 @@ pub(crate) fn rename_local(old_path: &str, new_path: &str) -> Result<(), String>
     let from = expand_tilde_local(old_path.trim());
     let to = expand_tilde_local(new_path.trim());
     std::fs::rename(&from, &to).map_err(|e| format!("Failed to rename: {e}"))
+}
+
+/// Reads a UTF-8 local text file (up to 2 MiB) for inline View / Edit.
+pub(crate) fn read_local_file(path: &str) -> Result<String, String> {
+    let target = expand_tilde_local(path.trim());
+    let meta = std::fs::metadata(&target).map_err(|e| format!("Cannot inspect file: {e}"))?;
+    if meta.is_dir() {
+        return Err("Cannot open a directory as text".to_string());
+    }
+    if meta.len() > MAX_INLINE_EDIT_BYTES {
+        return Err(format!(
+            "File is too large for inline viewing ({} KB > 2048 KB)",
+            meta.len() / 1024
+        ));
+    }
+    let bytes = std::fs::read(&target).map_err(|e| format!("Failed to read file: {e}"))?;
+    String::from_utf8(bytes)
+        .map_err(|_| "File appears to be binary (not valid UTF-8 text)".to_string())
+}
+
+/// Writes UTF-8 text content back to a local file.
+pub(crate) fn write_local_file(path: &str, content: &str) -> Result<(), String> {
+    let target = expand_tilde_local(path.trim());
+    std::fs::write(&target, content.as_bytes()).map_err(|e| format!("Failed to save file: {e}"))
+}
+
+/// Opens a local file or folder with the operating system's default application.
+pub(crate) fn open_local_path(path: &str) -> Result<(), String> {
+    let target = expand_tilde_local(path.trim());
+    if !target.exists() {
+        return Err(format!("Path does not exist: {}", target.display()));
+    }
+    open_path_in_os(&target)
+}
+
+/// Updates Unix permissions (octal mode, e.g. `644` or `0755`) on a local path.
+pub(crate) fn chmod_local(path: &str, mode_octal: &str) -> Result<(), String> {
+    let (mode, _norm) = parse_octal_mode(mode_octal)?;
+    let target = expand_tilde_local(path.trim());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&target, perms)
+            .map_err(|e| format!("Failed to update permissions: {e}"))
+    }
+    #[cfg(not(unix))]
+    {
+        let mut perms = std::fs::metadata(&target)
+            .map_err(|e| format!("Cannot inspect path: {e}"))?
+            .permissions();
+        perms.set_readonly((mode & 0o222) == 0);
+        std::fs::set_permissions(&target, perms)
+            .map_err(|e| format!("Failed to update permissions: {e}"))
+    }
+}
+
+/// Validates and parses an octal permission mode string (`644`, `0755`, etc.).
+pub(crate) fn parse_octal_mode(raw: &str) -> Result<(u32, String), String> {
+    let clean = raw.trim();
+    if clean.len() < 3 || clean.len() > 4 || !clean.chars().all(|c| ('0'..='7').contains(&c)) {
+        return Err(
+            "Permissions must be a 3- or 4-digit octal value (e.g. 644 or 0755)".to_string(),
+        );
+    }
+    let val = u32::from_str_radix(clean, 8)
+        .map_err(|e| format!("Invalid octal permissions '{clean}': {e}"))?;
+    let normalized = if clean.len() == 4 {
+        clean.to_string()
+    } else {
+        format!("0{clean}")
+    };
+    Ok((val, normalized))
+}
+
+fn open_path_in_os(target: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open").arg(target).spawn();
+
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "start", ""])
+        .arg(target)
+        .spawn();
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    let status = std::process::Command::new("xdg-open").arg(target).spawn();
+
+    status.map_err(|e| format!("Failed to launch system application: {e}"))?;
+    Ok(())
 }
 
 /// Lists a remote directory over SFTP for the right pane of the dual-pane browser.
@@ -328,6 +424,88 @@ pub(crate) async fn rename_remote_with_cm(
     let to = normalize_posix_path(new_path);
     let batch = format!("rename {} {}\n", quote_sftp_arg(&from), quote_sftp_arg(&to));
     let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &batch).await?;
+    Ok(())
+}
+
+/// Reads a remote UTF-8 text file (up to 2 MiB) via SFTP into memory for inline View / Edit.
+pub(crate) async fn read_remote_file(
+    vault: &VaultState,
+    connection_id: &str,
+    remote_path: &str,
+) -> Result<String, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let clean = normalize_posix_path(remote_path);
+    let tmp_path = std::env::temp_dir().join(format!("nook-sftp-view-{}", Uuid::new_v4()));
+    let _guard = SecretFileGuard(vec![tmp_path.clone()]);
+    let batch = format!(
+        "get {} {}\n",
+        quote_sftp_arg(&clean),
+        quote_sftp_arg(&tmp_path.display().to_string())
+    );
+    let _ = run_sftp_batch_with_cm(&cm, vault, connection_id, &batch).await?;
+    read_local_file(&tmp_path.display().to_string())
+}
+
+/// Writes UTF-8 text content back to a remote file via SFTP.
+pub(crate) async fn write_remote_file(
+    vault: &VaultState,
+    connection_id: &str,
+    remote_path: &str,
+    content: &str,
+) -> Result<(), String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let clean = normalize_posix_path(remote_path);
+    let tmp_path = std::env::temp_dir().join(format!("nook-sftp-edit-{}", Uuid::new_v4()));
+    let _guard = SecretFileGuard(vec![tmp_path.clone()]);
+    std::fs::write(&tmp_path, content.as_bytes())
+        .map_err(|e| format!("Failed to stage edited file: {e}"))?;
+    let batch = format!(
+        "put {} {}\n",
+        quote_sftp_arg(&tmp_path.display().to_string()),
+        quote_sftp_arg(&clean)
+    );
+    let _ = run_sftp_batch_with_cm(&cm, vault, connection_id, &batch).await?;
+    Ok(())
+}
+
+/// Downloads a remote file to a temporary preview directory and opens it with the OS default app.
+pub(crate) async fn open_remote_file(
+    vault: &VaultState,
+    connection_id: &str,
+    remote_path: &str,
+) -> Result<String, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let clean = normalize_posix_path(remote_path);
+    let file_name = clean
+        .rsplit('/')
+        .find(|s| !s.is_empty())
+        .ok_or_else(|| "Invalid remote file path".to_string())?;
+    let preview_dir = std::env::temp_dir().join(format!("nook-sftp-open-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&preview_dir)
+        .map_err(|e| format!("Failed to create temp folder: {e}"))?;
+    let dest = preview_dir.join(file_name);
+    let batch = format!(
+        "get {} {}\n",
+        quote_sftp_arg(&clean),
+        quote_sftp_arg(&dest.display().to_string())
+    );
+    let _ = run_sftp_batch_with_cm(&cm, vault, connection_id, &batch).await?;
+    open_path_in_os(&dest)?;
+    Ok(dest.display().to_string())
+}
+
+/// Updates POSIX permissions on a remote path via SFTP `chmod`.
+pub(crate) async fn chmod_remote(
+    vault: &VaultState,
+    connection_id: &str,
+    remote_path: &str,
+    mode_octal: &str,
+) -> Result<(), String> {
+    let (_val, norm) = parse_octal_mode(mode_octal)?;
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let clean = normalize_posix_path(remote_path);
+    let batch = format!("chmod {norm} {}\n", quote_sftp_arg(&clean));
+    let _ = run_sftp_batch_with_cm(&cm, vault, connection_id, &batch).await?;
     Ok(())
 }
 
@@ -668,8 +846,15 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
     }
 
     let perms = parts[0];
+    let owner = parts[2];
+    let group = parts[3];
     let size = parts[4].parse::<u64>().unwrap_or(0);
-    let modified = format!("{} {} {}", parts[5], parts[6], parts[7]);
+    let day = if parts[6].len() == 1 {
+        format!("0{}", parts[6])
+    } else {
+        parts[6].to_string()
+    };
+    let modified = format!("{} {day}, {}", parts[5], parts[7]);
 
     let is_symlink = first == 'l';
     let is_dir = first == 'd';
@@ -694,6 +879,8 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
         size,
         modified,
         permissions: perms.to_string(),
+        owner: owner.to_string(),
+        group: group.to_string(),
     })
 }
 
@@ -710,7 +897,7 @@ fn format_system_time(time: SystemTime) -> String {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     DateTime::<Utc>::from_timestamp(secs, 0)
-        .map_or_else(String::new, |dt| dt.format("%b %d %H:%M").to_string())
+        .map_or_else(String::new, |dt| dt.format("%b %d, %H:%M").to_string())
 }
 
 #[cfg(unix)]
@@ -806,5 +993,17 @@ lrwxrwxrwx    1 root     root           11 Dec 20 12:00 current -> /srv/v2
         let listing = list_local_dir(Some(tmp.display().to_string())).expect("list temp");
         assert!(!listing.path.is_empty());
         assert!(Path::new(&listing.path).exists());
+    }
+
+    #[test]
+    fn parse_octal_mode_validates_modes() {
+        assert_eq!(parse_octal_mode("644").expect("ok"), (0o644, "0644".into()));
+        assert_eq!(
+            parse_octal_mode("0755").expect("ok"),
+            (0o755, "0755".into())
+        );
+        assert!(parse_octal_mode("888").is_err());
+        assert!(parse_octal_mode("64").is_err());
+        assert!(parse_octal_mode("77777").is_err());
     }
 }
