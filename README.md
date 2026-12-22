@@ -42,6 +42,10 @@
 | :---: | :---: |
 | ![Editor](assets/screenshots/connection-editor.jpg) | ![Settings](assets/screenshots/settings.jpg) |
 
+| Snippets & Scripts |
+| :---: |
+| ![Snippets & Scripts](assets/screenshots/snippets-scripts.jpg) |
+
 ## Installation
 
 Download the latest build from [GitHub Releases](https://github.com/giuliolibrando/nook/releases):
