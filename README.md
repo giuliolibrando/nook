@@ -44,7 +44,7 @@
 
 | Snippets & Scripts |
 | :---: |
-| ![Snippets & Scripts](assets/screenshots/snippets-scripts.jpg) |
+| ![Snippets & Scripts](assets/screenshots/snippets-scripts.jpeg) |
 
 ## Installation
 
