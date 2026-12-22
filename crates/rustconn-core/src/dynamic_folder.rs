@@ -68,9 +68,15 @@ pub async fn execute_script(config: &DynamicFolderConfig) -> DynamicFolderResult
 
     #[cfg(windows)]
     let mut cmd = {
-        let mut c = tokio::process::Command::new("cmd");
-        c.arg("/C").arg(&config.script);
-        c
+        use std::os::windows::process::CommandExt;
+        let mut std_cmd = std::process::Command::new("cmd");
+        // `/S /C "..."` with `raw_arg` prevents Rust's argv escaping from corrupting
+        // embedded quotes while `cmd.exe` strips only the outer pair of quotes.
+        std_cmd
+            .arg("/S")
+            .arg("/C")
+            .raw_arg(format!("\"{}\"", config.script));
+        tokio::process::Command::from(std_cmd)
     };
     #[cfg(not(windows))]
     let mut cmd = {

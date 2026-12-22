@@ -45,18 +45,7 @@ fn unique_temp_dir(prefix: &str) -> PathBuf {
 // Block 2 — PTY Manager (`portable-pty`) & `SSH_ASKPASS` cleanup
 // ===========================================================================
 
-#[test]
-fn pty_spawns_writes_resizes_and_reads_output() {
-    let pty_system = native_pty_system();
-    let pair = pty_system
-        .openpty(PtySize {
-            rows: 24,
-            cols: 80,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
-
+fn build_pty_echo_command() -> CommandBuilder {
     #[cfg(unix)]
     let mut cmd = {
         let mut c = CommandBuilder::new("/bin/sh");
@@ -67,35 +56,17 @@ fn pty_spawns_writes_resizes_and_reads_output() {
     #[cfg(windows)]
     let mut cmd = {
         let mut c = CommandBuilder::new("cmd.exe");
+        c.arg("/Q");
         c.arg("/V:ON");
         c.arg("/C");
         c.arg("set /p line= && echo NOOK_PTY_ECHO:!line!");
         c
     };
     cmd.env("TERM", "xterm-256color");
+    cmd
+}
 
-    let mut child = pair.slave.spawn_command(cmd).unwrap();
-    drop(pair.slave);
-
-    // Resize PTY dynamically while child is alive.
-    pair.master
-        .resize(PtySize {
-            rows: 40,
-            cols: 120,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
-
-    let mut reader = pair.master.try_clone_reader().unwrap();
-    let mut writer = pair.master.take_writer().unwrap();
-
-    #[cfg(unix)]
-    writer.write_all(b"hello-from-test\n").unwrap();
-    #[cfg(windows)]
-    writer.write_all(b"hello-from-test\r\n").unwrap();
-    writer.flush().unwrap();
-
+fn spawn_pty_reader(mut reader: Box<dyn Read + Send>) -> std::sync::mpsc::Receiver<Vec<u8>> {
     let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let mut buf = [0u8; 1024];
@@ -110,19 +81,90 @@ fn pty_spawns_writes_resizes_and_reads_output() {
             }
         }
     });
+    rx
+}
+
+#[test]
+fn pty_spawns_writes_resizes_and_reads_output() {
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+
+    let mut child = pair.slave.spawn_command(build_pty_echo_command()).unwrap();
+    drop(pair.slave);
+
+    // Resize PTY dynamically while child is alive.
+    pair.master
+        .resize(PtySize {
+            rows: 40,
+            cols: 120,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+
+    let rx = spawn_pty_reader(pair.master.try_clone_reader().unwrap());
+    let mut writer = pair.master.take_writer().unwrap();
+
+    #[cfg(unix)]
+    {
+        writer.write_all(b"hello-from-test\n").unwrap();
+        writer.flush().unwrap();
+    }
+    #[cfg(windows)]
+    let mut sent_input = false;
 
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut collected = Vec::new();
     while std::time::Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        match rx.recv_timeout(remaining) {
+        #[cfg(windows)]
+        let wait = if sent_input {
+            remaining
+        } else {
+            remaining.min(Duration::from_millis(500))
+        };
+        #[cfg(unix)]
+        let wait = remaining;
+
+        match rx.recv_timeout(wait) {
             Ok(chunk) => {
                 collected.extend_from_slice(&chunk);
-                if String::from_utf8_lossy(&collected).contains("NOOK_PTY_ECHO:hello-from-test") {
+                #[cfg(windows)]
+                {
+                    if chunk.windows(4).any(|w| w == b"\x1b[6n") {
+                        let _ = writer.write_all(b"\x1b[1;1R");
+                        let _ = writer.flush();
+                    }
+                    if !sent_input {
+                        let _ = writer.write_all(b"hello-from-test\r\n");
+                        let _ = writer.flush();
+                        sent_input = true;
+                    }
+                }
+                if strip_ansi_csi(&String::from_utf8_lossy(&collected))
+                    .contains("NOOK_PTY_ECHO:hello-from-test")
+                {
                     break;
                 }
             }
-            Err(_) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                #[cfg(windows)]
+                if !sent_input {
+                    let _ = writer.write_all(b"hello-from-test\r\n");
+                    let _ = writer.flush();
+                    sent_input = true;
+                    continue;
+                }
+                break;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
 
@@ -131,9 +173,27 @@ fn pty_spawns_writes_resizes_and_reads_output() {
     let _ = child.wait();
     let text = String::from_utf8_lossy(&collected);
     assert!(
-        text.contains("NOOK_PTY_ECHO:hello-from-test"),
+        strip_ansi_csi(&text).contains("NOOK_PTY_ECHO:hello-from-test"),
         "Expected PTY echo output, got: {text:?}"
     );
+}
+
+fn strip_ansi_csi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            let _ = chars.next();
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[test]
