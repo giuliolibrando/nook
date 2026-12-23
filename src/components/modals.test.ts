@@ -258,12 +258,13 @@ describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
     });
   });
 
-  it("WelcomeView renders Nook branding, platform-aware shortcuts, and opens Quick Connect & Import modals", async () => {
+  it("WelcomeView renders Nook branding, Recent Connections, Favorites, and opens Quick Connect & Import modals", async () => {
     store.platform = "linux";
     render(WelcomeView);
 
     expect(screen.getByText("Nook")).toBeTruthy();
-    expect(screen.getByText("Ctrl+N")).toBeTruthy();
+    expect(screen.getByText("Recent Connections")).toBeTruthy();
+    expect(screen.getByText("Favorites")).toBeTruthy();
 
     await fireEvent.click(screen.getByRole("button", { name: /New Connection/ }));
     expect(store.newConnectionPickerOpen).toBe(true);

@@ -1546,6 +1546,9 @@ pub struct UiSettings {
     /// Optional custom directory where terminal screenshots are saved (defaults to Desktop)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screenshot_directory: Option<String>,
+    /// Show the host monitoring bar inside multi-pane workspace terminals (default: false)
+    #[serde(default)]
+    pub workspace_show_monitoring_bar: bool,
     /// Which GSK renderer to ask GTK for; applies from the next start.
     #[serde(default)]
     pub renderer: RendererPreference,
@@ -1899,6 +1902,7 @@ impl Default for UiSettings {
             color_scheme: ColorScheme::default(),
             accent_color: None,
             screenshot_directory: None,
+            workspace_show_monitoring_bar: false,
             renderer: RendererPreference::default(),
             language: default_language(),
             remember_window_geometry: true,

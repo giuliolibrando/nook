@@ -40,6 +40,7 @@ use extras::{
 };
 use importers::{
     ImportSourceDto, list_import_sources, pick_directory, pick_import_file, run_import_source,
+    save_text_file,
 };
 use inventory::{
     InventorySnapshot, SaveConnectionInput, append_history, connection_command_preview,
@@ -1337,6 +1338,18 @@ async fn pick_import_file_cmd(
         .map_err(|e| format!("File picker failed: {e}"))?
 }
 
+/// Opens a native OS Save dialog, writes UTF-8 text content to the chosen path, and returns it.
+#[tauri::command]
+async fn export_text_file_cmd(
+    title: String,
+    default_name: String,
+    content: String,
+) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || save_text_file(&title, &default_name, &content))
+        .await
+        .map_err(|e| format!("Save file dialog failed: {e}"))?
+}
+
 /// Executes the chosen import source (auto-detected or from a selected file) and merges connections.
 #[tauri::command]
 async fn run_import_source_cmd(
@@ -1488,6 +1501,7 @@ pub fn run() {
             test_host_port_cmd,
             list_import_sources_cmd,
             pick_import_file_cmd,
+            export_text_file_cmd,
             run_import_source_cmd,
         ])
         .run(tauri::generate_context!())

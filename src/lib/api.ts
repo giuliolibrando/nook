@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: SettingsDto = {
   ui_color_scheme: "dark",
   ui_accent_color: "#2f6df6",
   ui_screenshot_directory: "",
+  ui_workspace_show_monitoring_bar: false,
   ui_language: "system",
   ui_renderer: "auto",
   ui_sidebar_width: 308,
@@ -134,7 +135,7 @@ export const DEFAULT_SETTINGS: SettingsDto = {
   sync_auto_import_on_start: true,
 };
 
-function isTauriRuntime(): boolean {
+export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
@@ -965,6 +966,15 @@ export async function pickImportFile(
 ): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   return invoke<string | null>("pick_import_file_cmd", { title, extensions });
+}
+
+export async function exportTextFile(
+  title: string,
+  defaultName: string,
+  content: string,
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("export_text_file_cmd", { title, defaultName, content });
 }
 
 export async function runImportSource(

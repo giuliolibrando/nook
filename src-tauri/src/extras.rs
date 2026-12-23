@@ -84,6 +84,8 @@ pub(crate) struct SettingsDto {
     pub(crate) ui_accent_color: String,
     #[serde(default)]
     pub(crate) ui_screenshot_directory: String,
+    #[serde(default)]
+    pub(crate) ui_workspace_show_monitoring_bar: bool,
     #[serde(default = "default_language")]
     pub(crate) ui_language: String,
     #[serde(default = "default_renderer")]
@@ -661,6 +663,7 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
             .filter(|c| is_valid_hex_color(c))
             .unwrap_or_else(default_accent_color),
         ui_screenshot_directory: s.ui.screenshot_directory.unwrap_or_default(),
+        ui_workspace_show_monitoring_bar: s.ui.workspace_show_monitoring_bar,
         ui_language: s.ui.language,
         ui_renderer: renderer_to_str(s.ui.renderer).to_string(),
         ui_sidebar_width,
@@ -771,6 +774,7 @@ fn apply_ui_settings(current: &mut AppSettings, input: &SettingsDto) {
     } else {
         Some(shot_dir.to_string())
     };
+    current.ui.workspace_show_monitoring_bar = input.ui_workspace_show_monitoring_bar;
     let lang = input.ui_language.trim();
     if !lang.is_empty() {
         current.ui.language = lang.to_string();

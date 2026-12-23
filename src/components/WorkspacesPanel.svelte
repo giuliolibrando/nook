@@ -1,0 +1,552 @@
+<script lang="ts">
+  import { store } from "../lib/stores.svelte";
+  import type { WorkspaceDto, WorkspaceLayout } from "../lib/types";
+
+  let query = $state("");
+  let sortAsc = $state<boolean | null>(null);
+  let favoritesOnly = $state(false);
+  let selectedId = $state<string | null>(null);
+  let ctxMenu = $state<{ x: number; y: number; ws: WorkspaceDto } | null>(null);
+
+  const visibleWorkspaces = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    let list = store.workspaces.filter((w) => {
+      if (favoritesOnly && !w.favorite) return false;
+      if (q && !w.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (sortAsc !== null) {
+      list = [...list].sort((a, b) =>
+        sortAsc ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name),
+      );
+    }
+    return list;
+  });
+
+  function cycleSort(): void {
+    if (sortAsc === null) sortAsc = true;
+    else if (sortAsc) sortAsc = false;
+    else sortAsc = null;
+  }
+
+  function openMenu(e: MouseEvent, ws: WorkspaceDto): void {
+    e.preventDefault();
+    e.stopPropagation();
+    selectedId = ws.id;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+    const x = Math.min(Math.max(8, e.clientX), Math.max(8, vw - 220));
+    const y = Math.min(Math.max(8, e.clientY), Math.max(8, vh - 280));
+    ctxMenu = { x, y, ws };
+  }
+
+  function findOpenWorkspaceTab(wsId: string) {
+    return store.tabs.find((t) => t.kind === "workspace" && t.workspaceId === wsId) ?? null;
+  }
+
+  function layoutTooltip(layout: WorkspaceLayout): string {
+    switch (layout) {
+      case "dual_horizontal":
+        return "Dual Horizontal Split";
+      case "triple_horizontal":
+        return "Triple Horizontal Split";
+      case "grid_2x2":
+        return "2x2 Grid Layout";
+      case "split_stack":
+        return "Split Stack Layout";
+      case "custom":
+        return "Custom Layout";
+    }
+  }
+</script>
+
+<svelte:window
+  onpointerdown={() => {
+    if (ctxMenu) ctxMenu = null;
+  }}
+  onkeydown={(e) => {
+    if (e.key === "Escape" && ctxMenu) ctxMenu = null;
+  }}
+/>
+
+<div class="ws-panel">
+  <div class="search-row">
+    <div class="search-box">
+      <svg
+        class="search-icon"
+        viewBox="0 0 16 16"
+        width="13"
+        height="13"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+      >
+        <circle cx="7.2" cy="7.2" r="4.6" />
+        <path d="M10.8 10.8 14 14" stroke-linecap="round" />
+      </svg>
+      <input type="text" placeholder="Search..." bind:value={query} />
+      {#if query}
+        <button type="button" class="clear-btn" aria-label="Clear search" onclick={() => (query = "")}>
+          ×
+        </button>
+      {/if}
+    </div>
+
+    <button
+      type="button"
+      class={["tool-btn", sortAsc !== null && "active"]}
+      title="Sort workspaces"
+      aria-label="Sort workspaces"
+      onclick={cycleSort}
+    >
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 3.5v9M3 10.5l2 2 2-2M11 12.5v-9M9 5.5l2-2 2 2" />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class={["tool-btn", favoritesOnly && "active"]}
+      title={favoritesOnly ? "Show all workspaces" : "Show favorites only"}
+      aria-label="Filter favorite workspaces"
+      onclick={() => (favoritesOnly = !favoritesOnly)}
+    >
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+        <path d="M2.5 4h11M4.5 8h7M6.5 12h3" />
+      </svg>
+    </button>
+  </div>
+
+  <div class="ws-list">
+    {#if visibleWorkspaces.length === 0}
+      <div class="ws-empty">
+        {#if query || favoritesOnly}
+          No matching workspaces.
+        {:else}
+          No workspaces yet.
+        {/if}
+      </div>
+    {:else}
+      {#each visibleWorkspaces as ws (ws.id)}
+        <button
+          type="button"
+          class={["ws-row", selectedId === ws.id && "selected"]}
+          title={`${ws.name} — ${layoutTooltip(ws.layout)} (${ws.connectionIds.length} host${ws.connectionIds.length === 1 ? "" : "s"})\nDouble-click to launch · Right-click for options`}
+          onclick={() => (selectedId = ws.id)}
+          ondblclick={() => void store.openWorkspace(ws)}
+          oncontextmenu={(e) => openMenu(e, ws)}
+        >
+          <span class="ws-ico" aria-hidden="true">
+            {#if ws.layout === "dual_horizontal"}
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3">
+                <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+                <path d="M2 8h12" />
+              </svg>
+            {:else if ws.layout === "triple_horizontal"}
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3">
+                <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+                <path d="M2 6.2h12M2 9.8h12" />
+              </svg>
+            {:else if ws.layout === "grid_2x2"}
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3">
+                <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+                <path d="M8 2.5v11M2 8h12" />
+              </svg>
+            {:else}
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3">
+                <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+                <path d="M2 8h12M8 8v5.5" />
+              </svg>
+            {/if}
+          </span>
+          <span class="ws-name">{ws.name}</span>
+          {#if ws.favorite}
+            <span class="ws-star" title="Favorite">★</span>
+          {/if}
+        </button>
+      {/each}
+    {/if}
+  </div>
+
+  <div class="ws-footer">
+    <span class="ws-count">
+      {store.workspaces.length} {store.workspaces.length === 1 ? "workspace" : "workspaces"}
+    </span>
+  </div>
+</div>
+
+{#if ctxMenu}
+  <div
+    class="ws-ctx-menu"
+    role="menu"
+    tabindex="-1"
+    style={`left: ${ctxMenu.x}px; top: ${ctxMenu.y}px;`}
+    onpointerdown={(e) => e.stopPropagation()}
+    oncontextmenu={(e) => e.preventDefault()}
+  >
+    <button
+      type="button"
+      role="menuitem"
+      class="wctx-item"
+      onclick={() => {
+        const target = ctxMenu!.ws;
+        ctxMenu = null;
+        void store.openWorkspace(target);
+      }}
+    >
+      <i class="fa-solid fa-play wctx-ico" aria-hidden="true"></i>
+      <span>Open Workspace</span>
+    </button>
+
+    {#if findOpenWorkspaceTab(ctxMenu.ws.id)}
+      <button
+        type="button"
+        role="menuitem"
+        class="wctx-item"
+        onclick={() => {
+          const openTab = findOpenWorkspaceTab(ctxMenu!.ws.id);
+          ctxMenu = null;
+          if (openTab) store.toggleTabBroadcast(openTab.id);
+        }}
+      >
+        <svg
+          class={["wctx-svg", findOpenWorkspaceTab(ctxMenu.ws.id)?.broadcast && "accent-on"]}
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.35"
+          aria-hidden="true"
+        >
+          <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
+          <path d="M5.4 5.4a3.7 3.7 0 0 0 0 5.2M10.6 5.4a3.7 3.7 0 0 1 0 5.2M3.4 3.4a6.5 6.5 0 0 0 0 9.2M12.6 3.4a6.5 6.5 0 0 1 0 9.2" stroke-linecap="round" />
+        </svg>
+        <span class="wctx-lbl">Broadcast Command</span>
+        {#if findOpenWorkspaceTab(ctxMenu.ws.id)?.broadcast}
+          <span class="wctx-on">ON</span>
+        {/if}
+      </button>
+    {/if}
+
+    <div class="wctx-sep"></div>
+
+    <button
+      type="button"
+      role="menuitem"
+      class="wctx-item"
+      onclick={() => {
+        const target = ctxMenu!.ws;
+        ctxMenu = null;
+        store.openEditWorkspaceModal(target);
+      }}
+    >
+      <i class="fa-solid fa-pen wctx-ico" aria-hidden="true"></i>
+      <span>Edit…</span>
+    </button>
+
+    <button
+      type="button"
+      role="menuitem"
+      class="wctx-item"
+      onclick={() => {
+        const target = ctxMenu!.ws;
+        ctxMenu = null;
+        store.cloneWorkspace(target);
+      }}
+    >
+      <i class="fa-regular fa-clone wctx-ico" aria-hidden="true"></i>
+      <span>Clone</span>
+    </button>
+
+    <button
+      type="button"
+      role="menuitem"
+      class="wctx-item"
+      onclick={() => {
+        const target = ctxMenu!.ws;
+        ctxMenu = null;
+        void store.exportWorkspaceLayout(target);
+      }}
+    >
+      <i class="fa-solid fa-file-export wctx-ico" aria-hidden="true"></i>
+      <span>Export Layout…</span>
+    </button>
+
+    <button
+      type="button"
+      role="menuitem"
+      class="wctx-item"
+      onclick={() => {
+        const target = ctxMenu!.ws;
+        ctxMenu = null;
+        store.toggleWorkspaceFavorite(target.id);
+      }}
+    >
+      <i class={ctxMenu.ws.favorite ? "fa-solid fa-star wctx-ico star" : "fa-regular fa-star wctx-ico"} aria-hidden="true"></i>
+      <span>{ctxMenu.ws.favorite ? "Remove from Favorites" : "Add to Favorites"}</span>
+    </button>
+
+    <div class="wctx-sep"></div>
+
+    <button
+      type="button"
+      role="menuitem"
+      class="wctx-item danger"
+      onclick={() => {
+        const target = ctxMenu!.ws;
+        ctxMenu = null;
+        store.deleteWorkspace(target.id);
+      }}
+    >
+      <i class="fa-regular fa-trash-can wctx-ico" aria-hidden="true"></i>
+      <span>Delete</span>
+    </button>
+  </div>
+{/if}
+
+<style>
+  .ws-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .search-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 10px 10px 8px;
+  }
+
+  .search-box {
+    flex: 1;
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .search-icon {
+    position: absolute;
+    left: 9px;
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
+  .search-box input {
+    width: 100%;
+    height: 30px;
+    padding: 0 24px 0 28px;
+    border-radius: 7px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    outline: none;
+  }
+
+  .search-box input:focus {
+    border-color: var(--accent-blue);
+  }
+
+  .clear-btn {
+    position: absolute;
+    right: 6px;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    color: var(--text-muted);
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .tool-btn {
+    width: 28px;
+    height: 30px;
+    border-radius: 7px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .tool-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .tool-btn.active {
+    border-color: var(--accent-blue);
+    color: var(--accent-blue);
+  }
+
+  .ws-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 2px 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ws-empty {
+    padding: 24px 12px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.5;
+  }
+
+  .ws-row {
+    width: 100%;
+    padding: var(--sidebar-row-margin, 7px) 10px;
+    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--text-secondary);
+    font-size: var(--sidebar-font-size, 13px);
+    text-align: left;
+    transition: background-color 100ms ease, color 100ms ease;
+  }
+
+  .ws-row:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .ws-row.selected {
+    background: var(--bg-active-row);
+    color: var(--text-primary);
+  }
+
+  .ws-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .ws-row:hover .ws-ico,
+  .ws-row.selected .ws-ico {
+    color: var(--text-secondary);
+  }
+
+  .ws-name {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ws-star {
+    color: #f5b942;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+
+  .ws-footer {
+    height: 34px;
+    padding: 0 10px 0 12px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .ws-ctx-menu {
+    position: fixed;
+    z-index: 160;
+    min-width: 196px;
+    padding: 5px;
+    border-radius: 10px;
+    background: #1b1c22;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.62);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .wctx-item {
+    width: 100%;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 90ms ease, color 90ms ease;
+  }
+
+  .wctx-item:hover {
+    background: var(--accent-blue);
+    color: #ffffff;
+  }
+
+  .wctx-item.danger {
+    color: #f87171;
+  }
+
+  .wctx-item.danger:hover {
+    background: rgba(239, 68, 68, 0.22);
+    color: #fecaca;
+  }
+
+  .wctx-ico {
+    width: 14px;
+    text-align: center;
+    font-size: 12px;
+    opacity: 0.88;
+  }
+
+  .wctx-ico.star {
+    color: #f5b942;
+  }
+
+  .wctx-svg {
+    flex-shrink: 0;
+    opacity: 0.88;
+  }
+
+  .wctx-svg.accent-on {
+    color: var(--accent-blue);
+    opacity: 1;
+  }
+
+  .wctx-lbl {
+    flex: 1;
+  }
+
+  .wctx-on {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent-blue) 26%, transparent);
+    color: #ffffff;
+    letter-spacing: 0.04em;
+  }
+
+  .wctx-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: rgba(255, 255, 255, 0.08);
+  }
+</style>

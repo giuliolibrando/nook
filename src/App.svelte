@@ -16,15 +16,115 @@
   import ImportModal from "./components/ImportModal.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import ConnectionContextMenu from "./components/ConnectionContextMenu.svelte";
+  import ConnectionIcon from "./components/ConnectionIcon.svelte";
   import ConnectionActionModal from "./components/ConnectionActionModal.svelte";
   import GroupContextMenu from "./components/GroupContextMenu.svelte";
   import TabContextMenu from "./components/TabContextMenu.svelte";
   import TabActionModal from "./components/TabActionModal.svelte";
   import McpApprovalModal from "./components/McpApprovalModal.svelte";
   import VaultUnlockModal from "./components/VaultUnlockModal.svelte";
+  import WorkspaceModal from "./components/WorkspaceModal.svelte";
+  import WorkspacesHomeView from "./components/WorkspacesHomeView.svelte";
+  import WorkspaceView from "./components/WorkspaceView.svelte";
   import { store } from "./lib/stores.svelte";
 
   let searchInput = $state<HTMLInputElement | null>(null);
+  let splitDropActive = $state(false);
+  let splitPaneDrag = $state<{
+    fromSlot: "primary" | "secondary";
+    title: string;
+    x: number;
+    y: number;
+    overSlot: "primary" | "secondary" | null;
+  } | null>(null);
+
+  function findSplitSlotAtPoint(x: number, y: number): "primary" | "secondary" | null {
+    if (typeof document === "undefined" || !document.elementsFromPoint) return null;
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (el instanceof HTMLElement) {
+        const slot = el.dataset.splitPane;
+        if (slot === "primary" || slot === "secondary") return slot;
+      }
+    }
+    return null;
+  }
+
+  function startSplitPaneDrag(
+    fromSlot: "primary" | "secondary",
+    title: string,
+    e: PointerEvent,
+  ): void {
+    if (e.button !== 0 || typeof window === "undefined" || !store.secondaryTabId) return;
+    if ((e.target as HTMLElement | null)?.closest("button")) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 6) {
+        active = true;
+      }
+      if (active) {
+        const hit = findSplitSlotAtPoint(ev.clientX, ev.clientY);
+        splitPaneDrag = {
+          fromSlot,
+          title,
+          x: ev.clientX,
+          y: ev.clientY,
+          overSlot: hit && hit !== fromSlot ? hit : null,
+        };
+      }
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (active) {
+        const target = findSplitSlotAtPoint(ev.clientX, ev.clientY);
+        splitPaneDrag = null;
+        if (target && target !== fromSlot) {
+          store.swapSplitPanes();
+          store.focusedPane = target;
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
+  function handleSplitDragOver(e: DragEvent): void {
+    const hasConn =
+      Boolean(store.draggingConnectionId) ||
+      Boolean(e.dataTransfer?.types.includes("text/plain"));
+    if (!hasConn) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    splitDropActive = true;
+  }
+
+  function handleSplitDragLeave(e: DragEvent): void {
+    const current = e.currentTarget as HTMLElement | null;
+    const related = e.relatedTarget as Node | null;
+    if (current && related && current.contains(related)) return;
+    splitDropActive = false;
+  }
+
+  function handleSplitDrop(e: DragEvent): void {
+    e.preventDefault();
+    splitDropActive = false;
+    const connId =
+      store.draggingConnectionId || e.dataTransfer?.getData("text/plain") || "";
+    store.draggingConnectionId = null;
+    if (!connId) return;
+    const conn = store.connections.find((c) => c.id === connId);
+    if (!conn) return;
+    store.focusedPane = "secondary";
+    void store.openConnection(conn);
+  }
 
   function paneSlot(tabId: string): "primary" | "secondary" | "hidden" {
     if (tabId === store.activeTabId) return "primary";
@@ -249,10 +349,11 @@
         store.settingsOpen && "hidden",
         store.splitMode === "right" && "split-right",
         store.splitMode === "down" && "split-down",
+        splitPaneDrag && "is-dragging-pane",
       ]}
     >
       {#each store.tabs as tab (tab.id)}
-        {#if paneSlot(tab.id) !== "hidden" || tab.kind === "terminal" || tab.kind === "desktop" || tab.kind === "sftp" || tab.kind === "web"}
+        {#if paneSlot(tab.id) !== "hidden" || tab.kind === "terminal" || tab.kind === "desktop" || tab.kind === "sftp" || tab.kind === "web" || tab.kind === "workspace"}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class={[
@@ -261,37 +362,97 @@
               store.splitMode !== "none" && paneSlot(tab.id) === "primary" && "split-primary",
               store.splitMode !== "none" && paneSlot(tab.id) === "secondary" && "split-secondary",
               store.splitMode !== "none" && store.focusedPane === paneSlot(tab.id) && "pane-focused",
+              store.splitMode !== "none" &&
+                paneSlot(tab.id) === "secondary" &&
+                (splitDropActive || store.pointerOverSplit) &&
+                "drop-active",
+              store.splitMode !== "none" &&
+                splitPaneDrag?.fromSlot === paneSlot(tab.id) &&
+                "dragging-source",
+              store.splitMode !== "none" &&
+                splitPaneDrag?.overSlot === paneSlot(tab.id) &&
+                "drop-active",
             ]}
+            data-split-pane={store.splitMode !== "none" && paneSlot(tab.id) !== "hidden"
+              ? paneSlot(tab.id)
+              : undefined}
+            data-split-drop={store.splitMode !== "none" && paneSlot(tab.id) === "secondary"
+              ? "secondary"
+              : undefined}
             onmousedown={() => {
               const s = paneSlot(tab.id);
               if (s === "primary" || s === "secondary") {
                 store.focusedPane = s;
               }
             }}
+            ondragover={(e) => {
+              if (store.splitMode !== "none" && paneSlot(tab.id) === "secondary") {
+                handleSplitDragOver(e);
+              }
+            }}
+            ondragleave={(e) => {
+              if (store.splitMode !== "none" && paneSlot(tab.id) === "secondary") {
+                handleSplitDragLeave(e);
+              }
+            }}
+            ondrop={(e) => {
+              if (store.splitMode !== "none" && paneSlot(tab.id) === "secondary") {
+                handleSplitDrop(e);
+              }
+            }}
           >
             {#if store.splitMode !== "none" && paneSlot(tab.id) !== "hidden"}
-              <div class="pane-bar">
+              <div
+                class={["pane-bar", store.secondaryTabId && "draggable"]}
+                title={store.secondaryTabId ? "Drag header to swap panes" : undefined}
+                onpointerdown={(e) => {
+                  const s = paneSlot(tab.id);
+                  if (s === "primary" || s === "secondary") {
+                    startSplitPaneDrag(s, splitPaneLabel(tab), e);
+                  }
+                }}
+              >
                 <span class="pane-title">
                   <span class={["pane-dot", splitPaneDotClass(tab)]}></span>
                   {splitPaneLabel(tab)}
                 </span>
-                {#if paneSlot(tab.id) === "secondary"}
-                  <button
-                    class="pane-close"
-                    title="Close Split View"
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      store.closeSplit();
-                    }}
-                  >
-                    ×
-                  </button>
-                {/if}
+                <span class="pane-bar-right">
+                  {#if store.secondaryTabId}
+                    <span class="pane-grip" aria-hidden="true">⋮⋮</span>
+                  {/if}
+                  {#if paneSlot(tab.id) === "primary"}
+                    <button
+                      class="pane-close"
+                      title="Close Pane"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        store.closePrimarySplitPane();
+                      }}
+                    >
+                      ×
+                    </button>
+                  {:else if paneSlot(tab.id) === "secondary"}
+                    <button
+                      class="pane-close"
+                      title="Close Split View"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        store.closeSplit();
+                      }}
+                    >
+                      ×
+                    </button>
+                  {/if}
+                </span>
               </div>
             {/if}
 
             {#if tab.kind === "welcome"}
               <WelcomeView />
+            {:else if tab.kind === "workspaces_home"}
+              <WorkspacesHomeView />
+            {:else if tab.kind === "workspace"}
+              <WorkspaceView {tab} visible={paneSlot(tab.id) !== "hidden"} />
             {:else if tab.kind === "settings"}
               <SettingsView />
             {:else if tab.kind === "desktop"}
@@ -318,40 +479,121 @@
       {#if store.splitMode !== "none" && !store.secondaryTabId}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
-          class={["pane-slot", "split-secondary", store.focusedPane === "secondary" && "pane-focused"]}
+          class={[
+            "pane-slot",
+            "split-secondary",
+            store.focusedPane === "secondary" && "pane-focused",
+            (splitDropActive || store.pointerOverSplit) && "drop-active",
+          ]}
+          data-split-drop="secondary"
           onmousedown={() => (store.focusedPane = "secondary")}
+          ondragover={handleSplitDragOver}
+          ondragleave={handleSplitDragLeave}
+          ondrop={handleSplitDrop}
         >
           <div class="pane-bar">
             <span class="pane-title">
-              <span class="pane-dot green"></span>
-              Select Tab
+              <span class="pane-dot blue"></span>
+              Drag a connection
             </span>
             <button class="pane-close" title="Close Split View" onclick={() => store.closeSplit()}>
               ×
             </button>
           </div>
           <div class="empty-split">
-            <p>Pick a tab or launch a session in this pane</p>
-            <div class="split-actions">
-              <button class="split-btn" onclick={() => void store.openLocalShell()}>
-                + Local Shell
-              </button>
-              <button class="split-btn" onclick={() => (store.quickConnectOpen = true)}>
-                Quick Connect
-              </button>
+            <div class="es-illus" aria-hidden="true">
+              <svg viewBox="0 0 116 86" width="116" height="86" fill="none">
+                <rect
+                  x="10"
+                  y="6"
+                  width="64"
+                  height="64"
+                  rx="10"
+                  stroke="rgba(255, 255, 255, 0.2)"
+                  stroke-width="1.4"
+                  stroke-dasharray="4 4"
+                />
+                <path
+                  d="M78 24c8 1 13 6 14 14"
+                  stroke="rgba(255, 255, 255, 0.35)"
+                  stroke-width="1.35"
+                  stroke-linecap="round"
+                />
+                <path
+                  d="M88.5 34.5 92.2 38.5 95.5 34"
+                  stroke="rgba(255, 255, 255, 0.35)"
+                  stroke-width="1.35"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <rect
+                  x="26"
+                  y="44"
+                  width="74"
+                  height="30"
+                  rx="7"
+                  fill="#1f2128"
+                  stroke="rgba(255, 255, 255, 0.22)"
+                  stroke-width="1.2"
+                />
+                <rect x="35" y="52" width="14" height="6" rx="1.5" stroke="#c8ccd4" stroke-width="1.2" />
+                <circle cx="38.5" cy="55" r="1" fill="#c8ccd4" />
+                <rect x="35" y="60" width="14" height="6" rx="1.5" stroke="#c8ccd4" stroke-width="1.2" />
+                <circle cx="38.5" cy="63" r="1" fill="#c8ccd4" />
+                <rect x="55" y="54" width="32" height="3" rx="1.5" fill="rgba(255, 255, 255, 0.35)" />
+                <rect x="55" y="61" width="22" height="2.6" rx="1.3" fill="rgba(255, 255, 255, 0.18)" />
+                <path
+                  d="M86 62 98 73.5 92.2 74.2 94.5 79.5 91.8 80.7 89.5 75.3 85.8 79.2Z"
+                  fill="#18191f"
+                  stroke="#f4f4f6"
+                  stroke-width="1.3"
+                  stroke-linejoin="round"
+                />
+              </svg>
             </div>
-            {#if store.tabs.length > 1}
-              <div class="tab-picks">
-                {#each store.tabs.filter((t) => t.id !== store.activeTabId) as candidate (candidate.id)}
-                  <button
-                    class="pick-chip"
-                    onclick={() => (store.secondaryTabId = candidate.id)}
-                  >
-                    {candidate.title}
-                  </button>
-                {/each}
+
+            <h3 class="es-title">Drag a connection here</h3>
+            <p class="es-sub">
+              Select a session from the list on the left and drag it into this panel to open it.
+            </p>
+
+            <div class="es-box">
+              <div class="es-hint">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2.2" y="2.2" width="7.2" height="7.2" rx="1.4" />
+                  <rect x="6.6" y="6.6" width="7.2" height="7.2" rx="1.4" fill="var(--bg-app)" />
+                </svg>
+                <span>Or double-click a connection to open it</span>
               </div>
-            {/if}
+              <div class="split-actions">
+                <button
+                  type="button"
+                  class="split-btn"
+                  onclick={() => {
+                    store.focusedPane = "secondary";
+                    store.quickConnectOpen = true;
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                    <path d="M9.2 1.8 3.6 8.9h4.1L6.8 14.2l5.6-7.1H8.3l.9-5.3Z" />
+                  </svg>
+                  <span>Quick Connect</span>
+                </button>
+                <button
+                  type="button"
+                  class="split-btn"
+                  onclick={() => {
+                    store.focusedPane = "secondary";
+                    void store.openLocalShell();
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m3.5 5 3.2 3-3.2 3M8.2 11h4.3" />
+                  </svg>
+                  <span>Local Shell</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       {/if}
@@ -371,6 +613,30 @@
   <TabActionModal />
   <McpApprovalModal />
   <VaultUnlockModal />
+  <WorkspaceModal />
+
+  {#if store.pointerDragConn}
+    <div
+      class="drag-ghost"
+      style={`left: ${store.pointerDragConn.x + 12}px; top: ${store.pointerDragConn.y + 12}px;`}
+      aria-hidden="true"
+    >
+      <ConnectionIcon conn={store.pointerDragConn.conn} />
+      <span class="drag-ghost-name">{store.pointerDragConn.conn.name}</span>
+      <span class="drag-ghost-proto">{store.pointerDragConn.conn.protocol.toUpperCase()}</span>
+    </div>
+  {/if}
+
+  {#if splitPaneDrag}
+    <div
+      class="drag-ghost"
+      style={`left: ${splitPaneDrag.x + 12}px; top: ${splitPaneDrag.y + 12}px;`}
+      aria-hidden="true"
+    >
+      <span class="pane-dot green"></span>
+      <span class="drag-ghost-name">{splitPaneDrag.title}</span>
+    </div>
+  {/if}
 
   {#if store.toast}
     <div class={["toast", store.toast.kind === "error" && "error"]} role="status">
@@ -459,6 +725,48 @@
     border-color: var(--border-strong);
   }
 
+  .pane-slot.split-secondary.drop-active,
+  .pane-slot.split-primary.drop-active {
+    border-color: var(--accent-blue);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-blue) 45%, transparent);
+  }
+
+  .pane-slot.dragging-source {
+    opacity: 0.45;
+  }
+
+  .stage.is-dragging-pane .pane-slot > :not(.pane-bar) {
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .pane-bar.draggable {
+    cursor: grab;
+  }
+
+  .pane-bar.draggable:active {
+    cursor: grabbing;
+  }
+
+  .pane-bar-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .pane-grip {
+    font-size: 12px;
+    letter-spacing: -1px;
+    color: var(--text-muted);
+    opacity: 0.45;
+    transition: opacity 120ms ease;
+  }
+
+  .pane-bar:hover .pane-grip {
+    opacity: 0.9;
+  }
+
   .pane-bar {
     height: 28px;
     padding: 0 8px 0 11px;
@@ -525,37 +833,79 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 12px;
+    gap: 10px;
     color: var(--text-muted);
     padding: 24px;
+    text-align: center;
   }
 
-  .empty-split p {
+  .es-illus {
+    margin-bottom: 4px;
+    opacity: 0.95;
+  }
+
+  .es-title {
     margin: 0;
-    font-size: 13px;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text-primary);
+    letter-spacing: -0.01em;
   }
 
-  .split-actions,
-  .tab-picks {
+  .es-sub {
+    margin: 0;
+    max-width: 310px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--text-muted);
+  }
+
+  .es-box {
+    margin-top: 10px;
+    padding: 14px 18px;
+    border-radius: 10px;
+    border: 1px dashed rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.015);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 11px;
+  }
+
+  .es-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .split-actions {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 8px;
   }
 
-  .split-btn,
-  .pick-chip {
-    padding: 6px 12px;
+  .split-btn {
+    height: 30px;
+    padding: 0 12px;
     border-radius: 7px;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     color: var(--text-primary);
     font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background-color 110ms ease, border-color 110ms ease;
   }
 
-  .split-btn:hover,
-  .pick-chip:hover {
+  .split-btn:hover {
     background: var(--bg-elevated);
+    border-color: rgba(255, 255, 255, 0.22);
   }
 
   .toast {
@@ -577,5 +927,38 @@
 
   .toast.error {
     border-left-color: var(--status-red);
+  }
+
+  .drag-ghost {
+    position: fixed;
+    z-index: 300;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 11px;
+    border-radius: 8px;
+    background: #1f2128;
+    border: 1px solid var(--accent-blue);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .drag-ghost-name {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .drag-ghost-proto {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
   }
 </style>

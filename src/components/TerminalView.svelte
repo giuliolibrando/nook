@@ -24,10 +24,12 @@
     tab,
     visible,
     focused = false,
+    hideMonitoringBar = false,
   }: {
     tab: AppTab;
     visible: boolean;
     focused?: boolean;
+    hideMonitoringBar?: boolean;
   } = $props();
 
   let containerEl = $state<HTMLDivElement | null>(null);
@@ -56,7 +58,9 @@
   );
 
   // Remote host monitoring bar (SSH sessions only)
-  const canMonitor = $derived(tab.protocol === "ssh" && Boolean(tab.connectionId));
+  const canMonitor = $derived(
+    !hideMonitoringBar && tab.protocol === "ssh" && Boolean(tab.connectionId),
+  );
   let monitoringActive = $state(false);
   let monitoringError = $state<string | null>(null);
   let metrics = $state<Extract<MonitoringEventDto, { type: "update" }> | null>(null);

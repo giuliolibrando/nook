@@ -351,6 +351,95 @@ pub(crate) fn pick_directory(title: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// Opens a native OS Save dialog, writes `content` to the chosen path, and returns the saved path
+/// (or `None` if cancelled).
+pub(crate) fn save_text_file(
+    title: &str,
+    default_name: &str,
+    content: &str,
+) -> Result<Option<String>, String> {
+    let chosen: Option<String> = {
+        #[cfg(target_os = "macos")]
+        {
+            let escaped_title = title.replace('\\', "\\\\").replace('"', "\\\"");
+            let escaped_name = default_name.replace('\\', "\\\\").replace('"', "\\\"");
+            let script = format!(
+                "POSIX path of (choose file name with prompt \"{escaped_title}\" default name \"{escaped_name}\")"
+            );
+            let output = Command::new("osascript")
+                .args(["-e", &script])
+                .output()
+                .map_err(|e| format!("Failed to open macOS save dialog: {e}"))?;
+            if output.status.success() {
+                let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                (!path.is_empty()).then_some(path)
+            } else {
+                None
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(output) = Command::new("zenity")
+                .args([
+                    "--file-selection",
+                    "--save",
+                    "--confirm-overwrite",
+                    "--title",
+                    title,
+                    "--filename",
+                    default_name,
+                ])
+                .output()
+                && output.status.success()
+            {
+                let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                (!path.is_empty()).then_some(path)
+            } else if let Ok(output) = Command::new("kdialog")
+                .args(["--getsavefilename", default_name, "--title", title])
+                .output()
+                && output.status.success()
+            {
+                let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                (!path.is_empty()).then_some(path)
+            } else {
+                None
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            let ps = format!(
+                "Add-Type -AssemblyName System.Windows.Forms; \
+                 $d = New-Object System.Windows.Forms.SaveFileDialog; \
+                 $d.Title = '{}'; \
+                 $d.FileName = '{}'; \
+                 $d.Filter = 'JSON files (*.json)|*.json|All files (*.*)|*.*'; \
+                 if ($d.ShowDialog() -eq 'OK') {{ Write-Output $d.FileName }}",
+                title.replace('\'', "''"),
+                default_name.replace('\'', "''"),
+            );
+            let output = Command::new("powershell")
+                .args(["-NoProfile", "-Command", &ps])
+                .output()
+                .map_err(|e| format!("Failed to open Windows save dialog: {e}"))?;
+            if output.status.success() {
+                let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                (!path.is_empty()).then_some(path)
+            } else {
+                None
+            }
+        }
+    };
+
+    let Some(path) = chosen else {
+        return Ok(None);
+    };
+
+    std::fs::write(&path, content).map_err(|e| format!("Failed to write file {path}: {e}"))?;
+    Ok(Some(path))
+}
+
 pub(crate) fn execute_importer(
     source_id: &str,
     file_path: Option<&Path>,

@@ -3,6 +3,7 @@
   import ConnectionIcon from "./ConnectionIcon.svelte";
   import SnippetsPanel from "./SnippetsPanel.svelte";
   import ActivitiesPanel from "./ActivitiesPanel.svelte";
+  import WorkspacesPanel from "./WorkspacesPanel.svelte";
   import { store } from "../lib/stores.svelte";
 
   let { searchInput = $bindable<HTMLInputElement | null>(null) } = $props();
@@ -100,6 +101,8 @@
       <SnippetsPanel />
     {:else if store.activeRail === "activities"}
       <ActivitiesPanel />
+    {:else if store.activeRail === "workspaces"}
+      <WorkspacesPanel />
     {:else}
       <div class="search-row">
         <div class="search-box">
@@ -324,7 +327,8 @@
                 dragOverUngroupedId === conn.id && "drop-before",
               ]}
               style="padding-left: {tree.roots.length > 0 ? 28 : 12}px"
-              draggable="true"
+              draggable={store.splitMode === "none"}
+              onpointerdown={(e) => store.startConnectionPointerDrag(conn, e)}
               ondragstart={(e) => {
                 store.draggingConnectionId = conn.id;
                 e.dataTransfer?.setData("text/plain", conn.id);

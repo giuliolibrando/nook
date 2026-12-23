@@ -1,0 +1,818 @@
+<script lang="ts">
+  import CustomLayoutEditor from "./CustomLayoutEditor.svelte";
+  import { countCustomPanes, createDefaultCustomLayout } from "../lib/customLayout";
+  import { store } from "../lib/stores.svelte";
+  import type { ConnectionDto, CustomLayoutNode, WorkspaceLayout } from "../lib/types";
+
+  interface LayoutDef {
+    id: WorkspaceLayout;
+    title: string;
+    desc: string;
+    maxHosts: number;
+  }
+
+  const LAYOUTS: LayoutDef[] = [
+    {
+      id: "dual_horizontal",
+      title: "Dual Horizontal Split",
+      desc: "Two stacked horizontal terminal panes split evenly",
+      maxHosts: 2,
+    },
+    {
+      id: "triple_horizontal",
+      title: "Triple Horizontal Split",
+      desc: "Horizontal multi-pane layout with three stacked panes",
+      maxHosts: 3,
+    },
+    {
+      id: "grid_2x2",
+      title: "2x2 Grid Layout",
+      desc: "Four terminal panes arranged in a 2x2 grid",
+      maxHosts: 4,
+    },
+    {
+      id: "split_stack",
+      title: "Split Stack Layout",
+      desc: "Stacked terminal layout with primary and secondary views",
+      maxHosts: 3,
+    },
+  ];
+
+  let step = $state<1 | 2>(1);
+  let name = $state("");
+  let layout = $state<WorkspaceLayout>("triple_horizontal");
+  let customLayout = $state<CustomLayoutNode>(createDefaultCustomLayout());
+  let selectedIds = $state<string[]>([]);
+  let hostQuery = $state("");
+  let groupFilter = $state<string>("all");
+  let tagFilter = $state<string>("all");
+
+  const open = $derived(store.workspaceModalOpen);
+  const editing = $derived(store.editingWorkspace);
+
+  $effect(() => {
+    if (open) {
+      step = 1;
+      hostQuery = "";
+      groupFilter = "all";
+      tagFilter = "all";
+      if (editing) {
+        name = editing.name;
+        layout = editing.layout;
+        customLayout = editing.customLayout
+          ? structuredClone(editing.customLayout)
+          : createDefaultCustomLayout();
+        selectedIds = [...editing.connectionIds];
+      } else {
+        name = "";
+        layout = "triple_horizontal";
+        customLayout = createDefaultCustomLayout();
+        selectedIds = [];
+      }
+    }
+  });
+
+  const activeLayout = $derived(
+    layout === "custom"
+      ? {
+          id: "custom" as const,
+          title: "Custom Layout",
+          desc: "Custom split layout",
+          maxHosts: countCustomPanes(customLayout),
+        }
+      : (LAYOUTS.find((l) => l.id === layout) ?? LAYOUTS[0]),
+  );
+
+  const groupPathMap = $derived.by(() => {
+    const byId = new Map(store.groups.map((g) => [g.id, g]));
+    const cache = new Map<string, string>();
+    const resolve = (id: string): string => {
+      const hit = cache.get(id);
+      if (hit !== undefined) return hit;
+      const g = byId.get(id);
+      if (!g) return "";
+      const path = g.parent_id ? `${resolve(g.parent_id)}/${g.name}` : g.name;
+      cache.set(id, path);
+      return path;
+    };
+    for (const g of store.groups) resolve(g.id);
+    return cache;
+  });
+
+  const availableGroups = $derived.by(() => {
+    const paths = new Set<string>();
+    for (const c of store.connections) {
+      if (c.group_id) {
+        const p = groupPathMap.get(c.group_id);
+        if (p) paths.add(p);
+      }
+    }
+    return Array.from(paths).sort((a, b) => a.localeCompare(b));
+  });
+
+  const availableTags = $derived.by(() => {
+    const tags = new Set<string>();
+    for (const c of store.connections) {
+      for (const t of c.tags) {
+        if (t.trim()) tags.add(t.trim());
+      }
+    }
+    return Array.from(tags).sort((a, b) => a.localeCompare(b));
+  });
+
+  const filteredConnections = $derived.by(() => {
+    const q = hostQuery.trim().toLowerCase();
+    return store.connections.filter((c) => {
+      const gPath = c.group_id ? (groupPathMap.get(c.group_id) ?? "") : "";
+      if (groupFilter !== "all" && gPath !== groupFilter) return false;
+      if (tagFilter !== "all" && !c.tags.includes(tagFilter)) return false;
+      if (q) {
+        const hay = `${c.name} ${c.host} ${gPath} ${c.tags.join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  });
+
+  function groupLabel(conn: ConnectionDto): string {
+    return conn.group_id ? (groupPathMap.get(conn.group_id) ?? "Ungrouped") : "Ungrouped";
+  }
+
+  function toggleHost(id: string): void {
+    if (selectedIds.includes(id)) {
+      selectedIds = selectedIds.filter((x) => x !== id);
+      return;
+    }
+    if (selectedIds.length >= activeLayout.maxHosts) {
+      store.showToast(
+        `${activeLayout.title} supports up to ${activeLayout.maxHosts} hosts`,
+        "error",
+      );
+      return;
+    }
+    selectedIds = [...selectedIds, id];
+  }
+
+  function goToStep2(): void {
+    if (!name.trim()) return;
+    if (selectedIds.length > activeLayout.maxHosts) {
+      selectedIds = selectedIds.slice(0, activeLayout.maxHosts);
+    }
+    step = 2;
+  }
+
+  function finish(): void {
+    if (selectedIds.length !== activeLayout.maxHosts) return;
+    store.saveWorkspace({
+      id: editing?.id ?? null,
+      name: name.trim() || activeLayout.title,
+      layout,
+      customLayout: layout === "custom" ? customLayout : undefined,
+      connectionIds: selectedIds,
+    });
+    store.closeWorkspaceModal();
+  }
+</script>
+
+{#if open}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="wm-backdrop" onclick={() => store.closeWorkspaceModal()}>
+    <div
+      class="wm-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="wm-title"
+      tabindex="-1"
+      onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) => {
+        if (e.key === "Escape") store.closeWorkspaceModal();
+      }}
+    >
+      <div class="wm-header">
+        <h3 id="wm-title">{editing ? "Edit Workspace" : "New Workspace"}</h3>
+        <button
+          type="button"
+          class="wm-close"
+          aria-label="Close"
+          onclick={() => store.closeWorkspaceModal()}
+        >
+          ×
+        </button>
+      </div>
+
+      {#if step === 1}
+        <div class="wm-body">
+          <label class="wm-name-field">
+            <span>Workspace Name</span>
+            <input
+              type="text"
+              placeholder="e.g., Development Cluster"
+              bind:value={name}
+              required
+              onkeydown={(e) => {
+                if (e.key === "Enter" && name.trim()) {
+                  e.preventDefault();
+                  goToStep2();
+                }
+              }}
+            />
+          </label>
+
+          {#if layout === "custom"}
+            <CustomLayoutEditor bind:root={customLayout} />
+          {:else}
+            <div class="wm-grid" role="radiogroup" aria-label="Workspace layout">
+              {#each LAYOUTS as item (item.id)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={layout === item.id}
+                  class={["wm-card", layout === item.id && "selected"]}
+                  onclick={() => (layout = item.id)}
+                >
+                  <div class="wm-wireframe" aria-hidden="true">
+                    {#if item.id === "dual_horizontal"}
+                      <svg viewBox="0 0 112 72" width="112" height="72" fill="none">
+                        <rect x="4" y="4" width="104" height="64" rx="7" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" />
+                        <rect x="9" y="9" width="94" height="25" rx="3.5" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                        <rect x="9" y="38" width="94" height="25" rx="3.5" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                      </svg>
+                    {:else if item.id === "triple_horizontal"}
+                      <svg viewBox="0 0 112 72" width="112" height="72" fill="none">
+                        <rect x="4" y="4" width="104" height="64" rx="7" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" />
+                        <rect x="9" y="9" width="94" height="15.5" rx="3" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                        <rect x="9" y="28.2" width="94" height="15.5" rx="3" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                        <rect x="9" y="47.5" width="94" height="15.5" rx="3" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                      </svg>
+                    {:else if item.id === "grid_2x2"}
+                      <svg viewBox="0 0 112 72" width="112" height="72" fill="none">
+                        <rect x="4" y="4" width="104" height="64" rx="7" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" />
+                        <rect x="9" y="9" width="45" height="25" rx="3.5" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                        <rect x="58" y="9" width="45" height="25" rx="3.5" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                        <rect x="9" y="38" width="45" height="25" rx="3.5" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                        <rect x="58" y="38" width="45" height="25" rx="3.5" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                      </svg>
+                    {:else}
+                      <svg viewBox="0 0 112 72" width="112" height="72" fill="none">
+                        <rect x="4" y="4" width="104" height="64" rx="7" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" />
+                        <rect x="9" y="9" width="94" height="25" rx="3.5" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                        <rect x="9" y="38" width="45" height="25" rx="3.5" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                        <rect x="58" y="38" width="45" height="25" rx="3.5" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-opacity="0.28" stroke-width="1" />
+                      </svg>
+                    {/if}
+                  </div>
+                  <strong class="wm-card-title">{item.title}</strong>
+                  <span class="wm-card-desc">{item.desc}</span>
+                </button>
+              {/each}
+
+              <button
+                type="button"
+                class="wm-card custom-btn"
+                onclick={() => {
+                  layout = "custom";
+                }}
+              >
+                <span class="custom-plus" aria-hidden="true">+</span>
+                <strong class="wm-card-title">Create Custom Workspace</strong>
+                <span class="wm-card-desc">
+                  Build a multi-window layout with split panes and server groups from scratch
+                </span>
+              </button>
+            </div>
+          {/if}
+        </div>
+
+        <div class="wm-footer">
+          <span class="wm-step">Step 1 of 2</span>
+          <div class="wm-actions">
+            <button type="button" class="wm-btn" onclick={() => store.closeWorkspaceModal()}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="wm-btn primary"
+              disabled={!name.trim()}
+              onclick={goToStep2}
+            >
+              Next: Configure Hosts
+            </button>
+          </div>
+        </div>
+      {:else}
+        <div class="wm-body">
+          <div class="wm-hosts-head">Configure Hosts</div>
+
+          <div class="wm-filter-bar">
+            <div class="wm-search">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <circle cx="7.2" cy="7.2" r="4.6" />
+                <path d="M10.8 10.8 14 14" stroke-linecap="round" />
+              </svg>
+              <input type="text" placeholder="Search hosts..." bind:value={hostQuery} />
+            </div>
+
+            <select class="wm-select" aria-label="Filter by group" bind:value={groupFilter}>
+              <option value="all">Filters: All Groups</option>
+              {#each availableGroups as g (g)}
+                <option value={g}>{g}</option>
+              {/each}
+            </select>
+
+            <select class="wm-select" aria-label="Filter by tag" bind:value={tagFilter}>
+              <option value="all">Tags: All</option>
+              {#each availableTags as t (t)}
+                <option value={t}>{t}</option>
+              {/each}
+            </select>
+          </div>
+
+          <div class="wm-table-wrap">
+            <div class="wm-table-head">
+              <span>Select</span>
+              <span>Host Name / Alias</span>
+              <span>Group</span>
+              <span>IP Address / Domain</span>
+              <span>Tags</span>
+            </div>
+            <div class="wm-table-body">
+              {#if filteredConnections.length === 0}
+                <div class="wm-table-empty">
+                  {store.connections.length === 0
+                    ? "No connections configured yet. Add hosts in Connections first."
+                    : "No matching hosts found."}
+                </div>
+              {:else}
+                {#each filteredConnections as conn (conn.id)}
+                  <button
+                    type="button"
+                    class={["wm-table-row", selectedIds.includes(conn.id) && "checked"]}
+                    onclick={() => toggleHost(conn.id)}
+                  >
+                    <span class="wm-check-cell">
+                      <span class={["wm-checkbox", selectedIds.includes(conn.id) && "on"]}>
+                        {#if selectedIds.includes(conn.id)}
+                          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M2.2 6.3 4.8 8.7 9.8 3.4" />
+                          </svg>
+                        {/if}
+                      </span>
+                    </span>
+                    <span class="wm-cell-name">{conn.name}</span>
+                    <span class="wm-cell-group">
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3.2l1.4 1.5h5A1.2 1.2 0 0 1 14 5.7v6.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z" />
+                      </svg>
+                      <span>{groupLabel(conn)}</span>
+                    </span>
+                    <span class="wm-cell-host">{conn.host}</span>
+                    <span class="wm-cell-tags">
+                      {#if conn.tags.length > 0}
+                        <span class="wm-tag-pill">{conn.tags[0]}</span>
+                      {:else}
+                        <span class="wm-tag-pill proto">{conn.protocol.toUpperCase()}</span>
+                      {/if}
+                    </span>
+                  </button>
+                {/each}
+              {/if}
+            </div>
+          </div>
+
+          <div class="wm-summary">
+            {selectedIds.length} of {activeLayout.maxHosts} host{selectedIds.length === 1 ? "" : "s"} selected for {activeLayout.title} workspace
+          </div>
+        </div>
+
+        <div class="wm-footer">
+          <span class="wm-step">Step 2 of 2</span>
+          <div class="wm-actions">
+            <button type="button" class="wm-btn" onclick={() => store.closeWorkspaceModal()}>
+              Cancel
+            </button>
+            <button type="button" class="wm-btn" onclick={() => (step = 1)}>
+              Back
+            </button>
+            <button
+              type="button"
+              class="wm-btn primary"
+              disabled={selectedIds.length !== activeLayout.maxHosts}
+              onclick={finish}
+            >
+              {editing ? "Save Workspace" : "Create Workspace"}
+            </button>
+          </div>
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .wm-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 210;
+    background: rgba(0, 0, 0, 0.65);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  .wm-modal {
+    width: 100%;
+    max-width: 680px;
+    border-radius: 14px;
+    background: #17181d;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 28px 68px rgba(0, 0, 0, 0.72);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .wm-header {
+    padding: 16px 20px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .wm-header h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .wm-close {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    color: var(--text-muted);
+    font-size: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .wm-close:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+  }
+
+  .wm-body {
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .wm-name-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 310px;
+  }
+
+  .wm-name-field span {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .wm-name-field input {
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 7px;
+    background: #111216;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    font-size: 13px;
+    outline: none;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .wm-name-field input:focus {
+    border-color: var(--accent-blue);
+  }
+
+  .wm-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .wm-card {
+    position: relative;
+    padding: 14px 13px 13px;
+    border-radius: 10px;
+    background: #1c1d23;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    transition: border-color 120ms ease, background-color 120ms ease;
+  }
+
+  .wm-card:hover {
+    border-color: rgba(255, 255, 255, 0.2);
+    background: #20222a;
+  }
+
+  .wm-card.selected {
+    border-color: var(--accent-blue);
+    background: color-mix(in srgb, var(--accent-blue) 12%, #1c1d23);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 40%, transparent);
+  }
+
+  .wm-wireframe {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #9ca3af;
+    margin-bottom: 4px;
+  }
+
+  .wm-card.selected .wm-wireframe {
+    color: color-mix(in srgb, var(--accent-blue) 70%, #ffffff);
+  }
+
+  .wm-card-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .wm-card-desc {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-muted);
+  }
+
+  .wm-card.custom-btn {
+    border-style: dashed;
+    border-color: rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.02);
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .wm-card.custom-btn:hover {
+    border-color: var(--accent-blue);
+    background: color-mix(in srgb, var(--accent-blue) 10%, #1c1d23);
+  }
+
+  .custom-plus {
+    font-size: 20px;
+    color: var(--text-muted);
+    line-height: 1;
+    margin-bottom: 2px;
+  }
+
+  .wm-hosts-head {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .wm-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .wm-search {
+    flex: 1;
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .wm-search svg {
+    position: absolute;
+    left: 10px;
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
+  .wm-search input {
+    width: 100%;
+    height: 32px;
+    padding: 0 10px 0 30px;
+    border-radius: 7px;
+    background: #111216;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    outline: none;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .wm-search input:focus {
+    border-color: var(--accent-blue);
+  }
+
+  .wm-select {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 7px;
+    background: #111216;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 12px;
+    outline: none;
+  }
+
+  .wm-table-wrap {
+    border-radius: 9px;
+    border: 1px solid var(--border-subtle);
+    background: #131418;
+    overflow: hidden;
+  }
+
+  .wm-table-head,
+  .wm-table-row {
+    display: grid;
+    grid-template-columns: 52px minmax(130px, 1.3fr) minmax(120px, 1.1fr) minmax(110px, 1fr) 92px;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+  }
+
+  .wm-table-head {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .wm-table-body {
+    max-height: 245px;
+    overflow-y: auto;
+  }
+
+  .wm-table-row {
+    width: 100%;
+    border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 90ms ease;
+  }
+
+  .wm-table-row:first-child {
+    border-top: none;
+  }
+
+  .wm-table-row:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .wm-table-row.checked {
+    background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+  }
+
+  .wm-check-cell {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .wm-checkbox {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1.5px solid rgba(255, 255, 255, 0.24);
+    background: #1a1b20;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .wm-checkbox.on {
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
+  }
+
+  .wm-cell-name,
+  .wm-cell-host {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .wm-cell-host {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .wm-cell-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    min-width: 0;
+  }
+
+  .wm-cell-group span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .wm-cell-tags {
+    display: inline-flex;
+    justify-content: flex-start;
+  }
+
+  .wm-tag-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    white-space: nowrap;
+    max-width: 84px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .wm-table-empty {
+    padding: 28px 14px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 12.5px;
+  }
+
+  .wm-summary {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .wm-footer {
+    padding: 13px 20px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .wm-step {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .wm-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .wm-btn {
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .wm-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.11);
+  }
+
+  .wm-btn.primary {
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
+    color: #ffffff;
+  }
+
+  .wm-btn.primary:hover:not(:disabled) {
+    background: var(--accent-blue-hover);
+  }
+
+  .wm-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+</style>

@@ -34,7 +34,7 @@
       id: "general",
       label: "General & Appearance",
       keywords:
-        "general theme light dark system language sidebar width row spacing text size compact double click directional tab close auto hide startup welcome session restore tunnel browser",
+        "general theme light dark system language sidebar width row spacing text size compact double click directional tab close auto hide startup welcome session restore tunnel browser workspace workspaces monitoring bar",
     },
     {
       id: "terminal",
@@ -598,6 +598,22 @@
               class="s-input"
               bind:value={draft.ui_tunnel_browser_start_url}
               onblur={() => void commitSettings()}
+            />
+          </div>
+        </div>
+
+        <div class="s-card">
+          <div class="s-card-title">Workspaces</div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>Show monitoring bar</strong>
+              <span>Display the live CPU, RAM, and Load bar inside workspace split panes</span>
+            </div>
+            <ToggleSwitch
+              bind:checked={draft.ui_workspace_show_monitoring_bar}
+              ariaLabel="Show monitoring bar in workspaces"
+              onchange={() => void commitSettings()}
             />
           </div>
         </div>

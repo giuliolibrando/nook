@@ -103,6 +103,20 @@
             <path d="M2.5 7.5 8 3l5.5 4.5" />
             <path d="M4 6.5V13h3V9.5h2V13h3V6.5" />
           </svg>
+        {:else if tab.kind === "workspaces_home" || tab.kind === "workspace"}
+          <svg
+            class="tab-icon"
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.45"
+            stroke-linejoin="round"
+          >
+            <rect x="2" y="2.5" width="12" height="11" rx="1.4" />
+            <path d="M7.5 2.5v11M7.5 8h6.5" />
+          </svg>
         {:else if tab.kind === "settings"}
           <svg
             class="tab-icon"

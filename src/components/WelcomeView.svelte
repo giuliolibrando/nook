@@ -1,29 +1,95 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import ConnectionIcon from "./ConnectionIcon.svelte";
   import { store } from "../lib/stores.svelte";
+  import type { ConnectionDto, HistoryDto, WorkspaceLayout } from "../lib/types";
 
-  const features = [
-    { icon: "terminal", label: "Embedded SSH, RDP, VNC, SPICE" },
-    { icon: "shield", label: "Secure credential storage" },
-    { icon: "pulse", label: "Remote host monitoring" },
-    { icon: "cloud", label: "Cloud Sync across devices" },
-    { icon: "spark", label: "Expect automation & tasks" },
-    { icon: "folder", label: "Groups, tags, and templates" },
-    { icon: "tunnel", label: "Zero Trust tunnels" },
-    { icon: "code", label: "Command snippets & clusters" },
-  ] as const;
+  onMount(() => {
+    void store.loadHistory();
+  });
 
-  const isMac = $derived(store.platform === "macos");
+  const connById = $derived(new Map(store.connections.map((c) => [c.id, c])));
 
-  const shortcuts = $derived([
-    { label: "New connection", keys: isMac ? "^N" : "Ctrl+N" },
-    { label: "Quick Connect", keys: isMac ? "⌥^Q" : "Ctrl+Shift+Q" },
-    { label: "Command Palette", keys: isMac ? "^P" : "Ctrl+P" },
-    { label: "Local Shell", keys: isMac ? "⌥^T" : "Ctrl+Shift+T" },
-    { label: "Search", keys: isMac ? "^F" : "Ctrl+F" },
-    { label: "Split Down", keys: isMac ? "⇧^H" : "Ctrl+Shift+H" },
-    { label: "Split Right", keys: isMac ? "⇧^S" : "Ctrl+Shift+S" },
-    { label: "Disable shortcuts", keys: isMac ? "⇧⌥^" : "Ctrl+Alt+Shift" },
-  ]);
+  interface RecentItem {
+    key: string;
+    name: string;
+    subtitle: string;
+    timeLabel: string;
+    conn: ConnectionDto | null;
+    isLocal: boolean;
+  }
+
+  function formatRelativeTime(iso: string): string {
+    const ms = Date.parse(iso);
+    if (Number.isNaN(ms)) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (diffSec < 60) return "Just now";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDays = Math.floor(diffHr / 24);
+    if (diffDays === 1) return "Yesterday";
+    if (diffDays < 30) return `${diffDays} days ago`;
+    const diffMonths = Math.floor(diffDays / 30);
+    return `${diffMonths}mo ago`;
+  }
+
+  const recentItems = $derived.by((): RecentItem[] => {
+    const seen = new Set<string>();
+    const out: RecentItem[] = [];
+    for (const h of store.history as HistoryDto[]) {
+      const key = h.connection_id || `${h.protocol}:${h.host}:${h.port}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const conn = h.connection_id ? (connById.get(h.connection_id) ?? null) : null;
+      const isLocal = h.protocol.toLowerCase() === "local" || h.host === "localhost";
+      out.push({
+        key,
+        name: conn?.name || h.connection_name || h.host,
+        subtitle: isLocal
+          ? "Local shell"
+          : `${conn?.host ?? h.host} · ${(conn?.protocol ?? h.protocol).toUpperCase()}`,
+        timeLabel: formatRelativeTime(h.started_at),
+        conn,
+        isLocal,
+      });
+      if (out.length >= 6) break;
+    }
+    return out;
+  });
+
+  const favoriteConnections = $derived(
+    store.connections.filter((c) => c.is_pinned),
+  );
+
+  const favoriteWorkspaces = $derived(
+    store.workspaces.filter((w) => w.favorite),
+  );
+
+  function layoutSubtitle(layout: WorkspaceLayout, count: number): string {
+    const label =
+      layout === "dual_horizontal"
+        ? "Dual Horizontal Split"
+        : layout === "triple_horizontal"
+          ? "Triple Horizontal Split"
+          : layout === "grid_2x2"
+            ? "2x2 Grid Layout"
+            : layout === "custom"
+              ? "Custom Layout"
+              : "Split Stack Layout";
+    return `${label} · ${count} pane${count === 1 ? "" : "s"}`;
+  }
+
+  function openRecent(item: RecentItem): void {
+    if (item.conn) {
+      void store.openConnection(item.conn);
+    } else if (item.isLocal) {
+      void store.openLocalShell();
+    } else {
+      store.quickConnectOpen = true;
+    }
+  }
 </script>
 
 <section class="welcome">
@@ -35,7 +101,6 @@
       <div class="hero-glow-right"></div>
 
       <div class="hero-content">
-        <!-- Nook bold orange arch + center dot logo -->
         <svg class="nook-logo" viewBox="0 0 100 100" width="84" height="84" aria-hidden="true">
           <path
             d="M22 76V46C22 30.536 34.536 18 50 18C65.464 18 78 30.536 78 46V76"
@@ -56,6 +121,7 @@
 
     <div class="actions-row">
       <button
+        type="button"
         class="action-btn primary"
         onclick={() => store.openNewConnectionModal()}
       >
@@ -65,14 +131,14 @@
         <span>New Connection</span>
       </button>
 
-      <button class="action-btn" onclick={() => (store.quickConnectOpen = true)}>
+      <button type="button" class="action-btn" onclick={() => (store.quickConnectOpen = true)}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
           <path d="M8.8 2 4 8.8h4L7.2 14 12 7.2H8L8.8 2Z" />
         </svg>
         <span>Quick Connect</span>
       </button>
 
-      <button class="action-btn" onclick={() => void store.openLocalShell()}>
+      <button type="button" class="action-btn" onclick={() => void store.openLocalShell()}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3.5 5 6.8 8 3.5 11M8.2 11h4.3" />
         </svg>
@@ -80,6 +146,7 @@
       </button>
 
       <button
+        type="button"
         class="action-btn"
         onclick={() => (store.importModalOpen = true)}
       >
@@ -93,71 +160,99 @@
     <div class="cards-grid">
       <div class="info-card">
         <div class="card-header">
-          <h3>Features</h3>
-          <p>Core capabilities &amp; tools</p>
+          <h3>Recent Connections</h3>
+          <p>Quickly reconnect to recently accessed hosts</p>
         </div>
 
-        <ul class="list">
-          {#each features as item (item.label)}
-            <li class="list-row">
-              <span class="feat-icon">
-                {#if item.icon === "terminal"}
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="2" y="3" width="12" height="10" rx="1.6" />
-                    <path d="M4.8 6.5 6.8 8l-2 1.5M8.2 9.5h2.6" />
-                  </svg>
-                {:else if item.icon === "shield"}
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
-                    <path d="M8 2.2 13 4v3.8c0 3-2.1 5-5 6-2.9-1-5-3-5-6V4l5-1.8Z" />
-                  </svg>
-                {:else if item.icon === "pulse"}
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M2 8.5h2.6l1.7-4 2.6 7 1.7-3H14" />
-                  </svg>
-                {:else if item.icon === "cloud"}
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
-                    <path d="M4.5 12h7a2.5 2.5 0 0 0 .3-4.98A3.8 3.8 0 0 0 4.6 6a2.8 2.8 0 0 0-.1 6Z" />
-                  </svg>
-                {:else if item.icon === "spark"}
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-                    <path d="M5.5 8h5M8 5.5v5" />
-                  </svg>
-                {:else if item.icon === "folder"}
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
-                    <path d="M2 4.5A1.2 1.2 0 0 1 3.2 3.3h3l1.4 1.4h5.2A1.2 1.2 0 0 1 14 5.9v5.9a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.5Z" />
-                  </svg>
-                {:else if item.icon === "tunnel"}
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
-                    <path d="M3 11.5a5 5 0 0 1 10 0M5.5 11.5a2.5 2.5 0 0 1 5 0" />
-                    <circle cx="8" cy="11.5" r="0.8" fill="currentColor" stroke="none" />
-                  </svg>
-                {:else}
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M5.5 5 2.5 8l3 3M10.5 5l3 3-3 3M9 3.5 7 12.5" />
-                  </svg>
-                {/if}
-              </span>
-              <span>{item.label}</span>
-            </li>
-          {/each}
-        </ul>
+        {#if recentItems.length === 0}
+          <div class="empty-card">
+            No recent connections yet. Double-click any host in Connections to get started.
+          </div>
+        {:else}
+          <div class="card-list">
+            {#each recentItems as item, idx (item.key)}
+              <button
+                type="button"
+                class="item-row"
+                onclick={() => openRecent(item)}
+              >
+                <span class="item-ico" aria-hidden="true">
+                  {#if item.conn}
+                    <ConnectionIcon conn={item.conn} />
+                  {:else}
+                    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3.5 5 6.8 8 3.5 11M8.2 11h4.3" />
+                    </svg>
+                  {/if}
+                </span>
+                <span class="item-meta">
+                  <strong>{item.name}</strong>
+                  <span>{item.subtitle}</span>
+                </span>
+                <span class="item-time">
+                  {#if idx === 0}
+                    <svg class="reconn-ico" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M13 8a5 5 0 1 1-1.3-3.4L13 6" />
+                      <path d="M13 2.8V6H9.8" />
+                    </svg>
+                  {/if}
+                  <span>{item.timeLabel}</span>
+                </span>
+              </button>
+            {/each}
+          </div>
+        {/if}
       </div>
 
       <div class="info-card">
         <div class="card-header">
-          <h3>Keyboard Shortcuts</h3>
-          <p>Productivity keybindings</p>
+          <h3>Favorites</h3>
+          <p>Starred connections and workspaces</p>
         </div>
 
-        <ul class="list">
-          {#each shortcuts as sc (sc.label)}
-            <li class="list-row shortcut-row">
-              <span>{sc.label}</span>
-              <kbd>{sc.keys}</kbd>
-            </li>
-          {/each}
-        </ul>
+        {#if favoriteConnections.length === 0 && favoriteWorkspaces.length === 0}
+          <div class="empty-card">
+            No favorites yet. Right-click a connection or workspace and add it to Favorites to pin it here.
+          </div>
+        {:else}
+          {#if favoriteConnections.length > 0}
+            <div class="fav-subhead">Connections</div>
+            <div class="card-list">
+              {#each favoriteConnections as conn (conn.id)}
+                <button
+                  type="button"
+                  class="item-row"
+                  onclick={() => void store.openConnection(conn)}
+                >
+                  <span class="fav-star" aria-hidden="true">★</span>
+                  <span class="item-meta">
+                    <strong>{conn.name}</strong>
+                    <span>{conn.host} · {conn.protocol.toUpperCase()}</span>
+                  </span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+
+          {#if favoriteWorkspaces.length > 0}
+            <div class={["fav-subhead", favoriteConnections.length > 0 && "spaced"]}>Workspaces</div>
+            <div class="card-list">
+              {#each favoriteWorkspaces as ws (ws.id)}
+                <button
+                  type="button"
+                  class="item-row"
+                  onclick={() => void store.openWorkspace(ws)}
+                >
+                  <span class="fav-star" aria-hidden="true">★</span>
+                  <span class="item-meta">
+                    <strong>{ws.name}</strong>
+                    <span>{layoutSubtitle(ws.layout, ws.connectionIds.length)}</span>
+                  </span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        {/if}
       </div>
     </div>
   </div>
@@ -268,6 +363,7 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    cursor: pointer;
     transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
   }
 
@@ -295,6 +391,7 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
+    align-items: start;
   }
 
   @media (max-width: 720px) {
@@ -307,7 +404,7 @@
     background: var(--bg-card);
     border: 1px solid var(--border-subtle);
     border-radius: 12px;
-    padding: 18px 20px 10px;
+    padding: 18px 20px 14px;
   }
 
   .card-header h3 {
@@ -323,42 +420,115 @@
     color: var(--text-muted);
   }
 
-  .list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
+  .fav-subhead {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin: 4px 0 6px;
   }
 
-  .list-row {
+  .fav-subhead.spaced {
+    margin-top: 14px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+  }
+
+  .card-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .item-row {
+    width: 100%;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 2px;
+    gap: 11px;
+    padding: 9px 8px;
+    margin: 0 -8px;
+    width: calc(100% + 16px);
+    border-radius: 8px;
+    border: none;
     border-top: 1px solid rgba(255, 255, 255, 0.05);
-    color: var(--text-secondary);
-    font-size: 13px;
+    background: transparent;
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 110ms ease;
   }
 
-  .list-row:first-child {
+  .item-row:first-child {
     border-top: none;
   }
 
-  .feat-icon {
-    color: var(--text-muted);
+  .item-row:hover {
+    background: rgba(255, 255, 255, 0.045);
+  }
+
+  .item-ico {
+    width: 20px;
+    height: 20px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    color: var(--text-secondary);
     flex-shrink: 0;
   }
 
-  .shortcut-row {
-    justify-content: space-between;
+  .fav-star {
+    width: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #f5b942;
+    font-size: 14px;
+    flex-shrink: 0;
   }
 
-  kbd {
-    font-family: var(--font-mono);
+  .item-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .item-meta strong {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .item-meta span {
     font-size: 11.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .item-time {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .reconn-ico {
     color: var(--text-secondary);
-    letter-spacing: 0.04em;
+  }
+
+  .empty-card {
+    padding: 18px 6px 10px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text-muted);
   }
 </style>

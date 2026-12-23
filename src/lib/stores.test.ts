@@ -250,7 +250,7 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
   it("manages Split View (toggleSplit, selectTab routing across panes, closeSplit)", () => {
     store.toggleSplit("right");
     expect(store.splitMode).toBe("right");
-    expect(store.secondaryTabId).toBe("welcome");
+    expect(store.secondaryTabId).toBeNull();
     expect(store.focusedPane).toBe("secondary");
 
     // Selecting another tab while secondary pane is focused assigns it to secondary pane

@@ -1,0 +1,420 @@
+<script lang="ts">
+  import TerminalView from "./TerminalView.svelte";
+  import RemoteDesktopView from "./RemoteDesktopView.svelte";
+  import SftpBrowserView from "./SftpBrowserView.svelte";
+  import WorkspaceCustomTree from "./WorkspaceCustomTree.svelte";
+  import { collectPaneIds } from "../lib/customLayout";
+  import { store } from "../lib/stores.svelte";
+  import type { AppTab } from "../lib/types";
+
+  let {
+    tab,
+    visible,
+  }: {
+    tab: AppTab;
+    visible: boolean;
+  } = $props();
+
+  let focusedPaneId = $state<string | null>(null);
+  let dragState = $state<{
+    fromPaneId: string;
+    title: string;
+    x: number;
+    y: number;
+    overPaneId: string | null;
+  } | null>(null);
+
+  const panes = $derived(tab.workspacePanes ?? []);
+  const layout = $derived(tab.workspaceLayout ?? "dual_horizontal");
+  const customRoot = $derived(tab.workspaceCustomLayout ?? null);
+  const customPaneIdToIndex = $derived(
+    customRoot
+      ? new Map(collectPaneIds(customRoot).map((id, idx) => [id, idx]))
+      : new Map<string, number>(),
+  );
+
+  $effect(() => {
+    if (panes.length > 0 && (!focusedPaneId || !panes.some((p) => p.paneId === focusedPaneId))) {
+      focusedPaneId = panes[0].paneId;
+    }
+  });
+
+  function dotClass(status: AppTab["status"]): string {
+    if (status === "connected") return "green";
+    if (status === "connecting") return "amber";
+    return "red";
+  }
+
+  function findPaneIdAtPoint(x: number, y: number): string | null {
+    if (typeof document === "undefined" || !document.elementsFromPoint) return null;
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (el instanceof HTMLElement && el.dataset.wsPaneId) {
+        return el.dataset.wsPaneId;
+      }
+    }
+    return null;
+  }
+
+  function startPaneDrag(paneId: string, title: string, e: PointerEvent): void {
+    if (e.button !== 0 || typeof window === "undefined") return;
+    if ((e.target as HTMLElement | null)?.closest("button")) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 6) {
+        active = true;
+      }
+      if (active) {
+        const hit = findPaneIdAtPoint(ev.clientX, ev.clientY);
+        dragState = {
+          fromPaneId: paneId,
+          title,
+          x: ev.clientX,
+          y: ev.clientY,
+          overPaneId: hit && hit !== paneId ? hit : null,
+        };
+      }
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (active) {
+        const targetPaneId = findPaneIdAtPoint(ev.clientX, ev.clientY);
+        dragState = null;
+        if (targetPaneId && targetPaneId !== paneId) {
+          store.swapWorkspacePanes(tab.id, paneId, targetPaneId);
+          focusedPaneId = paneId;
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+</script>
+
+{#if layout === "custom" && customRoot}
+  <div class={["ws-custom-root", !visible && "hidden", dragState && "is-dragging"]}>
+    <WorkspaceCustomTree
+      node={customRoot}
+      paneIdToIndex={customPaneIdToIndex}
+      {panes}
+      workspaceTab={tab}
+      {visible}
+      {focusedPaneId}
+      dragFromPaneId={dragState?.fromPaneId ?? null}
+      dragOverPaneId={dragState?.overPaneId ?? null}
+      onfocus={(id) => (focusedPaneId = id)}
+      onstartDrag={startPaneDrag}
+    />
+  </div>
+{:else}
+<div class={["ws-grid", `layout-${layout}`, !visible && "hidden", dragState && "is-dragging"]}>
+  {#each panes as pane, idx (pane.paneId)}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class={[
+        "ws-pane",
+        layout === "split_stack" && idx === 0 && "span-full",
+        focusedPaneId === pane.paneId && "focused",
+        pane.tab.broadcast && "broadcast-on",
+        dragState?.fromPaneId === pane.paneId && "dragging-source",
+        dragState?.overPaneId === pane.paneId && "drop-target",
+      ]}
+      data-ws-pane-id={pane.paneId}
+      onmousedown={() => (focusedPaneId = pane.paneId)}
+    >
+      <div
+        class="ws-pane-bar"
+        title="Drag header to swap pane position"
+        onpointerdown={(e) => startPaneDrag(pane.paneId, pane.tab.title, e)}
+      >
+        <span class="ws-pane-title">
+          <span class={["ws-pane-dot", dotClass(pane.tab.status)]}></span>
+          <span>
+            {pane.tab.title}{pane.tab.protocol ? ` (${pane.tab.protocol.toUpperCase()})` : ""}
+          </span>
+        </span>
+        <span class="ws-pane-right">
+          {#if pane.tab.kind === "terminal" && (tab.broadcast || pane.tab.broadcast)}
+            <button
+              type="button"
+              class={["ws-bc-pill", pane.tab.broadcast && "on"]}
+              title={pane.tab.broadcast
+                ? "Included in Broadcast Command (click to exclude this terminal)"
+                : "Excluded from Broadcast Command (click to include)"}
+              onclick={(e) => {
+                e.stopPropagation();
+                store.toggleWorkspacePaneBroadcast(tab.id, pane.paneId);
+              }}
+            >
+              <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
+                <path d="M5.4 5.4a3.7 3.7 0 0 0 0 5.2M10.6 5.4a3.7 3.7 0 0 1 0 5.2" stroke-linecap="round" />
+              </svg>
+              <span>{pane.tab.broadcast ? "BROADCAST" : "MUTED"}</span>
+            </button>
+          {/if}
+          <span class="ws-drag-grip" aria-hidden="true">⋮⋮</span>
+        </span>
+      </div>
+
+      <div class="ws-pane-body">
+        {#if pane.tab.kind === "desktop"}
+          <RemoteDesktopView
+            tab={pane.tab}
+            {visible}
+            focused={visible && focusedPaneId === pane.paneId}
+          />
+        {:else if pane.tab.kind === "sftp"}
+          <SftpBrowserView tab={pane.tab} {visible} />
+        {:else if pane.tab.sessionId}
+          <TerminalView
+            tab={pane.tab}
+            {visible}
+            focused={visible && focusedPaneId === pane.paneId}
+            hideMonitoringBar={!store.settings.ui_workspace_show_monitoring_bar}
+          />
+        {:else}
+          <div class="ws-pane-placeholder">
+            {pane.tab.status === "exited" ? "Connection failed" : "Connecting…"}
+          </div>
+        {/if}
+      </div>
+    </div>
+  {/each}
+</div>
+{/if}
+
+{#if dragState}
+  <div
+    class="ws-drag-ghost"
+    style={`left: ${dragState.x + 12}px; top: ${dragState.y + 12}px;`}
+    aria-hidden="true"
+  >
+    <span class="ws-pane-dot green"></span>
+    <span>{dragState.title}</span>
+  </div>
+{/if}
+
+<style>
+  .ws-custom-root {
+    flex: 1;
+    display: flex;
+    padding: 5px;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-app);
+  }
+
+  .ws-custom-root.hidden {
+    display: none;
+  }
+
+  .ws-custom-root.is-dragging :global(.ws-pane-body) {
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .ws-grid {
+    flex: 1;
+    display: grid;
+    gap: 5px;
+    padding: 5px;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-app);
+  }
+
+  .ws-grid.hidden {
+    display: none;
+  }
+
+  .ws-grid.layout-dual_horizontal {
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .ws-grid.layout-triple_horizontal {
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(3, minmax(0, 1fr));
+  }
+
+  .ws-grid.layout-grid_2x2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .ws-grid.layout-split_stack {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .ws-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+    background: var(--bg-app);
+  }
+
+  .ws-pane.span-full {
+    grid-column: 1 / -1;
+  }
+
+  .ws-pane.focused {
+    border-color: var(--border-strong);
+  }
+
+  .ws-pane.broadcast-on {
+    border-color: color-mix(in srgb, var(--accent-blue) 62%, var(--border-subtle));
+  }
+
+  .ws-pane-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .ws-bc-pill {
+    height: 18px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-muted);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+
+  .ws-bc-pill.on {
+    background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+    border-color: color-mix(in srgb, var(--accent-blue) 65%, transparent);
+    color: #dbeafe;
+  }
+
+  .ws-pane.dragging-source {
+    opacity: 0.45;
+  }
+
+  .ws-pane.drop-target {
+    border-color: var(--accent-blue);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-blue) 50%, transparent);
+  }
+
+  .ws-pane-bar {
+    height: 26px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg-chrome);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+    cursor: grab;
+  }
+
+  .ws-pane-bar:active {
+    cursor: grabbing;
+  }
+
+  .ws-drag-grip {
+    font-size: 12px;
+    letter-spacing: -1px;
+    color: var(--text-muted);
+    opacity: 0.45;
+    transition: opacity 120ms ease;
+  }
+
+  .ws-pane-bar:hover .ws-drag-grip {
+    opacity: 0.9;
+  }
+
+  .ws-drag-ghost {
+    position: fixed;
+    z-index: 320;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 11px;
+    border-radius: 7px;
+    background: #1f2128;
+    border: 1px solid var(--accent-blue);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .ws-pane.focused .ws-pane-bar {
+    color: var(--text-primary);
+  }
+
+  .ws-pane-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .ws-pane-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .ws-pane-dot.green {
+    background: var(--status-green);
+  }
+
+  .ws-pane-dot.amber {
+    background: var(--status-amber);
+  }
+
+  .ws-pane-dot.red {
+    background: var(--status-red);
+  }
+
+  .ws-pane-body {
+    flex: 1;
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .ws-grid.is-dragging .ws-pane-body {
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .ws-pane-placeholder {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+</style>

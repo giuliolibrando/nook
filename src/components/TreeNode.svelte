@@ -223,7 +223,8 @@
           dragOverConnId === conn.id && "drop-before",
         ]}
         style="padding-left: {TREE_BASE_PAD + (depth + 1) * TREE_INDENT_STEP + TREE_ICON_OFFSET}px"
-        draggable="true"
+        draggable={store.splitMode === "none"}
+        onpointerdown={(e) => store.startConnectionPointerDrag(conn, e)}
         ondragstart={(e) => handleConnDragStart(e, conn)}
         ondragend={handleConnDragEnd}
         ondragover={(e) => handleConnDragOver(e, conn)}

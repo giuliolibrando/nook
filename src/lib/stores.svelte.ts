@@ -18,6 +18,7 @@ import {
   deleteVaultProfile,
   duplicateConnection,
   duplicateConnectionRange,
+  exportTextFile,
   getConnectionCommandPreview,
   getHistory,
   getInventory,
@@ -25,6 +26,7 @@ import {
   getSettings,
   getSnippets,
   getVaultStatus,
+  isTauriRuntime,
   lockVaultBackend,
   lockVaultProfile,
   moveConnection,
@@ -59,6 +61,7 @@ import type {
   ConnectionDetailDto,
   ConnectionDto,
   CreateDynamicGroupInput,
+  CustomLayoutNode,
   DesktopTabConfig,
   GroupDto,
   GroupTreeNode,
@@ -79,7 +82,60 @@ import type {
   SplitMode,
   UpdateCheckDto,
   VaultStatusDto,
+  WorkspaceDto,
+  WorkspaceLayout,
+  WorkspacePaneItem,
 } from "./types";
+
+import { isValidCustomLayout } from "./customLayout";
+
+const WORKSPACES_STORAGE_KEY = "nook.workspaces.v1";
+
+function loadStoredWorkspaces(): WorkspaceDto[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(WORKSPACES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (w): w is WorkspaceDto =>
+          w &&
+          typeof w.id === "string" &&
+          typeof w.name === "string" &&
+          typeof w.layout === "string" &&
+          Array.isArray(w.connectionIds),
+      )
+      .map((w) => ({
+        id: w.id,
+        name: w.name,
+        layout: ([
+          "dual_horizontal",
+          "triple_horizontal",
+          "grid_2x2",
+          "split_stack",
+          "custom",
+        ].includes(w.layout)
+          ? w.layout
+          : "dual_horizontal") as WorkspaceLayout,
+        customLayout: isValidCustomLayout(w.customLayout) ? w.customLayout : undefined,
+        connectionIds: w.connectionIds.filter((id): id is string => typeof id === "string"),
+        favorite: Boolean(w.favorite),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function persistStoredWorkspaces(list: WorkspaceDto[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage failures.
+  }
+}
 
 class NookStore {
   configDir = $state("");
@@ -130,6 +186,9 @@ class NookStore {
   groupModalInitialKind = $state<"standard" | "proxmox" | "script">("standard");
   groupModalInitialParentId = $state<string | null>(null);
   editingGroup = $state<GroupDto | null>(null);
+  workspaces = $state<WorkspaceDto[]>(loadStoredWorkspaces());
+  workspaceModalOpen = $state(false);
+  editingWorkspace = $state<WorkspaceDto | null>(null);
   newConnectionPickerOpen = $state(false);
   newConnectionInitialProtocol = $state<{ id: string; port: number } | null>(null);
   newConnectionInitialGroupId = $state<string | null>(null);
@@ -141,6 +200,8 @@ class NookStore {
   groupContextMenu = $state<{ x: number; y: number; group: GroupDto } | null>(null);
   tabContextMenu = $state<{ x: number; y: number; tab: AppTab } | null>(null);
   draggingConnectionId = $state<string | null>(null);
+  pointerDragConn = $state<{ conn: ConnectionDto; x: number; y: number } | null>(null);
+  pointerOverSplit = $state(false);
   tabActionModal = $state<{
     kind: "rename_tab" | "set_group" | "share_ai" | "manage_access" | "terminal_theme";
     tab: AppTab;
@@ -1616,17 +1677,81 @@ class NookStore {
       return;
     }
     this.splitMode = mode;
-    if (!this.secondaryTabId || this.secondaryTabId === this.activeTabId) {
-      const other = this.tabs.find((t) => t.id !== this.activeTabId);
-      this.secondaryTabId = other ? other.id : null;
+    if (this.secondaryTabId === this.activeTabId) {
+      this.secondaryTabId = null;
     }
     this.focusedPane = "secondary";
+  }
+
+  startConnectionPointerDrag(conn: ConnectionDto, e: PointerEvent): void {
+    if (e.button !== 0 || typeof window === "undefined") return;
+    // Only engage pointer-drag when split view is open so standard HTML5 sidebar D&D keeps working smoothly.
+    if (this.splitMode === "none") return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+
+    const isOverSecondary = (x: number, y: number): boolean => {
+      if (typeof document === "undefined" || !document.elementsFromPoint) return false;
+      return document
+        .elementsFromPoint(x, y)
+        .some((el) => el instanceof HTMLElement && el.dataset.splitDrop === "secondary");
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!active && Math.hypot(dx, dy) >= 6) {
+        active = true;
+        this.draggingConnectionId = conn.id;
+      }
+      if (active) {
+        this.pointerDragConn = { conn, x: ev.clientX, y: ev.clientY };
+        this.pointerOverSplit = isOverSecondary(ev.clientX, ev.clientY);
+      }
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (active) {
+        const droppedOnSplit = isOverSecondary(ev.clientX, ev.clientY);
+        this.pointerDragConn = null;
+        this.pointerOverSplit = false;
+        this.draggingConnectionId = null;
+        if (droppedOnSplit) {
+          this.focusedPane = "secondary";
+          void this.openConnection(conn);
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   }
 
   closeSplit(): void {
     this.splitMode = "none";
     this.secondaryTabId = null;
     this.focusedPane = "primary";
+  }
+
+  closePrimarySplitPane(): void {
+    if (this.secondaryTabId) {
+      this.activeTabId = this.secondaryTabId;
+    }
+    this.splitMode = "none";
+    this.secondaryTabId = null;
+    this.focusedPane = "primary";
+  }
+
+  swapSplitPanes(): void {
+    if (this.splitMode === "none" || !this.secondaryTabId) return;
+    const prevPrimary = this.activeTabId;
+    this.activeTabId = this.secondaryTabId;
+    this.secondaryTabId = prevPrimary;
   }
 
   private activateNewTab(tab: AppTab): void {
@@ -1658,6 +1783,394 @@ class NookStore {
     };
     this.tabs = [tab, ...this.tabs];
     this.selectTab(tab.id);
+  }
+
+  openWorkspacesHomeTab(): void {
+    this.settingsOpen = false;
+    const existing = this.tabs.find((t) => t.kind === "workspaces_home");
+    if (existing) {
+      this.selectTab(existing.id);
+      return;
+    }
+    const tab: AppTab = {
+      id: "workspaces-home",
+      kind: "workspaces_home",
+      title: "Workspaces",
+      status: "connected",
+    };
+    this.activateNewTab(tab);
+  }
+
+  openNewWorkspaceModal(): void {
+    this.editingWorkspace = null;
+    this.workspaceModalOpen = true;
+  }
+
+  openEditWorkspaceModal(ws: WorkspaceDto): void {
+    this.editingWorkspace = ws;
+    this.workspaceModalOpen = true;
+  }
+
+  closeWorkspaceModal(): void {
+    this.workspaceModalOpen = false;
+    this.editingWorkspace = null;
+  }
+
+  saveWorkspace(input: {
+    id?: string | null;
+    name: string;
+    layout: WorkspaceLayout;
+    customLayout?: CustomLayoutNode;
+    connectionIds: string[];
+  }): WorkspaceDto {
+    const trimmed = input.name.trim() || "Untitled Workspace";
+    const customLayout = input.layout === "custom" ? input.customLayout : undefined;
+    if (input.id) {
+      const updated = this.workspaces.map((w) =>
+        w.id === input.id
+          ? {
+              ...w,
+              name: trimmed,
+              layout: input.layout,
+              customLayout,
+              connectionIds: [...input.connectionIds],
+            }
+          : w,
+      );
+      this.workspaces = updated;
+      persistStoredWorkspaces(updated);
+      const found = updated.find((w) => w.id === input.id)!;
+      this.showToast(`Workspace "${trimmed}" updated`);
+      return found;
+    }
+    const created: WorkspaceDto = {
+      id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: trimmed,
+      layout: input.layout,
+      customLayout,
+      connectionIds: [...input.connectionIds],
+      favorite: false,
+    };
+    this.workspaces = [...this.workspaces, created];
+    persistStoredWorkspaces(this.workspaces);
+    this.showToast(`Workspace "${trimmed}" created`);
+    return created;
+  }
+
+  cloneWorkspace(ws: WorkspaceDto): WorkspaceDto {
+    const cloned: WorkspaceDto = {
+      id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: `${ws.name} (Copy)`,
+      layout: ws.layout,
+      customLayout: ws.customLayout ? structuredClone(ws.customLayout) : undefined,
+      connectionIds: [...ws.connectionIds],
+      favorite: false,
+    };
+    this.workspaces = [...this.workspaces, cloned];
+    persistStoredWorkspaces(this.workspaces);
+    this.showToast(`Cloned workspace "${ws.name}"`);
+    return cloned;
+  }
+
+  toggleWorkspaceFavorite(id: string): void {
+    let targetName = "";
+    let nextFav = false;
+    this.workspaces = this.workspaces.map((w) => {
+      if (w.id !== id) return w;
+      targetName = w.name;
+      nextFav = !w.favorite;
+      return { ...w, favorite: nextFav };
+    });
+    persistStoredWorkspaces(this.workspaces);
+    if (targetName) {
+      this.showToast(
+        nextFav ? `Added "${targetName}" to favorites` : `Removed "${targetName}" from favorites`,
+      );
+    }
+  }
+
+  deleteWorkspace(id: string): void {
+    const target = this.workspaces.find((w) => w.id === id);
+    this.workspaces = this.workspaces.filter((w) => w.id !== id);
+    persistStoredWorkspaces(this.workspaces);
+    if (target) {
+      this.showToast(`Deleted workspace "${target.name}"`);
+    }
+  }
+
+  async exportWorkspaceLayout(ws: WorkspaceDto): Promise<void> {
+    const hosts = ws.connectionIds.map((id) => {
+      const conn = this.connections.find((c) => c.id === id);
+      return conn
+        ? {
+            id: conn.id,
+            name: conn.name,
+            host: conn.host,
+            port: conn.port,
+            protocol: conn.protocol,
+          }
+        : { id };
+    });
+    const payload = {
+      version: 1,
+      name: ws.name,
+      layout: ws.layout,
+      customLayout: ws.customLayout ?? null,
+      connectionIds: ws.connectionIds,
+      hosts,
+      favorite: ws.favorite,
+    };
+    const safeSlug = ws.name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    const filename = `${safeSlug || "workspace"}-layout.json`;
+    const json = JSON.stringify(payload, null, 2);
+
+    try {
+      if (isTauriRuntime()) {
+        const savedPath = await exportTextFile("Export Workspace Layout", filename, json);
+        if (savedPath) {
+          const shortName = savedPath.split(/[\\/]/).pop() || filename;
+          this.showToast(`Exported "${ws.name}" to ${shortName}`);
+        }
+      } else {
+        this.triggerTextDownload(filename, json);
+        this.showToast(`Exported "${ws.name}" to ${filename}`);
+      }
+    } catch (err) {
+      this.showToast(
+        err instanceof Error ? `Export failed: ${err.message}` : "Failed to export workspace layout",
+        "error",
+      );
+    }
+  }
+
+  importWorkspacesFromJson(raw: string): number {
+    const parsed = JSON.parse(raw);
+    const items = Array.isArray(parsed) ? parsed : [parsed];
+    const validConnIds = new Set(this.connections.map((c) => c.id));
+    const resolveHostEntry = (entry: unknown): string | null => {
+      if (typeof entry === "string") {
+        return validConnIds.has(entry) ? entry : null;
+      }
+      if (!entry || typeof entry !== "object") return null;
+      const obj = entry as Record<string, unknown>;
+      if (typeof obj.id === "string" && validConnIds.has(obj.id)) {
+        return obj.id;
+      }
+      if (typeof obj.name === "string" && obj.name.trim()) {
+        const nameLower = obj.name.trim().toLowerCase();
+        const byName = this.connections.find((c) => c.name.trim().toLowerCase() === nameLower);
+        if (byName) return byName.id;
+      }
+      if (typeof obj.host === "string" && obj.host.trim()) {
+        const hostLower = obj.host.trim().toLowerCase();
+        const port = typeof obj.port === "number" ? obj.port : null;
+        const byHost = this.connections.find(
+          (c) =>
+            c.host.trim().toLowerCase() === hostLower && (port === null || c.port === port),
+        );
+        if (byHost) return byHost.id;
+      }
+      return null;
+    };
+
+    const added: WorkspaceDto[] = [];
+    for (const item of items) {
+      if (!item || typeof item.name !== "string") continue;
+      const layout: WorkspaceLayout = [
+        "dual_horizontal",
+        "triple_horizontal",
+        "grid_2x2",
+        "split_stack",
+        "custom",
+      ].includes(item.layout)
+        ? item.layout
+        : "dual_horizontal";
+      let ids: string[] = [];
+      if (Array.isArray(item.hosts) && item.hosts.length > 0) {
+        ids = item.hosts
+          .map((h: unknown) => resolveHostEntry(h))
+          .filter((id: string | null): id is string => Boolean(id));
+      } else if (Array.isArray(item.connectionIds)) {
+        ids = item.connectionIds
+          .map((id: unknown) => resolveHostEntry(id))
+          .filter((id: string | null): id is string => Boolean(id));
+      }
+      added.push({
+        id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: item.name.trim() || "Imported Workspace",
+        layout,
+        customLayout: isValidCustomLayout(item.customLayout) ? item.customLayout : undefined,
+        connectionIds: ids,
+        favorite: Boolean(item.favorite),
+      });
+    }
+    if (added.length > 0) {
+      this.workspaces = [...this.workspaces, ...added];
+      persistStoredWorkspaces(this.workspaces);
+    }
+    return added.length;
+  }
+
+  async openWorkspace(ws: WorkspaceDto): Promise<void> {
+    const conns = ws.connectionIds
+      .map((id) => this.connections.find((c) => c.id === id))
+      .filter((c): c is ConnectionDto => Boolean(c));
+    if (conns.length === 0) {
+      this.showToast(`No valid connections found in "${ws.name}"`, "error");
+      return;
+    }
+
+    for (const conn of conns) {
+      const ready = await this.ensureConnectionVaultUnlocked(conn, `connect to "${conn.name}"`);
+      if (!ready) return;
+    }
+
+    const tabId = `workspace-${ws.id}-${Date.now()}`;
+    const panes: WorkspacePaneItem[] = conns.map((conn, idx) => {
+      const proto = conn.protocol.toLowerCase();
+      const paneTabId = `${tabId}-p${idx}`;
+      if (proto === "sftp") {
+        return {
+          paneId: paneTabId,
+          connectionId: conn.id,
+          tab: {
+            id: paneTabId,
+            kind: "sftp",
+            title: conn.name,
+            connectionId: conn.id,
+            protocol: "sftp",
+            status: "connected",
+            startedAt: new Date().toISOString(),
+          },
+        };
+      }
+      if (proto === "rdp" || proto === "vnc") {
+        return {
+          paneId: paneTabId,
+          connectionId: conn.id,
+          tab: {
+            id: paneTabId,
+            kind: "desktop",
+            title: conn.name,
+            connectionId: conn.id,
+            protocol: proto,
+            status: "connecting",
+            startedAt: new Date().toISOString(),
+            desktopConfig: {
+              connectionId: conn.id,
+              protocol: proto,
+              host: conn.host,
+              port: conn.port,
+              username: conn.username,
+              domain: null,
+              ignoreCertificate: true,
+              nlaEnabled: true,
+              viewOnly: false,
+              scaleToFit: true,
+            },
+          },
+        };
+      }
+      return {
+        paneId: paneTabId,
+        connectionId: conn.id,
+        tab: {
+          id: paneTabId,
+          kind: "terminal",
+          title: conn.name,
+          connectionId: conn.id,
+          protocol: conn.protocol,
+          status: "connecting",
+          startedAt: new Date().toISOString(),
+        },
+      };
+    });
+
+    const tab: AppTab = {
+      id: tabId,
+      kind: "workspace",
+      title: ws.name,
+      status: "connected",
+      startedAt: new Date().toISOString(),
+      workspaceId: ws.id,
+      workspaceLayout: ws.layout,
+      workspaceCustomLayout: ws.customLayout,
+      workspacePanes: panes,
+    };
+    this.activateNewTab(tab);
+
+    if (this.settings.ui_auto_hide_sidebar_on_connect) {
+      this.sidebarOpen = false;
+    }
+
+    await Promise.all(
+      panes.map(async (pane) => {
+        if (pane.tab.kind !== "terminal") return;
+        try {
+          const spawned = await spawnConnection(pane.connectionId, 80, 24);
+          this.updateWorkspacePane(tabId, pane.paneId, {
+            sessionId: spawned.session_id,
+            commandPreview: spawned.command_preview,
+            status: "connected",
+          });
+        } catch (err) {
+          this.updateWorkspacePane(tabId, pane.paneId, { status: "exited" });
+          this.showToast(
+            `${pane.tab.title}: ${err instanceof Error ? err.message : String(err)}`,
+            "error",
+          );
+        }
+      }),
+    );
+  }
+
+  private updateWorkspacePane(
+    workspaceTabId: string,
+    paneId: string,
+    patch: Partial<AppTab>,
+  ): void {
+    this.tabs = this.tabs.map((t) => {
+      if (t.id !== workspaceTabId || !t.workspacePanes) return t;
+      return {
+        ...t,
+        workspacePanes: t.workspacePanes.map((p) =>
+          p.paneId === paneId ? { ...p, tab: { ...p.tab, ...patch } } : p,
+        ),
+      };
+    });
+  }
+
+  swapWorkspacePanes(workspaceTabId: string, fromPaneId: string, toPaneId: string): void {
+    if (fromPaneId === toPaneId) return;
+    let updatedWorkspaceId: string | undefined;
+    let nextConnectionOrder: string[] | null = null;
+
+    this.tabs = this.tabs.map((t) => {
+      if (t.id !== workspaceTabId || !t.workspacePanes) return t;
+      const fromIdx = t.workspacePanes.findIndex((p) => p.paneId === fromPaneId);
+      const toIdx = t.workspacePanes.findIndex((p) => p.paneId === toPaneId);
+      if (fromIdx === -1 || toIdx === -1) return t;
+      const nextPanes = [...t.workspacePanes];
+      const temp = nextPanes[fromIdx];
+      nextPanes[fromIdx] = nextPanes[toIdx];
+      nextPanes[toIdx] = temp;
+      updatedWorkspaceId = t.workspaceId;
+      nextConnectionOrder = nextPanes.map((p) => p.connectionId);
+      return { ...t, workspacePanes: nextPanes };
+    });
+
+    // Persist the new pane order on the saved workspace so future launches keep it.
+    if (updatedWorkspaceId && nextConnectionOrder) {
+      const order = nextConnectionOrder;
+      this.workspaces = this.workspaces.map((w) =>
+        w.id === updatedWorkspaceId ? { ...w, connectionIds: order } : w,
+      );
+      persistStoredWorkspaces(this.workspaces);
+    }
   }
 
   openSettingsTab(): void {
@@ -1974,6 +2487,25 @@ class NookStore {
       }
     }
 
+    if (tab.workspacePanes) {
+      for (const pane of tab.workspacePanes) {
+        if (pane.tab.sessionId) {
+          try {
+            if (pane.tab.kind === "desktop") {
+              await closeDesktopSession(pane.tab.sessionId);
+            } else {
+              await stopMonitoring(pane.tab.sessionId);
+              await closePty(pane.tab.sessionId);
+            }
+          } catch {
+            // Ignore already-closed child session errors.
+          }
+        }
+        this.terminalHandles.delete(pane.tab.id);
+        this.recordingBuffers.delete(pane.tab.id);
+      }
+    }
+
     const nextTabs = this.tabs.filter((t) => t.id !== tabId);
     if (nextTabs.length === 0) {
       this.tabs = [
@@ -2071,6 +2603,26 @@ class NookStore {
     const target = this.tabs.find((t) => t.id === tabId);
     if (!target) return;
     const next = !target.broadcast;
+    if (target.kind === "workspace") {
+      this.tabs = this.tabs.map((t) => {
+        if (t.id !== tabId) return t;
+        const nextPanes = (t.workspacePanes ?? []).map((p) =>
+          p.tab.kind === "terminal"
+            ? { ...p, tab: { ...p.tab, broadcast: next } }
+            : p,
+        );
+        return { ...t, broadcast: next, workspacePanes: nextPanes };
+      });
+      const paneCount = (target.workspacePanes ?? []).filter(
+        (p) => p.tab.kind === "terminal",
+      ).length;
+      this.showToast(
+        next
+          ? `Broadcast Command enabled across ${paneCount} terminal${paneCount === 1 ? "" : "s"} in "${target.title}"`
+          : `Broadcast Command disabled for "${target.title}"`,
+      );
+      return;
+    }
     this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, broadcast: next } : t));
     const count = this.tabs.filter((t) => t.broadcast).length;
     this.showToast(
@@ -2080,7 +2632,41 @@ class NookStore {
     );
   }
 
+  toggleWorkspacePaneBroadcast(workspaceTabId: string, paneId: string): void {
+    this.tabs = this.tabs.map((t) => {
+      if (t.id !== workspaceTabId || !t.workspacePanes) return t;
+      const nextPanes = t.workspacePanes.map((p) =>
+        p.paneId === paneId
+          ? { ...p, tab: { ...p.tab, broadcast: !p.tab.broadcast } }
+          : p,
+      );
+      const anyOn = nextPanes.some((p) => p.tab.broadcast);
+      return { ...t, broadcast: anyOn, workspacePanes: nextPanes };
+    });
+  }
+
   broadcastInput(sourceTabId: string, data: string): void {
+    // 1. Check if sourceTabId belongs to a pane inside an open Workspace tab.
+    for (const wsTab of this.tabs) {
+      if (wsTab.kind !== "workspace" || !wsTab.workspacePanes) continue;
+      const srcPane = wsTab.workspacePanes.find((p) => p.tab.id === sourceTabId);
+      if (!srcPane) continue;
+      if (!srcPane.tab.broadcast) return;
+      for (const pane of wsTab.workspacePanes) {
+        if (
+          pane.tab.id !== sourceTabId &&
+          pane.tab.broadcast &&
+          pane.tab.kind === "terminal" &&
+          pane.tab.sessionId &&
+          pane.tab.status === "connected"
+        ) {
+          void writePty(pane.tab.sessionId, data).catch(() => {});
+        }
+      }
+      return;
+    }
+
+    // 2. Standard multi-tab broadcast across individual terminal tabs.
     const src = this.tabs.find((t) => t.id === sourceTabId);
     if (!src?.broadcast) return;
     for (const tab of this.tabs) {

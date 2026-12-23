@@ -2,7 +2,7 @@
   import { store } from "../lib/stores.svelte";
   import type { RailSection } from "../lib/types";
 
-  function openSidebarPanel(section: "connections" | "snippets" | "activities"): void {
+  function openSidebarPanel(section: "connections" | "workspaces" | "snippets" | "activities"): void {
     if (store.settingsOpen) {
       store.settingsOpen = false;
       store.activeRail = section;
@@ -18,11 +18,21 @@
       void store.loadSnippets();
     } else if (section === "activities") {
       void store.loadHistory();
+    } else if (section === "workspaces") {
+      const active = store.tabs.find((t) => t.id === store.activeTabId);
+      if (!active || active.kind === "welcome") {
+        store.openWorkspacesHomeTab();
+      }
     }
   }
 
   function handleRailClick(section: RailSection): void {
-    if (section === "connections" || section === "snippets" || section === "activities") {
+    if (
+      section === "connections" ||
+      section === "workspaces" ||
+      section === "snippets" ||
+      section === "activities"
+    ) {
       openSidebarPanel(section);
       return;
     }
@@ -67,6 +77,21 @@
         <circle cx="6" cy="14" r="0.8" fill="currentColor" stroke="none" />
       </svg>
       <span>Connections</span>
+    </button>
+
+    <button
+      class={[
+        "rail-item",
+        !store.settingsOpen && store.activeRail === "workspaces" && store.sidebarOpen && "active",
+      ]}
+      onclick={() => handleRailClick("workspaces")}
+      title="Workspaces"
+    >
+      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+        <rect x="3" y="3.5" width="14" height="13" rx="1.6" />
+        <path d="M9.5 3.5v13M9.5 10h7.5" />
+      </svg>
+      <span>Workspaces</span>
     </button>
 
     <button

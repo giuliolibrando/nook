@@ -126,6 +126,7 @@ export interface SettingsDto {
   ui_color_scheme: "system" | "light" | "dark" | "light_dark" | string;
   ui_accent_color: string;
   ui_screenshot_directory: string;
+  ui_workspace_show_monitoring_bar: boolean;
   ui_language: string;
   ui_renderer: "auto" | "gpu" | "software" | string;
   ui_sidebar_width: number;
@@ -488,7 +489,48 @@ export interface McpApprovalRequestEvent {
   allow_all_supported: boolean;
 }
 
-export type TabKind = "welcome" | "terminal" | "desktop" | "sftp" | "web" | "settings";
+export type TabKind =
+  | "welcome"
+  | "terminal"
+  | "desktop"
+  | "sftp"
+  | "web"
+  | "settings"
+  | "workspaces_home"
+  | "workspace";
+
+export type WorkspaceLayout =
+  | "dual_horizontal"
+  | "triple_horizontal"
+  | "grid_2x2"
+  | "split_stack"
+  | "custom";
+
+export type CustomLayoutNode =
+  | { type: "pane"; id: string }
+  | {
+      type: "split";
+      id: string;
+      direction: "horizontal" | "vertical";
+      ratio: number;
+      first: CustomLayoutNode;
+      second: CustomLayoutNode;
+    };
+
+export interface WorkspaceDto {
+  id: string;
+  name: string;
+  layout: WorkspaceLayout;
+  customLayout?: CustomLayoutNode;
+  connectionIds: string[];
+  favorite: boolean;
+}
+
+export interface WorkspacePaneItem {
+  paneId: string;
+  connectionId: string;
+  tab: AppTab;
+}
 export type SessionStatus = "connecting" | "connected" | "exited";
 export type SplitMode = "none" | "right" | "down";
 
@@ -753,10 +795,15 @@ export interface AppTab {
   activityMonitorMode?: "off" | "activity" | "silence" | "command";
   shareMode?: "none" | "read_only" | "read_write";
   recording?: boolean;
+  workspaceId?: string;
+  workspaceLayout?: WorkspaceLayout;
+  workspaceCustomLayout?: CustomLayoutNode;
+  workspacePanes?: WorkspacePaneItem[];
 }
 
 export type RailSection =
   | "connections"
+  | "workspaces"
   | "quick-connect"
   | "snippets"
   | "local-shell"

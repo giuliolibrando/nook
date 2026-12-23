@@ -23,6 +23,7 @@
       : null,
   );
   const isTerminal = $derived(tab?.kind === "terminal");
+  const isWorkspace = $derived(tab?.kind === "workspace");
   const isSshLike = $derived(
     conn !== null && ["ssh", "sftp", "mosh"].includes(conn.protocol.toLowerCase()),
   );
@@ -250,7 +251,7 @@
     <button
       type="button"
       class="ctx-item"
-      disabled={!isTerminal}
+      disabled={!isTerminal && !isWorkspace}
       onmouseenter={() => openSub(null)}
       onclick={() => {
         const id = tab.id;
@@ -262,7 +263,7 @@
         <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
         <path d="M5.4 5.4a3.7 3.7 0 0 0 0 5.2M10.6 5.4a3.7 3.7 0 0 1 0 5.2M3.4 3.4a6.5 6.5 0 0 0 0 9.2M12.6 3.4a6.5 6.5 0 0 1 0 9.2" stroke-linecap="round" />
       </svg>
-      <span class="lbl">Broadcast Input</span>
+      <span class="lbl">{isWorkspace ? "Broadcast Command" : "Broadcast Input"}</span>
       {#if tab.broadcast}
         <span class="active-tag">ON</span>
       {/if}
