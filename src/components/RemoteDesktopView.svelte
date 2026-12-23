@@ -532,6 +532,12 @@
   }
 
   $effect(() => {
+    const req = store.focusRequest;
+    if (!req || req.tabId !== tab.id || phase !== "connected") return;
+    requestAnimationFrame(() => canvasEl?.focus());
+  });
+
+  $effect(() => {
     if (visible && focused && phase === "connected") {
       requestAnimationFrame(() => canvasEl?.focus());
     }

@@ -257,6 +257,16 @@
     }
   });
 
+  // Explicit focus requests (e.g. the Activities "Focus session" button).
+  $effect(() => {
+    const req = store.focusRequest;
+    if (!req || req.tabId !== tab.id || !term) return;
+    requestAnimationFrame(() => {
+      syncSize();
+      term?.focus();
+    });
+  });
+
   onDestroy(() => {
     if (autoMonitorTimer) clearTimeout(autoMonitorTimer);
     if (monitoringActive && tab.sessionId) {

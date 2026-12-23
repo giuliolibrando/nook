@@ -1,7 +1,8 @@
 //! Snippets, Connection History, Settings, and SSH Config Import backed by `rustconn-core`.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use rustconn_core::activity_monitor::MonitorMode;
@@ -12,7 +13,6 @@ use rustconn_core::config::{
 };
 use rustconn_core::import::{ImportSource, SshConfigImporter};
 use rustconn_core::models::{ConnectionGroup, HighlightRule, Snippet};
-use rustconn_core::script::ScriptManager;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -1006,41 +1006,115 @@ pub(crate) fn apply_ssh_config_import() -> Result<ImportAppliedDto, String> {
     })
 }
 
-/// Serializable `.rsc` script DTO for the Snippets & Scripts sidebar panel.
+/// Serializable script DTO for the Snippets & Scripts sidebar panel
+/// (`.sh`, `.py`, `.yml`/`.yaml` Ansible playbooks, etc.).
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ScriptDto {
     pub(crate) id: String,
+    pub(crate) kind: String,
     pub(crate) content: String,
     pub(crate) path: String,
 }
 
-/// Payload to create or update a `.rsc` script.
+/// Payload to create or update a user script in `<config_dir>/scripts/`.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct SaveScriptInput {
     pub(crate) id: String,
     pub(crate) content: String,
 }
 
-/// Lists all saved `.rsc` scripts from `<config_dir>/scripts/`.
+fn script_kind_for_path(path: &Path) -> Option<&'static str> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)?;
+    match ext.as_str() {
+        "sh" | "bash" | "zsh" => Some("bash"),
+        "py" => Some("python"),
+        "yml" | "yaml" => Some("ansible"),
+        "ps1" | "rb" | "pl" => Some("script"),
+        // Intentionally ignore internal rustconn `.rsc` automation files here.
+        _ => None,
+    }
+}
+
+fn validate_script_filename(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Script name cannot be empty".to_string());
+    }
+    if trimmed.starts_with('.')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return Err(
+            "Invalid script name: must be a plain filename without path separators".to_string(),
+        );
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return Err(
+            "Invalid script name: use letters, digits, underscores, hyphens, and dots only"
+                .to_string(),
+        );
+    }
+
+    let filename = if Path::new(trimmed).extension().is_some() {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}.sh")
+    };
+
+    if script_kind_for_path(Path::new(&filename)).is_none() {
+        return Err(
+            "Unsupported script extension (supported: .sh, .bash, .zsh, .py, .yml, .yaml, .ps1, .rb, .pl)"
+                .to_string(),
+        );
+    }
+
+    Ok(filename)
+}
+
+/// Lists all user scripts (`.sh`, `.py`, `.yml`/`.yaml`, etc.) from `<config_dir>/scripts/`.
 pub(crate) fn load_scripts() -> Result<Vec<ScriptDto>, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     Ok(load_scripts_with_cm(&cm))
 }
 
 pub(crate) fn load_scripts_with_cm(cm: &ConfigManager) -> Vec<ScriptDto> {
-    let mgr = ScriptManager::new(cm.clone());
-    let dir = mgr.scripts_dir();
-    mgr.list_scripts()
-        .into_iter()
-        .map(|id| {
-            let content = mgr.load_script(&id).unwrap_or_default();
-            let path = dir.join(format!("{id}.rsc")).display().to_string();
-            ScriptDto { id, content, path }
+    let dir = cm.config_dir().join("scripts");
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut scripts: Vec<ScriptDto> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_file() {
+                return None;
+            }
+            let name = path.file_name()?.to_str()?;
+            if name.starts_with('.') {
+                return None;
+            }
+            let kind = script_kind_for_path(&path)?;
+            let content = fs::read_to_string(&path).ok()?;
+            Some(ScriptDto {
+                id: name.to_string(),
+                kind: kind.to_string(),
+                content,
+                path: path.display().to_string(),
+            })
         })
-        .collect()
+        .collect();
+    scripts.sort_by_key(|a| a.id.to_lowercase());
+    scripts
 }
 
-/// Saves a `.rsc` script after validating its id and syntax through `rustconn-core`.
+/// Saves a user script (`.sh`, `.py`, `.yml`/`.yaml`, etc.) under `<config_dir>/scripts/`.
 pub(crate) fn save_script(input: SaveScriptInput) -> Result<Vec<ScriptDto>, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     save_script_with_cm(&cm, input)
@@ -1050,21 +1124,26 @@ pub(crate) fn save_script_with_cm(
     cm: &ConfigManager,
     input: SaveScriptInput,
 ) -> Result<Vec<ScriptDto>, String> {
-    let clean_id = input
-        .id
-        .trim()
-        .strip_suffix(".rsc")
-        .unwrap_or_else(|| input.id.trim());
-    if clean_id.is_empty() {
-        return Err("Script ID cannot be empty".to_string());
+    let filename = validate_script_filename(&input.id)?;
+    let dir = cm.config_dir().join("scripts");
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create scripts directory: {e}"))?;
+    let path = dir.join(&filename);
+    fs::write(&path, &input.content)
+        .map_err(|e| format!("Failed to save script '{filename}': {e}"))?;
+
+    #[cfg(unix)]
+    if matches!(
+        script_kind_for_path(&path),
+        Some("bash" | "python" | "script")
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
     }
-    let mgr = ScriptManager::new(cm.clone());
-    mgr.save_script(clean_id, &input.content)
-        .map_err(|e| format!("Failed to save script '{clean_id}': {e}"))?;
+
     Ok(load_scripts_with_cm(cm))
 }
 
-/// Deletes a `.rsc` script by ID.
+/// Deletes a user script by filename.
 pub(crate) fn delete_script(script_id: &str) -> Result<Vec<ScriptDto>, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     delete_script_with_cm(&cm, script_id)
@@ -1074,12 +1153,10 @@ pub(crate) fn delete_script_with_cm(
     cm: &ConfigManager,
     script_id: &str,
 ) -> Result<Vec<ScriptDto>, String> {
-    let clean_id = script_id
-        .trim()
-        .strip_suffix(".rsc")
-        .unwrap_or_else(|| script_id.trim());
-    let mgr = ScriptManager::new(cm.clone());
-    mgr.delete_script(clean_id)
-        .map_err(|e| format!("Failed to delete script '{clean_id}': {e}"))?;
+    let filename = validate_script_filename(script_id)?;
+    let path = cm.config_dir().join("scripts").join(&filename);
+    if path.is_file() {
+        fs::remove_file(&path).map_err(|e| format!("Failed to delete script '{filename}': {e}"))?;
+    }
     Ok(load_scripts_with_cm(cm))
 }

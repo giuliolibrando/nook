@@ -87,6 +87,7 @@ export interface SaveSnippetInput {
 
 export interface ScriptDto {
   id: string;
+  kind: "bash" | "python" | "ansible" | "script" | string;
   content: string;
   path: string;
 }

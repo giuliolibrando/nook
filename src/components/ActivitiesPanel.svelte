@@ -128,7 +128,7 @@
   <div class="panel-header">
     <span class="panel-title">Activities</span>
     {#if store.history.length > 0 || store.activityEvents.length > 0}
-      <button class="clear-btn" onclick={() => void clearAll()} title="Clear history and alerts">
+      <button class="clear-btn" onclick={() => void clearAll()} title="Clear history and notifications">
         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.35">
           <path d="M3 4.5h10M6 4.5V3.1a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.5l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
@@ -153,7 +153,7 @@
           <div class="items">
             {#each liveSessions as tab (tab.id)}
               <div class={["session-card", store.activeTabId === tab.id && "focused"]}>
-                <button class="row-main" onclick={() => store.selectTab(tab.id)}>
+                <button class="row-main" onclick={() => store.focusTab(tab.id)}>
                   <span
                     class={[
                       "dot",
@@ -174,7 +174,7 @@
                     class="act-ico"
                     title="Focus session"
                     aria-label={`Focus ${tab.title}`}
-                    onclick={() => store.selectTab(tab.id)}
+                    onclick={() => store.focusTab(tab.id)}
                   >
                     <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M3.5 5.2 6.5 8l-3 2.8M8 10.8h4.5" />
@@ -312,17 +312,17 @@
       {/if}
     </section>
 
-    <!-- 5. ALERTS & METRICS -->
+    <!-- 5. APP NOTIFICATIONS -->
     <section class="act-section">
       <button class="sec-head" onclick={() => (secAlerts = !secAlerts)}>
-        <span>Alerts &amp; Metrics ({store.activityEvents.length})</span>
+        <span>App Notifications ({store.activityEvents.length})</span>
         <svg class={["sec-chev", !secAlerts && "closed"]} viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
           <path d="M2.8 4.2 6 7.8l3.2-3.6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
       {#if secAlerts}
         {#if store.activityEvents.length === 0}
-          <div class="muted-note">No alerts or activity notifications yet.</div>
+          <div class="muted-note">No app notifications yet.</div>
         {:else}
           <div class="alerts-card">
             {#each store.activityEvents.slice(0, 10) as evt (evt.id)}

@@ -185,19 +185,19 @@ fn delete_snippet_cmd(snippet_id: String) -> Result<Vec<SnippetDto>, String> {
     delete_snippet(&snippet_id)
 }
 
-/// Lists saved `.rsc` scripts.
+/// Lists saved user scripts (`.sh`, `.py`, `.yml`/`.yaml`, etc.).
 #[tauri::command]
 fn get_scripts() -> Result<Vec<ScriptDto>, String> {
     load_scripts()
 }
 
-/// Creates or updates a `.rsc` script.
+/// Creates or updates a user script.
 #[tauri::command]
 fn save_script_cmd(input: SaveScriptInput) -> Result<Vec<ScriptDto>, String> {
     save_script(input)
 }
 
-/// Deletes a `.rsc` script by ID.
+/// Deletes a user script by filename.
 #[tauri::command]
 fn delete_script_cmd(script_id: String) -> Result<Vec<ScriptDto>, String> {
     delete_script(&script_id)

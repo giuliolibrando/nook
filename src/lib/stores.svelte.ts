@@ -159,6 +159,8 @@ class NookStore {
     },
   ]);
   activeTabId = $state("welcome");
+  /** Bumped to ask a session view to grab keyboard focus (e.g. from Activities). */
+  focusRequest = $state<{ tabId: string; nonce: number } | null>(null);
   splitMode = $state<SplitMode>("none");
   secondaryTabId = $state<string | null>(null);
   focusedPane = $state<"primary" | "secondary">("primary");
@@ -600,6 +602,113 @@ class NookStore {
       const payload = execute ? `${snippet.command}\r` : snippet.command;
       await writePty(target.sessionId, payload);
       this.showToast(`Sent "${snippet.name}" to ${target.title}`);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async runScriptInActiveTerminal(script: ScriptDto): Promise<void> {
+    const quotePosix = (p: string): string => `'${p.replace(/'/g, `'\\''`)}'`;
+
+    const focusedTabId =
+      this.splitMode !== "none" && this.focusedPane === "secondary" && this.secondaryTabId
+        ? this.secondaryTabId
+        : this.activeTabId;
+    const active = this.tabs.find((t) => t.id === focusedTabId);
+    let target =
+      active?.kind === "terminal" && active.sessionId && active.status === "connected"
+        ? active
+        : this.tabs.find((t) => t.kind === "terminal" && t.sessionId && t.status === "connected");
+
+    // Ansible playbooks always execute locally via `ansible-playbook`.
+    // When invoked while a remote connection tab is active, target that host automatically
+    // via inline inventory (`-i <host>,`) plus its username, port, key, and ProxyJump.
+    if (script.kind === "ansible") {
+      const activeConn =
+        active?.connectionId && active.protocol !== "local"
+          ? this.connections.find((c) => c.id === active.connectionId)
+          : undefined;
+
+      let localTab =
+        target && target.protocol === "local"
+          ? target
+          : this.tabs.find(
+              (t) =>
+                t.kind === "terminal" &&
+                t.protocol === "local" &&
+                t.sessionId &&
+                t.status === "connected",
+            );
+      if (!localTab?.sessionId) {
+        await this.openLocalShell();
+        localTab = this.tabs.find(
+          (t) => t.id === this.activeTabId && t.kind === "terminal" && t.sessionId,
+        );
+      }
+      if (!localTab?.sessionId) {
+        this.showToast("Could not open Local Shell to run Ansible playbook", "error");
+        return;
+      }
+
+      const args = ["ansible-playbook", quotePosix(script.path)];
+      if (activeConn?.host) {
+        args.push("-i", quotePosix(`${activeConn.host},`));
+        if (activeConn.username) {
+          args.push("-u", quotePosix(activeConn.username));
+        }
+        if (activeConn.port && activeConn.port !== 22) {
+          args.push("-e", quotePosix(`ansible_port=${activeConn.port}`));
+        }
+        if (activeConn.ssh_key_path) {
+          args.push("--private-key", quotePosix(activeConn.ssh_key_path));
+        }
+        if (activeConn.ssh_proxy_jump) {
+          args.push("-e", quotePosix(`ansible_ssh_common_args=-J ${activeConn.ssh_proxy_jump}`));
+        }
+      }
+
+      try {
+        await writePty(localTab.sessionId, `${args.join(" ")}\r`);
+        this.focusTab(localTab.id);
+        this.showToast(
+          activeConn?.host
+            ? `Running Ansible playbook "${script.id}" on ${activeConn.host}`
+            : `Running Ansible playbook "${script.id}"`,
+        );
+      } catch (err) {
+        this.showToast(err instanceof Error ? err.message : String(err), "error");
+      }
+      return;
+    }
+
+    if (!target?.sessionId) {
+      this.showToast("Open a terminal or SSH session first to run scripts", "error");
+      return;
+    }
+
+    try {
+      const isLocal = target.protocol === "local" || !target.connectionId;
+      let payload: string;
+      if (isLocal) {
+        if (script.kind === "python") {
+          payload = `python3 ${quotePosix(script.path)}\r`;
+        } else if (script.kind === "bash") {
+          payload = `bash ${quotePosix(script.path)}\r`;
+        } else {
+          payload = `${quotePosix(script.path)}\r`;
+        }
+      } else {
+        const body = script.content.replace(/\r\n/g, "\n").trimEnd();
+        const marker = "__NOOK_SCRIPT_EOF__";
+        if (script.kind === "python") {
+          payload = `python3 - <<'${marker}'\n${body}\n${marker}\r`;
+        } else {
+          payload = `bash <<'${marker}'\n${body}\n${marker}\r`;
+        }
+      }
+      await writePty(target.sessionId, payload);
+      this.focusTab(target.id);
+      this.showToast(`Running "${script.id}" in ${target.title}`);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1230,6 +1339,12 @@ class NookStore {
       return;
     }
     this.activeTabId = tabId;
+  }
+
+  /** Brings a session tab to the front and moves keyboard focus into it. */
+  focusTab(tabId: string): void {
+    this.selectTab(tabId);
+    this.focusRequest = { tabId, nonce: (this.focusRequest?.nonce ?? 0) + 1 };
   }
 
   toggleSplit(mode: "right" | "down"): void {

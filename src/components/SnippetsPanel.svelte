@@ -4,10 +4,11 @@
 
   const DEFAULT_FOLDER = "General";
   const STORAGE_KEY = "nook.snippetFolders";
+  const SCRIPT_STORAGE_KEY = "nook.scriptFolders";
 
-  function loadStoredFolders(): string[] {
+  function loadStoredFolders(key = STORAGE_KEY): string[] {
     try {
-      const raw = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
@@ -16,10 +17,10 @@
     }
   }
 
-  function saveStoredFolders(folders: string[]): void {
+  function saveStoredFolders(folders: string[], key = STORAGE_KEY): void {
     try {
       if (typeof localStorage !== "undefined") {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(folders));
+        localStorage.setItem(key, JSON.stringify(folders));
       }
     } catch {
       // Ignore storage quota errors.
@@ -31,14 +32,43 @@
   let editorOpen = $state(false);
   let folderEditorOpen = $state(false);
 
-  // Scripts (.rsc) state
+  // Scripts (.sh, .py, .yml/.yaml) state
+  type ScriptTypeChoice = "bash" | "python" | "ansible";
+
+  const SCRIPT_TEMPLATES: Record<
+    ScriptTypeChoice,
+    { label: string; ext: string; placeholder: string; template: string }
+  > = {
+    bash: {
+      label: "Bash (.sh)",
+      ext: ".sh",
+      placeholder: "e.g. backup.sh",
+      template: "#!/usr/bin/env bash\nset -euo pipefail\n\n",
+    },
+    python: {
+      label: "Python (.py)",
+      ext: ".py",
+      placeholder: "e.g. check_hosts.py",
+      template: "#!/usr/bin/env python3\n\n",
+    },
+    ansible: {
+      label: "Ansible (.yml)",
+      ext: ".yml",
+      placeholder: "e.g. deploy.yml",
+      template:
+        "---\n- name: Playbook\n  hosts: all\n  tasks:\n    - name: Ping\n      ansible.builtin.ping:\n",
+    },
+  };
+
   let scriptEditorOpen = $state(false);
   let scriptIdInput = $state("");
+  let scriptTypeInput = $state<ScriptTypeChoice>("bash");
   let scriptCategoryInput = $state("");
   let scriptContentInput = $state("");
   let editingScriptId = $state<string | null>(null);
   let selectedScriptId = $state<string | null>(null);
   let collapsedScriptFolders = $state<Record<string, boolean>>({});
+  let customScriptFolders = $state<string[]>(loadStoredFolders(SCRIPT_STORAGE_KEY));
   let scriptBusy = $state(false);
   let newFolderName = $state("");
   let customFolders = $state<string[]>(loadStoredFolders());
@@ -76,13 +106,38 @@
     );
   });
 
+  function scriptKindLabel(sc: ScriptDto): string {
+    switch (sc.kind) {
+      case "bash":
+        return "Bash";
+      case "python":
+        return "Python";
+      case "ansible":
+        return "Ansible";
+      default:
+        return "Script";
+    }
+  }
+
   function extractScriptCategory(content: string): string {
-    const match = /^\s*#\s*(?:category|folder)\s*:\s*(.+?)\s*$/im.exec(content);
+    // Check the first 3 lines so a shebang (`#!...`) or YAML `---` can stay on line 1.
+    const head = content.split(/\r?\n/).slice(0, 3).join("\n");
+    const match = /^\s*#\s*(?:category|folder)\s*:\s*(.+?)\s*$/im.exec(head);
     return match?.[1]?.trim() || DEFAULT_FOLDER;
   }
 
   function stripScriptCategoryHeader(content: string): string {
-    return content.replace(/^\s*#\s*(?:category|folder)\s*:[^\r\n]*\r?\n?/i, "");
+    const lines = content.split(/\r?\n/);
+    const out: string[] = [];
+    let removed = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (!removed && i < 3 && /^\s*#\s*(?:category|folder)\s*:/i.test(lines[i])) {
+        removed = true;
+        continue;
+      }
+      out.push(lines[i]);
+    }
+    return out.join("\n");
   }
 
   function formatBytes(content: string): string {
@@ -102,8 +157,33 @@
     );
   });
 
+  const allScriptFolders = $derived.by(() => {
+    const set = new Set<string>(customScriptFolders);
+    for (const sc of store.scripts) {
+      const cat = extractScriptCategory(sc.content);
+      if (cat !== DEFAULT_FOLDER) set.add(cat);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  });
+
+  function withScriptCategory(content: string, folder: string | null): string {
+    const body = stripScriptCategoryHeader(content);
+    if (!folder || folder === DEFAULT_FOLDER) return body;
+    const lines = body.split(/\r?\n/);
+    // Keep shebang (`#!`) or YAML document start (`---`) on line 1.
+    if (lines.length > 0 && (lines[0].startsWith("#!") || lines[0].trim() === "---")) {
+      return [lines[0], `# category: ${folder}`, ...lines.slice(1)].join("\n");
+    }
+    return `# category: ${folder}\n${body}`;
+  }
+
   const groupedScriptFolders = $derived.by(() => {
     const map = new Map<string, ScriptDto[]>();
+    if (!query.trim()) {
+      for (const f of customScriptFolders) {
+        if (!map.has(f)) map.set(f, []);
+      }
+    }
     for (const sc of filteredScripts) {
       const cat = extractScriptCategory(sc.content);
       const list = map.get(cat) ?? [];
@@ -131,19 +211,30 @@
     };
   }
 
-  function startNewScript(): void {
+  function startNewScript(prefillFolder = ""): void {
     editingScriptId = null;
+    scriptTypeInput = "bash";
     scriptIdInput = "";
-    scriptCategoryInput = "";
-    scriptContentInput = "# expect \"\\$\"\n# send \"uname -a\\n\"\n";
+    scriptCategoryInput = prefillFolder;
+    scriptContentInput = SCRIPT_TEMPLATES.bash.template;
     editorOpen = false;
     folderEditorOpen = false;
     scriptEditorOpen = true;
   }
 
+  function selectScriptType(nextType: ScriptTypeChoice): void {
+    const prevTemplate = SCRIPT_TEMPLATES[scriptTypeInput].template;
+    scriptTypeInput = nextType;
+    if (!editingScriptId && (!scriptContentInput.trim() || scriptContentInput === prevTemplate)) {
+      scriptContentInput = SCRIPT_TEMPLATES[nextType].template;
+    }
+  }
+
   function startEditScript(sc: ScriptDto): void {
     editingScriptId = sc.id;
     scriptIdInput = sc.id;
+    scriptTypeInput =
+      sc.kind === "python" || sc.kind === "ansible" ? sc.kind : "bash";
     const cat = extractScriptCategory(sc.content);
     scriptCategoryInput = cat === DEFAULT_FOLDER ? "" : cat;
     scriptContentInput = stripScriptCategoryHeader(sc.content);
@@ -154,11 +245,13 @@
 
   async function saveScriptForm(e: Event): Promise<void> {
     e.preventDefault();
-    const id = (editingScriptId ?? scriptIdInput).trim();
+    let id = (editingScriptId ?? scriptIdInput).trim();
     if (!id || !scriptContentInput.trim() || scriptBusy) return;
+    if (!editingScriptId && !id.includes(".")) {
+      id = `${id}${SCRIPT_TEMPLATES[scriptTypeInput].ext}`;
+    }
     const cat = scriptCategoryInput.trim();
-    const body = stripScriptCategoryHeader(scriptContentInput);
-    const content = cat ? `# category: ${cat}\n${body}` : body;
+    const content = withScriptCategory(scriptContentInput, cat || null);
     scriptBusy = true;
     const ok = await store.persistScript({ id, content });
     scriptBusy = false;
@@ -231,6 +324,17 @@
     e.preventDefault();
     const trimmed = newFolderName.trim();
     if (!trimmed) return;
+    if (activeTab === "scripts") {
+      if (!customScriptFolders.includes(trimmed)) {
+        customScriptFolders = [...customScriptFolders, trimmed];
+        saveStoredFolders(customScriptFolders, SCRIPT_STORAGE_KEY);
+      }
+      collapsedScriptFolders = { ...collapsedScriptFolders, [trimmed]: false };
+      newFolderName = "";
+      folderEditorOpen = false;
+      store.showToast(`Folder "${trimmed}" created`);
+      return;
+    }
     if (!customFolders.includes(trimmed)) {
       customFolders = [...customFolders, trimmed];
       saveStoredFolders(customFolders);
@@ -260,12 +364,52 @@
     renameFolderValue = folder === DEFAULT_FOLDER ? "" : folder;
   }
 
+  async function commitRenameScriptFolder(oldFolder: string, nextName: string): Promise<void> {
+    if (customScriptFolders.includes(oldFolder)) {
+      customScriptFolders = Array.from(
+        new Set(customScriptFolders.map((f) => (f === oldFolder ? nextName : f))),
+      );
+    } else if (!customScriptFolders.includes(nextName)) {
+      customScriptFolders = [...customScriptFolders, nextName];
+    }
+    saveStoredFolders(customScriptFolders, SCRIPT_STORAGE_KEY);
+
+    const targets = store.scripts.filter(
+      (sc) => extractScriptCategory(sc.content) === oldFolder,
+    );
+    for (const sc of targets) {
+      await store.persistScript({ id: sc.id, content: withScriptCategory(sc.content, nextName) });
+    }
+    collapsedScriptFolders = { ...collapsedScriptFolders, [nextName]: false };
+    store.showToast(`Folder renamed to "${nextName}"`);
+  }
+
+  async function deleteScriptFolder(folder: string): Promise<void> {
+    customScriptFolders = customScriptFolders.filter((f) => f !== folder);
+    saveStoredFolders(customScriptFolders, SCRIPT_STORAGE_KEY);
+
+    const targets = store.scripts.filter((sc) => extractScriptCategory(sc.content) === folder);
+    for (const sc of targets) {
+      await store.persistScript({ id: sc.id, content: withScriptCategory(sc.content, null) });
+    }
+    store.showToast(
+      targets.length > 0
+        ? `Folder "${folder}" deleted (${targets.length} script${targets.length === 1 ? "" : "s"} moved to ${DEFAULT_FOLDER})`
+        : `Folder "${folder}" deleted`,
+    );
+  }
+
   async function commitRenameFolder(): Promise<void> {
     const oldFolder = renamingFolder;
     const nextName = renameFolderValue.trim();
     renamingFolder = null;
     renameFolderValue = "";
     if (!oldFolder || !nextName || nextName === oldFolder) return;
+
+    if (activeTab === "scripts") {
+      await commitRenameScriptFolder(oldFolder, nextName);
+      return;
+    }
 
     if (customFolders.includes(oldFolder)) {
       customFolders = Array.from(
@@ -298,6 +442,11 @@
   async function deleteFolder(folder: string): Promise<void> {
     folderMenu = null;
     if (folder === DEFAULT_FOLDER) return;
+
+    if (activeTab === "scripts") {
+      await deleteScriptFolder(folder);
+      return;
+    }
 
     customFolders = customFolders.filter((f) => f !== folder);
     saveStoredFolders(customFolders);
@@ -366,13 +515,28 @@
         <button
           type="button"
           class="hdr-btn"
-          onclick={startNewScript}
-          title="New Script (.rsc)"
+          onclick={() => startNewScript()}
+          title="New Script"
         >
           <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
           </svg>
           <span>Script</span>
+        </button>
+        <button
+          type="button"
+          class={["hdr-btn", folderEditorOpen && "active"]}
+          onclick={() => {
+            editorOpen = false;
+            scriptEditorOpen = false;
+            folderEditorOpen = !folderEditorOpen;
+          }}
+          title="New Folder"
+        >
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+            <path d="M2 4.3A1.2 1.2 0 0 1 3.2 3.1h3l1.3 1.3h5.3A1.2 1.2 0 0 1 14 5.6v6.2a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.3Z" />
+          </svg>
+          <span>Folder</span>
         </button>
       {:else}
         <button
@@ -411,7 +575,11 @@
       role="tab"
       aria-selected={activeTab === "snippets"}
       class={["tab-pill", activeTab === "snippets" && "active"]}
-      onclick={() => (activeTab = "snippets")}
+      onclick={() => {
+        activeTab = "snippets";
+        folderEditorOpen = false;
+        renamingFolder = null;
+      }}
     >
       Snippets <span class="tab-cnt">{store.snippets.length}</span>
     </button>
@@ -422,6 +590,9 @@
       class={["tab-pill", activeTab === "scripts" && "active"]}
       onclick={() => {
         activeTab = "scripts";
+        folderEditorOpen = false;
+        editorOpen = false;
+        renamingFolder = null;
         void store.loadScripts();
       }}
     >
@@ -533,10 +704,26 @@
   {#if activeTab === "scripts"}
     {#if scriptEditorOpen}
       <form class="editor" onsubmit={saveScriptForm}>
-        <span class="field-lbl">Script ID (.rsc)</span>
+        {#if !editingScriptId}
+          <span class="field-lbl">Type</span>
+          <div class="script-type-row" role="radiogroup" aria-label="Script type">
+            {#each (["bash", "python", "ansible"] as const) as t (t)}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={scriptTypeInput === t}
+                class={["script-type-pill", scriptTypeInput === t && "active"]}
+                onclick={() => selectScriptType(t)}
+              >
+                {SCRIPT_TEMPLATES[t].label}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <span class="field-lbl">Script Name</span>
         <input
           type="text"
-          placeholder="e.g. bootstrap-host"
+          placeholder={SCRIPT_TEMPLATES[scriptTypeInput].placeholder}
           bind:value={scriptIdInput}
           disabled={editingScriptId !== null}
           required
@@ -545,12 +732,18 @@
         <input
           type="text"
           placeholder="e.g. Backups & Maintenance"
+          list="nook-script-folders"
           bind:value={scriptCategoryInput}
         />
+        <datalist id="nook-script-folders">
+          {#each allScriptFolders as f (f)}
+            <option value={f}></option>
+          {/each}
+        </datalist>
         <span class="field-lbl">Script Source</span>
         <textarea
-          rows="6"
-          placeholder='expect "$"&#10;send "uname -a\n"'
+          rows="7"
+          placeholder={SCRIPT_TEMPLATES[scriptTypeInput].template}
           bind:value={scriptContentInput}
           required
         ></textarea>
@@ -571,17 +764,41 @@
           {#if query}
             No matching scripts.
           {:else}
-            No saved <code>.rsc</code> scripts yet. Click <strong>+ Script</strong> to create automation scripts stored in your scripts library.
+            No saved scripts yet. Click <strong>+ Script</strong> to create Bash (<code>.sh</code>), Python (<code>.py</code>), or Ansible (<code>.yml</code>) scripts.
           {/if}
         </div>
       {:else}
         {#each groupedScriptFolders as group (group.folder)}
           <div class="script-group-card">
+            {#if renamingFolder === group.folder}
+              <form
+                class="folder-rename-row script-rename-row"
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  void commitRenameFolder();
+                }}
+              >
+                <input
+                  type="text"
+                  class="folder-rename-input"
+                  placeholder="Folder name…"
+                  bind:value={renameFolderValue}
+                  onblur={() => void commitRenameFolder()}
+                  onkeydown={(e) => {
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      renamingFolder = null;
+                    }
+                  }}
+                />
+              </form>
+            {:else}
             <button
               type="button"
               class="script-group-head"
               aria-expanded={isScriptFolderOpen(group.folder)}
               onclick={() => toggleScriptFolder(group.folder)}
+              oncontextmenu={(e) => openFolderMenu(e, group.folder)}
             >
               <svg class={["chev", isScriptFolderOpen(group.folder) && "open"]} viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.7">
                 <path d="M4.2 2.8 7.8 6l-3.6 3.2" stroke-linecap="round" stroke-linejoin="round" />
@@ -592,9 +809,19 @@
               <span class="script-group-name">{group.folder}</span>
               <span class="script-group-count">({group.items.length})</span>
             </button>
+            {/if}
 
             {#if isScriptFolderOpen(group.folder)}
               <div class="script-group-body">
+                {#if group.items.length === 0}
+                  <button
+                    type="button"
+                    class="empty-script-add"
+                    onclick={() => startNewScript(group.folder)}
+                  >
+                    + Add script to {group.folder}
+                  </button>
+                {/if}
                 {#each group.items as sc (sc.id)}
                   <div
                     class={["script-row", selectedScriptId === sc.id && "selected"]}
@@ -613,19 +840,21 @@
                       <path d="M9.2 1.8V5h3.3" />
                     </svg>
                     <div class="script-meta">
-                      <span class="script-name">{sc.id}.rsc</span>
-                      <span class="script-sub">RSC · {formatBytes(sc.content)}</span>
+                      <span class="script-name">{sc.id}</span>
+                      <span class="script-sub">{scriptKindLabel(sc)} · {formatBytes(sc.content)}</span>
                     </div>
                     <div class="script-actions">
                       <button
                         type="button"
                         class={["script-play-btn", selectedScriptId === sc.id && "active"]}
-                        title="Copy script ID for Connection Automation"
-                        aria-label={`Copy ID for ${sc.id}`}
+                        title={sc.kind === "ansible"
+                          ? "Run Ansible playbook in Local Shell"
+                          : "Run script in active terminal"}
+                        aria-label={`Run ${sc.id}`}
                         onclick={(e) => {
                           e.stopPropagation();
                           selectedScriptId = sc.id;
-                          void store.copyText("script ID", sc.id);
+                          void store.runScriptInActiveTerminal(sc);
                         }}
                       >
                         <svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor">
@@ -1161,6 +1390,54 @@
     display: flex;
     flex-direction: column;
     border-top: 1px solid rgba(255, 255, 255, 0.05);
+  }
+
+  .script-rename-row {
+    height: 36px;
+    padding: 0 10px;
+  }
+
+  .script-type-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .script-type-pill {
+    height: 26px;
+    border-radius: 6px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 500;
+  }
+
+  .script-type-pill:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+
+  .script-type-pill.active {
+    background: rgba(47, 109, 246, 0.2);
+    border-color: var(--accent-blue);
+    color: #fff;
+  }
+
+  .empty-script-add {
+    margin: 8px 10px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px dashed var(--border-subtle);
+    color: var(--text-muted);
+    font-size: 11.5px;
+    text-align: left;
+  }
+
+  .empty-script-add:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+    background: var(--bg-surface);
   }
 
   .script-row {
