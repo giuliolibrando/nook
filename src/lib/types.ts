@@ -125,6 +125,7 @@ export interface SettingsDto {
   // 1. Appearance
   ui_color_scheme: "system" | "light" | "dark" | "light_dark" | string;
   ui_accent_color: string;
+  ui_screenshot_directory: string;
   ui_language: string;
   ui_renderer: "auto" | "gpu" | "software" | string;
   ui_sidebar_width: number;

@@ -82,6 +82,8 @@ pub(crate) struct SettingsDto {
     pub(crate) ui_color_scheme: String,
     #[serde(default = "default_accent_color")]
     pub(crate) ui_accent_color: String,
+    #[serde(default)]
+    pub(crate) ui_screenshot_directory: String,
     #[serde(default = "default_language")]
     pub(crate) ui_language: String,
     #[serde(default = "default_renderer")]
@@ -658,6 +660,7 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
             .accent_color
             .filter(|c| is_valid_hex_color(c))
             .unwrap_or_else(default_accent_color),
+        ui_screenshot_directory: s.ui.screenshot_directory.unwrap_or_default(),
         ui_language: s.ui.language,
         ui_renderer: renderer_to_str(s.ui.renderer).to_string(),
         ui_sidebar_width,
@@ -761,6 +764,12 @@ fn apply_ui_settings(current: &mut AppSettings, input: &SettingsDto) {
         Some(accent.to_ascii_lowercase())
     } else {
         None
+    };
+    let shot_dir = input.ui_screenshot_directory.trim();
+    current.ui.screenshot_directory = if shot_dir.is_empty() {
+        None
+    } else {
+        Some(shot_dir.to_string())
     };
     let lang = input.ui_language.trim();
     if !lang.is_empty() {

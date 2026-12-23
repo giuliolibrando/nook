@@ -289,6 +289,68 @@ pub(crate) fn pick_import_file(
     }
 }
 
+/// Opens a native OS folder picker dialog and returns the selected directory path (or `None` if cancelled).
+pub(crate) fn pick_directory(title: &str) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let escaped_title = title.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!("POSIX path of (choose folder with prompt \"{escaped_title}\")");
+        let output = Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .map_err(|e| format!("Failed to open macOS folder dialog: {e}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let path = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        Ok((!path.is_empty()).then_some(path))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(output) = Command::new("zenity")
+            .args(["--file-selection", "--directory", "--title", title])
+            .output()
+            && output.status.success()
+        {
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok((!path.is_empty()).then_some(path));
+        }
+        if let Ok(output) = Command::new("kdialog")
+            .args(["--getexistingdirectory", ".", "--title", title])
+            .output()
+            && output.status.success()
+        {
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok((!path.is_empty()).then_some(path));
+        }
+        Ok(None)
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let ps = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+             $d.Description = '{}'; \
+             if ($d.ShowDialog() -eq 'OK') {{ Write-Output $d.SelectedPath }}",
+            title.replace('\'', "''")
+        );
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps])
+            .output()
+            .map_err(|e| format!("Failed to open Windows folder dialog: {e}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Ok((!path.is_empty()).then_some(path))
+    }
+}
+
 pub(crate) fn execute_importer(
     source_id: &str,
     file_path: Option<&Path>,

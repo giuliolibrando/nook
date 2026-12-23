@@ -4,12 +4,14 @@
   import { FitAddon } from "@xterm/addon-fit";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import {
+    copyTextNative,
     decodeBase64ToBytes,
     onPtyData,
     onPtyExit,
     readTextNative,
     resizePty,
     resolveTerminalTheme,
+    saveTerminalScreenshot,
     startMonitoring,
     stopMonitoring,
     writePty,
@@ -41,6 +43,7 @@
   let removePasteListener: (() => void) | null = null;
   let terminalBg = $state<string | null>(null);
   let pendingPasteText = $state<string | null>(null);
+  let ctxMenu = $state<{ x: number; y: number; hasSelection: boolean } | null>(null);
 
   const pendingPasteLines = $derived(
     pendingPasteText ? pendingPasteText.replace(/\r\n/g, "\n").split(/\r|\n/).length : 0,
@@ -188,9 +191,7 @@
     sendPasteToPty(text);
   }
 
-  async function handleRightClick(e: MouseEvent): Promise<void> {
-    if (!store.settings.terminal_right_click_pastes || tab.status !== "connected") return;
-    e.preventDefault();
+  async function readClipboardText(): Promise<string> {
     let text = "";
     try {
       text = await readTextNative();
@@ -204,9 +205,130 @@
         // Ignore clipboard read denial.
       }
     }
+    return text;
+  }
+
+  async function copySelection(): Promise<void> {
+    ctxMenu = null;
+    const sel = term?.getSelection() ?? "";
+    if (!sel) return;
+    let copied = false;
+    try {
+      await copyTextNative(sel);
+      copied = true;
+    } catch {
+      // Fallback below.
+    }
+    if (!copied && typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(sel);
+        copied = true;
+      } catch {
+        // Ignore denial.
+      }
+    }
+    if (copied) {
+      store.showToast("Copied to clipboard");
+    }
+    requestAnimationFrame(() => term?.focus());
+  }
+
+  async function pasteFromClipboard(): Promise<void> {
+    ctxMenu = null;
+    if (tab.status !== "connected") return;
+    const text = await readClipboardText();
     if (text) {
       requestPaste(text);
     }
+    requestAnimationFrame(() => term?.focus());
+  }
+
+  function selectAllTerminal(): void {
+    ctxMenu = null;
+    term?.selectAll();
+    requestAnimationFrame(() => term?.focus());
+  }
+
+  function clearTerminalView(): void {
+    ctxMenu = null;
+    term?.clear();
+    requestAnimationFrame(() => term?.focus());
+  }
+
+  async function takeScreenshot(): Promise<void> {
+    ctxMenu = null;
+    if (!term) return;
+    try {
+      const buffer = term.buffer.active;
+      const rows = term.rows;
+      const cols = term.cols;
+      const startRow = buffer.viewportY;
+      const fontSize = store.settings.terminal_font_size || 12;
+      const fontFamily = store.settings.terminal_font_family || "Monospace";
+      const bg = terminalBg || "#111113";
+      const fg = term.options.theme?.foreground || "#e4e4e7";
+
+      const dpr = 2;
+      const padX = 18;
+      const padY = 16;
+      const lineHeight = Math.round(fontSize * 1.38);
+
+      const measureCanvas = document.createElement("canvas");
+      const mctx = measureCanvas.getContext("2d");
+      if (!mctx) throw new Error("Canvas 2D context unavailable");
+      mctx.font = `${fontSize}px ${fontFamily}, monospace`;
+      const charWidth = mctx.measureText("M").width || fontSize * 0.6;
+
+      const width = Math.max(480, Math.ceil(cols * charWidth + padX * 2));
+      const height = Math.max(200, Math.ceil(rows * lineHeight + padY * 2));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas 2D context unavailable");
+
+      ctx.scale(dpr, dpr);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, width, height);
+
+      ctx.font = `${fontSize}px ${fontFamily}, monospace`;
+      ctx.fillStyle = fg;
+      ctx.textBaseline = "top";
+
+      for (let r = 0; r < rows; r++) {
+        const line = buffer.getLine(startRow + r);
+        if (!line) continue;
+        const text = line.translateToString(true);
+        if (text) {
+          ctx.fillText(text, padX, padY + r * lineHeight);
+        }
+      }
+
+      const dataUrl = canvas.toDataURL("image/png");
+      const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const safeTitle = tab.title.replace(/[^a-zA-Z0-9-_]+/g, "-").replace(/^-+|-+$/g, "") || "terminal";
+      const savedPath = await saveTerminalScreenshot(`nook-${safeTitle}-${ts}.png`, dataUrl);
+      store.showToast(`Screenshot saved: ${savedPath}`);
+    } catch (err) {
+      store.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+    requestAnimationFrame(() => term?.focus());
+  }
+
+  async function handleRightClick(e: MouseEvent): Promise<void> {
+    e.preventDefault();
+    if (store.settings.terminal_right_click_pastes && tab.status === "connected") {
+      ctxMenu = null;
+      const text = await readClipboardText();
+      if (text) requestPaste(text);
+      return;
+    }
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+    const x = Math.min(Math.max(8, e.clientX), Math.max(8, vw - 210));
+    const y = Math.min(Math.max(8, e.clientY), Math.max(8, vh - 260));
+    ctxMenu = { x, y, hasSelection: Boolean(term?.hasSelection()) };
   }
 
   function confirmPendingPaste(): void {
@@ -417,6 +539,15 @@
   });
 </script>
 
+<svelte:window
+  onpointerdown={() => {
+    if (ctxMenu) ctxMenu = null;
+  }}
+  onkeydown={(e) => {
+    if (e.key === "Escape" && ctxMenu) ctxMenu = null;
+  }}
+/>
+
 <div
   class={["terminal-pane", !visible && "hidden"]}
   style={terminalBg ? `background: ${terminalBg}` : undefined}
@@ -517,6 +648,95 @@
     </div>
   {/if}
 
+  {#if ctxMenu}
+    <div
+      class="term-ctx-menu"
+      role="menu"
+      tabindex="-1"
+      style={`left: ${ctxMenu.x}px; top: ${ctxMenu.y}px;`}
+      onpointerdown={(e) => e.stopPropagation()}
+      oncontextmenu={(e) => e.preventDefault()}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        class="tctx-item"
+        disabled={!ctxMenu.hasSelection}
+        onclick={() => void copySelection()}
+      >
+        <i class="fa-regular fa-copy tctx-ico" aria-hidden="true"></i>
+        <span>Copy</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        class="tctx-item"
+        disabled={tab.status !== "connected"}
+        onclick={() => void pasteFromClipboard()}
+      >
+        <i class="fa-regular fa-paste tctx-ico" aria-hidden="true"></i>
+        <span>Paste</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        class="tctx-item"
+        onclick={selectAllTerminal}
+      >
+        <i class="fa-solid fa-highlighter tctx-ico" aria-hidden="true"></i>
+        <span>Select All</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        class="tctx-item"
+        onclick={clearTerminalView}
+      >
+        <i class="fa-solid fa-eraser tctx-ico" aria-hidden="true"></i>
+        <span>Clear Terminal</span>
+      </button>
+
+      <div class="tctx-sep"></div>
+
+      <button
+        type="button"
+        role="menuitem"
+        class="tctx-item"
+        onclick={() => void takeScreenshot()}
+      >
+        <i class="fa-solid fa-camera tctx-ico" aria-hidden="true"></i>
+        <span>Make Screenshot</span>
+      </button>
+
+      <div class="tctx-sep"></div>
+
+      <button
+        type="button"
+        role="menuitem"
+        class="tctx-item"
+        onclick={() => {
+          ctxMenu = null;
+          store.toggleSplit("right");
+        }}
+      >
+        <i class="fa-solid fa-table-columns tctx-ico" aria-hidden="true"></i>
+        <span>Split Right</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        class="tctx-item"
+        onclick={() => {
+          ctxMenu = null;
+          store.toggleSplit("down");
+        }}
+      >
+        <i class="fa-solid fa-grip-lines tctx-ico" aria-hidden="true"></i>
+        <span>Split Down</span>
+      </button>
+    </div>
+  {/if}
+
   {#if pendingPasteText !== null}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -557,6 +777,59 @@
     min-height: 0;
     min-width: 0;
     background: var(--bg-app);
+  }
+
+  .term-ctx-menu {
+    position: fixed;
+    z-index: 120;
+    min-width: 192px;
+    padding: 5px;
+    border-radius: 10px;
+    background: #1b1c22;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.62);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .tctx-item {
+    width: 100%;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 90ms ease, color 90ms ease;
+  }
+
+  .tctx-item:hover:not(:disabled) {
+    background: var(--accent-blue);
+    color: #ffffff;
+  }
+
+  .tctx-item:disabled {
+    opacity: 0.38;
+    cursor: default;
+  }
+
+  .tctx-ico {
+    width: 14px;
+    text-align: center;
+    font-size: 12px;
+    opacity: 0.85;
+  }
+
+  .tctx-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: rgba(255, 255, 255, 0.08);
   }
 
   .paste-backdrop {

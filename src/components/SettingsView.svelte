@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
-  import { listTerminalThemes } from "../lib/api";
+  import { listTerminalThemes, pickDirectory } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import type { HighlightRuleDto, SettingsDto } from "../lib/types";
   import AccentColorPicker from "./settings/AccentColorPicker.svelte";
@@ -40,7 +40,7 @@
       id: "terminal",
       label: "Terminal & Shell",
       keywords:
-        "terminal font family monospace size theme colors cursor shape block ibeam underline blink scrollback history copy select right click paste multiline clean exit option meta local shell command bash fish zsh",
+        "terminal font family monospace size theme colors cursor shape block ibeam underline blink scrollback history copy select right click paste multiline clean exit option meta local shell command bash fish zsh screenshot screenshots folder directory path",
     },
     {
       id: "logging",
@@ -152,6 +152,18 @@
     }
     return FONT_PRESETS;
   });
+
+  async function browseScreenshotDir(): Promise<void> {
+    try {
+      const picked = await pickDirectory("Choose screenshot directory");
+      if (picked) {
+        draft.ui_screenshot_directory = picked;
+        await commitSettings();
+      }
+    } catch (err) {
+      store.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
 
   async function commitSettings(): Promise<void> {
     const payload: SettingsDto = {
@@ -768,6 +780,33 @@
               bind:value={draft.terminal_local_shell_command}
               onblur={() => void commitSettings()}
             />
+          </div>
+        </div>
+
+        <div class="s-card">
+          <div class="s-card-title">Screenshots</div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>Screenshot directory</strong>
+              <span>Leave empty to save on Desktop</span>
+            </div>
+            <div class="path-picker-row">
+              <input
+                type="text"
+                class="s-input"
+                placeholder="Desktop (default)"
+                bind:value={draft.ui_screenshot_directory}
+                onblur={() => void commitSettings()}
+              />
+              <button
+                type="button"
+                class="s-btn-subtle"
+                onclick={() => void browseScreenshotDir()}
+              >
+                Browse…
+              </button>
+            </div>
           </div>
         </div>
       {:else if activeSection === "logging"}
@@ -1573,6 +1612,12 @@
   }
 
   .rule-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .path-picker-row {
     display: flex;
     align-items: center;
     gap: 8px;

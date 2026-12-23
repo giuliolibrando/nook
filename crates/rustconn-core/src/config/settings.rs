@@ -1543,6 +1543,9 @@ pub struct UiSettings {
     /// Optional custom primary accent color as hex string (e.g. `#2f6df6`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent_color: Option<String>,
+    /// Optional custom directory where terminal screenshots are saved (defaults to Desktop)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screenshot_directory: Option<String>,
     /// Which GSK renderer to ask GTK for; applies from the next start.
     #[serde(default)]
     pub renderer: RendererPreference,
@@ -1895,6 +1898,7 @@ impl Default for UiSettings {
         Self {
             color_scheme: ColorScheme::default(),
             accent_color: None,
+            screenshot_directory: None,
             renderer: RendererPreference::default(),
             language: default_language(),
             remember_window_geometry: true,

@@ -38,7 +38,9 @@ use extras::{
     load_history, load_scripts, load_settings, load_snippets, preview_ssh_config_import,
     save_script, save_settings, save_snippet,
 };
-use importers::{ImportSourceDto, list_import_sources, pick_import_file, run_import_source};
+use importers::{
+    ImportSourceDto, list_import_sources, pick_directory, pick_import_file, run_import_source,
+};
 use inventory::{
     InventorySnapshot, SaveConnectionInput, append_history, connection_command_preview,
     create_group, delete_connection, delete_group, duplicate_connection,
@@ -977,6 +979,76 @@ async fn check_app_update_cmd() -> Result<UpdateCheckDto, String> {
     check_for_updates().await
 }
 
+/// Saves a base64-encoded PNG terminal screenshot into the configured screenshot
+/// directory (or the user's Desktop / Pictures / Home by default) and returns the saved path.
+#[tauri::command]
+fn save_terminal_screenshot_cmd(filename: String, png_base64: String) -> Result<String, String> {
+    let raw = png_base64
+        .trim()
+        .strip_prefix("data:image/png;base64,")
+        .unwrap_or_else(|| png_base64.trim());
+    let bytes = data_encoding::BASE64
+        .decode(raw.as_bytes())
+        .map_err(|e| format!("Invalid PNG payload: {e}"))?;
+
+    let safe_stem: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe_name = if safe_stem.is_empty() {
+        "nook-screenshot.png".to_string()
+    } else if std::path::Path::new(&safe_stem)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    {
+        safe_stem
+    } else {
+        format!("{safe_stem}.png")
+    };
+
+    let configured_dir = ConfigManager::new()
+        .ok()
+        .and_then(|cm| cm.load_settings().ok())
+        .and_then(|s| s.ui.screenshot_directory)
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty());
+
+    let target_dir = if let Some(raw_dir) = configured_dir {
+        let expanded = if let Some(rest) = raw_dir.strip_prefix("~/") {
+            dirs::home_dir().map_or_else(|| std::path::PathBuf::from(&raw_dir), |h| h.join(rest))
+        } else if raw_dir == "~" {
+            dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from(&raw_dir))
+        } else {
+            std::path::PathBuf::from(&raw_dir)
+        };
+        std::fs::create_dir_all(&expanded)
+            .map_err(|e| format!("Failed to create screenshot directory: {e}"))?;
+        expanded
+    } else {
+        dirs::desktop_dir()
+            .or_else(dirs::picture_dir)
+            .or_else(dirs::home_dir)
+            .ok_or_else(|| "Could not locate Desktop or Home directory".to_string())?
+    };
+
+    let target_path = target_dir.join(&safe_name);
+    std::fs::write(&target_path, bytes).map_err(|e| format!("Failed to save screenshot: {e}"))?;
+    Ok(target_path.display().to_string())
+}
+
+#[tauri::command]
+async fn pick_directory_cmd(title: String) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || pick_directory(&title))
+        .await
+        .map_err(|e| format!("Folder dialog task failed: {e}"))?
+}
+
 /// Starts agentless SSH remote host monitoring (CPU/RAM/Disk/Net/Load) for a terminal session.
 #[tauri::command]
 async fn start_monitoring_cmd(
@@ -1382,6 +1454,8 @@ pub fn run() {
             sftp_chmod_remote_cmd,
             open_external_url_cmd,
             check_app_update_cmd,
+            save_terminal_screenshot_cmd,
+            pick_directory_cmd,
             start_monitoring_cmd,
             stop_monitoring_cmd,
             create_dynamic_group_cmd,

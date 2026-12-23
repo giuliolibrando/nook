@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS: SettingsDto = {
   config_dir: "",
   ui_color_scheme: "dark",
   ui_accent_color: "#2f6df6",
+  ui_screenshot_directory: "",
   ui_language: "system",
   ui_renderer: "auto",
   ui_sidebar_width: 308,
@@ -975,4 +976,16 @@ export async function runImportSource(
 
 export async function checkAppUpdate(): Promise<UpdateCheckDto> {
   return invoke<UpdateCheckDto>("check_app_update_cmd");
+}
+
+export async function saveTerminalScreenshot(
+  filename: string,
+  pngBase64: string,
+): Promise<string> {
+  return invoke<string>("save_terminal_screenshot_cmd", { filename, pngBase64 });
+}
+
+export async function pickDirectory(title: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("pick_directory_cmd", { title });
 }
