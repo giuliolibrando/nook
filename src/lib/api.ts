@@ -19,6 +19,7 @@ import type {
   ImportSourceDto,
   InventorySnapshot,
   KeybindingGroupDto,
+  McpApprovalRequestEvent,
   MonitoringEventDto,
   RevealedSecretDto,
   PtyDataEvent,
@@ -36,12 +37,15 @@ import type {
   SpawnedSession,
   SshAgentInfoDto,
   StartedDesktopSession,
+  TerminalThemePaletteDto,
+  UpdateCheckDto,
   VaultStatusDto,
 } from "./types";
 
 export const DEFAULT_SETTINGS: SettingsDto = {
   config_dir: "",
   ui_color_scheme: "dark",
+  ui_accent_color: "#2f6df6",
   ui_language: "system",
   ui_renderer: "auto",
   ui_sidebar_width: 308,
@@ -257,6 +261,31 @@ export async function resizePty(sessionId: string, cols: number, rows: number): 
   return invoke<void>("resize_pty", { sessionId, cols, rows });
 }
 
+export async function setSessionShare(
+  sessionId: string,
+  name: string,
+  protocol: string,
+  mode: "none" | "read_only" | "read_write",
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("set_session_share_cmd", { sessionId, name, protocol, mode });
+}
+
+export async function onMcpApprovalRequest(
+  cb: (event: McpApprovalRequestEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<McpApprovalRequestEvent>("mcp:approval-request", (event) => cb(event.payload));
+}
+
+export async function resolveMcpApproval(
+  requestId: string,
+  decision: "allow_once" | "allow_all" | "deny",
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("resolve_mcp_approval_cmd", { requestId, decision });
+}
+
 export async function closePty(sessionId: string): Promise<void> {
   return invoke<void>("close_pty", { sessionId });
 }
@@ -424,8 +453,9 @@ export async function saveVaultSettings(input: SaveVaultSettingsInput): Promise<
 export async function unlockVaultBackend(
   backend: string,
   secret: string,
+  remember = false,
 ): Promise<VaultStatusDto> {
-  return invoke<VaultStatusDto>("unlock_vault_backend_cmd", { backend, secret });
+  return invoke<VaultStatusDto>("unlock_vault_backend_cmd", { backend, secret, remember });
 }
 
 export async function lockVaultBackend(backend: string): Promise<VaultStatusDto> {
@@ -443,8 +473,9 @@ export async function deleteVaultProfile(profileId: string): Promise<VaultStatus
 export async function unlockVaultProfile(
   profileId: string,
   secret: string,
+  remember = false,
 ): Promise<VaultStatusDto> {
-  return invoke<VaultStatusDto>("unlock_vault_profile_cmd", { profileId, secret });
+  return invoke<VaultStatusDto>("unlock_vault_profile_cmd", { profileId, secret, remember });
 }
 
 export async function lockVaultProfile(profileId: string): Promise<VaultStatusDto> {
@@ -487,6 +518,11 @@ export async function deleteConnectionSecret(connectionId: string): Promise<void
 
 export async function copyTextNative(text: string): Promise<void> {
   return invoke<void>("copy_text_cmd", { text });
+}
+
+export async function readTextNative(): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("read_text_cmd");
 }
 
 export async function copyConnectionPasswordNative(
@@ -756,6 +792,14 @@ export async function listTerminalThemes(): Promise<string[]> {
   return invoke<string[]>("list_terminal_themes_cmd");
 }
 
+export async function resolveTerminalTheme(
+  name: string,
+  systemDark: boolean,
+): Promise<TerminalThemePaletteDto | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<TerminalThemePaletteDto>("resolve_terminal_theme_cmd", { name, systemDark });
+}
+
 export async function toggleConnectionFavorite(connectionId: string): Promise<InventorySnapshot> {
   return invoke<InventorySnapshot>("toggle_connection_favorite_cmd", { connectionId });
 }
@@ -927,4 +971,8 @@ export async function runImportSource(
   filePath: string | null = null,
 ): Promise<ImportAppliedDto> {
   return invoke<ImportAppliedDto>("run_import_source_cmd", { sourceId, filePath });
+}
+
+export async function checkAppUpdate(): Promise<UpdateCheckDto> {
+  return invoke<UpdateCheckDto>("check_app_update_cmd");
 }

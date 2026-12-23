@@ -219,11 +219,11 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(store.newConnectionInitialProtocol).toEqual({ id: "kubernetes", port: 6443 });
   });
 
-  it("SettingsView renders all 12 sections, filters navigation by search, and switches active section", async () => {
+  it("SettingsView renders all 7 consolidated sections, filters navigation by search, and switches active section", async () => {
     store.settingsOpen = true;
     render(SettingsView);
 
-    expect(screen.getByRole("heading", { name: "Appearance" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "General & Appearance" })).toBeTruthy();
     expect(screen.getByText("Backup & Restore")).toBeTruthy();
     expect(screen.getByText("Monitoring")).toBeTruthy();
     expect(screen.getByText("Secrets & SSH Agent")).toBeTruthy();
@@ -231,12 +231,12 @@ describe("Svelte 5 Component UI Tests", () => {
     const searchInput = screen.getByPlaceholderText("Search settings...");
     await fireEvent.input(searchInput, { target: { value: "proxy" } });
 
-    const navBtn = screen.getByRole("button", { name: "Network & Proxy" });
+    const navBtn = screen.getByRole("button", { name: "Network & Clients" });
     expect(navBtn).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Appearance" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "General & Appearance" })).toBeNull();
 
     await fireEvent.click(navBtn);
-    expect(screen.getByRole("heading", { name: "Network & Proxy" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Network & Clients" })).toBeTruthy();
   });
 
   it("TitleBar renders macOS traffic spacer vs Linux window controls and toggles Split View", async () => {

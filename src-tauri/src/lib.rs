@@ -24,6 +24,7 @@ mod ops;
 mod pty;
 mod settings_ext;
 mod sftp_browser;
+mod terminal_share_bridge;
 mod vault;
 
 use conn_detail::{
@@ -55,11 +56,12 @@ use rustconn_core::ssh_askpass::{self, AskpassSlot};
 use secrecy::SecretString;
 use settings_ext::{
     BackupArchiveResultDto, ClientsToolsDto, CloudSyncStatusDto, HostOnlineCheckDto,
-    KeybindingGroupDto, SessionLogsDto, SshAgentInfoDto, add_ssh_agent_key,
-    backup_settings_archive, check_connection_online, detect_clients_and_tools,
-    get_cloud_sync_status, get_ssh_agent_info, list_keybindings, list_terminal_themes,
-    read_connection_session_logs, remove_ssh_agent_key, reset_all_keybindings, reset_all_settings,
-    reset_monitoring_overrides, restore_settings_archive, set_keybinding_override, start_ssh_agent,
+    KeybindingGroupDto, SessionLogsDto, SshAgentInfoDto, TerminalThemePaletteDto, UpdateCheckDto,
+    add_ssh_agent_key, backup_settings_archive, check_connection_online, check_for_updates,
+    detect_clients_and_tools, get_cloud_sync_status, get_ssh_agent_info, list_keybindings,
+    list_terminal_themes, read_connection_session_logs, remove_ssh_agent_key,
+    reset_all_keybindings, reset_all_settings, reset_monitoring_overrides, resolve_terminal_theme,
+    restore_settings_archive, set_keybinding_override, start_ssh_agent,
 };
 use sftp_browser::{
     DirListingDto, chmod_local, chmod_remote, delete_local, delete_remote, download_from_remote,
@@ -68,7 +70,8 @@ use sftp_browser::{
     upload_to_remote, write_local_file, write_remote_file,
 };
 use tauri::ipc::{Channel, Response};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
+use terminal_share_bridge::TerminalShareBridge;
 use vault::{
     ConnectionSecretInfoDto, RevealedSecretDto, SaveVaultProfileInput, SaveVaultSettingsInput,
     VaultState, VaultStatusDto,
@@ -101,6 +104,7 @@ fn build_session_log_config(connection_name: &str) -> Option<PtyLogConfig> {
         path: log_dir.join(filename),
         timestamps: settings.terminal.log_timestamps,
         strip_ansi: true,
+        retention_days: settings.logging.retention_days,
     })
 }
 
@@ -263,6 +267,37 @@ async fn spawn_connection(
 ) -> Result<SpawnedSession, String> {
     let launch = resolve_connection_launch(&connection_id)?;
 
+    if let Some((ref conn, _, ref settings)) = launch.vault_context {
+        let uses_proxy_jump = launch
+            .args
+            .iter()
+            .any(|a| a == "-J" || a.starts_with("ProxyJump="));
+        if settings.connection.pre_connect_port_check
+            && !conn.skip_port_check
+            && !uses_proxy_jump
+            && !conn.host.trim().is_empty()
+        {
+            let timeout_secs = u64::from(settings.connection.port_check_timeout_secs.clamp(1, 30));
+            match rustconn_core::host_check::check_host_online(&conn.host, conn.port, timeout_secs)
+                .await
+            {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err(format!(
+                        "Pre-connect check failed: {}:{} is unreachable (timeout {timeout_secs}s)",
+                        conn.host, conn.port
+                    ));
+                }
+                Err(err) => {
+                    return Err(format!(
+                        "Pre-connect check failed for {}:{}: {err}",
+                        conn.host, conn.port
+                    ));
+                }
+            }
+        }
+    }
+
     let mut secret_env = Vec::new();
     let mut cleanup_paths = Vec::new();
 
@@ -407,6 +442,32 @@ fn resize_pty(
     rows: u16,
 ) -> Result<(), String> {
     pty.resize(&session_id, cols, rows)
+}
+
+/// Updates MCP terminal sharing mode (`none`, `read_only`, `read_write`) for a live PTY session.
+#[tauri::command]
+fn set_session_share_cmd(
+    pty: State<'_, PtyManager>,
+    bridge: State<'_, TerminalShareBridge>,
+    session_id: String,
+    name: String,
+    protocol: String,
+    mode: String,
+) -> Result<(), String> {
+    if mode != "read_write" {
+        bridge.revoke_allow_all(&session_id);
+    }
+    pty.set_session_share(&session_id, &name, &protocol, &mode)
+}
+
+/// Resolves a pending MCP approval prompt (`allow_once`, `allow_all`, `deny`).
+#[tauri::command]
+fn resolve_mcp_approval_cmd(
+    bridge: State<'_, TerminalShareBridge>,
+    request_id: String,
+    decision: String,
+) -> Result<(), String> {
+    bridge.resolve_approval(&request_id, &decision)
 }
 
 /// Closes and terminates an active PTY session.
@@ -568,8 +629,11 @@ async fn unlock_vault_backend_cmd(
     vault: State<'_, VaultState>,
     backend: String,
     secret: SecretString,
+    remember: Option<bool>,
 ) -> Result<VaultStatusDto, String> {
-    vault.unlock_backend(&backend, secret).await
+    vault
+        .unlock_backend(&backend, secret, remember.unwrap_or(false))
+        .await
 }
 
 /// Locks a vault backend and clears its runtime session secret.
@@ -605,8 +669,9 @@ async fn unlock_vault_profile_cmd(
     vault: State<'_, VaultState>,
     profile_id: String,
     secret: SecretString,
+    remember: Option<bool>,
 ) -> Result<VaultStatusDto, String> {
-    Box::pin(vault.unlock_profile(&profile_id, secret)).await
+    Box::pin(vault.unlock_profile(&profile_id, secret, remember.unwrap_or(false))).await
 }
 
 /// Locks a specific named secret backend profile and clears its session key.
@@ -642,6 +707,12 @@ async fn reveal_connection_secret_cmd(
 #[tauri::command]
 fn copy_text_cmd(text: String) -> Result<(), String> {
     clipboard::write_text(&text)
+}
+
+/// Reads plain text from the native OS clipboard (fallback for right-click paste).
+#[tauri::command]
+fn read_text_cmd() -> Result<String, String> {
+    clipboard::read_text()
 }
 
 /// Resolves a connection's password inside Rust and copies it straight to the OS clipboard
@@ -901,6 +972,11 @@ fn open_external_url_cmd(url: String) -> Result<(), String> {
     open_external_url(&url)
 }
 
+#[tauri::command]
+async fn check_app_update_cmd() -> Result<UpdateCheckDto, String> {
+    check_for_updates().await
+}
+
 /// Starts agentless SSH remote host monitoring (CPU/RAM/Disk/Net/Load) for a terminal session.
 #[tauri::command]
 async fn start_monitoring_cmd(
@@ -1037,6 +1113,12 @@ fn reset_all_settings_cmd() -> Result<SettingsDto, String> {
 #[tauri::command]
 fn list_terminal_themes_cmd() -> Vec<String> {
     list_terminal_themes()
+}
+
+/// Resolves a terminal theme name (including `"Follow System"`) into an xterm.js color palette.
+#[tauri::command]
+fn resolve_terminal_theme_cmd(name: String, system_dark: bool) -> TerminalThemePaletteDto {
+    resolve_terminal_theme(&name, system_dark)
 }
 
 /// Toggles the pinned/favorite status of a saved connection.
@@ -1211,8 +1293,16 @@ pub fn run() {
         )
         .try_init();
 
+    let pty = PtyManager::new();
+    let pty_for_share = pty.clone();
+
     tauri::Builder::default()
-        .manage(PtyManager::new())
+        .manage(pty)
+        .setup(move |app| {
+            let share_bridge = TerminalShareBridge::start(app.handle().clone(), pty_for_share);
+            app.manage(share_bridge);
+            Ok(())
+        })
         .manage(DesktopManager::new())
         .manage(VaultState::new())
         .manage(MonitoringManager::new())
@@ -1242,6 +1332,8 @@ pub fn run() {
             spawn_quick_connect,
             write_pty,
             resize_pty,
+            set_session_share_cmd,
+            resolve_mcp_approval_cmd,
             close_pty,
             start_desktop_session,
             desktop_mouse_move,
@@ -1266,6 +1358,7 @@ pub fn run() {
             check_connection_secret_cmd,
             reveal_connection_secret_cmd,
             copy_text_cmd,
+            read_text_cmd,
             copy_connection_password_cmd,
             store_connection_secret_cmd,
             delete_connection_secret_cmd,
@@ -1288,6 +1381,7 @@ pub fn run() {
             sftp_open_remote_cmd,
             sftp_chmod_remote_cmd,
             open_external_url_cmd,
+            check_app_update_cmd,
             start_monitoring_cmd,
             stop_monitoring_cmd,
             create_dynamic_group_cmd,
@@ -1306,6 +1400,7 @@ pub fn run() {
             restore_settings_archive_cmd,
             reset_all_settings_cmd,
             list_terminal_themes_cmd,
+            resolve_terminal_theme_cmd,
             toggle_connection_favorite_cmd,
             rename_connection_cmd,
             duplicate_connection_cmd,

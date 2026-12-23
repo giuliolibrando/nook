@@ -80,6 +80,8 @@ pub(crate) struct SettingsDto {
     // 1. Appearance
     #[serde(default = "default_color_scheme")]
     pub(crate) ui_color_scheme: String,
+    #[serde(default = "default_accent_color")]
+    pub(crate) ui_accent_color: String,
     #[serde(default = "default_language")]
     pub(crate) ui_language: String,
     #[serde(default = "default_renderer")]
@@ -294,6 +296,10 @@ fn default_color_scheme() -> String {
     "dark".to_string()
 }
 
+fn default_accent_color() -> String {
+    "#2f6df6".to_string()
+}
+
 fn default_language() -> String {
     "system".to_string()
 }
@@ -505,6 +511,7 @@ const fn color_scheme_to_str(cs: ColorScheme) -> &'static str {
         ColorScheme::Light => "light",
         ColorScheme::System => "system",
         ColorScheme::Dark => "dark",
+        ColorScheme::LightDark => "light_dark",
     }
 }
 
@@ -512,6 +519,7 @@ fn str_to_color_scheme(s: &str) -> ColorScheme {
     match s.trim().to_ascii_lowercase().as_str() {
         "light" => ColorScheme::Light,
         "system" => ColorScheme::System,
+        "light_dark" | "light-dark" | "dim" => ColorScheme::LightDark,
         _ => ColorScheme::Dark,
     }
 }
@@ -645,6 +653,11 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
     SettingsDto {
         config_dir,
         ui_color_scheme: color_scheme_to_str(s.ui.color_scheme).to_string(),
+        ui_accent_color: s
+            .ui
+            .accent_color
+            .filter(|c| is_valid_hex_color(c))
+            .unwrap_or_else(default_accent_color),
         ui_language: s.ui.language,
         ui_renderer: renderer_to_str(s.ui.renderer).to_string(),
         ui_sidebar_width,
@@ -734,8 +747,21 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
     }
 }
 
+fn is_valid_hex_color(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.len() == 7
+        && trimmed.starts_with('#')
+        && trimmed[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn apply_ui_settings(current: &mut AppSettings, input: &SettingsDto) {
     current.ui.color_scheme = str_to_color_scheme(&input.ui_color_scheme);
+    let accent = input.ui_accent_color.trim();
+    current.ui.accent_color = if is_valid_hex_color(accent) {
+        Some(accent.to_ascii_lowercase())
+    } else {
+        None
+    };
     let lang = input.ui_language.trim();
     if !lang.is_empty() {
         current.ui.language = lang.to_string();

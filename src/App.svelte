@@ -20,6 +20,8 @@
   import GroupContextMenu from "./components/GroupContextMenu.svelte";
   import TabContextMenu from "./components/TabContextMenu.svelte";
   import TabActionModal from "./components/TabActionModal.svelte";
+  import McpApprovalModal from "./components/McpApprovalModal.svelte";
+  import VaultUnlockModal from "./components/VaultUnlockModal.svelte";
   import { store } from "./lib/stores.svelte";
 
   let searchInput = $state<HTMLInputElement | null>(null);
@@ -367,6 +369,8 @@
   <GroupContextMenu />
   <TabContextMenu />
   <TabActionModal />
+  <McpApprovalModal />
+  <VaultUnlockModal />
 
   {#if store.toast}
     <div class={["toast", store.toast.kind === "error" && "error"]} role="status">

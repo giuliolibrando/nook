@@ -384,34 +384,36 @@
             {/if}
           </button>
 
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const target = tab;
-              close();
-              store.tabActionModal = { kind: "share_ai", tab: target };
-            }}
-          >
-            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-              <path d="m8 2 1.3 3.7L13 7l-3.7 1.3L8 12l-1.3-3.7L3 7l3.7-1.3L8 2Z" stroke-linejoin="round" />
-            </svg>
-            <span class="lbl">Share with AI Assistant…</span>
-          </button>
+          {#if tab.shareMode && tab.shareMode !== "none"}
+            <button
+              type="button"
+              class="ctx-item danger"
+              onclick={() => {
+                const id = tab.id;
+                close();
+                store.setTabShareMode(id, "none");
+              }}
+            >
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+                <rect x="4" y="4" width="8" height="8" rx="1.4" />
+              </svg>
+              <span class="lbl">Stop Sharing</span>
+            </button>
+          {/if}
 
           <button
             type="button"
             class="ctx-item"
             onclick={() => {
-              const ref = `rustconn-cli mcp --allow-terminals # session: ${tab.title}`;
+              const ref = tab.sessionId ?? tab.id;
               close();
-              void store.copyText("session share command", ref);
+              void store.copyText("session ID", ref);
             }}
           >
             <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
               <path d="M6.6 9.4a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-1 1M9.4 6.6a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l1-1" stroke-linecap="round" />
             </svg>
-            <span class="lbl">Copy Invite Link</span>
+            <span class="lbl">Copy Session ID</span>
           </button>
 
           <button

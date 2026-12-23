@@ -530,17 +530,19 @@
               {/if}
             </button>
 
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const target = activeTab;
-                close();
-                store.tabActionModal = { kind: "share_ai", tab: target };
-              }}
-            >
-              <span class="lbl">Share with AI Assistant…</span>
-            </button>
+            {#if activeTab.shareMode && activeTab.shareMode !== "none"}
+              <button
+                type="button"
+                class="ctx-item danger"
+                onclick={() => {
+                  const id = activeTab.id;
+                  close();
+                  store.setTabShareMode(id, "none");
+                }}
+              >
+                <span class="lbl">Stop Sharing</span>
+              </button>
+            {/if}
 
             <div class="ctx-sep"></div>
 
@@ -548,12 +550,12 @@
               type="button"
               class="ctx-item"
               onclick={() => {
-                const ref = `nook://session/${activeTab.sessionId ?? activeTab.id}`;
+                const ref = activeTab.sessionId ?? activeTab.id;
                 close();
-                void store.copyText("session reference", ref);
+                void store.copyText("session ID", ref);
               }}
             >
-              <span class="lbl">Copy Session Reference</span>
+              <span class="lbl">Copy Session ID</span>
             </button>
 
             <button

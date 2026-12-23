@@ -90,6 +90,38 @@
     </button>
   </header>
 
+  {#if tab.webConfig?.socksPort}
+    <div class="tunnel-banner">
+      <span class="tunnel-dot"></span>
+      <span>
+        SOCKS5 tunnel active on <code>socks5://127.0.0.1:{tab.webConfig.socksPort}</code>
+      </span>
+      <div class="tunnel-actions">
+        <button
+          type="button"
+          class="bar-btn"
+          onclick={() =>
+            void store.copyText("SOCKS5 proxy", `socks5://127.0.0.1:${tab.webConfig?.socksPort}`)}
+        >
+          Copy Proxy
+        </button>
+        {#if tab.webConfig.tunnelTabId}
+          <button
+            type="button"
+            class="bar-btn danger"
+            onclick={() => {
+              const tId = tab.webConfig?.tunnelTabId;
+              if (tId) void store.closeTab(tId);
+              void store.closeTab(tab.id);
+            }}
+          >
+            Stop Tunnel
+          </button>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
   {#if showEmbedTip}
     <div class="embed-note">
       <span>
@@ -124,6 +156,43 @@
 
   .web-root.hidden {
     display: none;
+  }
+
+  .tunnel-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    background: rgba(34, 197, 94, 0.1);
+    border-bottom: 1px solid rgba(34, 197, 94, 0.25);
+    font-size: 11.5px;
+    color: var(--text-primary);
+  }
+
+  .tunnel-banner code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #86efac;
+  }
+
+  .tunnel-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #22c55e;
+    flex-shrink: 0;
+  }
+
+  .tunnel-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .bar-btn.danger {
+    color: #fca5a5;
+    border-color: rgba(241, 92, 92, 0.4);
   }
 
   .web-bar {

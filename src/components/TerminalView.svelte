@@ -7,11 +7,14 @@
     decodeBase64ToBytes,
     onPtyData,
     onPtyExit,
+    readTextNative,
     resizePty,
+    resolveTerminalTheme,
     startMonitoring,
     stopMonitoring,
     writePty,
   } from "../lib/api";
+  import { applyTerminalHighlights, compileHighlightRules } from "../lib/highlight";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, MonitoringEventDto } from "../lib/types";
 
@@ -31,8 +34,23 @@
   let resizeObserver: ResizeObserver | null = null;
   let unregisterHandle: (() => void) | null = null;
   const textDecoder = new TextDecoder();
+  const displayDecoder = new TextDecoder();
+  const textEncoder = new TextEncoder();
   let unlistenData: (() => void) | null = null;
   let unlistenExit: (() => void) | null = null;
+  let removePasteListener: (() => void) | null = null;
+  let terminalBg = $state<string | null>(null);
+  let pendingPasteText = $state<string | null>(null);
+
+  const pendingPasteLines = $derived(
+    pendingPasteText ? pendingPasteText.replace(/\r\n/g, "\n").split(/\r|\n/).length : 0,
+  );
+  const compiledHighlights = $derived(
+    compileHighlightRules(
+      store.settings.highlight_builtin_enabled,
+      store.settings.highlight_rules,
+    ),
+  );
 
   // Remote host monitoring bar (SSH sessions only)
   const canMonitor = $derived(tab.protocol === "ssh" && Boolean(tab.connectionId));
@@ -114,6 +132,95 @@
     return "bar";
   }
 
+  function resolveSystemDark(): boolean {
+    const scheme = store.settings.ui_color_scheme;
+    if (scheme === "light") return false;
+    if (scheme === "dark") return true;
+    if (typeof window !== "undefined" && window.matchMedia) {
+      return !window.matchMedia("(prefers-color-scheme: light)").matches;
+    }
+    return true;
+  }
+
+  async function applyTerminalColorTheme(themeName: string): Promise<void> {
+    if (!term) return;
+    const palette = await resolveTerminalTheme(themeName, resolveSystemDark());
+    if (!palette || !term) return;
+    terminalBg = palette.background;
+    term.options.theme = {
+      background: palette.background,
+      foreground: palette.foreground,
+      cursor: palette.cursor,
+      cursorAccent: palette.background,
+      selectionBackground: "rgba(47, 109, 246, 0.35)",
+      black: palette.black,
+      red: palette.red,
+      green: palette.green,
+      yellow: palette.yellow,
+      blue: palette.blue,
+      magenta: palette.magenta,
+      cyan: palette.cyan,
+      white: palette.white,
+      brightBlack: palette.brightBlack,
+      brightRed: palette.brightRed,
+      brightGreen: palette.brightGreen,
+      brightYellow: palette.brightYellow,
+      brightBlue: palette.brightBlue,
+      brightMagenta: palette.brightMagenta,
+      brightCyan: palette.brightCyan,
+      brightWhite: palette.brightWhite,
+    };
+  }
+
+  function sendPasteToPty(text: string): void {
+    if (!tab.sessionId || !text) return;
+    const normalized = text.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
+    void writePty(tab.sessionId, normalized);
+    store.broadcastInput(tab.id, normalized);
+  }
+
+  function requestPaste(text: string): void {
+    if (!text) return;
+    if (store.settings.terminal_confirm_multiline_paste && /[\r\n]/.test(text)) {
+      pendingPasteText = text;
+      return;
+    }
+    sendPasteToPty(text);
+  }
+
+  async function handleRightClick(e: MouseEvent): Promise<void> {
+    if (!store.settings.terminal_right_click_pastes || tab.status !== "connected") return;
+    e.preventDefault();
+    let text = "";
+    try {
+      text = await readTextNative();
+    } catch {
+      // Fallback to WebView clipboard API below.
+    }
+    if (!text && typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        // Ignore clipboard read denial.
+      }
+    }
+    if (text) {
+      requestPaste(text);
+    }
+  }
+
+  function confirmPendingPaste(): void {
+    const text = pendingPasteText;
+    pendingPasteText = null;
+    if (text) sendPasteToPty(text);
+    requestAnimationFrame(() => term?.focus());
+  }
+
+  function cancelPendingPaste(): void {
+    pendingPasteText = null;
+    requestAnimationFrame(() => term?.focus());
+  }
+
   function syncSize(): void {
     if (!term || !fitAddon || !visible || !tab.sessionId) return;
     try {
@@ -137,6 +244,7 @@
       fontFamily: `${s.terminal_font_family}, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace`,
       fontSize: s.terminal_font_size || 13,
       lineHeight: 1.25,
+      macOptionIsMeta: s.terminal_option_is_meta,
       scrollback: s.terminal_scrollback_lines || 10000,
       theme: {
         background: "#111113",
@@ -167,6 +275,19 @@
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon());
     term.open(containerEl);
+    void applyTerminalColorTheme(s.terminal_color_theme);
+
+    const onHostPaste = (e: ClipboardEvent): void => {
+      if (!store.settings.terminal_confirm_multiline_paste || tab.status !== "connected") return;
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      if (text && /[\r\n]/.test(text)) {
+        e.preventDefault();
+        e.stopPropagation();
+        pendingPasteText = text;
+      }
+    };
+    containerEl.addEventListener("paste", onHostPaste, true);
+    removePasteListener = () => containerEl?.removeEventListener("paste", onHostPaste, true);
 
     term.onData((data) => {
       void writePty(sessionId, data);
@@ -199,7 +320,13 @@
     unlistenData = await onPtyData((ev) => {
       if (ev.session_id === sessionId && term) {
         const bytes = decodeBase64ToBytes(ev.data_b64);
-        term.write(bytes);
+        if (compiledHighlights.length > 0) {
+          const text = displayDecoder.decode(bytes, { stream: true });
+          const highlighted = applyTerminalHighlights(text, compiledHighlights);
+          term.write(highlighted === text ? bytes : textEncoder.encode(highlighted));
+        } else {
+          term.write(bytes);
+        }
         if (tab.recording) {
           store.appendRecordingChunk(tab.id, textDecoder.decode(bytes, { stream: true }));
         }
@@ -212,6 +339,10 @@
         if (monitoringActive) {
           monitoringActive = false;
           void stopMonitoring(sessionId);
+        }
+        if (store.settings.terminal_close_on_clean_exit && ev.exit_code === 0) {
+          void store.closeTab(tab.id);
+          return;
         }
         term?.writeln("\r\n\x1b[90m[Session ended]\x1b[0m");
       }
@@ -239,12 +370,17 @@
   // Reactively apply Settings changes live to all open terminals!
   $effect(() => {
     const s = store.settings;
+    const themeName = s.terminal_color_theme;
+    const scheme = s.ui_color_scheme;
     if (!term) return;
     term.options.fontFamily = `${s.terminal_font_family}, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace`;
     term.options.fontSize = s.terminal_font_size || 13;
     term.options.scrollback = s.terminal_scrollback_lines || 10000;
     term.options.cursorStyle = mapCursorStyle(s.terminal_cursor_shape);
     term.options.cursorBlink = s.terminal_cursor_blink.toLowerCase() !== "off";
+    term.options.macOptionIsMeta = s.terminal_option_is_meta;
+    void scheme;
+    void applyTerminalColorTheme(themeName);
     requestAnimationFrame(() => syncSize());
   });
 
@@ -273,6 +409,7 @@
       void stopMonitoring(tab.sessionId);
     }
     resizeObserver?.disconnect();
+    removePasteListener?.();
     unregisterHandle?.();
     unlistenData?.();
     unlistenExit?.();
@@ -280,8 +417,16 @@
   });
 </script>
 
-<div class={["terminal-pane", !visible && "hidden"]}>
-  <div class="terminal-host" bind:this={containerEl}></div>
+<div
+  class={["terminal-pane", !visible && "hidden"]}
+  style={terminalBg ? `background: ${terminalBg}` : undefined}
+>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="terminal-host"
+    bind:this={containerEl}
+    oncontextmenu={(e) => void handleRightClick(e)}
+  ></div>
 
   {#if canMonitor && tab.status === "connected"}
     <div class="monitor-bar">
@@ -371,16 +516,122 @@
       <button class="bar-btn" onclick={() => void store.closeTab(tab.id)}>Close Tab</button>
     </div>
   {/if}
+
+  {#if pendingPasteText !== null}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="paste-backdrop" onclick={cancelPendingPaste}>
+      <div
+        class="paste-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Confirm multi-line paste"
+        tabindex="-1"
+        onclick={(e) => e.stopPropagation()}
+        onkeydown={(e) => {
+          if (e.key === "Escape") cancelPendingPaste();
+        }}
+      >
+        <div class="paste-head">
+          <strong>Paste {pendingPasteLines} lines into {tab.title}?</strong>
+          <span>Multi-line text may immediately execute commands in the active shell.</span>
+        </div>
+        <pre class="paste-preview">{pendingPasteText}</pre>
+        <div class="paste-actions">
+          <button type="button" class="paste-btn" onclick={cancelPendingPaste}>Cancel</button>
+          <button type="button" class="paste-btn primary" onclick={confirmPendingPaste}>
+            Paste
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>
   .terminal-pane {
+    position: relative;
     flex: 1;
     display: flex;
     flex-direction: column;
     min-height: 0;
     min-width: 0;
     background: var(--bg-app);
+  }
+
+  .paste-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    background: rgba(0, 0, 0, 0.58);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  .paste-modal {
+    width: 100%;
+    max-width: 520px;
+    border-radius: 10px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .paste-head strong {
+    display: block;
+    font-size: 13.5px;
+    color: var(--text-primary);
+  }
+
+  .paste-head span {
+    display: block;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin-top: 3px;
+  }
+
+  .paste-preview {
+    margin: 0;
+    max-height: 220px;
+    overflow: auto;
+    padding: 10px;
+    border-radius: 7px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-primary);
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  .paste-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .paste-btn {
+    height: 30px;
+    padding: 0 13px;
+    border-radius: 6px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .paste-btn.primary {
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
+    color: #fff;
   }
 
   .terminal-pane.hidden {

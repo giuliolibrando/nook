@@ -4,27 +4,23 @@
   import { listTerminalThemes } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import type { HighlightRuleDto, SettingsDto } from "../lib/types";
+  import AccentColorPicker from "./settings/AccentColorPicker.svelte";
+  import FontFamilySelect from "./settings/FontFamilySelect.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
   import SegmentedControl from "./settings/SegmentedControl.svelte";
   import SettingsClientsTools from "./settings/SettingsClientsTools.svelte";
   import SettingsNavIcon from "./settings/SettingsNavIcon.svelte";
   import SettingsOps from "./settings/SettingsOps.svelte";
   import SettingsSecretsAgent from "./settings/SettingsSecretsAgent.svelte";
-  import SettingsShortcuts from "./settings/SettingsShortcuts.svelte";
   import ToggleSwitch from "./settings/ToggleSwitch.svelte";
 
   type SectionId =
-    | "appearance"
-    | "window"
-    | "shortcuts"
+    | "general"
     | "terminal"
-    | "behavior"
-    | "shell"
-    | "clients"
+    | "logging"
     | "network"
     | "secrets"
     | "monitoring"
-    | "sync"
     | "backup";
 
   interface NavItem {
@@ -35,51 +31,28 @@
 
   const NAV_ITEMS: NavItem[] = [
     {
-      id: "appearance",
-      label: "Appearance",
+      id: "general",
+      label: "General & Appearance",
       keywords:
-        "theme light dark system language rendering gpu cairo sidebar width drag row spacing text size compact toolbar hover position",
-    },
-    {
-      id: "window",
-      label: "Window & Tabs",
-      keywords:
-        "window remember size title hierarchy breadcrumb tab management directional close confirm split pane labels hover startup welcome session restore system tray double click auto hide tunnel browser",
-    },
-    {
-      id: "shortcuts",
-      label: "Shortcuts",
-      keywords:
-        "keyboard shortcuts keybindings passthrough capture remote desktop alt tab super application connections navigation terminal split view",
+        "general theme light dark system language sidebar width row spacing text size compact double click directional tab close auto hide startup welcome session restore tunnel browser",
     },
     {
       id: "terminal",
-      label: "Terminal",
+      label: "Terminal & Shell",
       keywords:
-        "font family monospace size theme colors custom cursor shape block ibeam underline blink scrolling history scrollback reconnect output scrollbar",
+        "terminal font family monospace size theme colors cursor shape block ibeam underline blink scrollback history copy select right click paste multiline clean exit option meta local shell command bash fish zsh",
     },
     {
-      id: "behavior",
-      label: "Behavior",
+      id: "logging",
+      label: "Logging & Diagnostics",
       keywords:
-        "mouse selection copy right click paste menu capture wheel pageup pagedown clipboard osc 52 multiline paste hyperlinks hide pointer bell sftp mc clean exit option meta",
-    },
-    {
-      id: "shell",
-      label: "Local Shell & Logs",
-      keywords:
-        "local shell command bash fish zsh session logging retention timestamps diagnostics debug highlight rules regex error warning critical fatal",
-    },
-    {
-      id: "clients",
-      label: "Clients & Tools",
-      keywords:
-        "clients tools binaries ssh rdp vnc spice waypipe telnet sftp mosh zero trust aws ssm tailscale cloudflare gcloud azure teleport boundary hoop kubectl container openh264 codec h264",
+        "session logging directory retention days timestamps highlight rules regex error warning critical fatal diagnostics debug log config dir",
     },
     {
       id: "network",
-      label: "Network & Proxy",
-      keywords: "network proxy jump host proxyjump bastion socks port check timeout pre-connect",
+      label: "Network & Clients",
+      keywords:
+        "network proxy jump host proxyjump bastion port check timeout pre-connect clients tools binaries ssh rdp vnc spice waypipe telnet sftp mosh zero trust aws ssm tailscale cloudflare gcloud azure teleport boundary hoop kubectl container",
     },
     {
       id: "secrets",
@@ -91,12 +64,7 @@
       id: "monitoring",
       label: "Monitoring",
       keywords:
-        "monitoring metrics cpu memory disk network throughput load average system info polling interval overrides activity monitor quiet silence timeout",
-    },
-    {
-      id: "sync",
-      label: "Cloud Sync",
-      keywords: "cloud sync directory device name synced groups available simple sync auto import rcn",
+        "monitoring metrics cpu memory disk network throughput load average system info polling interval overrides",
     },
     {
       id: "backup",
@@ -115,15 +83,19 @@
     "Cascadia Code",
   ];
 
-  let activeSection = $state<SectionId>("appearance");
+  const THEME_CARDS = [
+    { value: "system", label: "System" },
+    { value: "light", label: "Light" },
+    { value: "dark", label: "Dark" },
+    { value: "light_dark", label: "Light Dark" },
+  ] as const;
+
+  let activeSection = $state<SectionId>("general");
   let searchQuery = $state("");
   let draft = $state<SettingsDto>({ ...store.settings });
   let terminalThemes = $state<string[]>(["Follow System", "Dark", "Light"]);
   let appVersion = $state("…");
 
-  // Expandable sub-panels in Local Shell & Logs
-  let sessionLoggingOpen = $state(false);
-  let debugLoggingOpen = $state(false);
   let addingRule = $state(false);
   let newRuleName = $state("");
   let newRulePattern = $state("");
@@ -287,34 +259,144 @@
     </div>
 
     <div class="sidebar-footer">
-      <span>Version {appVersion}</span>
+      <div class="footer-ver">
+        <span class="ver-label">Version {appVersion}</span>
+        {#if store.updateCheck?.update_available}
+          <button
+            type="button"
+            class="update-link"
+            title={`Open release v${store.updateCheck.latest_version}`}
+            onclick={() => {
+              if (store.updateCheck) {
+                void store.openReleaseUrl(store.updateCheck.release_url);
+              }
+            }}
+          >
+            <span class="update-dot" aria-hidden="true"></span>
+            <span>New version available</span>
+          </button>
+        {:else if store.updateCheck}
+          <span class="update-uptodate">Up to date</span>
+        {/if}
+      </div>
+      <button
+        type="button"
+        class="check-update-btn"
+        disabled={store.checkingUpdate}
+        onclick={() => void store.checkForUpdates(false)}
+      >
+        <svg
+          class={["update-spin-ico", store.checkingUpdate && "spinning"]}
+          viewBox="0 0 24 24"
+          width="15"
+          height="15"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span class="check-update-text">Check for<br />Updates</span>
+      </button>
     </div>
   </aside>
 
   <div class="settings-main">
     <div class="settings-inner">
-      {#if activeSection === "appearance"}
+      {#if activeSection === "general"}
         <div class="sec-head">
           <div>
-            <h3>Appearance</h3>
-            <p class="sec-sub">Application theme, language, density, and toolbar behavior</p>
+            <h3>General &amp; Appearance</h3>
+            <p class="sec-sub">Theme, language, sidebar layout, startup behavior, and tunnelled browser</p>
           </div>
         </div>
 
-        <div class="s-card">
+        <div class="s-card theme-card">
           <div class="s-card-title">Theme &amp; Language</div>
 
-          <div class="s-row">
+          <div class="s-row theme-row">
             <div class="s-meta">
               <strong>Theme</strong>
             </div>
-            <SegmentedControl
-              bind:value={draft.ui_color_scheme}
-              options={[
-                { value: "system", label: "System" },
-                { value: "light", label: "Light" },
-                { value: "dark", label: "Dark" },
-              ]}
+            <div class="theme-cards" role="radiogroup" aria-label="Theme">
+              {#each THEME_CARDS as opt (opt.value)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={draft.ui_color_scheme === opt.value}
+                  class={["theme-card-btn", draft.ui_color_scheme === opt.value && "selected"]}
+                  onclick={() => {
+                    if (draft.ui_color_scheme !== opt.value) {
+                      draft.ui_color_scheme = opt.value;
+                      void commitSettings();
+                    }
+                  }}
+                >
+                  <span class={["theme-preview", `preview-${opt.value}`]}>
+                    {#if opt.value === "system"}
+                      <span class="tp-half tp-half-light">
+                        <span class="tp-win tp-win-light">
+                          <span class="tp-bar">
+                            <span class="tp-dot red"></span>
+                            <span class="tp-dot amber"></span>
+                            <span class="tp-dot green"></span>
+                          </span>
+                          <span class="tp-body">
+                            <span class="tp-side"></span>
+                            <span class="tp-main"></span>
+                          </span>
+                        </span>
+                      </span>
+                      <span class="tp-half tp-half-dark">
+                        <span class="tp-win tp-win-dark">
+                          <span class="tp-bar"></span>
+                          <span class="tp-body">
+                            <span class="tp-main"></span>
+                          </span>
+                        </span>
+                      </span>
+                    {:else}
+                      <span class={["tp-win", `tp-win-${opt.value}`]}>
+                        <span class="tp-bar">
+                          <span class="tp-dot red"></span>
+                          <span class="tp-dot amber"></span>
+                          <span class="tp-dot green"></span>
+                        </span>
+                        <span class="tp-body">
+                          <span class="tp-side"></span>
+                          <span class="tp-main"></span>
+                        </span>
+                      </span>
+                    {/if}
+                    {#if draft.ui_color_scheme === opt.value}
+                      <span class="tp-badge" aria-hidden="true">
+                        <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M2.5 6.2 4.8 8.5 9.5 3.5" />
+                        </svg>
+                      </span>
+                    {/if}
+                  </span>
+                  <span class="theme-card-label">
+                    <span>{opt.label}</span>
+                  </span>
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>Accent color</strong>
+              <span>Primary color for buttons, highlights, and interactive elements</span>
+            </div>
+            <AccentColorPicker
+              bind:value={draft.ui_accent_color}
               onchange={() => void commitSettings()}
             />
           </div>
@@ -343,18 +425,14 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Rendering</strong>
-              <span>Restart required to apply</span>
+              <strong>Compact interface</strong>
+              <span>Reduce header bar, tab bar, and toolbar height for a denser layout</span>
             </div>
-            <select
-              class="s-select"
-              bind:value={draft.ui_renderer}
+            <ToggleSwitch
+              bind:checked={draft.ui_compact_ui}
+              ariaLabel="Compact interface"
               onchange={() => void commitSettings()}
-            >
-              <option value="auto">Automatic</option>
-              <option value="gpu">Hardware (GPU)</option>
-              <option value="software">Software (Cairo)</option>
-            </select>
+            />
           </div>
         </div>
 
@@ -371,18 +449,6 @@
               min={180}
               max={500}
               step={8}
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Resize sidebar by dragging</strong>
-              <span>Drag the sidebar's edge to change the width above</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_sidebar_drag_resize}
-              ariaLabel="Resize sidebar by dragging"
               onchange={() => void commitSettings()}
             />
           </div>
@@ -417,112 +483,7 @@
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Density &amp; Interface</div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Compact interface</strong>
-              <span>Reduce header bar, tab bar, and toolbar height for a denser layout</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_compact_ui}
-              ariaLabel="Compact interface"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Compact automatically on small windows</strong>
-              <span>Engage compact chrome automatically when window size is reduced</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_compact_auto}
-              ariaLabel="Compact automatically on small windows"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-        </div>
-
-        <div class="s-card">
-          <div class="s-card-title">Remote Floating Toolbar</div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Open session toolbar on hover</strong>
-              <span>Reveal the floating viewer toolbar from its handle on top</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_reveal_session_toolbar_on_hover}
-              ariaLabel="Open session toolbar on hover"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Session toolbar position</strong>
-            </div>
-            <select
-              class="s-select"
-              bind:value={draft.ui_session_toolbar_position}
-              onchange={() => void commitSettings()}
-            >
-              <option value="top_centre">Top centre</option>
-              <option value="top_left">Top left</option>
-              <option value="top_right">Top right</option>
-              <option value="bottom_centre">Bottom centre</option>
-              <option value="bottom_left">Bottom left</option>
-              <option value="bottom_right">Bottom right</option>
-            </select>
-          </div>
-        </div>
-      {:else if activeSection === "window"}
-        <div class="sec-head">
-          <div>
-            <h3>Window &amp; Tabs</h3>
-            <p class="sec-sub">Manage window behavior, tab handling, and startup preferences</p>
-          </div>
-        </div>
-
-        <div class="s-card">
-          <div class="s-card-title">Window Behavior</div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Remember size</strong>
-              <span>Restore window geometry on startup</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_remember_window_geometry}
-              ariaLabel="Remember size"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Show connection in window title</strong>
-              <span>Append the active connection name to the window title</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_window_title_shows_connection}
-              ariaLabel="Show connection in window title"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Show hierarchy path in header</strong>
-              <span>Show groups containing the active connection below window title</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_window_title_shows_path}
-              ariaLabel="Show hierarchy path in header"
-              onchange={() => void commitSettings()}
-            />
-          </div>
+          <div class="s-card-title">Tabs &amp; Startup</div>
 
           <div class="s-row">
             <div class="s-meta">
@@ -538,41 +499,8 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Auto-hide sidebar on connect</strong>
-              <span>Collapse the sidebar when opening a session and reveal it when all close</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_auto_hide_sidebar_on_connect}
-              ariaLabel="Auto-hide sidebar on connect"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-        </div>
-
-        <div class="s-card">
-          <div class="s-card-title">Tab Management</div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Tab Title</strong>
-              <span>How tabs name a connection</span>
-            </div>
-            <select
-              class="s-select"
-              bind:value={draft.ui_tab_title_format}
-              onchange={() => void commitSettings()}
-            >
-              <option value="connection_name">Connection name only</option>
-              <option value="parent_folder">Parent folder / Name</option>
-              <option value="folder_path">Folder path / Name</option>
-              <option value="host">Name / Host</option>
-            </select>
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
               <strong>Show directional tab-close items</strong>
-              <span>Add 'Close to the Left' and 'Close to the Right' to menu</span>
+              <span>Add 'Close to the Left' and 'Close to the Right' to the tab menu</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.ui_show_directional_tab_close}
@@ -583,47 +511,15 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Confirm before closing a connected tab</strong>
-              <span>Ask first when closing a tab with a live session</span>
+              <strong>Auto-hide sidebar on connect</strong>
+              <span>Collapse the sidebar when opening a session and reveal it when all close</span>
             </div>
             <ToggleSwitch
-              bind:checked={draft.ui_confirm_close_connected_tab}
-              ariaLabel="Confirm before closing a connected tab"
+              bind:checked={draft.ui_auto_hide_sidebar_on_connect}
+              ariaLabel="Auto-hide sidebar on connect"
               onchange={() => void commitSettings()}
             />
           </div>
-        </div>
-
-        <div class="s-card">
-          <div class="s-card-title">Pane Splits</div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Show connection name in split panes</strong>
-              <span>Display a compact header with connection name in split-view</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_show_split_pane_labels}
-              ariaLabel="Show connection name in split panes"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Hide hover controls in split panes</strong>
-              <span>Hide the reveal arrow with close/detach/reconnect buttons</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_hide_split_pane_hover_controls}
-              ariaLabel="Hide hover controls in split panes"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-        </div>
-
-        <div class="s-card">
-          <div class="s-card-title">Startup</div>
 
           <div class="s-row">
             <div class="s-meta">
@@ -663,30 +559,6 @@
               onchange={() => void commitSettings()}
             />
           </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>System Tray</strong>
-              <span>Restart required to apply</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_enable_tray_icon}
-              ariaLabel="System Tray"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Minimize to tray on close</strong>
-              <span>Keep Nook running in the tray when closing the main window</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_minimize_to_tray}
-              ariaLabel="Minimize to tray"
-              onchange={() => void commitSettings()}
-            />
-          </div>
         </div>
 
         <div class="s-card">
@@ -717,32 +589,26 @@
             />
           </div>
         </div>
-      {:else if activeSection === "shortcuts"}
-        <SettingsShortcuts bind:draft oncommit={() => void commitSettings()} />
       {:else if activeSection === "terminal"}
         <div class="sec-head">
           <div>
-            <h3>Terminal</h3>
-            <p class="sec-sub">Appearance, cursor behavior, and scrollback history</p>
+            <h3>Terminal &amp; Shell</h3>
+            <p class="sec-sub">Font, color theme, cursor, clipboard behavior, and local shell</p>
           </div>
         </div>
 
-        <div class="s-card">
+        <div class="s-card theme-card">
           <div class="s-card-title">Font &amp; Colors</div>
 
           <div class="s-row">
             <div class="s-meta">
               <strong>Family</strong>
             </div>
-            <select
-              class="s-select"
+            <FontFamilySelect
               bind:value={draft.terminal_font_family}
+              options={fontOptions}
               onchange={() => void commitSettings()}
-            >
-              {#each fontOptions as font (font)}
-                <option value={font}>{font}</option>
-              {/each}
-            </select>
+            />
           </div>
 
           <div class="s-row">
@@ -774,7 +640,7 @@
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Cursor</div>
+          <div class="s-card-title">Cursor &amp; Scrollback</div>
 
           <div class="s-row">
             <div class="s-meta">
@@ -805,10 +671,6 @@
               onchange={() => void commitSettings()}
             />
           </div>
-        </div>
-
-        <div class="s-card">
-          <div class="s-card-title">Scrolling</div>
 
           <div class="s-row">
             <div class="s-meta">
@@ -824,65 +686,10 @@
               onchange={() => void commitSettings()}
             />
           </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Keep on reconnect</strong>
-              <span>Preserve terminal output when a session reconnects</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_keep_history_on_reconnect}
-              ariaLabel="Keep on reconnect"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Scroll on output</strong>
-              <span>Scroll to the bottom when new output is received</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_scroll_on_output}
-              ariaLabel="Scroll on output"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Scroll on keystroke</strong>
-              <span>Jump back to the prompt when typing</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_scroll_on_keystroke}
-              ariaLabel="Scroll on keystroke"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Show scrollbar</strong>
-              <span>Display a vertical scrollbar alongside terminal sessions</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_show_scrollbar}
-              ariaLabel="Show scrollbar"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-        </div>
-      {:else if activeSection === "behavior"}
-        <div class="sec-head">
-          <div>
-            <h3>Behavior</h3>
-            <p class="sec-sub">Mouse interaction, clipboard, and terminal rules</p>
-          </div>
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Mouse &amp; Selection</div>
+          <div class="s-card-title">Interaction &amp; Session</div>
 
           <div class="s-row">
             <div class="s-meta">
@@ -910,120 +717,12 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Right-click always shows the menu</strong>
-              <span>Open the context menu on right-click even when the program captures mouse events</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_right_click_menu_when_captured}
-              ariaLabel="Right-click always shows the menu"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Apps cannot capture the mouse</strong>
-              <span>Keep drag selection, right-click and scrolling with the terminal instead of the program</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_disable_app_mouse_capture}
-              ariaLabel="Apps cannot capture the mouse"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Wheel sends PageUp/PageDown</strong>
-              <span>On full-screen programs, send page keys instead of arrow keys</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_wheel_pages_on_alt_screen}
-              ariaLabel="Wheel sends PageUp/PageDown"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-        </div>
-
-        <div class="s-card">
-          <div class="s-card-title">Clipboard &amp; Safety</div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Remote clipboard (OSC 52)</strong>
-              <span>Let a remote program put text on the local clipboard</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_allow_osc52_clipboard}
-              ariaLabel="Remote clipboard (OSC 52)"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
               <strong>Confirm multi-line paste</strong>
               <span>Show a preview and ask before pasting text that spans multiple lines</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.terminal_confirm_multiline_paste}
               ariaLabel="Confirm multi-line paste"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-        </div>
-
-        <div class="s-card">
-          <div class="s-card-title">Terminal Features</div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Hyperlinks</strong>
-              <span>Allow clickable URLs in terminal</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_allow_hyperlinks}
-              ariaLabel="Hyperlinks"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Hide pointer</strong>
-              <span>Hide mouse cursor when typing</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_mouse_autohide}
-              ariaLabel="Hide pointer"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Bell</strong>
-              <span>Play sound on terminal bell</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_audible_bell}
-              ariaLabel="Bell"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-        </div>
-
-        <div class="s-card">
-          <div class="s-card-title">Integration &amp; Session</div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>SFTP via mc</strong>
-              <span>Open SFTP in Midnight Commander (local shell tab)</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_sftp_use_mc}
-              ariaLabel="SFTP via mc"
               onchange={() => void commitSettings()}
             />
           </div>
@@ -1052,13 +751,6 @@
             />
           </div>
         </div>
-      {:else if activeSection === "shell"}
-        <div class="sec-head">
-          <div>
-            <h3>Local Shell &amp; Logs</h3>
-            <p class="sec-sub">Custom shell command, session logging, and regex highlights</p>
-          </div>
-        </div>
 
         <div class="s-card">
           <div class="s-card-title">Local Shell</div>
@@ -1077,118 +769,67 @@
               onblur={() => void commitSettings()}
             />
           </div>
-
-          <button
-            type="button"
-            class="s-row-btn"
-            onclick={() => (sessionLoggingOpen = !sessionLoggingOpen)}
-          >
-            <div class="s-meta">
-              <strong>Session Logging</strong>
-              <span>Configure session log persistence and content</span>
-            </div>
-            <span class="chev">{sessionLoggingOpen ? "⌄" : "›"}</span>
-          </button>
-
-          {#if sessionLoggingOpen}
-            <div class="nested-block">
-              <div class="s-row">
-                <div class="s-meta">
-                  <strong>Enable session logging</strong>
-                  <span>Record terminal activity to log files</span>
-                </div>
-                <ToggleSwitch
-                  bind:checked={draft.logging_enabled}
-                  ariaLabel="Enable session logging"
-                  onchange={() => void commitSettings()}
-                />
-              </div>
-
-              <div class="s-row">
-                <div class="s-meta">
-                  <strong>Log directory</strong>
-                  <span>Relative to config dir or absolute path</span>
-                </div>
-                <input
-                  type="text"
-                  class="s-input"
-                  bind:value={draft.logging_directory}
-                  onblur={() => void commitSettings()}
-                />
-              </div>
-
-              <div class="s-row">
-                <div class="s-meta">
-                  <strong>Retention (days)</strong>
-                </div>
-                <NumberStepper
-                  bind:value={draft.logging_retention_days}
-                  min={1}
-                  max={365}
-                  onchange={() => void commitSettings()}
-                />
-              </div>
-
-              <div class="s-row">
-                <div class="s-meta">
-                  <strong>Log timestamps</strong>
-                  <span>Prepend ISO timestamps to session log lines</span>
-                </div>
-                <ToggleSwitch
-                  bind:checked={draft.terminal_log_timestamps}
-                  ariaLabel="Log timestamps"
-                  onchange={() => void commitSettings()}
-                />
-              </div>
-
-              <div class="s-row">
-                <div class="s-meta"><strong>Log user input</strong></div>
-                <ToggleSwitch
-                  bind:checked={draft.logging_log_input}
-                  ariaLabel="Log user input"
-                  onchange={() => void commitSettings()}
-                />
-              </div>
-
-              <div class="s-row">
-                <div class="s-meta"><strong>Log full terminal output</strong></div>
-                <ToggleSwitch
-                  bind:checked={draft.logging_log_output}
-                  ariaLabel="Log full terminal output"
-                  onchange={() => void commitSettings()}
-                />
-              </div>
-            </div>
-          {/if}
+        </div>
+      {:else if activeSection === "logging"}
+        <div class="sec-head">
+          <div>
+            <h3>Logging &amp; Diagnostics</h3>
+            <p class="sec-sub">Session log files, retention, regex highlights, and debug info</p>
+          </div>
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Diagnostics</div>
-          <button
-            type="button"
-            class="s-row-btn"
-            onclick={() => (debugLoggingOpen = !debugLoggingOpen)}
-          >
-            <div class="s-meta">
-              <strong>Debug Logging</strong>
-              <span>Shows a command that enables debug logging after a restart</span>
-            </div>
-            <span class="chev">{debugLoggingOpen ? "⌄" : "›"}</span>
-          </button>
+          <div class="s-card-title">Session Logging</div>
 
-          {#if debugLoggingOpen}
-            <div class="nested-block diag-block">
-              <div class="diag-row">
-                <code>RUST_LOG=debug nook</code>
-                <button type="button" class="s-btn-subtle" onclick={() => void copyDebugCommand()}>
-                  Copy
-                </button>
-              </div>
-              <div class="diag-meta">
-                Config dir: <code>{draft.config_dir || "(default)"}</code>
-              </div>
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>Enable session logging</strong>
+              <span>Record terminal activity to log files</span>
             </div>
-          {/if}
+            <ToggleSwitch
+              bind:checked={draft.logging_enabled}
+              ariaLabel="Enable session logging"
+              onchange={() => void commitSettings()}
+            />
+          </div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>Log directory</strong>
+              <span>Relative to config dir or absolute path</span>
+            </div>
+            <input
+              type="text"
+              class="s-input"
+              bind:value={draft.logging_directory}
+              onblur={() => void commitSettings()}
+            />
+          </div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>Retention (days)</strong>
+              <span>Automatically remove session logs older than this</span>
+            </div>
+            <NumberStepper
+              bind:value={draft.logging_retention_days}
+              min={1}
+              max={365}
+              onchange={() => void commitSettings()}
+            />
+          </div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>Log timestamps</strong>
+              <span>Prepend ISO timestamps to session log lines</span>
+            </div>
+            <ToggleSwitch
+              bind:checked={draft.terminal_log_timestamps}
+              ariaLabel="Log timestamps"
+              onchange={() => void commitSettings()}
+            />
+          </div>
         </div>
 
         <div class="s-card">
@@ -1277,13 +918,26 @@
             {/each}
           {/if}
         </div>
-      {:else if activeSection === "clients"}
-        <SettingsClientsTools bind:draft oncommit={() => void commitSettings()} />
+
+        <div class="s-card">
+          <div class="s-card-title">Diagnostics</div>
+          <div class="diag-block">
+            <div class="diag-row">
+              <code>RUST_LOG=debug nook</code>
+              <button type="button" class="s-btn-subtle" onclick={() => void copyDebugCommand()}>
+                Copy
+              </button>
+            </div>
+            <div class="diag-meta">
+              Config dir: <code>{draft.config_dir || "(default)"}</code>
+            </div>
+          </div>
+        </div>
       {:else if activeSection === "network"}
         <div class="sec-head">
           <div>
-            <h3>Network &amp; Proxy</h3>
-            <p class="sec-sub">Global jump hosts and routing for inheriting connections</p>
+            <h3>Network &amp; Clients</h3>
+            <p class="sec-sub">Global jump hosts, pre-connect checks, and detected CLI tools</p>
           </div>
         </div>
 
@@ -1355,12 +1009,12 @@
             />
           </div>
         </div>
+
+        <SettingsClientsTools embedded />
       {:else if activeSection === "secrets"}
         <SettingsSecretsAgent bind:draft oncommit={() => void commitSettings()} />
       {:else if activeSection === "monitoring"}
         <SettingsOps section="monitoring" bind:draft oncommit={() => void commitSettings()} />
-      {:else if activeSection === "sync"}
-        <SettingsOps section="sync" bind:draft oncommit={() => void commitSettings()} />
       {:else}
         <SettingsOps section="backup" bind:draft oncommit={() => void commitSettings()} />
       {/if}
@@ -1378,7 +1032,7 @@
   }
 
   .settings-sidebar {
-    width: 232px;
+    width: 268px;
     flex-shrink: 0;
     background: var(--bg-sidebar);
     border-right: 1px solid var(--border-subtle);
@@ -1504,11 +1158,111 @@
   }
 
   .sidebar-footer {
-    padding: 11px 14px;
+    padding: 12px 12px;
     border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .footer-ver {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .ver-label {
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.25;
+  }
+
+  .update-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #4ade80;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.25;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .update-link:hover {
+    color: #86efac;
+    text-decoration: underline;
+  }
+
+  .update-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: #22c55e;
+    flex-shrink: 0;
+  }
+
+  .update-uptodate {
     font-size: 11px;
     color: var(--text-muted);
-    text-align: center;
+    opacity: 0.78;
+    line-height: 1.25;
+  }
+
+  .check-update-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.15;
+    text-align: left;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .check-update-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.22);
+  }
+
+  .check-update-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .check-update-text {
+    white-space: nowrap;
+  }
+
+  .update-spin-ico {
+    flex-shrink: 0;
+    color: var(--text-secondary);
+  }
+
+  .update-spin-ico.spinning {
+    animation: update-spin 0.9s linear infinite;
+  }
+
+  @keyframes update-spin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
   }
 
   .settings-main {
@@ -1589,8 +1343,7 @@
     padding: 0;
   }
 
-  .settings-root :global(.s-row),
-  .settings-root :global(.s-row-btn) {
+  .settings-root :global(.s-row) {
     width: 100%;
     display: flex;
     align-items: center;
@@ -1601,13 +1354,8 @@
     text-align: left;
   }
 
-  .settings-root :global(.s-row:first-of-type),
-  .settings-root :global(.s-row-btn:first-of-type) {
+  .settings-root :global(.s-row:first-of-type) {
     border-top: none;
-  }
-
-  .settings-root :global(.s-row-btn:hover) {
-    background: var(--bg-hover);
   }
 
   .settings-root :global(.s-meta) {
@@ -1744,19 +1492,8 @@
     text-align: center;
   }
 
-  .chev {
-    font-size: 16px;
-    color: var(--text-muted);
-    line-height: 1;
-  }
-
-  .nested-block {
-    border-top: 1px solid var(--border-subtle);
-    background: var(--bg-app);
-  }
-
   .diag-block {
-    padding: 12px 16px;
+    padding: 4px 16px 14px;
   }
 
   .diag-row {
@@ -1839,5 +1576,244 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+
+  .theme-card {
+    overflow: visible !important;
+  }
+
+  .theme-row {
+    align-items: flex-start !important;
+    padding-top: 14px !important;
+    padding-bottom: 14px !important;
+  }
+
+  .theme-cards {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .theme-card-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    color: var(--text-muted);
+    transition: color 120ms ease;
+  }
+
+  .theme-card-btn:hover {
+    color: var(--text-secondary);
+  }
+
+  .theme-card-btn.selected {
+    color: var(--text-primary);
+  }
+
+  .theme-preview {
+    position: relative;
+    width: 96px;
+    height: 62px;
+    border-radius: 10px;
+    border: 1.5px solid var(--border-subtle);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 7px;
+    transition: border-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+  }
+
+  .theme-card-btn:hover .theme-preview {
+    border-color: var(--border-strong);
+  }
+
+  .theme-card-btn.selected .theme-preview {
+    border-color: var(--accent-blue);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 45%, transparent), 0 4px 14px color-mix(in srgb, var(--accent-blue) 28%, transparent);
+  }
+
+  .preview-system {
+    padding: 0;
+    background: #181a20;
+  }
+
+  .preview-light {
+    background: linear-gradient(145deg, #2b2c32 0%, #222328 100%);
+  }
+
+  .preview-dark {
+    background: linear-gradient(145deg, #1b1c20 0%, #141518 100%);
+  }
+
+  .preview-light_dark {
+    background: linear-gradient(145deg, #2d333e 0%, #222731 100%);
+  }
+
+  .tp-half {
+    width: 50%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+    padding: 7px 0;
+  }
+
+  .tp-half-light {
+    background: linear-gradient(160deg, #b8c9e8 0%, #c8b29b 58%, #9e8a78 100%);
+    padding-left: 7px;
+    justify-content: flex-end;
+  }
+
+  .tp-half-dark {
+    background: linear-gradient(160deg, #2c3547 0%, #1b2029 60%, #12151b 100%);
+    padding-right: 7px;
+    justify-content: flex-start;
+  }
+
+  .tp-win {
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  }
+
+  .tp-half-light .tp-win {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  .tp-half-dark .tp-win {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+
+  .tp-bar {
+    height: 11px;
+    padding: 0 5px;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+
+  .tp-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .tp-dot.red {
+    background: #ff5f57;
+  }
+
+  .tp-dot.amber {
+    background: #febc2e;
+  }
+
+  .tp-dot.green {
+    background: #28c840;
+  }
+
+  .tp-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+
+  .tp-side {
+    width: 32%;
+    height: 100%;
+    flex-shrink: 0;
+  }
+
+  .tp-main {
+    flex: 1;
+    height: 100%;
+  }
+
+  /* Light mini-window */
+  .tp-win-light {
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    background: #ffffff;
+  }
+  .tp-win-light .tp-bar {
+    background: #ececef;
+    border-bottom: 1px solid #dcdce2;
+  }
+  .tp-win-light .tp-side {
+    background: #f3f3f6;
+    border-right: 1px solid #e2e2e8;
+  }
+  .tp-win-light .tp-main {
+    background: #ffffff;
+  }
+
+  /* Dark mini-window */
+  .tp-win-dark {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: #141417;
+  }
+  .tp-win-dark .tp-bar {
+    background: #1d1d22;
+    border-bottom: 1px solid #28282f;
+  }
+  .tp-win-dark .tp-side {
+    background: #18181c;
+    border-right: 1px solid #24242b;
+  }
+  .tp-win-dark .tp-main {
+    background: #121215;
+  }
+
+  /* Light Dark (slate) mini-window */
+  .tp-win-light_dark {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: #2b323f;
+  }
+  .tp-win-light_dark .tp-bar {
+    background: #363f50;
+    border-bottom: 1px solid #465166;
+  }
+  .tp-win-light_dark .tp-side {
+    background: #2e3645;
+    border-right: 1px solid #3f495c;
+  }
+  .tp-win-light_dark .tp-main {
+    background: #3b4455;
+  }
+
+  .tp-badge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent-blue);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  }
+
+  .theme-card-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
   }
 </style>

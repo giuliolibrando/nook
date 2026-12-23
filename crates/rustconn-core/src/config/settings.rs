@@ -1318,6 +1318,8 @@ pub enum ColorScheme {
     Light,
     /// Force dark theme
     Dark,
+    /// Soft slate / dim dark theme
+    LightDark,
 }
 
 /// Which GSK renderer the GUI should ask GTK for.
@@ -1538,6 +1540,9 @@ pub struct UiSettings {
     /// Color scheme preference
     #[serde(default)]
     pub color_scheme: ColorScheme,
+    /// Optional custom primary accent color as hex string (e.g. `#2f6df6`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
     /// Which GSK renderer to ask GTK for; applies from the next start.
     #[serde(default)]
     pub renderer: RendererPreference,
@@ -1889,6 +1894,7 @@ impl Default for UiSettings {
     fn default() -> Self {
         Self {
             color_scheme: ColorScheme::default(),
+            accent_color: None,
             renderer: RendererPreference::default(),
             language: default_language(),
             remember_window_geometry: true,

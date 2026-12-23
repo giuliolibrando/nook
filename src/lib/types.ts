@@ -123,7 +123,8 @@ export interface SettingsDto {
   config_dir: string;
 
   // 1. Appearance
-  ui_color_scheme: "system" | "light" | "dark" | string;
+  ui_color_scheme: "system" | "light" | "dark" | "light_dark" | string;
+  ui_accent_color: string;
   ui_language: string;
   ui_renderer: "auto" | "gpu" | "software" | string;
   ui_sidebar_width: number;
@@ -478,6 +479,14 @@ export interface PtyExitEvent {
   exit_code: number | null;
 }
 
+export interface McpApprovalRequestEvent {
+  request_id: string;
+  kind: "send" | "open" | "run" | string;
+  title: string;
+  detail: string;
+  allow_all_supported: boolean;
+}
+
 export type TabKind = "welcome" | "terminal" | "desktop" | "sftp" | "web" | "settings";
 export type SessionStatus = "connecting" | "connected" | "exited";
 export type SplitMode = "none" | "right" | "down";
@@ -503,6 +512,8 @@ export interface DirListingDto {
 export interface WebTabConfig {
   url: string;
   connectionId: string | null;
+  socksPort?: string;
+  tunnelTabId?: string;
 }
 
 export type MonitoringEventDto =
@@ -641,6 +652,7 @@ export interface ConnectionSecretInfoDto {
   profile_id?: string | null;
   needs_unlock: boolean;
   account_hint?: string | null;
+  keyring_label?: string;
 }
 
 export interface RevealedSecretDto {
@@ -656,6 +668,29 @@ export interface CopyPasswordResultDto {
   copied: boolean;
   needs_unlock: boolean;
   message: string;
+}
+
+export interface TerminalThemePaletteDto {
+  name: string;
+  background: string;
+  foreground: string;
+  cursor: string;
+  black: string;
+  red: string;
+  green: string;
+  yellow: string;
+  blue: string;
+  magenta: string;
+  cyan: string;
+  white: string;
+  brightBlack: string;
+  brightRed: string;
+  brightGreen: string;
+  brightYellow: string;
+  brightBlue: string;
+  brightMagenta: string;
+  brightCyan: string;
+  brightWhite: string;
 }
 
 export interface StartedDesktopSession {
@@ -735,4 +770,12 @@ export interface GroupTreeNode {
   group: GroupDto;
   children: GroupTreeNode[];
   connections: ConnectionDto[];
+}
+
+export interface UpdateCheckDto {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_url: string;
+  release_name: string | null;
 }

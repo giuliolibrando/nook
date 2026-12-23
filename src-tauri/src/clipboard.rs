@@ -80,3 +80,67 @@ fn pipe_to_command(
     }
     Ok(())
 }
+
+/// Reads UTF-8 text from the system clipboard via the platform's native utility.
+pub(crate) fn read_text() -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        read_from_command("pbpaste", &[], &[("LANG", "en_US.UTF-8")])
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        read_from_command(
+            "powershell",
+            &["-NoProfile", "-Command", "Get-Clipboard -Raw"],
+            &[],
+        )
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let mut errors = Vec::new();
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            match read_from_command("wl-paste", &["--no-newline"], &[]) {
+                Ok(text) => return Ok(text),
+                Err(err) => errors.push(err),
+            }
+        }
+        for (prog, args) in [
+            ("xclip", &["-selection", "clipboard", "-o"][..]),
+            ("xsel", &["--clipboard", "--output"][..]),
+            ("wl-paste", &["--no-newline"][..]),
+        ] {
+            match read_from_command(prog, args, &[]) {
+                Ok(text) => return Ok(text),
+                Err(err) => errors.push(err),
+            }
+        }
+        Err(format!(
+            "No clipboard helper available ({})",
+            errors.join("; ")
+        ))
+    }
+}
+
+fn read_from_command(
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Result<String, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to start {program}: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("{program} exited with status {}", output.status));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}

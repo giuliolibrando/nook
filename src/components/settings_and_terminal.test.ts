@@ -311,8 +311,7 @@ afterEach(() => {
 
 describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView", () => {
   it("SettingsClientsTools renders detected binaries and displays install hint for missing tools", async () => {
-    const draft: SettingsDto = { ...DEFAULT_SETTINGS };
-    render(SettingsClientsTools, { props: { draft, oncommit: vi.fn() } });
+    render(SettingsClientsTools);
 
     expect(await screen.findByText("SSH Client")).toBeTruthy();
     expect(screen.getByText("MOSH Client")).toBeTruthy();
@@ -352,12 +351,12 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     expect(screen.getByText("id_ed25519")).toBeTruthy();
   });
 
-  it("SettingsOps renders Cloud Sync details and executes Backup ZIP + Danger Zone confirmation", async () => {
+  it("SettingsOps renders Monitoring metrics and executes Backup ZIP + Danger Zone confirmation", async () => {
     const draft: SettingsDto = { ...DEFAULT_SETTINGS };
-    render(SettingsOps, { props: { section: "sync", draft, oncommit: vi.fn() } });
+    render(SettingsOps, { props: { section: "monitoring", draft, oncommit: vi.fn() } });
 
-    expect(await screen.findByText("Infra")).toBeTruthy();
-    expect(screen.getByText("team.rcn")).toBeTruthy();
+    expect(screen.getByText("CPU usage")).toBeTruthy();
+    expect(screen.getByText("Memory usage")).toBeTruthy();
 
     cleanup();
     render(SettingsOps, { props: { section: "backup", draft, oncommit: vi.fn() } });

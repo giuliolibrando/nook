@@ -374,14 +374,18 @@ pub struct Peer {
     /// The executable, when the system says which it is: not for a process in
     /// another PID namespace, such as another Flatpak instance.
     pub program: Option<PathBuf>,
+    /// The process id of the connected client, when reported by the OS.
+    pub pid: Option<i32>,
 }
 
 impl Peer {
     /// The program at the other end of `stream`.
     #[must_use]
     pub fn of(stream: &UnixStream) -> Self {
+        let pid = peer_pid(stream);
         Self {
-            program: peer_pid(stream).and_then(program_of),
+            program: pid.and_then(program_of),
+            pid,
         }
     }
 
@@ -834,6 +838,7 @@ mod tests {
     fn peer(path: &str) -> Peer {
         Peer {
             program: Some(PathBuf::from(path)),
+            pid: None,
         }
     }
 

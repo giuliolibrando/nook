@@ -2,15 +2,13 @@
   import { onMount } from "svelte";
   import { detectClientsTools } from "../../lib/api";
   import { store } from "../../lib/stores.svelte";
-  import type { ClientsToolsDto, DetectedToolDto, SettingsDto } from "../../lib/types";
-  import ToggleSwitch from "./ToggleSwitch.svelte";
+  import type { ClientsToolsDto, DetectedToolDto } from "../../lib/types";
 
   interface Props {
-    draft: SettingsDto;
-    oncommit: () => void;
+    embedded?: boolean;
   }
 
-  let { draft = $bindable(), oncommit }: Props = $props();
+  let { embedded = false }: Props = $props();
 
   let data = $state<ClientsToolsDto | null>(null);
   let loading = $state(true);
@@ -41,15 +39,27 @@
   }
 </script>
 
-<div class="sec-head">
-  <div>
-    <h3>Clients &amp; Tools</h3>
-    <p class="sec-sub">Manage external binaries, remote clients, and CLI tools</p>
+{#if embedded}
+  <div class="sub-head">
+    <div>
+      <h4>Clients &amp; Tools</h4>
+      <p class="sec-sub">Detected local binaries, remote clients, and CLI tools</p>
+    </div>
+    <button type="button" class="s-btn-subtle" disabled={loading} onclick={() => void refresh()}>
+      {loading ? "Scanning…" : "↻ Rescan"}
+    </button>
   </div>
-  <button type="button" class="s-btn-subtle" disabled={loading} onclick={() => void refresh()}>
-    {loading ? "Scanning…" : "↻ Rescan"}
-  </button>
-</div>
+{:else}
+  <div class="sec-head">
+    <div>
+      <h3>Clients &amp; Tools</h3>
+      <p class="sec-sub">Manage external binaries, remote clients, and CLI tools</p>
+    </div>
+    <button type="button" class="s-btn-subtle" disabled={loading} onclick={() => void refresh()}>
+      {loading ? "Scanning…" : "↻ Rescan"}
+    </button>
+  </div>
+{/if}
 
 {#if activeHintTool}
   <div class="hint-banner">
@@ -177,33 +187,23 @@
       </div>
     {/each}
   </div>
-
-  <div class="s-card">
-    <div class="s-card-title">Media Codecs</div>
-    <div class="s-row">
-      <div class="s-meta">
-        <strong>Use OpenH264</strong>
-        <span>Decode H.264 in RDP GFX sessions</span>
-      </div>
-      <ToggleSwitch
-        bind:checked={draft.connection_use_openh264}
-        ariaLabel="Use OpenH264"
-        onchange={oncommit}
-      />
-    </div>
-    <div class="s-row">
-      <div class="s-meta">
-        <strong>H.264 codec (Cisco OpenH264)</strong>
-        <span>Enables H.264 in remote desktop sessions</span>
-      </div>
-      <span class={["status-pill", data.openh264_available && "ready"]}>
-        {data.openh264_available ? "Available" : "Not installed"}
-      </span>
-    </div>
-  </div>
 {/if}
 
 <style>
+  .sub-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 22px 0 12px;
+  }
+
+  .sub-head h4 {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
   .tool-row {
     display: flex;
     align-items: center;

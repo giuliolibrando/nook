@@ -931,7 +931,12 @@ async fn vault_state_portable_lifecycle_unlock_store_check_resolve_lock_delete()
     // Reject empty unlock secret
     assert!(
         vault
-            .unlock_backend_with_cm(&tmp.cm, "portable_encrypted_file", SecretString::from(""))
+            .unlock_backend_with_cm(
+                &tmp.cm,
+                "portable_encrypted_file",
+                SecretString::from(""),
+                false
+            )
             .await
             .is_err()
     );
@@ -942,6 +947,7 @@ async fn vault_state_portable_lifecycle_unlock_store_check_resolve_lock_delete()
             &tmp.cm,
             "portable_encrypted_file",
             SecretString::from("master-pass-2026!"),
+            false,
         )
         .await
         .expect("unlock portable backend");
@@ -1034,6 +1040,7 @@ async fn vault_state_portable_lifecycle_unlock_store_check_resolve_lock_delete()
             &tmp.cm,
             "portable_encrypted_file",
             SecretString::from("master-pass-2026!"),
+            false,
         )
         .await
         .expect("re-unlock");

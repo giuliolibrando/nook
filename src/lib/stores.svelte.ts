@@ -1,7 +1,9 @@
 import {
   DEFAULT_SETTINGS,
   applySshConfigImport,
+  checkAppUpdate,
   checkConnectionOnline,
+  checkConnectionSecret,
   clearHistory,
   closeDesktopSession,
   closePty,
@@ -26,6 +28,7 @@ import {
   lockVaultBackend,
   lockVaultProfile,
   moveConnection,
+  openExternalUrl,
   refreshDynamicFolder,
   renameConnection,
   resetAllSettings,
@@ -38,6 +41,7 @@ import {
   saveVaultProfile,
   saveVaultSettings,
   setGroupExpanded,
+  setSessionShare,
   spawnConnection,
   spawnConnectionTool,
   spawnLocalShell,
@@ -73,6 +77,7 @@ import type {
   SnippetDto,
   SortMode,
   SplitMode,
+  UpdateCheckDto,
   VaultStatusDto,
 } from "./types";
 
@@ -92,6 +97,18 @@ class NookStore {
   scripts = $state<ScriptDto[]>([]);
   history = $state<HistoryDto[]>([]);
   vaultStatus = $state<VaultStatusDto | null>(null);
+  updateCheck = $state<UpdateCheckDto | null>(null);
+  checkingUpdate = $state(false);
+  vaultUnlockPrompt = $state<{
+    connectionName: string;
+    actionLabel: string;
+    backendLabel: string;
+    accountHint: string | null;
+    backendId: string;
+    profileId: string | null;
+    keyringLabel: string;
+    resolve: (unlocked: boolean) => void;
+  } | null>(null);
   settings = $state<SettingsDto>({ ...DEFAULT_SETTINGS });
 
   sidebarOpen = $state(true);
@@ -186,6 +203,83 @@ class NookStore {
 
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private onlineCheckTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private startupCompleted = false;
+  private restoringSessions = false;
+
+  private readonly SESSION_RESTORE_KEY = "nook.sessionRestore.v1";
+
+  private persistSessionRestoreSnapshot(): void {
+    if (this.restoringSessions || typeof localStorage === "undefined") return;
+    try {
+      const ids = Array.from(
+        new Set(
+          this.tabs
+            .filter(
+              (t) =>
+                t.connectionId &&
+                t.status !== "exited" &&
+                (t.kind === "terminal" || t.kind === "desktop" || t.kind === "sftp"),
+            )
+            .map((t) => t.connectionId as string),
+        ),
+      );
+      localStorage.setItem(this.SESSION_RESTORE_KEY, JSON.stringify(ids));
+    } catch {
+      // Ignore storage quota / private-mode errors.
+    }
+  }
+
+  private loadSessionRestoreIds(): string[] {
+    if (typeof localStorage === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(this.SESSION_RESTORE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((id): id is string => typeof id === "string" && id.length > 0)
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async applyStartupPreferences(): Promise<void> {
+    let openedAny = false;
+
+    if (this.settings.ui_session_restore_enabled) {
+      const savedIds = this.loadSessionRestoreIds().slice(0, 10);
+      if (savedIds.length > 0) {
+        this.restoringSessions = true;
+        try {
+          for (const id of savedIds) {
+            const conn = this.connections.find((c) => c.id === id);
+            if (conn) {
+              await this.openConnection(conn);
+              openedAny = true;
+            }
+          }
+        } finally {
+          this.restoringSessions = false;
+          this.persistSessionRestoreSnapshot();
+        }
+      }
+    }
+
+    if (!openedAny && this.settings.ui_startup_action === "local_shell") {
+      await this.openLocalShell();
+      openedAny = true;
+    }
+
+    if (openedAny && !this.settings.ui_show_welcome_on_startup) {
+      const remaining = this.tabs.filter((t) => t.kind !== "welcome");
+      if (remaining.length > 0) {
+        this.tabs = remaining;
+        if (this.activeTabId === "welcome") {
+          this.activeTabId = remaining[0].id;
+        }
+      }
+    }
+  }
 
   pushActivityEvent(
     title: string,
@@ -241,6 +335,10 @@ class NookStore {
       this.loadSettings(),
     ]);
     void this.loadVaultStatus();
+    if (!this.startupCompleted) {
+      this.startupCompleted = true;
+      await this.applyStartupPreferences();
+    }
   }
 
   async loadInventory(): Promise<void> {
@@ -306,14 +404,25 @@ class NookStore {
   applyAppearanceSettings(s: SettingsDto = this.settings): void {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
-    let resolvedTheme: "dark" | "light" = "dark";
+    let resolvedTheme: "dark" | "light" | "light_dark" = "dark";
     if (s.ui_color_scheme === "light") {
       resolvedTheme = "light";
+    } else if (s.ui_color_scheme === "light_dark") {
+      resolvedTheme = "light_dark";
     } else if (s.ui_color_scheme === "system" && typeof window !== "undefined") {
       resolvedTheme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
     }
     root.dataset.theme = resolvedTheme;
     root.dataset.compact = s.ui_compact_ui ? "true" : "false";
+    const accent = /^#[0-9a-fA-F]{6}$/.test(s.ui_accent_color ?? "")
+      ? s.ui_accent_color
+      : "#2f6df6";
+    root.style.setProperty("--accent-blue", accent);
+    const r = Math.min(255, Math.round(parseInt(accent.slice(1, 3), 16) + 18));
+    const g = Math.min(255, Math.round(parseInt(accent.slice(3, 5), 16) + 18));
+    const b = Math.min(255, Math.round(parseInt(accent.slice(5, 7), 16) + 18));
+    const hoverHex = `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`;
+    root.style.setProperty("--accent-blue-hover", hoverHex);
     root.style.setProperty("--sidebar-row-margin", `${s.ui_sidebar_row_margin}px`);
     const fontPx =
       s.ui_sidebar_font_size === "small"
@@ -355,10 +464,10 @@ class NookStore {
     }
   }
 
-  async unlockVault(backend: string, secret: string): Promise<boolean> {
+  async unlockVault(backend: string, secret: string, remember = false): Promise<boolean> {
     try {
-      this.vaultStatus = await unlockVaultBackend(backend, secret);
-      this.showToast("Vault unlocked for this session");
+      this.vaultStatus = await unlockVaultBackend(backend, secret, remember);
+      this.showToast(remember ? "Vault unlocked and saved" : "Vault unlocked for this session");
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -397,14 +506,52 @@ class NookStore {
     }
   }
 
-  async unlockVaultProfileById(profileId: string, secret: string): Promise<boolean> {
+  async unlockVaultProfileById(
+    profileId: string,
+    secret: string,
+    remember = false,
+  ): Promise<boolean> {
     try {
-      this.vaultStatus = await unlockVaultProfile(profileId, secret);
-      this.showToast("Backend profile unlocked for this session");
+      this.vaultStatus = await unlockVaultProfile(profileId, secret, remember);
+      this.showToast(
+        remember ? "Backend profile unlocked and saved" : "Backend profile unlocked for this session",
+      );
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
       return false;
+    }
+  }
+
+  async checkForUpdates(silent = false): Promise<UpdateCheckDto | null> {
+    if (this.checkingUpdate) return this.updateCheck;
+    this.checkingUpdate = true;
+    try {
+      const result = await checkAppUpdate();
+      this.updateCheck = result;
+      if (!silent) {
+        if (result.update_available) {
+          this.showToast(`New version v${result.latest_version} available`);
+        } else {
+          this.showToast(`Nook v${result.current_version} is up to date`);
+        }
+      }
+      return result;
+    } catch (err) {
+      if (!silent) {
+        this.showToast(err instanceof Error ? err.message : String(err), "error");
+      }
+      return null;
+    } finally {
+      this.checkingUpdate = false;
+    }
+  }
+
+  async openReleaseUrl(url: string): Promise<void> {
+    try {
+      await openExternalUrl(url);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
   }
 
@@ -976,9 +1123,90 @@ class NookStore {
     this.onlineCheckTimers.set(conn.id, timer);
   }
 
+  async ensureConnectionVaultUnlocked(
+    conn: ConnectionDto,
+    actionLabel: string,
+  ): Promise<boolean> {
+    if (conn.password_source === "none" || conn.password_source === "prompt") {
+      return true;
+    }
+    let info;
+    try {
+      info = await checkConnectionSecret(conn.id);
+    } catch {
+      return true;
+    }
+    if (!info?.needs_unlock) {
+      return true;
+    }
+    return new Promise<boolean>((resolve) => {
+      this.vaultUnlockPrompt = {
+        connectionName: conn.name,
+        actionLabel,
+        backendLabel: info.backend_label,
+        accountHint: info.account_hint ?? null,
+        backendId: info.backend_id,
+        profileId: info.profile_id ?? null,
+        keyringLabel:
+          info.keyring_label ??
+          (/Mac/i.test(navigator.platform)
+            ? "macOS Keychain"
+            : /Win/i.test(navigator.platform)
+              ? "Windows Encrypted Storage"
+              : "System Keyring"),
+        resolve,
+      };
+    });
+  }
+
+  resolveVaultUnlockPrompt(unlocked: boolean): void {
+    const prompt = this.vaultUnlockPrompt;
+    this.vaultUnlockPrompt = null;
+    prompt?.resolve(unlocked);
+  }
+
+  promptUnlockVaultProfile(prof: {
+    id: string;
+    name: string;
+    backend_type: string;
+    backend_label: string;
+    bitwarden_server_url?: string | null;
+    kdbx_path?: string | null;
+    pass_store_dir?: string | null;
+  }): Promise<boolean> {
+    const accountHint =
+      prof.bitwarden_server_url || prof.kdbx_path || prof.pass_store_dir || null;
+    const keyringLabel =
+      this.platform === "macos"
+        ? "macOS Keychain"
+        : this.platform === "windows"
+          ? "Windows Encrypted Storage"
+          : "System Keyring";
+    return new Promise<boolean>((resolve) => {
+      this.vaultUnlockPrompt = {
+        connectionName: prof.name,
+        actionLabel: `test "${prof.name}"`,
+        backendLabel: `${prof.backend_label} · ${prof.name}`,
+        accountHint,
+        backendId: prof.backend_type,
+        profileId: prof.id,
+        keyringLabel,
+        resolve,
+      };
+    });
+  }
+
   async copyConnectionPassword(conn: ConnectionDto): Promise<void> {
     try {
-      const res = await copyConnectionPasswordNative(conn.id);
+      let res = await copyConnectionPasswordNative(conn.id);
+      if (res.needs_unlock) {
+        const unlocked = await this.ensureConnectionVaultUnlocked(
+          conn,
+          `copy password for "${conn.name}"`,
+        );
+        if (!unlocked) return;
+        res = await copyConnectionPasswordNative(conn.id);
+      }
       this.showToast(res.message, res.copied ? "info" : "error");
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1025,7 +1253,39 @@ class NookStore {
         protocol: conn.protocol,
         commandPreview: spawned.command_preview,
         status: "connected",
+        startedAt: new Date().toISOString(),
       });
+
+      if (toolKind === "browser_tunnel") {
+        const port = (arg ?? "1080").trim() || "1080";
+        const startUrl =
+          this.settings.ui_tunnel_browser_start_url.trim() || "https://ifconfig.me";
+        if (this.settings.ui_open_tunnelled_browser_in_embedded) {
+          this.activateNewTab({
+            id: `web-tunnel-${conn.id}-${Date.now()}`,
+            kind: "web",
+            title: `Browser (${conn.name})`,
+            connectionId: conn.id,
+            protocol: "web",
+            commandPreview: startUrl,
+            status: "connected",
+            startedAt: new Date().toISOString(),
+            webConfig: {
+              url: startUrl,
+              connectionId: conn.id,
+              socksPort: port,
+              tunnelTabId: tabId,
+            },
+          });
+        } else {
+          try {
+            await openExternalUrl(startUrl);
+            this.showToast(`SOCKS5 tunnel active on 127.0.0.1:${port} — opened ${startUrl}`);
+          } catch {
+            this.showToast(`SOCKS5 tunnel active on 127.0.0.1:${port}`);
+          }
+        }
+      }
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1377,6 +1637,10 @@ class NookStore {
     } else {
       this.activeTabId = tab.id;
     }
+    if (tab.kind !== "welcome" && this.settings.ui_auto_hide_sidebar_on_connect) {
+      this.sidebarOpen = false;
+    }
+    this.persistSessionRestoreSnapshot();
   }
 
   openWelcomeTab(): void {
@@ -1435,17 +1699,12 @@ class NookStore {
   async openConnection(conn: ConnectionDto, forceNew = false): Promise<void> {
     this.selectedConnectionId = conn.id;
 
-    if (conn.protocol === "sftp") {
-      this.openSftpBrowser(conn);
-      return;
-    }
-
     if (conn.protocol === "web") {
       this.openWebBookmark(conn);
       return;
     }
 
-    if (!forceNew && !this.settings.ui_double_click_opens_new_session) {
+    if (!forceNew && !this.settings.ui_double_click_opens_new_session && conn.protocol !== "sftp") {
       const existing = this.tabs.find(
         (t) => t.connectionId === conn.id && t.kind !== "sftp" && t.status !== "exited",
       );
@@ -1453,6 +1712,17 @@ class NookStore {
         this.selectTab(existing.id);
         return;
       }
+    }
+
+    const unlocked = await this.ensureConnectionVaultUnlocked(
+      conn,
+      `connect to "${conn.name}"`,
+    );
+    if (!unlocked) return;
+
+    if (conn.protocol === "sftp") {
+      this.openSftpBrowser(conn);
+      return;
     }
 
     if (conn.protocol === "rdp" || conn.protocol === "vnc") {
@@ -1716,6 +1986,10 @@ class NookStore {
       ];
       this.activeTabId = "welcome";
       this.closeSplit();
+      if (this.settings.ui_auto_hide_sidebar_on_connect) {
+        this.sidebarOpen = true;
+      }
+      this.persistSessionRestoreSnapshot();
       return;
     }
 
@@ -1730,6 +2004,13 @@ class NookStore {
       const fallback = nextTabs.find((t) => t.id !== this.activeTabId);
       this.secondaryTabId = fallback ? fallback.id : null;
     }
+    if (
+      this.settings.ui_auto_hide_sidebar_on_connect &&
+      !nextTabs.some((t) => t.kind !== "welcome")
+    ) {
+      this.sidebarOpen = true;
+    }
+    this.persistSessionRestoreSnapshot();
   }
 
   registerTerminalHandle(
@@ -1837,12 +2118,22 @@ class NookStore {
     const target = this.tabs.find((t) => t.id === tabId);
     if (!target) return;
     this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, shareMode: mode } : t));
+    if (target.sessionId) {
+      void setSessionShare(
+        target.sessionId,
+        target.title,
+        target.protocol ?? "ssh",
+        mode,
+      ).catch((err) => {
+        this.showToast(err instanceof Error ? err.message : String(err), "error");
+      });
+    }
     if (mode === "none") {
       this.showToast(`Stopped sharing "${target.title}"`);
     } else if (mode === "read_only") {
-      this.showToast(`Sharing "${target.title}" (Read-Only)`);
+      this.showToast(`Sharing "${target.title}" with MCP (Read-Only)`);
     } else {
-      this.showToast(`Sharing "${target.title}" (Read-Write)`);
+      this.showToast(`Sharing "${target.title}" with MCP (Read & Write)`);
     }
   }
 

@@ -16,6 +16,14 @@ use rustconn_core::secret::{
     get_bw_cmd, has_session_key_in, lock_vault_in, resolve_kdbx_path_override,
     resolve_secret_backend, set_session_key_in, unlock_vault_in,
 };
+#[cfg(unix)]
+use rustconn_core::secret::{
+    get_kdbx_password_from_keyring_scoped, get_passphrase_from_keyring_scoped,
+    get_portable_passphrase_from_keyring_scoped, get_token_from_keyring_scoped,
+    store_kdbx_password_in_keyring_scoped, store_master_password_in_keyring_in,
+    store_passphrase_in_keyring_scoped, store_portable_passphrase_in_keyring_scoped,
+    store_token_in_keyring_scoped,
+};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize, Serializer};
 use uuid::Uuid;
@@ -123,6 +131,7 @@ pub(crate) struct ConnectionSecretInfoDto {
     pub(crate) profile_id: Option<String>,
     pub(crate) needs_unlock: bool,
     pub(crate) account_hint: Option<String>,
+    pub(crate) keyring_label: String,
 }
 
 #[expect(
@@ -294,13 +303,115 @@ fn backend_needs_unlock(effective: &SecretSettings) -> bool {
                 && !effective.bitwarden_save_to_keyring
         }
         SecretBackendType::KdbxFile | SecretBackendType::KeePassXc => {
-            effective.kdbx_password.is_none() && !effective.kdbx_use_key_file
+            effective.kdbx_password.is_none()
+                && !effective.kdbx_use_key_file
+                && !effective.kdbx_save_to_keyring
         }
-        SecretBackendType::OnePassword => effective.onepassword_service_account_token.is_none(),
-        SecretBackendType::Passbolt => effective.passbolt_passphrase.is_none(),
-        SecretBackendType::PortableEncryptedFile => effective.portable_passphrase.is_none(),
+        SecretBackendType::OnePassword => {
+            effective.onepassword_service_account_token.is_none()
+                && !effective.onepassword_save_to_keyring
+        }
+        SecretBackendType::Passbolt => {
+            effective.passbolt_passphrase.is_none() && !effective.passbolt_save_to_keyring
+        }
+        SecretBackendType::PortableEncryptedFile => {
+            effective.portable_passphrase.is_none() && !effective.portable_save_to_keyring
+        }
         _ => false,
     }
+}
+
+/// Human-readable name of the platform's native credential store used for
+/// optional "Remember in …" vault unlock persistence.
+#[must_use]
+pub(crate) const fn system_keyring_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macOS Keychain"
+    } else if cfg!(target_os = "windows") {
+        "Windows Encrypted Storage"
+    } else {
+        "System Keyring"
+    }
+}
+
+/// Persists a vault unlock secret into the platform credential store (macOS Keychain /
+/// Linux Secret Service on Unix, authenticated encrypted settings on Windows) and enables
+/// the corresponding `*_save_to_keyring` flag on `target`.
+#[cfg(unix)]
+async fn persist_unlock_secret_for_settings(
+    target: &mut SecretSettings,
+    secret: &SecretString,
+) -> Result<(), String> {
+    let scope = target.keyring_scope.as_deref();
+    match target.preferred_backend {
+        SecretBackendType::Bitwarden => {
+            store_master_password_in_keyring_in(scope, secret)
+                .await
+                .map_err(|e| format!("Failed to save master password to keyring: {e}"))?;
+            target.bitwarden_save_to_keyring = true;
+        }
+        SecretBackendType::KdbxFile | SecretBackendType::KeePassXc => {
+            store_kdbx_password_in_keyring_scoped(scope, secret)
+                .await
+                .map_err(|e| format!("Failed to save KDBX password to keyring: {e}"))?;
+            target.kdbx_save_to_keyring = true;
+        }
+        SecretBackendType::OnePassword => {
+            store_token_in_keyring_scoped(scope, secret)
+                .await
+                .map_err(|e| format!("Failed to save 1Password token to keyring: {e}"))?;
+            target.onepassword_save_to_keyring = true;
+        }
+        SecretBackendType::Passbolt => {
+            store_passphrase_in_keyring_scoped(scope, secret)
+                .await
+                .map_err(|e| format!("Failed to save Passbolt passphrase to keyring: {e}"))?;
+            target.passbolt_save_to_keyring = true;
+        }
+        SecretBackendType::PortableEncryptedFile => {
+            store_portable_passphrase_in_keyring_scoped(scope, secret)
+                .await
+                .map_err(|e| format!("Failed to save passphrase to keyring: {e}"))?;
+            target.portable_save_to_keyring = true;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+#[expect(
+    clippy::unused_async,
+    reason = "matches the Unix async signature for cross-platform unlock persistence"
+)]
+async fn persist_unlock_secret_for_settings(
+    target: &mut SecretSettings,
+    secret: &SecretString,
+) -> Result<(), String> {
+    match target.preferred_backend {
+        SecretBackendType::Bitwarden => {
+            target.bitwarden_password = Some(secret.clone());
+            target.encrypt_bitwarden_password();
+        }
+        SecretBackendType::KdbxFile | SecretBackendType::KeePassXc => {
+            target.kdbx_password = Some(secret.clone());
+            target.encrypt_password();
+        }
+        SecretBackendType::OnePassword => {
+            target.onepassword_service_account_token = Some(secret.clone());
+            target.encrypt_onepassword_token();
+        }
+        SecretBackendType::Passbolt => {
+            target.passbolt_passphrase = Some(secret.clone());
+            target.encrypt_passbolt_passphrase();
+        }
+        SecretBackendType::PortableEncryptedFile => {
+            target.portable_passphrase = Some(secret.clone());
+            target.encrypt_portable_passphrase();
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn non_empty_opt(value: Option<String>) -> Option<String> {
@@ -472,6 +583,7 @@ impl VaultState {
         settings.decrypt_bitwarden_password();
         settings.decrypt_bitwarden_api_credentials();
         settings.decrypt_onepassword_token();
+        settings.decrypt_passbolt_passphrase();
         settings.decrypt_portable_passphrase();
         settings.decrypt_profile_secrets();
 
@@ -511,6 +623,66 @@ impl VaultState {
         (resolver, effective)
     }
 
+    /// Loads any saved unlock secret from the OS keyring into `effective` (and caches it
+    /// in runtime memory for the session) for non-Bitwarden backends.
+    #[cfg(unix)]
+    async fn hydrate_from_keyring(&self, effective: &mut SecretSettings) {
+        let scope = effective.keyring_scope.as_deref();
+        match effective.preferred_backend {
+            SecretBackendType::KdbxFile | SecretBackendType::KeePassXc
+                if effective.kdbx_password.is_none() && effective.kdbx_save_to_keyring =>
+            {
+                if let Ok(Some(pw)) = get_kdbx_password_from_keyring_scoped(scope).await {
+                    if let Ok(mut rt) = self.runtime.lock() {
+                        rt.kdbx_password = Some(pw.clone());
+                    }
+                    effective.kdbx_password = Some(pw);
+                }
+            }
+            SecretBackendType::OnePassword
+                if effective.onepassword_service_account_token.is_none()
+                    && effective.onepassword_save_to_keyring =>
+            {
+                if let Ok(Some(tok)) = get_token_from_keyring_scoped(scope).await {
+                    if let Ok(mut rt) = self.runtime.lock() {
+                        rt.onepassword_token = Some(tok.clone());
+                    }
+                    effective.onepassword_service_account_token = Some(tok);
+                }
+            }
+            SecretBackendType::Passbolt
+                if effective.passbolt_passphrase.is_none()
+                    && effective.passbolt_save_to_keyring =>
+            {
+                if let Ok(Some(pp)) = get_passphrase_from_keyring_scoped(scope).await {
+                    if let Ok(mut rt) = self.runtime.lock() {
+                        rt.passbolt_passphrase = Some(pp.clone());
+                    }
+                    effective.passbolt_passphrase = Some(pp);
+                }
+            }
+            SecretBackendType::PortableEncryptedFile
+                if effective.portable_passphrase.is_none()
+                    && effective.portable_save_to_keyring =>
+            {
+                if let Ok(Some(port)) = get_portable_passphrase_from_keyring_scoped(scope).await {
+                    if let Ok(mut rt) = self.runtime.lock() {
+                        rt.portable_passphrase = Some(port.clone());
+                    }
+                    effective.portable_passphrase = Some(port);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(not(unix))]
+    #[expect(
+        clippy::unused_async,
+        reason = "matches the Unix async signature for cross-platform keyring hydration"
+    )]
+    async fn hydrate_from_keyring(&self, _effective: &mut SecretSettings) {}
+
     /// Resolves stored credentials for a connection using `rustconn-core`'s hierarchy chain.
     pub(crate) async fn resolve_for_connection(
         &self,
@@ -518,7 +690,10 @@ impl VaultState {
         groups: &[ConnectionGroup],
         app_settings: &AppSettings,
     ) -> Result<Option<Credentials>, String> {
-        let (resolver, effective) = self.resolver_for_connection(connection, groups, app_settings);
+        let (_, mut effective) = self.resolver_for_connection(connection, groups, app_settings);
+        self.hydrate_from_keyring(&mut effective).await;
+        let manager = Arc::new(SecretManager::build_from_settings(&effective));
+        let resolver = CredentialResolver::new(manager, effective.clone());
 
         // If Bitwarden is selected and has no active session key yet, attempt rustconn-core's
         // full auto-unlock chain (already unlocked, API key login, OS keyring password, or
@@ -714,6 +889,7 @@ impl VaultState {
                 profile_id: profile_id.map(|id| id.to_string()),
                 needs_unlock: true,
                 account_hint,
+                keyring_label: system_keyring_label().to_string(),
             });
         }
 
@@ -742,6 +918,7 @@ impl VaultState {
             profile_id: profile_id.map(|id| id.to_string()),
             needs_unlock: still_locked,
             account_hint,
+            keyring_label: system_keyring_label().to_string(),
         })
     }
 
@@ -1040,9 +1217,11 @@ impl VaultState {
         &self,
         backend: &str,
         secret: SecretString,
+        remember: bool,
     ) -> Result<VaultStatusDto, String> {
         let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-        self.unlock_backend_with_cm(&cm, backend, secret).await
+        self.unlock_backend_with_cm(&cm, backend, secret, remember)
+            .await
     }
 
     pub(crate) async fn unlock_backend_with_cm(
@@ -1050,16 +1229,16 @@ impl VaultState {
         cm: &ConfigManager,
         backend: &str,
         secret: SecretString,
+        remember: bool,
     ) -> Result<VaultStatusDto, String> {
         if secret.expose_secret().is_empty() {
             return Err("Unlock secret cannot be empty".to_string());
         }
 
-        let bitwarden_data_dir = cm
+        let mut app_settings = cm
             .load_settings()
-            .unwrap_or_else(|_| AppSettings::default())
-            .secrets
-            .bitwarden_data_dir;
+            .unwrap_or_else(|_| AppSettings::default());
+        let bitwarden_data_dir = app_settings.secrets.bitwarden_data_dir.clone();
 
         match backend.trim().to_ascii_lowercase().as_str() {
             "bitwarden" => {
@@ -1071,22 +1250,22 @@ impl VaultState {
             }
             "kdbx_file" | "keepassxc" => {
                 if let Ok(mut rt) = self.runtime.lock() {
-                    rt.kdbx_password = Some(secret);
+                    rt.kdbx_password = Some(secret.clone());
                 }
             }
             "onepassword" => {
                 if let Ok(mut rt) = self.runtime.lock() {
-                    rt.onepassword_token = Some(secret);
+                    rt.onepassword_token = Some(secret.clone());
                 }
             }
             "passbolt" => {
                 if let Ok(mut rt) = self.runtime.lock() {
-                    rt.passbolt_passphrase = Some(secret);
+                    rt.passbolt_passphrase = Some(secret.clone());
                 }
             }
             "portable_encrypted_file" => {
                 if let Ok(mut rt) = self.runtime.lock() {
-                    rt.portable_passphrase = Some(secret);
+                    rt.portable_passphrase = Some(secret.clone());
                 }
             }
             other => {
@@ -1094,6 +1273,13 @@ impl VaultState {
                     "Backend '{other}' does not require manual unlocking"
                 ));
             }
+        }
+
+        if remember {
+            app_settings.secrets.preferred_backend = parse_backend_type(backend);
+            persist_unlock_secret_for_settings(&mut app_settings.secrets, &secret).await?;
+            cm.save_settings(&app_settings)
+                .map_err(|e| format!("Failed to save vault settings: {e}"))?;
         }
 
         Ok(self.get_status_with_cm(cm).await)
@@ -1232,6 +1418,7 @@ impl VaultState {
         &self,
         profile_id: &str,
         secret: SecretString,
+        remember: bool,
     ) -> Result<VaultStatusDto, String> {
         if secret.expose_secret().is_empty() {
             return Err("Unlock secret cannot be empty".to_string());
@@ -1239,10 +1426,10 @@ impl VaultState {
         let target_id =
             Uuid::parse_str(profile_id).map_err(|e| format!("Invalid profile ID: {e}"))?;
         let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+        let mut settings = cm
+            .load_settings()
+            .unwrap_or_else(|_| AppSettings::default());
         let (profile_name, effective) = {
-            let settings = cm
-                .load_settings()
-                .unwrap_or_else(|_| AppSettings::default());
             let profile = settings
                 .secrets
                 .backend_profiles
@@ -1254,7 +1441,23 @@ impl VaultState {
                 self.hydrate_settings(&profile.settings),
             )
         };
-        Box::pin(self.unlock_effective_backend(Some(&profile_name), &effective, secret)).await?;
+        Box::pin(self.unlock_effective_backend(Some(&profile_name), &effective, secret.clone()))
+            .await?;
+        if remember {
+            if let Some(profile) = settings
+                .secrets
+                .backend_profiles
+                .iter_mut()
+                .find(|p| p.id == target_id)
+            {
+                if profile.settings.keyring_scope.is_none() {
+                    profile.settings.keyring_scope = Some(target_id.to_string());
+                }
+                persist_unlock_secret_for_settings(&mut profile.settings, &secret).await?;
+            }
+            cm.save_settings(&settings)
+                .map_err(|e| format!("Failed to save vault profile settings: {e}"))?;
+        }
         Ok(self.get_status_with_cm(&cm).await)
     }
 

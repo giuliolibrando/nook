@@ -39,7 +39,7 @@
   let wizardOpen = $state(false);
   let editingProfile = $state<SecretBackendProfileDto | null>(null);
   let profileBusy = $state(false);
-  let profileUnlockSecrets = $state<Record<string, string>>({});
+  let testingProfileId = $state<string | null>(null);
 
   let agentInfo = $state<SshAgentInfoDto | null>(null);
   let agentBusy = $state(false);
@@ -136,15 +136,22 @@
     wizardOpen = true;
   }
 
-  async function unlockProfile(id: string): Promise<void> {
-    const secret = profileUnlockSecrets[id] ?? "";
-    if (!secret || profileBusy) return;
-    profileBusy = true;
-    const ok = await store.unlockVaultProfileById(id, secret);
-    if (ok) {
-      profileUnlockSecrets = { ...profileUnlockSecrets, [id]: "" };
+  async function testProfile(prof: SecretBackendProfileDto): Promise<void> {
+    if (testingProfileId) return;
+    testingProfileId = prof.id;
+    try {
+      if (profileNeedsUnlock(prof.backend_type) && !prof.unlocked) {
+        const unlocked = await store.promptUnlockVaultProfile(prof);
+        if (unlocked) {
+          store.showToast(`"${prof.name}" connected and unlocked`);
+        }
+      } else {
+        await store.loadVaultStatus();
+        store.showToast(`"${prof.name}" is ready`);
+      }
+    } finally {
+      testingProfileId = null;
     }
-    profileBusy = false;
   }
 
   function profileNeedsUnlock(backendType: string): boolean {
@@ -359,7 +366,10 @@
     </div>
   {/if}
 
-  <div class="s-row">
+</div>
+
+<div class="s-card">
+  <div class="s-row profiles-card-head">
     <div class="s-meta">
       <strong>Backends &amp; Profiles</strong>
       <span>
@@ -383,7 +393,6 @@
         <div class="pt-head">
           <span>Name</span>
           <span>Type</span>
-          <span>Status</span>
           <span class="pt-actions-col">Actions</span>
         </div>
 
@@ -395,36 +404,35 @@
           {#each store.vaultStatus.backend_profiles as prof (prof.id)}
             <div class="pt-row-group">
               <div class="pt-row">
-                <div class="pt-name">
-                  <strong>{prof.name}</strong>
-                  {#if prof.bitwarden_server_url}
-                    <span>{prof.bitwarden_server_url}</span>
-                  {:else if prof.kdbx_path}
-                    <span>{prof.kdbx_path}</span>
-                  {:else if prof.pass_store_dir}
-                    <span>{prof.pass_store_dir}</span>
-                  {/if}
+                <div class="pt-name-cell">
+                  <span class="pt-icon-box" aria-hidden="true">
+                    {#if prof.backend_type === "bitwarden"}
+                      <svg viewBox="0 0 18 18" width="16" height="16" fill="currentColor">
+                        <path d="M9 1.6 2.8 4.1v4.7c0 3.9 2.6 6.7 6.2 7.6 3.6-.9 6.2-3.7 6.2-7.6V4.1L9 1.6Zm0 1.8v11.1c-2.5-.8-4.4-2.8-4.4-5.7V5.3L9 3.4Z" />
+                      </svg>
+                    {:else if prof.backend_type === "kdbx_file" || prof.backend_type === "keepassxc"}
+                      <i class="fa-solid fa-key"></i>
+                    {:else if prof.backend_type === "onepassword"}
+                      <i class="fa-solid fa-lock"></i>
+                    {:else if prof.backend_type === "passbolt" || prof.backend_type === "proton_pass"}
+                      <i class="fa-solid fa-shield-halved"></i>
+                    {:else}
+                      <i class="fa-solid fa-vault"></i>
+                    {/if}
+                  </span>
+                  <div class="pt-name">
+                    <strong>{prof.name}</strong>
+                    {#if prof.bitwarden_server_url}
+                      <span>{prof.bitwarden_server_url}</span>
+                    {:else if prof.kdbx_path}
+                      <span>{prof.kdbx_path}</span>
+                    {:else if prof.pass_store_dir}
+                      <span>{prof.pass_store_dir}</span>
+                    {/if}
+                  </div>
                 </div>
                 <div class="pt-type">{prof.backend_label}</div>
-                <div class="pt-status">
-                  <span class={["pt-status-pill", prof.unlocked && "ready"]}>
-                    <span class="pt-dot"></span>
-                    {prof.unlocked ? "Ready" : "Locked"}
-                  </span>
-                </div>
                 <div class="pt-actions">
-                  {#if profileNeedsUnlock(prof.backend_type) && prof.unlocked}
-                    <button
-                      type="button"
-                      class="pt-btn"
-                      title="Lock session"
-                      disabled={profileBusy}
-                      onclick={() => void store.lockVaultProfileById(prof.id)}
-                    >
-                      <i class="fa-solid fa-lock" aria-hidden="true"></i>
-                      <span>Lock</span>
-                    </button>
-                  {/if}
                   <button
                     type="button"
                     class="pt-btn"
@@ -446,39 +454,19 @@
                     </svg>
                     <span>Delete</span>
                   </button>
-                </div>
-              </div>
-
-              {#if profileNeedsUnlock(prof.backend_type) && !prof.unlocked}
-                <div class="pt-unlock-row">
-                  <input
-                    type="password"
-                    class="s-input unlock-field"
-                    placeholder="Master password..."
-                    value={profileUnlockSecrets[prof.id] ?? ""}
-                    oninput={(e) => {
-                      profileUnlockSecrets = {
-                        ...profileUnlockSecrets,
-                        [prof.id]: e.currentTarget.value,
-                      };
-                    }}
-                    onkeydown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void unlockProfile(prof.id);
-                      }
-                    }}
-                  />
                   <button
                     type="button"
-                    class="s-btn-primary"
-                    disabled={profileBusy || !(profileUnlockSecrets[prof.id] ?? "")}
-                    onclick={() => void unlockProfile(prof.id)}
+                    class="pt-btn"
+                    disabled={testingProfileId === prof.id}
+                    onclick={() => void testProfile(prof)}
                   >
-                    Unlock
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3.2 8.4 6.5 11.6 12.8 4.6" />
+                    </svg>
+                    <span>{testingProfileId === prof.id ? "Testing…" : "Test"}</span>
                   </button>
                 </div>
-              {/if}
+              </div>
             </div>
           {/each}
         {/if}
@@ -494,9 +482,6 @@
           <div class="detected-row">
             <div class="detected-meta">
               <strong>{mgr.name}</strong>
-              {#if mgr.status_message}
-                <span>{mgr.status_message}</span>
-              {/if}
             </div>
             <span class="version-badge">{mgr.version ?? "Available"}</span>
           </div>
@@ -744,10 +729,6 @@
     width: 170px;
   }
 
-  .unlock-field {
-    width: 240px;
-  }
-
   .full-input {
     flex: 1;
     width: auto;
@@ -768,8 +749,12 @@
     font-size: 11px;
   }
 
+  .profiles-card-head {
+    border-top: none !important;
+  }
+
   .profiles-table-wrap {
-    padding: 0 16px 14px;
+    padding: 4px 16px 14px;
   }
 
   .profiles-table {
@@ -782,13 +767,15 @@
   .pt-head,
   .pt-row {
     display: grid;
-    grid-template-columns: minmax(150px, 1.4fr) minmax(120px, 1.1fr) 105px auto;
+    grid-template-columns: minmax(210px, 1.8fr) minmax(110px, 0.9fr) auto;
     align-items: center;
-    gap: 12px;
-    padding: 10px 14px;
+    gap: 14px;
+    padding: 12px 14px;
   }
 
   .pt-head {
+    padding-top: 10px;
+    padding-bottom: 10px;
     font-size: 10.5px;
     font-weight: 700;
     letter-spacing: 0.06em;
@@ -807,6 +794,27 @@
 
   .pt-row-group:first-of-type {
     border-top: none;
+  }
+
+  .pt-name-cell {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+  }
+
+  .pt-icon-box {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #e4e5ea;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    flex-shrink: 0;
   }
 
   .pt-name {
@@ -839,31 +847,6 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .pt-status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
-    color: var(--text-muted);
-    font-size: 11.5px;
-    font-weight: 500;
-    white-space: nowrap;
-  }
-
-  .pt-status-pill.ready {
-    background: rgba(34, 197, 94, 0.14);
-    color: #4ade80;
-  }
-
-  .pt-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 999px;
-    background: currentColor;
   }
 
   .pt-actions {
@@ -900,13 +883,6 @@
   .pt-btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
-  }
-
-  .pt-unlock-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 14px 12px;
   }
 
   .pt-empty {
@@ -950,13 +926,6 @@
     font-size: 13px;
     font-weight: 600;
     color: var(--text-primary);
-  }
-
-  .detected-meta span {
-    display: block;
-    font-size: 11px;
-    color: var(--text-muted);
-    margin-top: 1px;
   }
 
   .version-badge {

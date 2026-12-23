@@ -17,7 +17,7 @@ use rustconn_core::rdp_client::openh264_download;
 use rustconn_core::ssh_agent::SshAgentManager;
 use rustconn_core::sync::SyncMode;
 use rustconn_core::terminal_themes::TerminalTheme;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::extras::{SettingsDto, load_settings_with_cm};
 
@@ -539,8 +539,62 @@ pub(crate) fn reset_all_settings_with_cm(cm: &ConfigManager) -> Result<SettingsD
 }
 
 /// Lists all terminal theme names from `rustconn-core` (including `"Follow System"`).
+/// Lists built-in and custom terminal theme names.
 pub(crate) fn list_terminal_themes() -> Vec<String> {
     TerminalTheme::theme_names()
+}
+
+/// Resolved xterm.js-compatible terminal color palette.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TerminalThemePaletteDto {
+    pub(crate) name: String,
+    pub(crate) background: String,
+    pub(crate) foreground: String,
+    pub(crate) cursor: String,
+    pub(crate) black: String,
+    pub(crate) red: String,
+    pub(crate) green: String,
+    pub(crate) yellow: String,
+    pub(crate) blue: String,
+    pub(crate) magenta: String,
+    pub(crate) cyan: String,
+    pub(crate) white: String,
+    pub(crate) bright_black: String,
+    pub(crate) bright_red: String,
+    pub(crate) bright_green: String,
+    pub(crate) bright_yellow: String,
+    pub(crate) bright_blue: String,
+    pub(crate) bright_magenta: String,
+    pub(crate) bright_cyan: String,
+    pub(crate) bright_white: String,
+}
+
+/// Resolves a terminal theme name (including `"Follow System"`) into hex colors.
+pub(crate) fn resolve_terminal_theme(name: &str, system_dark: bool) -> TerminalThemePaletteDto {
+    let theme = TerminalTheme::resolve(name, system_dark);
+    TerminalThemePaletteDto {
+        name: theme.name,
+        background: theme.background.to_hex(),
+        foreground: theme.foreground.to_hex(),
+        cursor: theme.cursor.to_hex(),
+        black: theme.palette[0].to_hex(),
+        red: theme.palette[1].to_hex(),
+        green: theme.palette[2].to_hex(),
+        yellow: theme.palette[3].to_hex(),
+        blue: theme.palette[4].to_hex(),
+        magenta: theme.palette[5].to_hex(),
+        cyan: theme.palette[6].to_hex(),
+        white: theme.palette[7].to_hex(),
+        bright_black: theme.palette[8].to_hex(),
+        bright_red: theme.palette[9].to_hex(),
+        bright_green: theme.palette[10].to_hex(),
+        bright_yellow: theme.palette[11].to_hex(),
+        bright_blue: theme.palette[12].to_hex(),
+        bright_magenta: theme.palette[13].to_hex(),
+        bright_cyan: theme.palette[14].to_hex(),
+        bright_white: theme.palette[15].to_hex(),
+    }
 }
 
 /// Result of a TCP reachability check ("Check if Online").
@@ -705,4 +759,149 @@ pub(crate) fn read_connection_session_logs_with_cm(
         log_dir: log_dir.display().to_string(),
         files,
     })
+}
+
+// ---------------------------------------------------------------------------
+// GitHub Release Update Checker
+// ---------------------------------------------------------------------------
+
+const GITHUB_RELEASES_API_URL: &str =
+    "https://api.github.com/repos/giuliolibrando/nook/releases?per_page=10";
+const GITHUB_RELEASES_FALLBACK_URL: &str = "https://github.com/giuliolibrando/nook/releases";
+
+/// Result of checking GitHub Releases for a newer version of Nook.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct UpdateCheckDto {
+    pub(crate) current_version: String,
+    pub(crate) latest_version: String,
+    pub(crate) update_available: bool,
+    pub(crate) release_url: String,
+    pub(crate) release_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GithubReleaseResponse {
+    tag_name: String,
+    html_url: Option<String>,
+    name: Option<String>,
+    #[serde(default)]
+    draft: bool,
+}
+
+fn parse_version_parts(raw: &str) -> (Vec<u64>, bool) {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let (core, has_prerelease) = match trimmed.split_once(['-', '+']) {
+        Some((base, suffix)) => (base, trimmed.contains('-') && !suffix.is_empty()),
+        None => (trimmed, false),
+    };
+    let nums = core
+        .split('.')
+        .map(|seg| seg.trim().parse::<u64>().unwrap_or(0))
+        .collect();
+    (nums, has_prerelease)
+}
+
+/// Returns `true` when `candidate` represents a strictly newer version than `current`.
+#[must_use]
+pub(crate) fn is_newer_version(current: &str, candidate: &str) -> bool {
+    let (cur_nums, cur_pre) = parse_version_parts(current);
+    let (cand_nums, cand_pre) = parse_version_parts(candidate);
+    let max_len = cur_nums.len().max(cand_nums.len());
+    for idx in 0..max_len {
+        let a = cur_nums.get(idx).copied().unwrap_or(0);
+        let b = cand_nums.get(idx).copied().unwrap_or(0);
+        if b > a {
+            return true;
+        }
+        if b < a {
+            return false;
+        }
+    }
+    // Same numeric tuple: stable release is newer than a pre-release.
+    cur_pre && !cand_pre
+}
+
+/// Queries GitHub Releases (including pre-releases, excluding drafts) for the
+/// highest published version of Nook.
+pub(crate) async fn check_for_updates() -> Result<UpdateCheckDto, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent(format!("nook/{current}"))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+
+    let resp = client
+        .get(GITHUB_RELEASES_API_URL)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach GitHub Releases: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API returned HTTP {}", resp.status()));
+    }
+
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read GitHub response: {e}"))?;
+    let releases: Vec<GithubReleaseResponse> =
+        serde_json::from_str(&body).map_err(|e| format!("Invalid GitHub releases payload: {e}"))?;
+
+    let best = releases
+        .into_iter()
+        .filter(|r| !r.draft && !r.tag_name.trim().is_empty())
+        .reduce(|acc, item| {
+            if is_newer_version(&acc.tag_name, &item.tag_name) {
+                item
+            } else {
+                acc
+            }
+        });
+
+    let Some(parsed) = best else {
+        return Ok(UpdateCheckDto {
+            current_version: current.clone(),
+            latest_version: current,
+            update_available: false,
+            release_url: GITHUB_RELEASES_FALLBACK_URL.to_string(),
+            release_name: None,
+        });
+    };
+
+    let latest = parsed
+        .tag_name
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
+    let update_available = is_newer_version(&current, &parsed.tag_name);
+    let release_url = parsed
+        .html_url
+        .filter(|u| u.starts_with("https://github.com/"))
+        .unwrap_or_else(|| GITHUB_RELEASES_FALLBACK_URL.to_string());
+
+    Ok(UpdateCheckDto {
+        current_version: current,
+        latest_version: latest,
+        update_available,
+        release_url,
+        release_name: parsed.name.filter(|s| !s.trim().is_empty()),
+    })
+}
+
+#[cfg(test)]
+mod update_version_tests {
+    use super::is_newer_version;
+
+    #[test]
+    fn compares_semver_and_leading_zero_tags() {
+        assert!(is_newer_version("0.1.3", "v0.1.4"));
+        assert!(is_newer_version("0.1.3", "0.2.0"));
+        assert!(is_newer_version("0.1.02", "v0.1.3"));
+        assert!(!is_newer_version("0.1.3", "v0.1.3"));
+        assert!(!is_newer_version("0.1.4", "v0.1.3"));
+        assert!(is_newer_version("0.2.0-rc.1", "v0.2.0"));
+        assert!(!is_newer_version("0.2.0", "v0.2.0-rc.1"));
+    }
 }

@@ -1185,6 +1185,7 @@ async fn live_docker_vault_askpass_sftp_and_ssh_key_deploy() {
             &cm,
             "portable_encrypted_file",
             SecretString::from("nook-e2e-master!"),
+            false,
         )
         .await
         .expect("unlock vault");

@@ -5,8 +5,9 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use chrono::Local;
 use data_encoding::BASE64;
@@ -22,14 +23,40 @@ pub(crate) struct PtyLogConfig {
     pub(crate) path: PathBuf,
     pub(crate) timestamps: bool,
     pub(crate) strip_ansi: bool,
+    pub(crate) retention_days: u32,
+}
+
+fn prune_expired_logs(dir: &Path, retention_days: u32) {
+    if retention_days == 0 {
+        return;
+    }
+    let max_age = Duration::from_secs(u64::from(retention_days) * 86_400);
+    let now = SystemTime::now();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("log") || !path.is_file() {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata()
+            && let Ok(modified) = meta.modified()
+            && let Ok(age) = now.duration_since(modified)
+            && age > max_age
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 fn open_session_log(cfg: &PtyLogConfig) -> Option<BufWriter<File>> {
-    if let Some(parent) = cfg.path.parent()
-        && let Err(err) = std::fs::create_dir_all(parent)
-    {
-        tracing::warn!(%err, dir = %parent.display(), "Failed to create session log directory");
-        return None;
+    if let Some(parent) = cfg.path.parent() {
+        if let Err(err) = std::fs::create_dir_all(parent) {
+            tracing::warn!(%err, dir = %parent.display(), "Failed to create session log directory");
+            return None;
+        }
+        prune_expired_logs(parent, cfg.retention_days);
     }
     match OpenOptions::new().create(true).append(true).open(&cfg.path) {
         Ok(file) => {
@@ -138,11 +165,41 @@ pub(crate) struct SpawnedSession {
     pub(crate) command_preview: String,
 }
 
+const MAX_SHARED_BUFFER_BYTES: usize = 128 * 1024;
+
+#[derive(Debug, Clone)]
+struct SharedSessionMeta {
+    name: String,
+    protocol: String,
+    writable: bool,
+}
+
 struct PtySession {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
     cleanup_paths: Vec<PathBuf>,
+    output_buffer: Arc<Mutex<String>>,
+    share: Option<SharedSessionMeta>,
+}
+
+fn append_shared_output(buf_lock: &Arc<Mutex<String>>, raw_chunk: &[u8]) {
+    let stripped = strip_ansi_bytes(raw_chunk);
+    let clean = String::from_utf8_lossy(&stripped).replace('\r', "");
+    if clean.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = buf_lock.lock() {
+        guard.push_str(&clean);
+        if guard.len() > MAX_SHARED_BUFFER_BYTES {
+            let excess = guard.len() - MAX_SHARED_BUFFER_BYTES;
+            let mut cut = excess;
+            while cut < guard.len() && !guard.is_char_boundary(cut) {
+                cut += 1;
+            }
+            guard.drain(..cut);
+        }
+    }
 }
 
 fn spawn_pty_reader_thread(
@@ -151,6 +208,7 @@ fn spawn_pty_reader_thread(
     mut reader: Box<dyn Read + Send>,
     thread_cleanup: Vec<PathBuf>,
     log_config: Option<PtyLogConfig>,
+    output_buffer: Arc<Mutex<String>>,
 ) -> Result<(), String> {
     let mut log_writer = log_config.as_ref().and_then(open_session_log);
     let log_timestamps = log_config.as_ref().is_some_and(|c| c.timestamps);
@@ -173,6 +231,7 @@ fn spawn_pty_reader_thread(
                                 &mut at_line_start,
                             );
                         }
+                        append_shared_output(&output_buffer, &buf[..n]);
                         let encoded = BASE64.encode(&buf[..n]);
                         let _ = app.emit(
                             "pty:data",
@@ -209,8 +268,9 @@ fn cleanup_secret_files(paths: &[PathBuf]) {
 }
 
 /// Thread-safe registry of active PTY sessions owned by Tauri state.
+#[derive(Clone)]
 pub(crate) struct PtyManager {
-    sessions: Mutex<HashMap<String, PtySession>>,
+    sessions: Arc<Mutex<HashMap<String, PtySession>>>,
 }
 
 impl Default for PtyManager {
@@ -224,7 +284,7 @@ impl PtyManager {
     #[must_use]
     pub(crate) fn new() -> Self {
         Self {
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -357,6 +417,7 @@ impl PtyManager {
         };
 
         let thread_cleanup = cleanup_paths.clone();
+        let output_buffer = Arc::new(Mutex::new(String::new()));
 
         {
             let mut guard = self
@@ -370,6 +431,8 @@ impl PtyManager {
                     writer,
                     child,
                     cleanup_paths,
+                    output_buffer: Arc::clone(&output_buffer),
+                    share: None,
                 },
             );
         }
@@ -380,6 +443,7 @@ impl PtyManager {
             reader,
             thread_cleanup,
             log_config,
+            output_buffer,
         )?;
 
         Ok(SpawnedSession {
@@ -447,6 +511,166 @@ impl PtyManager {
             cleanup_secret_files(&session.cleanup_paths);
         }
         Ok(())
+    }
+
+    /// Updates MCP sharing state (`none`, `read_only`, `read_write`) for a live PTY session.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "mutex guard protects lookup and mutation of the session share metadata"
+    )]
+    pub(crate) fn set_session_share(
+        &self,
+        session_id: &str,
+        name: &str,
+        protocol: &str,
+        mode: &str,
+    ) -> Result<(), String> {
+        let mut guard = self
+            .sessions
+            .lock()
+            .map_err(|_| "PTY session lock poisoned".to_string())?;
+        let session = guard
+            .get_mut(session_id)
+            .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
+        session.share = match mode {
+            "read_only" => Some(SharedSessionMeta {
+                name: name.to_string(),
+                protocol: protocol.to_string(),
+                writable: false,
+            }),
+            "read_write" => Some(SharedSessionMeta {
+                name: name.to_string(),
+                protocol: protocol.to_string(),
+                writable: true,
+            }),
+            _ => None,
+        };
+        Ok(())
+    }
+
+    /// Lists all PTY sessions currently shared with MCP clients.
+    #[cfg(unix)]
+    pub(crate) fn list_shared_sessions(&self) -> Vec<(String, String, String, bool)> {
+        let Ok(guard) = self.sessions.lock() else {
+            return Vec::new();
+        };
+        guard
+            .iter()
+            .filter_map(|(id, sess)| {
+                sess.share
+                    .as_ref()
+                    .map(|m| (id.clone(), m.name.clone(), m.protocol.clone(), m.writable))
+            })
+            .collect()
+    }
+
+    /// Reads the buffered terminal output of a shared PTY session (by session ID or tab name).
+    #[cfg(unix)]
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "mutex guard is scoped to the lookup block and released before reading the output buffer"
+    )]
+    pub(crate) fn read_shared_session(
+        &self,
+        session_or_name: &str,
+    ) -> Result<(String, String, String, bool, String), String> {
+        let (id, meta, buf_lock) = {
+            let guard = self
+                .sessions
+                .lock()
+                .map_err(|_| "PTY session lock poisoned".to_string())?;
+            let (id, sess) = guard
+                .iter()
+                .find(|(id, sess)| {
+                    sess.share.as_ref().is_some_and(|m| {
+                        id.as_str() == session_or_name
+                            || m.name.eq_ignore_ascii_case(session_or_name)
+                    })
+                })
+                .ok_or_else(|| format!("No shared terminal matching '{session_or_name}'"))?;
+            let meta = sess
+                .share
+                .clone()
+                .ok_or_else(|| "Terminal is not shared".to_string())?;
+            (id.clone(), meta, Arc::clone(&sess.output_buffer))
+        };
+        let text = buf_lock.lock().map(|g| g.clone()).unwrap_or_default();
+        Ok((id, meta.name, meta.protocol, meta.writable, text))
+    }
+
+    /// Checks whether a shared PTY session exists and is shared with Read & Write permissions.
+    #[cfg(unix)]
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "mutex guard is held only for the lookup and cloned metadata"
+    )]
+    pub(crate) fn check_shared_writable(
+        &self,
+        session_or_name: &str,
+    ) -> Result<(String, String, String), String> {
+        let guard = self
+            .sessions
+            .lock()
+            .map_err(|_| "PTY session lock poisoned".to_string())?;
+        let (id, sess) = guard
+            .iter()
+            .find(|(id, sess)| {
+                sess.share.as_ref().is_some_and(|m| {
+                    id.as_str() == session_or_name || m.name.eq_ignore_ascii_case(session_or_name)
+                })
+            })
+            .ok_or_else(|| format!("No shared terminal matching '{session_or_name}'"))?;
+        let meta = sess
+            .share
+            .as_ref()
+            .ok_or_else(|| "Terminal is not shared".to_string())?;
+        if !meta.writable {
+            return Err(format!(
+                "Terminal '{}' is shared Read-Only; enable Read & Write to send input",
+                meta.name
+            ));
+        }
+        Ok((id.clone(), meta.name.clone(), meta.protocol.clone()))
+    }
+
+    /// Types text into a shared PTY session if it is shared with Read & Write permissions.
+    #[cfg(unix)]
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "mutex guard must remain held while writing to the borrowed PTY writer"
+    )]
+    pub(crate) fn send_to_shared_session(
+        &self,
+        session_or_name: &str,
+        text: &str,
+    ) -> Result<(String, String, String, bool), String> {
+        let mut guard = self
+            .sessions
+            .lock()
+            .map_err(|_| "PTY session lock poisoned".to_string())?;
+        let (id, sess) = guard
+            .iter_mut()
+            .find(|(id, sess)| {
+                sess.share.as_ref().is_some_and(|m| {
+                    id.as_str() == session_or_name || m.name.eq_ignore_ascii_case(session_or_name)
+                })
+            })
+            .ok_or_else(|| format!("No shared terminal matching '{session_or_name}'"))?;
+        let meta = sess
+            .share
+            .clone()
+            .ok_or_else(|| "Terminal is not shared".to_string())?;
+        if !meta.writable {
+            return Err(format!(
+                "Terminal '{}' is shared Read-Only; enable Read & Write to send input",
+                meta.name
+            ));
+        }
+        sess.writer
+            .write_all(text.as_bytes())
+            .and_then(|()| sess.writer.flush())
+            .map_err(|e| format!("PTY write failed: {e}"))?;
+        Ok((id.clone(), meta.name, meta.protocol, meta.writable))
     }
 }
 

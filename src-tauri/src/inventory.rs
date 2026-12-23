@@ -1067,31 +1067,14 @@ fn resolve_connection_launch_internal(
             launch.vault_context = Some((connection.clone(), groups, settings));
             Ok(launch)
         }
-        ProtocolType::Sftp => {
-            let mut args = Vec::new();
-            if connection.port != 22 {
-                args.push("-P".to_string());
-                args.push(connection.port.to_string());
-            }
-            if let Some(key) = resolve_ssh_key_path(connection, &groups) {
-                args.push("-i".to_string());
-                args.push(key.display().to_string());
-            }
-            let dest = match effective_user {
-                Some(ref u) => format!("{u}@{}", connection.host),
-                None => connection.host.clone(),
-            };
-            args.push(dest);
-            Ok(LaunchCommand {
-                title: format!("SFTP: {}", connection.name),
-                program: "sftp".to_string(),
-                args,
-                env: HashMap::new(),
-                history_entry: Some(history_entry),
-                supports_ssh_askpass: true,
-                vault_context: Some((connection.clone(), groups, settings)),
-            })
-        }
+        ProtocolType::Sftp => Ok(build_sftp_launch(
+            connection,
+            &connections,
+            &groups,
+            &settings,
+            effective_user,
+            history_entry,
+        )),
         ProtocolType::Mosh => {
             let mut effective = connection.clone();
             effective.username = effective_user;
@@ -1125,6 +1108,44 @@ fn resolve_connection_launch_internal(
         other => Err(format!(
             "Protocol {other} does not launch in a terminal PTY"
         )),
+    }
+}
+
+fn build_sftp_launch(
+    connection: &Connection,
+    connections: &[Connection],
+    groups: &[ConnectionGroup],
+    settings: &AppSettings,
+    effective_user: Option<String>,
+    history_entry: ConnectionHistoryEntry,
+) -> LaunchCommand {
+    let mut args = Vec::new();
+    if connection.port != 22 {
+        args.push("-P".to_string());
+        args.push(connection.port.to_string());
+    }
+    if let Some(key) = resolve_ssh_key_path(connection, groups) {
+        args.push("-i".to_string());
+        args.push(key.display().to_string());
+    }
+    if let Some(jump) = resolve_proxy_jump_value(connection, connections, groups, &settings.network)
+    {
+        args.push("-J".to_string());
+        args.push(jump);
+    }
+    let dest = match effective_user {
+        Some(ref u) => format!("{u}@{}", connection.host),
+        None => connection.host.clone(),
+    };
+    args.push(dest);
+    LaunchCommand {
+        title: format!("SFTP: {}", connection.name),
+        program: "sftp".to_string(),
+        args,
+        env: HashMap::new(),
+        history_entry: Some(history_entry),
+        supports_ssh_askpass: true,
+        vault_context: Some((connection.clone(), groups.to_vec(), settings.clone())),
     }
 }
 
