@@ -71,6 +71,7 @@
     "Add Port": "Aggiungi porta",
     "Add Reply": "Aggiungi risposta",
     "Add Secret Backend": "Aggiungi backend dei segreti",
+    "Add tags, separated by commas": "Aggiungi tag, separati da virgole",
     "Add tags…": "Aggiungi tag…",
     "Add Timestamps": "Aggiungi data e ora",
     "Add to Favorites": "Aggiungi ai preferiti",
@@ -272,6 +273,10 @@
     "connect to \"{name}\"": "connettersi a \"{name}\"",
     "Connect via another SSH connection": "Passa da un'altra connessione SSH",
     "Connect with saved password": "Connetti con la password salvata",
+    "Connect {n}": {
+      "one": "Connetti {n}",
+      "other": "Connetti {n}"
+    },
     "Connected": "Connesso",
     "Connecting to {title}…": "Connessione a {title}…",
     "Connecting via SFTP…": "Connessione tramite SFTP…",
@@ -401,11 +406,23 @@
     "Delete {ctxCount} Items": "Elimina {ctxCount} elementi",
     "Delete {id}": "Elimina {id}",
     "Delete {name}": "Elimina {name}",
+    "Delete {n} connection": {
+      "one": "Elimina {n} connessione",
+      "other": "Elimina {n} connessioni"
+    },
+    "Delete {n} connection?": {
+      "one": "Eliminare {n} connessione?",
+      "other": "Eliminare {n} connessioni?"
+    },
     "Deleted \"{name}\"": "Eliminato: \"{name}\"",
     "Deleted group \"{name}\"": "Gruppo \"{name}\" eliminato",
     "Deleted remote {what}": "Eliminato dal server: {what}",
     "Deleted script \"{scriptId}\"": "Script \"{scriptId}\" eliminato",
     "Deleted workspace \"{name}\"": "Workspace \"{name}\" eliminato",
+    "Deleted {n} connection": {
+      "one": "{n} connessione eliminata",
+      "other": "{n} connessioni eliminate"
+    },
     "Deleted {what}": "Eliminato: {what}",
     "Deleting {what}…": "Eliminazione di {what}…",
     "Deleting…": "Eliminazione…",
@@ -493,6 +510,7 @@
     "e.g., Development Cluster": "es. Cluster di sviluppo",
     "e.g., notify-send 'Session closed'": "es. notify-send 'Sessione chiusa'",
     "e.g., wg-quick up wg0 || true": "es. wg-quick up wg0 || true",
+    "Each one opens in its own tab.": "Ognuna si apre nella propria scheda.",
     "Edit": "Modifica",
     "Edit Cluster": "Modifica cluster",
     "Edit Cluster…": "Modifica cluster…",
@@ -508,15 +526,21 @@
     "Edit Secret Backend": "Modifica backend dei segreti",
     "Edit Selected Connection": "Modifica la connessione selezionata",
     "Edit snippet": "Modifica snippet",
+    "Edit Together…": "Modifica insieme…",
     "Edit Workspace": "Modifica workspace",
     "Edit {id}": "Modifica {id}",
     "Edit {label}": "Modifica {label}",
     "Edit {name}": "Modifica {name}",
+    "Edit {n} connection": {
+      "one": "Modifica {n} connessione",
+      "other": "Modifica {n} connessioni"
+    },
     "Edit…": "Modifica…",
     "Emoji or Font Awesome icon name": "Emoji o nome di un'icona Font Awesome",
     "Emoji or icon name": "Emoji o nome dell'icona",
     "Emojis": "Emoji",
     "Empty directory": "Cartella vuota",
+    "Empty fields stay as they are.": "I campi vuoti restano come sono.",
     "Empty folder": "Cartella vuota",
     "Empty pane": "Riquadro vuoto",
     "Enable compression for slow connections (-C)": "Attiva la compressione per connessioni lente (-C)",
@@ -878,6 +902,14 @@
     "Move \"{name}\" to Group": "Sposta \"{name}\" in un gruppo",
     "Move Selected Connection": "Sposta la connessione selezionata",
     "Move to Group…": "Sposta in un gruppo…",
+    "Move {n} connection to a group": {
+      "one": "Sposta {n} connessione in un gruppo",
+      "other": "Sposta {n} connessioni in un gruppo"
+    },
+    "Moved {n} connection": {
+      "one": "{n} connessione spostata",
+      "other": "{n} connessioni spostate"
+    },
     "Moving…": "Spostamento…",
     "Multi-line text may immediately execute commands in the active shell.": "Un testo su più righe può eseguire subito dei comandi nella shell attiva.",
     "multiline show a preview and ask before pasting text that spans multiple lines": "più righe mostra un'anteprima e chiedi prima di incollare",
@@ -1012,6 +1044,10 @@
     "Open the serial console of a VM that SSH cannot reach": "Apre la console seriale di una VM che SSH non raggiunge",
     "Open with...": "Apri con...",
     "Open Workspace": "Apri workspace",
+    "Open {n} connection?": {
+      "one": "Aprire {n} connessione?",
+      "other": "Aprire {n} connessioni?"
+    },
     "Opened in system browser": "Aperto nel browser di sistema",
     "Opening {name}…": "Apertura di {name}…",
     "Opening…": "Apertura…",
@@ -1232,6 +1268,7 @@
     "Remove": "Rimuovi",
     "Remove from Favorites": "Togli dai preferiti",
     "Remove tag {tag}": "Togli il tag {tag}",
+    "Remove tags": "Togli tag",
     "Remove the old entry with <1>{removeCommand}</1> only if you intentionally rebuilt this server.": "Togli la vecchia voce con <1>{removeCommand}</1> solo se hai reinstallato tu questo server.",
     "Remove variable": "Togli variabile",
     "Removed \"{name}\" from Favorites": "\"{name}\" tolto dai preferiti",
@@ -1712,6 +1749,10 @@
     "Updated \"{name}\", but the stored password was not removed: {error}": "\"{name}\" è aggiornato, ma la password salvata non è stata rimossa: {error}",
     "Updated backend \"{name}\"": "Backend \"{name}\" aggiornato",
     "Updated permissions on \"{name}\" to {octal}": "Permessi di \"{name}\" cambiati in {octal}",
+    "Updated {n} connection": {
+      "one": "{n} connessione aggiornata",
+      "other": "{n} connessioni aggiornate"
+    },
     "Upload": "Carica",
     "Upload cancelled. {done} of {total} files copied.": "Caricamento annullato. Copiati {done} file su {total}.",
     "Upload to...": "Carica in...",

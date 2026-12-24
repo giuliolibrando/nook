@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { rich, tr } from "../lib/i18n.svelte";
+  import { rich, tr, trn } from "../lib/i18n.svelte";
   import { getSshAgentInfo, readConnectionSessionLogs } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import type { AvailableKeyFileDto, SessionLogsDto } from "../lib/types";
@@ -14,6 +14,17 @@
 
   // Move to Group state
   let targetGroupId = $state("");
+
+  // Several connections
+  const several = $derived(store.selectedConnections());
+  const sharedTags = $derived([...new Set(several.flatMap((c) => c.tags))].sort());
+  let newUsername = $state("");
+  let newPort = $state<number | null>(null);
+  let newTags = $state("");
+  let removedTags = $state<string[]>([]);
+  const nothingToChange = $derived(
+    !newUsername.trim() && !newPort && !newTags.trim() && removedTags.length === 0,
+  );
 
   // Duplicate as Range state
   let rangeNameTpl = $state("");
@@ -56,8 +67,13 @@
     busy = false;
     if (modal.kind === "rename") {
       renameValue = c.name;
-    } else if (modal.kind === "move") {
+    } else if (modal.kind === "move" || modal.kind === "move_several") {
       targetGroupId = c.group_id ?? "";
+    } else if (modal.kind === "change_several") {
+      newUsername = "";
+      newPort = null;
+      newTags = "";
+      removedTags = [];
     } else if (modal.kind === "duplicate_range") {
       rangeNameTpl = `${c.name}-{n}`;
       rangeHostTpl = c.host.replace(/\d+$/, "{n}");
@@ -121,7 +137,24 @@
     e.preventDefault();
     if (!conn || busy) return;
     busy = true;
-    const ok = await store.moveConnectionToGroup(conn.id, targetGroupId || null);
+    const ok =
+      modal?.kind === "move_several"
+        ? await store.moveConnections(several, targetGroupId || null)
+        : await store.moveConnectionToGroup(conn.id, targetGroupId || null);
+    busy = false;
+    if (ok) close();
+  }
+
+  async function submitSeveral(e: Event): Promise<void> {
+    e.preventDefault();
+    if (busy || nothingToChange) return;
+    busy = true;
+    const ok = await store.changeConnections(several, {
+      username: newUsername.trim() || null,
+      port: newPort || null,
+      addTags: newTags.split(",").map((t) => t.trim()).filter(Boolean),
+      removeTags: removedTags,
+    });
     busy = false;
     if (ok) close();
   }
@@ -196,9 +229,59 @@
             </button>
           </footer>
         </form>
-      {:else if modal.kind === "move"}
+      {:else if modal.kind === "change_several"}
         <header class="dlg-head">
-          <h3>{tr("Move \"{name}\" to Group", { name: conn.name })}</h3>
+          <h3>{trn(several.length, "Edit {n} connection", "Edit {n} connections")}</h3>
+          <button type="button" class="x-btn" onclick={close}>×</button>
+        </header>
+        <form onsubmit={submitSeveral} class="dlg-body">
+          <p class="hint">{tr("Empty fields stay as they are.")}</p>
+          <div class="two-col">
+            <label class="fld">
+              <span>{tr("Username")}</span>
+              <input type="text" autocapitalize="off" spellcheck="false" bind:value={newUsername} />
+            </label>
+            <label class="fld">
+              <span>{tr("Port")}</span>
+              <input type="number" min="1" max="65535" bind:value={newPort} />
+            </label>
+          </div>
+          <label class="fld">
+            <span>{tr("Add tags, separated by commas")}</span>
+            <input type="text" bind:value={newTags} />
+          </label>
+          {#if sharedTags.length > 0}
+            <div class="fld">
+              <span>{tr("Remove tags")}</span>
+              <div class="tags">
+                {#each sharedTags as tag (tag)}
+                  <button
+                    type="button"
+                    class={["tag", removedTags.includes(tag) && "removed"]}
+                    aria-pressed={removedTags.includes(tag)}
+                    onclick={() =>
+                      (removedTags = removedTags.includes(tag)
+                        ? removedTags.filter((t) => t !== tag)
+                        : [...removedTags, tag])}>{tag}</button
+                  >
+                {/each}
+              </div>
+            </div>
+          {/if}
+          <footer class="dlg-foot">
+            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
+            <button type="submit" class="btn-pri" disabled={busy || nothingToChange}>
+              {busy ? tr("Saving…") : tr("Save")}
+            </button>
+          </footer>
+        </form>
+      {:else if modal.kind === "move" || modal.kind === "move_several"}
+        <header class="dlg-head">
+          <h3>
+            {modal.kind === "move"
+              ? tr("Move \"{name}\" to Group", { name: conn.name })
+              : trn(several.length, "Move {n} connection to a group", "Move {n} connections to a group")}
+          </h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <form onsubmit={submitMove} class="dlg-body">
@@ -510,6 +593,26 @@
   .fld select:focus,
   .search-inp:focus {
     border-color: var(--accent-blue);
+  }
+
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tag {
+    padding: 3px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font-size: 12px;
+  }
+
+  .tag.removed {
+    color: var(--status-red);
+    border-color: var(--status-red);
+    text-decoration: line-through;
   }
 
   .two-col {

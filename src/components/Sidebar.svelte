@@ -95,10 +95,10 @@
           target.isContentEditable ||
           target.closest(".xterm"));
       if (!inEditable && target?.closest(".sidebar")) {
-        const conn = store.connections.find((c) => c.id === store.selectedConnectionId);
-        if (conn) {
+        const selected = store.selectedConnections();
+        if (selected.length > 0) {
           e.preventDefault();
-          void store.removeConnection(conn);
+          void store.removeConnections(selected);
         }
       }
     }
@@ -321,7 +321,7 @@
           const draggedId = store.draggingConnectionId || e.dataTransfer?.getData("text/plain");
           store.draggingConnectionId = null;
           if (!draggedId) return;
-          void store.moveConnectionToGroup(draggedId, null, null);
+          void store.dropConnections(draggedId, null, null);
         }}
       >
         {#if store.loading}
@@ -355,7 +355,7 @@
             <button
               class={[
                 "ungrouped-row",
-                store.selectedConnectionId === conn.id && "selected",
+                store.selectedConnectionIds.includes(conn.id) && "selected",
                 store.draggingConnectionId === conn.id && "dragging",
                 dragOverUngroupedId === conn.id && "drop-before",
               ]}
@@ -388,17 +388,14 @@
                 const draggedId = store.draggingConnectionId || e.dataTransfer?.getData("text/plain");
                 store.draggingConnectionId = null;
                 if (!draggedId || draggedId === conn.id) return;
-                void store.moveConnectionToGroup(draggedId, null, conn.id);
+                void store.dropConnections(draggedId, null, conn.id);
               }}
-              onclick={() => (store.selectedConnectionId = conn.id)}
+              onclick={(e) => store.selectConnection(conn.id, e)}
               ondblclick={() => void store.openConnection(conn)}
               oncontextmenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                store.groupContextMenu = null;
-                store.tabContextMenu = null;
-                store.selectedConnectionId = conn.id;
-                store.contextMenu = { x: e.clientX, y: e.clientY, connection: conn };
+                store.openConnectionMenu(conn, e.clientX, e.clientY);
               }}
               title={`${conn.name} (${conn.host}:${conn.port}) — ${tr("Double-click to connect · Right-click for options · Drag to move")}`}
             >

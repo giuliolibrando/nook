@@ -102,7 +102,7 @@
     const draggedId = store.draggingConnectionId || e.dataTransfer?.getData("text/plain");
     store.draggingConnectionId = null;
     if (!draggedId) return;
-    void store.moveConnectionToGroup(draggedId, node.group.id, null);
+    void store.dropConnections(draggedId, node.group.id, null);
   }
 
   function handleConnDragOver(e: DragEvent, targetConn: ConnectionDto): void {
@@ -120,7 +120,7 @@
     const draggedId = store.draggingConnectionId || e.dataTransfer?.getData("text/plain");
     store.draggingConnectionId = null;
     if (!draggedId || draggedId === targetConn.id) return;
-    void store.moveConnectionToGroup(draggedId, targetConn.group_id, targetConn.id);
+    void store.dropConnections(draggedId, targetConn.group_id, targetConn.id);
   }
 </script>
 
@@ -234,7 +234,7 @@
         class={[
           "tree-row",
           "conn-row",
-          store.selectedConnectionId === conn.id && "selected",
+          store.selectedConnectionIds.includes(conn.id) && "selected",
           store.draggingConnectionId === conn.id && "dragging",
           dragOverConnId === conn.id && "drop-before",
         ]}
@@ -248,15 +248,12 @@
           if (dragOverConnId === conn.id) dragOverConnId = null;
         }}
         ondrop={(e) => handleConnDrop(e, conn)}
-        onclick={() => (store.selectedConnectionId = conn.id)}
+        onclick={(e) => store.selectConnection(conn.id, e)}
         ondblclick={() => void store.openConnection(conn)}
         oncontextmenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          store.groupContextMenu = null;
-          store.tabContextMenu = null;
-          store.selectedConnectionId = conn.id;
-          store.contextMenu = { x: e.clientX, y: e.clientY, connection: conn };
+          store.openConnectionMenu(conn, e.clientX, e.clientY);
         }}
         title={isPod(conn)
           ? tr("{name} ({description})\nDouble-click to choose a container and connect", { name: conn.name, description: conn.description ?? tr("Unknown") })

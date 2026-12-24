@@ -48,6 +48,7 @@ import {
   resetAllSettings,
   runImportSource,
   saveConnection,
+  getConnectionDetail,
   saveConnectionDetail,
   saveScript,
   saveSettings,
@@ -281,7 +282,9 @@ class NookStore {
       | "setup_key_auth"
       | "execute_snippet"
       | "run_local_script"
-      | "session_log";
+      | "session_log"
+      | "change_several"
+      | "move_several";
     connection: ConnectionDto;
   } | null>(null);
   onlineCheckMap = $state<Record<string, "checking" | "online" | "offline">>({});
@@ -313,7 +316,9 @@ class NookStore {
   secondaryTabId = $state<string | null>(null);
   focusedPane = $state<"primary" | "secondary">("primary");
 
-  selectedConnectionId = $state<string | null>(null);
+  private lastSelectedId = $state<string | null>(null);
+  /** All the connections selected in the sidebar, the last one included. */
+  selectedConnectionIds = $state<string[]>([]);
   activityEvents = $state<
     {
       id: string;
@@ -1191,6 +1196,134 @@ class NookStore {
     }
   }
 
+  /**
+   * Changes several connections one after the other, and stops at the first that fails. `edit`
+   * returns `null` if the user cancelled.
+   */
+  private async editSeveral(
+    connections: ConnectionDto[],
+    edit: (conn: ConnectionDto) => Promise<({ inventory: InventorySnapshot } & VaultWarning) | null>,
+    done: (count: number) => string,
+  ): Promise<boolean> {
+    let count = 0;
+    const warnings: string[] = [];
+    let failure: string | null = null;
+    for (const conn of connections) {
+      try {
+        const edited = await edit(conn);
+        if (!edited) break;
+        this.applyInventory(edited.inventory);
+        if (edited.vault_warning) warnings.push(edited.vault_warning);
+        count += 1;
+      } catch (err) {
+        failure = `${conn.name}: ${err instanceof Error ? err.message : String(err)}`;
+        break;
+      }
+    }
+    const ids = new Set(this.connections.map((c) => c.id));
+    this.selectedConnectionIds = this.selectedConnectionIds.filter((id) => ids.has(id));
+    if (this.lastSelectedId && !ids.has(this.lastSelectedId)) this.lastSelectedId = null;
+
+    const problems = [...new Set(warnings), ...(failure ? [failure] : [])];
+    if (count > 0 || problems.length > 0) {
+      this.showToast([...(count > 0 ? [done(count)] : []), ...problems].join("\n"), problems.length > 0 ? "error" : undefined);
+    }
+    return count === connections.length;
+  }
+
+  async openConnections(connections: ConnectionDto[]): Promise<void> {
+    if (
+      connections.length > 5 &&
+      !(await dialogs.confirm({
+        title: trn(connections.length, "Open {n} connection?", "Open {n} connections?"),
+        message: tr("Each one opens in its own tab."),
+        confirmLabel: tr("Connect"),
+      }))
+    ) {
+      return;
+    }
+    for (const conn of connections) await this.openConnection(conn);
+  }
+
+  async removeConnections(connections: ConnectionDto[]): Promise<void> {
+    if (connections.length === 1) return this.removeConnection(connections[0]);
+    if (connections.length === 0) return;
+    const ok = await dialogs.confirm({
+      title: trn(connections.length, "Delete {n} connection?", "Delete {n} connections?"),
+      message: tr("This action cannot be undone."),
+      detail: connections.map((c) => c.name).join("\n"),
+      confirmLabel: tr("Delete"),
+      danger: true,
+    });
+    if (!ok) return;
+    await this.editSeveral(
+      connections,
+      async (conn) => {
+        const snap = await deleteConnection(conn.id);
+        return { inventory: snap, vault_warning: snap.vault_warning };
+      },
+      (n) => trn(n, "Deleted {n} connection", "Deleted {n} connections"),
+    );
+  }
+
+  /** Puts a dragged connection in a group, with the other selected ones if it is one of them. */
+  async dropConnections(
+    draggedId: string,
+    targetGroupId: string | null,
+    beforeId: string | null = null,
+  ): Promise<void> {
+    const ids = this.selectedConnectionIds;
+    if (ids.length < 2 || !ids.includes(draggedId)) {
+      await this.moveConnectionToGroup(draggedId, targetGroupId, beforeId);
+      return;
+    }
+    if (beforeId && ids.includes(beforeId)) return;
+    const listed = this.listedConnectionIds();
+    const moved = this.selectedConnections().sort((a, b) => listed.indexOf(a.id) - listed.indexOf(b.id));
+    await this.moveConnections(moved, targetGroupId, beforeId);
+  }
+
+  async moveConnections(
+    connections: ConnectionDto[],
+    targetGroupId: string | null,
+    beforeId: string | null = null,
+  ): Promise<boolean> {
+    const ok = await this.editSeveral(
+      connections,
+      async (conn) => {
+        const snap = await this.editWithPasswords((...force) =>
+          moveConnection(conn.id, targetGroupId, beforeId, ...force),
+        );
+        return snap && { inventory: snap, vault_warning: snap.vault_warning };
+      },
+      (n) => trn(n, "Moved {n} connection", "Moved {n} connections"),
+    );
+    if (targetGroupId) this.expandedGroups = { ...this.expandedGroups, [targetGroupId]: true };
+    return ok;
+  }
+
+  /** Changes the same fields of several connections; `null` leaves a field as it is. */
+  async changeConnections(
+    connections: ConnectionDto[],
+    change: { username: string | null; port: number | null; addTags: string[]; removeTags: string[] },
+  ): Promise<boolean> {
+    return this.editSeveral(
+      connections,
+      async (conn) => {
+        const detail = await getConnectionDetail(conn.id);
+        const kept = detail.tags.filter((t) => !change.removeTags.includes(t));
+        const input: ConnectionDetailDto = {
+          ...detail,
+          username: change.username ?? detail.username,
+          port: change.port ?? detail.port,
+          tags: [...kept, ...change.addTags.filter((t) => !kept.includes(t))],
+        };
+        return this.editWithPasswords((...force) => saveConnectionDetail(input, null, ...force));
+      },
+      (n) => trn(n, "Updated {n} connection", "Updated {n} connections"),
+    );
+  }
+
   async addGroup(
     name: string,
     parentId: string | null,
@@ -1664,7 +1797,9 @@ class NookStore {
       | "setup_key_auth"
       | "execute_snippet"
       | "run_local_script"
-      | "session_log",
+      | "session_log"
+      | "change_several"
+      | "move_several",
     connection: ConnectionDto,
   ): void {
     this.connectionActionModal = { kind, connection };
@@ -2219,6 +2354,67 @@ class NookStore {
     }
 
     return { roots, ungrouped: sortConns(ungrouped) };
+  }
+
+  /** The connection selected last. Setting it drops the others. */
+  get selectedConnectionId(): string | null {
+    return this.lastSelectedId;
+  }
+
+  set selectedConnectionId(id: string | null) {
+    this.lastSelectedId = id;
+    this.selectedConnectionIds = id ? [id] : [];
+  }
+
+  selectedConnections(): ConnectionDto[] {
+    const ids = new Set(this.selectedConnectionIds);
+    return this.connections.filter((c) => ids.has(c.id));
+  }
+
+  /** The connections of the sidebar, as they are listed: those of closed groups are left out. */
+  private listedConnectionIds(): string[] {
+    const tree = this.buildTree();
+    const allOpen = this.searchQuery.trim().length > 0 || this.hasActiveFilters();
+    const ids: string[] = [];
+    const visit = (node: GroupTreeNode): void => {
+      if (!allOpen && !this.expandedGroups[node.group.id]) return;
+      node.children.forEach(visit);
+      ids.push(...node.connections.map((c) => c.id));
+    };
+    tree.roots.forEach(visit);
+    return [...ids, ...tree.ungrouped.map((c) => c.id)];
+  }
+
+  /** A click in the sidebar: with Cmd or Ctrl it adds or removes one, with Shift all up to it. */
+  selectConnection(id: string, e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }): void {
+    const last = this.lastSelectedId;
+    if (e.shiftKey && last) {
+      const listed = this.listedConnectionIds();
+      const [from, to] = [listed.indexOf(last), listed.indexOf(id)];
+      if (from >= 0 && to >= 0) {
+        // The start stays, so that another Shift+click changes the end.
+        this.selectedConnectionIds = listed.slice(Math.min(from, to), Math.max(from, to) + 1);
+        return;
+      }
+    }
+    if (e.metaKey || e.ctrlKey) {
+      const others = this.selectedConnectionIds.filter((s) => s !== id);
+      const wasSelected = others.length < this.selectedConnectionIds.length;
+      this.selectedConnectionIds = wasSelected ? others : [...others, id];
+      this.lastSelectedId = wasSelected ? (others.at(-1) ?? null) : id;
+      return;
+    }
+    this.selectedConnectionId = id;
+  }
+
+  /** Opens the menu of a connection, or of all the selected ones if it is one of them. */
+  openConnectionMenu(connection: ConnectionDto, x: number, y: number): void {
+    this.groupContextMenu = null;
+    this.tabContextMenu = null;
+    if (!this.selectedConnectionIds.includes(connection.id)) {
+      this.selectedConnectionId = connection.id;
+    }
+    this.contextMenu = { x, y, connection };
   }
 
   selectTab(id: string): void {

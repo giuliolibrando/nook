@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr } from "../lib/i18n.svelte";
+  import { tr, trn } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto } from "../lib/types";
 
@@ -10,6 +10,7 @@
 
   const menu = $derived(store.contextMenu);
   const conn = $derived<ConnectionDto | null>(menu?.connection ?? null);
+  const several = $derived(menu ? store.selectedConnections() : []);
   const activeTab = $derived(
     conn
       ? (store.tabs.find((t) => t.connectionId === conn.id && t.status === "connected") ?? null)
@@ -35,7 +36,7 @@
     const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
     const menuW = 228;
-    const menuH = activeTab ? 468 : 408;
+    const menuH = several.length > 1 ? 170 : activeTab ? 468 : 408;
     const left = Math.min(Math.max(8, menu.x), Math.max(8, vw - menuW - 8));
     const top = Math.min(Math.max(8, menu.y), Math.max(8, vh - menuH - 8));
     const flipLeft = left + menuW + 236 > vw;
@@ -78,7 +79,76 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-{#if menu && conn}
+{#if menu && conn && several.length > 1}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="ctx-menu"
+    style="left: {position.left}px; top: {position.top}px"
+    onclick={(e) => e.stopPropagation()}
+    oncontextmenu={(e) => e.preventDefault()}
+  >
+    <button
+      type="button"
+      class="ctx-item"
+      onclick={() => {
+        const targets = several;
+        close();
+        void store.openConnections(targets);
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <path d="M4.5 3.3 12.2 8l-7.7 4.7V3.3Z" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span class="lbl">{trn(several.length, "Connect {n}", "Connect {n}")}</span>
+    </button>
+    <button
+      type="button"
+      class="ctx-item"
+      onclick={() => {
+        const target = conn;
+        close();
+        store.openConnectionActionModal("change_several", target);
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <path d="M3 13l.7-2.9 7-7 2.2 2.2-7 7L3 13Z" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span class="lbl">{tr("Edit Together…")}</span>
+    </button>
+    <button
+      type="button"
+      class="ctx-item"
+      onclick={() => {
+        const target = conn;
+        close();
+        store.openConnectionActionModal("move_several", target);
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3.2l1.4 1.5h5A1.2 1.2 0 0 1 14 5.7v6.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span class="lbl">{tr("Move to Group…")}</span>
+    </button>
+
+    <div class="ctx-sep"></div>
+
+    <button
+      type="button"
+      class="ctx-item danger"
+      onclick={() => {
+        const targets = several;
+        close();
+        void store.removeConnections(targets);
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <path d="M3 4.5h10M6 4.5V3.1a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.5l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span class="lbl">{trn(several.length, "Delete {n} connection", "Delete {n} connections")}</span>
+    </button>
+  </div>
+{:else if menu && conn}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div

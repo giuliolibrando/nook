@@ -322,15 +322,17 @@
       (activeEl instanceof HTMLElement && activeEl.closest(".xterm") !== null);
     const selected = store.connections.find((c) => c.id === store.selectedConnectionId);
     if (inTextOrTerminal || !selected) return false;
+    const several = store.selectedConnectionIds.length > 1;
     switch (action) {
       case "win.rename-connection":
         store.openConnectionActionModal("rename", selected);
         return true;
       case "win.edit-connection":
-        store.openEditConnectionModal(selected);
+        if (several) store.openConnectionActionModal("change_several", selected);
+        else store.openEditConnectionModal(selected);
         return true;
       case "win.move-to-group":
-        store.openConnectionActionModal("move", selected);
+        store.openConnectionActionModal(several ? "move_several" : "move", selected);
         return true;
       case "win.duplicate-connection":
         void store.duplicateConnectionById(selected);

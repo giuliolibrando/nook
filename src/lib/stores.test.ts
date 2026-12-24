@@ -18,6 +18,9 @@ vi.mock("./api", async (importOriginal) => {
       connections: [],
       warnings: [],
     }),
+    moveConnection: vi.fn(),
+    getConnectionDetail: vi.fn(),
+    saveConnectionDetail: vi.fn(),
     deleteGroup: vi.fn().mockResolvedValue({
       config_dir: "/tmp",
       platform: "macos",
@@ -951,5 +954,91 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     };
     await answering(() => store.runSnippetInActiveTerminal(cancelled), false);
     expect(api.writePty).not.toHaveBeenCalled();
+  });
+});
+
+describe("NookStore — several connections at once", () => {
+  const plain = { metaKey: false, ctrlKey: false, shiftKey: false };
+  const inventory = (connections: ConnectionDto[]) => ({
+    config_dir: "/tmp",
+    platform: "macos" as const,
+    groups: store.groups,
+    connections,
+    warnings: [],
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetStore();
+    store.groups = [makeGroup({ id: "g", name: "Group" }), makeGroup({ id: "closed", name: "Shut" })];
+    store.expandedGroups = { g: true };
+    store.connections = [
+      makeConn({ id: "a", name: "a", protocol: "ssh", group_id: "g", sort_order: 0, tags: ["old"] }),
+      makeConn({ id: "b", name: "b", protocol: "ssh", group_id: "g", sort_order: 1 }),
+      makeConn({ id: "hidden", name: "hidden", protocol: "ssh", group_id: "closed" }),
+      makeConn({ id: "c", name: "c", protocol: "ssh", sort_order: 0 }),
+      makeConn({ id: "d", name: "d", protocol: "ssh", sort_order: 1 }),
+    ];
+  });
+
+  it("selects one by one, as a range, and starts again with a plain click", () => {
+    store.selectConnection("a", plain);
+    store.selectConnection("c", { ...plain, shiftKey: true });
+    expect(store.selectedConnectionIds).toEqual(["a", "b", "c"]);
+    store.selectConnection("b", { ...plain, shiftKey: true });
+    expect(store.selectedConnectionIds).toEqual(["a", "b"]);
+    store.selectConnection("d", { ...plain, metaKey: true });
+    store.selectConnection("a", { ...plain, metaKey: true });
+    expect(store.selectedConnectionIds).toEqual(["b", "d"]);
+    store.openConnectionMenu(store.connections[1], 0, 0);
+    expect(store.selectedConnections().map((c) => c.id)).toEqual(["b", "d"]);
+    store.selectConnection("c", plain);
+    expect(store.selectedConnectionIds).toEqual(["c"]);
+  });
+
+  it("moves all of them when one is dragged, in the order of the sidebar", async () => {
+    const api = await import("./api");
+    vi.mocked(api.moveConnection).mockImplementation(async () => inventory(store.connections));
+    store.selectConnection("d", plain);
+    store.selectConnection("b", { ...plain, ctrlKey: true });
+    await store.dropConnections("b", "closed");
+    expect(vi.mocked(api.moveConnection).mock.calls.map((c) => c[0])).toEqual(["b", "d"]);
+    vi.mocked(api.moveConnection).mockClear();
+    await store.dropConnections("a", null);
+    expect(vi.mocked(api.moveConnection).mock.calls.map((c) => c[0])).toEqual(["a"]);
+  });
+
+  it("changes only the given fields, and stops at the first failure", async () => {
+    const api = await import("./api");
+    vi.mocked(api.getConnectionDetail).mockImplementation(async (id) => ({
+      ...api.createEmptyConnectionDetail(),
+      id,
+      name: id,
+      username: "root",
+      port: 2222,
+      tags: ["old", "kept"],
+    }));
+    vi.mocked(api.saveConnectionDetail)
+      .mockResolvedValueOnce({ connection_id: "a", inventory: inventory(store.connections) })
+      .mockRejectedValueOnce(new Error("read-only"));
+    const change = { username: "ada", port: null, addTags: ["new", "kept"], removeTags: ["old"] };
+    const done = await store.changeConnections(store.connections.slice(0, 4), change);
+    expect(done).toBe(false);
+    expect(api.saveConnectionDetail).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.saveConnectionDetail).mock.calls[0][0]).toMatchObject({
+      username: "ada",
+      port: 2222,
+      tags: ["kept", "new"],
+    });
+    expect(store.toast?.message).toContain("b: read-only");
+  });
+
+  it("asks once before deleting several", async () => {
+    const api = await import("./api");
+    store.selectConnection("a", plain);
+    store.selectConnection("b", { ...plain, shiftKey: true });
+    const shown = await answering(() => store.removeConnections(store.selectedConnections()), false);
+    expect(shown).toHaveLength(1);
+    expect(api.deleteConnection).not.toHaveBeenCalled();
   });
 });
