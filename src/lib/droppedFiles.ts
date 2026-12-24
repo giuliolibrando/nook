@@ -14,12 +14,27 @@ export function hasFiles(e: DragEvent): boolean {
   return Array.from(e.dataTransfer?.types ?? []).includes("Files");
 }
 
+/** A file, or a folder whose files are still to be listed. */
+export type Dropped = File | FileSystemEntry;
+
 /** What a drop holds. To call before the drop event ends: after it the browser forgets the files. */
-export function entriesOfDrop(e: DragEvent): FileSystemEntry[] {
+export function entriesOfDrop(e: DragEvent): Dropped[] {
   return Array.from(e.dataTransfer?.items ?? [])
     .filter((item) => item.kind === "file")
-    .map((item) => item.webkitGetAsEntry())
-    .filter((entry): entry is FileSystemEntry => entry !== null);
+    .map((item) => {
+      const entry = item.webkitGetAsEntry();
+      return entry?.isDirectory ? entry : item.getAsFile();
+    })
+    .filter((entry): entry is Dropped => entry !== null);
+}
+
+function isFolder(entry: Dropped): entry is FileSystemDirectoryEntry {
+  return "isDirectory" in entry && entry.isDirectory;
+}
+
+function fileOf(entry: Dropped): Promise<File> | File {
+  if (!("isDirectory" in entry)) return entry;
+  return new Promise((ok, failed) => (entry as FileSystemFileEntry).file(ok, failed));
 }
 
 async function childrenOf(folder: FileSystemDirectoryEntry): Promise<FileSystemEntry[]> {
@@ -35,22 +50,22 @@ async function childrenOf(folder: FileSystemDirectoryEntry): Promise<FileSystemE
 
 /** Copies what was dropped to a temporary folder, from which it can be uploaded. */
 export async function copyDropped(
-  dropped: FileSystemEntry[],
+  dropped: Dropped[],
   onProgress: (name: string) => void,
 ): Promise<DroppedFiles> {
   const folder = await beginDrop();
   const separator = folder.includes("\\") ? "\\" : "/";
 
-  async function copy(entry: FileSystemEntry, path: string): Promise<number> {
+  async function copy(entry: Dropped, path: string): Promise<number> {
     onProgress(entry.name);
-    if (entry.isDirectory) {
+    if (isFolder(entry)) {
       await addDroppedFolder(folder, path);
-      for (const child of await childrenOf(entry as FileSystemDirectoryEntry)) {
+      for (const child of await childrenOf(entry)) {
         await copy(child, `${path}/${child.name}`);
       }
       return 0;
     }
-    const file = await new Promise<File>((ok, failed) => (entry as FileSystemFileEntry).file(ok, failed));
+    const file = await fileOf(entry);
     let sent = 0;
     // An empty file is sent too, to be made.
     do {
@@ -68,7 +83,7 @@ export async function copyDropped(
       entries.push({
         name: entry.name,
         path: `${folder}${separator}${entry.name}`,
-        is_dir: entry.isDirectory,
+        is_dir: isFolder(entry),
         is_symlink: false,
         size,
         modified: "",

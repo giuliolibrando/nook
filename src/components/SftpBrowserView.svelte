@@ -23,7 +23,7 @@
     sftpWriteRemoteFile,
   } from "../lib/api";
   import { dialogs } from "../lib/dialogs.svelte";
-  import { copyDropped, entriesOfDrop, hasFiles } from "../lib/droppedFiles";
+  import { copyDropped, entriesOfDrop, hasFiles, type Dropped } from "../lib/droppedFiles";
   import { NO_SELECTION, selectionAfterClick, type PaneSelection } from "../lib/sftpSelection";
   import { store } from "../lib/stores.svelte";
   import type {
@@ -561,7 +561,7 @@
   }
 
   /** Uploads what was dragged here from the Finder or another file manager. */
-  async function uploadDropped(dropped: FileSystemEntry[]): Promise<void> {
+  async function uploadDropped(dropped: Dropped[]): Promise<void> {
     if (dropped.length === 0) return;
     if (transferBusy) {
       store.showToast(tr("Wait for the current operation to finish"), "error");

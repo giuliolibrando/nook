@@ -11,7 +11,7 @@
     testHostPort,
   } from "../lib/api";
   import { store } from "../lib/stores.svelte";
-  import type { ClusterDto, ClusterProbeDto, ConnectionDetailDto } from "../lib/types";
+  import type { ClusterDto, ClusterProbeDto, ConnectionDetailDto, GroupLoginDto } from "../lib/types";
   import ConnAdvancedSection, { EMPTY_RULE, withRule } from "./connection/ConnAdvancedSection.svelte";
   import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
   import ClusterSection from "./connection/ClusterSection.svelte";
@@ -155,12 +155,21 @@
     return value ? tr("{value} (from the group)", { value }) : otherwise;
   }
 
-  /** A new connection takes the password of its group, unless the user chose another source. */
+  /** Whether a login is by key, and with no password to try. */
+  const isByKey = (login: GroupLoginDto): boolean => Boolean(login.ssh_key_path) && !login.has_password;
+
+  /** A new connection logs in as its group does, unless the user chose another way. */
   function setGroup(groupId: string | null): void {
     const had = inherited.has_password;
+    const wasByKey = isByKey(inherited);
     draft.group_id = groupId;
     if (draft.id) return;
-    const has = store.inheritedLogin(groupId).has_password;
+    const login = store.inheritedLogin(groupId);
+    const has = login.has_password;
+    if (isByKey(login) && draft.ssh_auth_method === "password") draft.ssh_auth_method = "public_key";
+    else if (wasByKey && !isByKey(login) && !draft.ssh_key_path && draft.ssh_auth_method === "public_key") {
+      draft.ssh_auth_method = "password";
+    }
     if (has && draft.password_source === "prompt") draft.password_source = "inherit";
     else if (had && !has && draft.password_source === "inherit") draft.password_source = "prompt";
   }
@@ -561,11 +570,12 @@
       const init = store.newConnectionInitialProtocol;
       const inGroup = store.newConnectionInitialGroupId;
       // The form must not start again when the groups change while it is open.
-      const groupHasPassword = untrack(() => store.inheritedLogin(inGroup).has_password);
+      const groupLogin = untrack(() => store.inheritedLogin(inGroup));
       draft = {
         ...createEmptyConnectionDetail(init?.id ?? "ssh", init?.port ?? 22),
         group_id: inGroup,
-        password_source: groupHasPassword ? "inherit" : "prompt",
+        password_source: groupLogin.has_password ? "inherit" : "prompt",
+        ...(isByKey(groupLogin) ? { ssh_auth_method: "public_key" } : {}),
       };
       if (init?.id === "kubernetes") cluster = createEmptyCluster();
     }

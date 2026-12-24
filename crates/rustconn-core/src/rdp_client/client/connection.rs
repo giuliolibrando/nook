@@ -1585,7 +1585,7 @@ mod tests {
     fn every_connection_advertises_redirection_support() {
         use ironrdp_pdu::gcc::{RedirectionFlags, RedirectionVersion};
 
-        let first = cluster_data(None);
+        let first = cluster_data(None, false);
         assert!(
             first
                 .flags
@@ -1606,12 +1606,17 @@ mod tests {
             rdstls_guid: None,
             target_certificate: None,
         };
-        let hop = cluster_data(Some(&redirect));
+        let hop = cluster_data(Some(&redirect), true);
         assert!(hop.flags.contains(
             RedirectionFlags::REDIRECTION_SUPPORTED
                 | RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID
         ));
         assert_eq!(hop.redirected_session_id, 42);
+
+        // The administrative session is session 0, named as a broker names one.
+        let admin = cluster_data(None, true);
+        assert_eq!(admin.flags, hop.flags);
+        assert_eq!(admin.redirected_session_id, 0);
 
         // The connector built for a first hop carries the block.
         let config = RdpClientConfig::new("broker.corp.example");

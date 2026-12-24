@@ -75,3 +75,15 @@ it("starts a connection in the group with the login of the group", async () => {
   expect(source.value).toBe("inherit");
   expect(screen.getByPlaceholderText("deploy (from the group)")).toBeTruthy();
 });
+
+it("logs in by key when the group has one and no password", async () => {
+  store.groups = [{ ...GROUP, login: { ...GROUP.login!, has_password: false, ssh_key_path: "/keys/prod" } }];
+  store.newConnectionInitialGroupId = "g";
+  store.newConnectionInitialProtocol = { id: "ssh", port: 22 };
+  const { container } = render(ConnectionModal);
+  store.connectionModalOpen = true;
+  await screen.findByLabelText("Password Source");
+  await fireEvent.click(screen.getByRole("button", { name: /Protocol/ }));
+  const methods = [...container.querySelectorAll("select")].filter((s) => s.querySelector('[value="public_key"]'));
+  expect(methods.map((s) => s.value)).toEqual(["public_key"]);
+});
