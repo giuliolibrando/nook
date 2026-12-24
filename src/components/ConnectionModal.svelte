@@ -2,7 +2,6 @@
   import {
     checkConnectionSecret,
     createEmptyConnectionDetail,
-    deleteConnectionSecret,
     getConnectionDetail,
     revealConnectionSecret,
     testHostPort,
@@ -64,6 +63,8 @@
   let vaultPasswordDirty = $state(false);
   let showVaultPassword = $state(false);
   let hasStoredSecret = $state(false);
+  /** "Clear" was pressed: the stored password goes when the form is saved. */
+  let clearStoredOnSave = $state(false);
   let vaultNeedsUnlock = $state(false);
   let secretBackendId = $state("");
   let secretBackendLabel = $state("");
@@ -341,6 +342,9 @@
       }
     } else {
       draft.password_source = raw;
+      // The field is gone, and with it what was typed or revealed in it.
+      vaultPassword = "";
+      vaultPasswordDirty = false;
       if (raw === "inherit") {
         draft.secret_backend = null;
         draft.secret_backend_off = false;
@@ -400,6 +404,7 @@
     vaultPasswordDirty = false;
     showVaultPassword = false;
     hasStoredSecret = false;
+    clearStoredOnSave = false;
     vaultNeedsUnlock = false;
     secretBackendId = "";
     secretBackendLabel = "";
@@ -540,18 +545,14 @@
     addingProp = false;
   }
 
-  async function clearStoredSecret(): Promise<void> {
-    if (!draft.id) return;
-    try {
-      await deleteConnectionSecret(draft.id);
-      hasStoredSecret = false;
-      vaultPassword = "";
-      vaultPasswordDirty = false;
-      showVaultPassword = false;
-      store.showToast("Removed stored password from Vault");
-    } catch (err) {
-      store.showToast(err instanceof Error ? err.message : String(err), "error");
+  /** Drops what was typed; with nothing typed, marks the stored password for removal. */
+  function clearPassword(): void {
+    if (!vaultPasswordDirty && hasStoredSecret) {
+      clearStoredOnSave = true;
     }
+    vaultPassword = "";
+    vaultPasswordDirty = false;
+    showVaultPassword = false;
   }
 
   async function handleToggleRevealPassword(): Promise<void> {
@@ -602,6 +603,7 @@
         vaultPassword = res.password;
         vaultPasswordDirty = false;
         hasStoredSecret = true;
+        clearStoredOnSave = false;
         showVaultPassword = true;
       } else {
         hasStoredSecret = false;
@@ -630,6 +632,7 @@
           vaultPassword = res.password;
           vaultPasswordDirty = false;
           hasStoredSecret = true;
+          clearStoredOnSave = false;
           showVaultPassword = true;
         } else {
           hasStoredSecret = false;
@@ -679,16 +682,19 @@
     if (!draft.name.trim() || !draft.host.trim() || busy) return;
     commitTagInput();
     busy = true;
-    const newSecret = vaultPasswordDirty && vaultPassword.length > 0 ? vaultPassword : undefined;
+    const newSecret =
+      draft.password_source === "vault" && vaultPasswordDirty && vaultPassword.length > 0
+        ? vaultPassword
+        : undefined;
+    const clearSecret = clearStoredOnSave && !newSecret && !secretBackendChanged;
     const payload: ConnectionDetailDto = {
       ...draft,
       name: draft.name.trim(),
       host: draft.host.trim(),
       port: Number(draft.port) || 0,
       tags: [...draft.tags],
-      password_source: newSecret ? "vault" : draft.password_source,
     };
-    const ok = await store.persistConnectionDetail(payload, newSecret);
+    const ok = await store.persistConnectionDetail(payload, newSecret, clearSecret);
     if (
       ok &&
       (payload.secret_backend === "__system_keyring__" ||
@@ -696,9 +702,11 @@
     ) {
       void store.loadVaultStatus();
     }
-    vaultPassword = "";
-    vaultPasswordDirty = false;
-    showVaultPassword = false;
+    if (ok) {
+      vaultPassword = "";
+      vaultPasswordDirty = false;
+      showVaultPassword = false;
+    }
     busy = false;
   }
 
@@ -1027,6 +1035,8 @@
                       <span>
                         {#if vaultNeedsUnlock && !secretBackendChanged}
                           {selectedBackendDisplayLabel} is locked · Click eye to unlock &amp; reveal
+                        {:else if clearStoredOnSave && !vaultPassword && !secretBackendChanged}
+                          Will be removed from {selectedBackendDisplayLabel} when you save
                         {:else if hasStoredSecret && !secretBackendChanged}
                           Stored securely in {selectedBackendDisplayLabel} · Click eye to reveal or type to replace
                         {:else}
@@ -1039,7 +1049,8 @@
                         <input
                           type={showVaultPassword ? "text" : "password"}
                           class="pw-bare-input"
-                          placeholder={(hasStoredSecret || vaultNeedsUnlock) && !secretBackendChanged
+                          placeholder={((hasStoredSecret && !clearStoredOnSave) || vaultNeedsUnlock) &&
+                          !secretBackendChanged
                             ? "••••••••••••"
                             : "Enter password…"}
                           value={vaultPassword}
@@ -1077,22 +1088,19 @@
                           {/if}
                         </button>
                       </div>
-                      {#if (hasStoredSecret && !secretBackendChanged) || vaultPassword}
+                      {#if clearStoredOnSave && !vaultPassword && !secretBackendChanged}
                         <button
                           type="button"
                           class="cm-btn-sec"
-                          onclick={() => {
-                            if (vaultPasswordDirty && !hasStoredSecret) {
-                              vaultPassword = "";
-                              vaultPasswordDirty = false;
-                              showVaultPassword = false;
-                            } else {
-                              vaultPassword = "";
-                              vaultPasswordDirty = false;
-                              showVaultPassword = false;
-                              void clearStoredSecret();
-                            }
-                          }}
+                          onclick={() => (clearStoredOnSave = false)}
+                        >
+                          Keep
+                        </button>
+                      {:else if (hasStoredSecret && !secretBackendChanged) || vaultPassword}
+                        <button
+                          type="button"
+                          class="cm-btn-sec"
+                          onclick={clearPassword}
                         >
                           Clear
                         </button>

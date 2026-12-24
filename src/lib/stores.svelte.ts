@@ -58,6 +58,7 @@ import {
   spawnQuickConnect,
   stopMonitoring,
   storeConnectionSecret,
+  deleteConnectionSecret,
   toggleConnectionFavorite,
   unlockVaultBackend,
   unlockVaultProfile,
@@ -838,6 +839,7 @@ class NookStore {
   async persistConnectionDetail(
     input: ConnectionDetailDto,
     vaultPassword?: string,
+    clearStoredPassword = false,
   ): Promise<boolean> {
     try {
       const res = await this.editWithPasswords((...force) => saveConnectionDetail(input, ...force));
@@ -860,6 +862,17 @@ class NookStore {
         } catch (vaultErr) {
           this.showToast(
             `Saved "${input.name}", but vault store failed: ${vaultErr instanceof Error ? vaultErr.message : String(vaultErr)}`,
+            "error",
+          );
+        }
+      } else if (clearStoredPassword) {
+        try {
+          const note = await deleteConnectionSecret(res.connection_id);
+          await this.loadInventory();
+          this.showToast(`Updated "${input.name}" · ${note ?? "stored password removed"}`);
+        } catch (vaultErr) {
+          this.showToast(
+            `Updated "${input.name}", but the stored password was not removed: ${vaultErr instanceof Error ? vaultErr.message : String(vaultErr)}`,
             "error",
           );
         }
