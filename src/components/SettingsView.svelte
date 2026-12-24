@@ -1,7 +1,15 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { listTerminalThemes, pickDirectory } from "../lib/api";
+  import {
+    findEntryCard,
+    findEntryRow,
+    markMatches,
+    searchSettings,
+    type SectionId,
+    type SettingEntry,
+  } from "../lib/settingsSearch";
   import { store } from "../lib/stores.svelte";
   import type { HighlightRuleDto, SettingsDto } from "../lib/types";
   import AccentColorPicker from "./settings/AccentColorPicker.svelte";
@@ -15,79 +23,6 @@
   import SettingsSecretsAgent from "./settings/SettingsSecretsAgent.svelte";
   import SettingsShortcuts from "./settings/SettingsShortcuts.svelte";
   import ToggleSwitch from "./settings/ToggleSwitch.svelte";
-
-  type SectionId =
-    | "general"
-    | "terminal"
-    | "logging"
-    | "network"
-    | "secrets"
-    | "monitoring"
-    | "shortcuts"
-    | "backup"
-    | "about";
-
-  interface NavItem {
-    id: SectionId;
-    label: string;
-    keywords: string;
-  }
-
-  const NAV_ITEMS: NavItem[] = [
-    {
-      id: "general",
-      label: "General & Appearance",
-      keywords:
-        "general theme light dark system sidebar width row spacing text size compact double click directional tab close auto hide startup welcome session restore workspace workspaces monitoring bar ai assistant mcp share sharing",
-    },
-    {
-      id: "terminal",
-      label: "Terminal & Shell",
-      keywords:
-        "terminal font family monospace size theme colors cursor shape block ibeam underline blink scrollback history copy select right click paste multiline clean exit option meta local shell command bash fish zsh screenshot screenshots folder directory path",
-    },
-    {
-      id: "logging",
-      label: "Logging & Diagnostics",
-      keywords:
-        "session logging directory retention days timestamps highlight rules regex error warning critical fatal diagnostics debug log config dir",
-    },
-    {
-      id: "network",
-      label: "Network & Clients",
-      keywords:
-        "network proxy jump host proxyjump bastion port check timeout pre-connect clients tools binaries ssh rdp vnc spice waypipe telnet sftp mosh kubectl container",
-    },
-    {
-      id: "secrets",
-      label: "Secrets & SSH Agent",
-      keywords:
-        "secrets vault password keychain libsecret encrypted file keepass kdbx bitwarden 1password pass passbolt proton ssh agent socket loaded keys id_ed25519 id_rsa",
-    },
-    {
-      id: "monitoring",
-      label: "Monitoring",
-      keywords:
-        "monitoring metrics cpu memory disk network throughput load average system info polling interval overrides",
-    },
-    {
-      id: "shortcuts",
-      label: "Shortcuts",
-      keywords:
-        "shortcuts keybindings hotkeys keyboard passthrough ctrl alt cmd customize reset",
-    },
-    {
-      id: "backup",
-      label: "Backup & Restore",
-      keywords: "backup restore archive zip export import danger zone factory reset defaults",
-    },
-    {
-      id: "about",
-      label: "About & Updates",
-      keywords:
-        "about updates version check release notes changelog channel stable beta credits license github documentation",
-    },
-  ];
 
   const FONT_PRESETS = [
     "Monospace",
@@ -140,12 +75,52 @@
       });
   });
 
-  const filteredNav = $derived.by(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return NAV_ITEMS;
-    return NAV_ITEMS.filter(
-      (item) => item.label.toLowerCase().includes(q) || item.keywords.includes(q),
-    );
+  const filteredNav = $derived(searchSettings(searchQuery, store.keybindings));
+
+  let settingsInner: HTMLDivElement | undefined;
+  let openShortcutGroup = $state<string | null>(null);
+  let revealTimer: ReturnType<typeof setTimeout> | undefined;
+  let markedRow: HTMLElement | null = null;
+  let markTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function unmarkRow(): void {
+    clearTimeout(markTimer);
+    markedRow?.classList.remove("setting-found");
+    markedRow = null;
+  }
+
+  function markRow(row: HTMLElement): void {
+    unmarkRow();
+    markedRow = row;
+    row.classList.add("setting-found");
+    row.scrollIntoView({ block: "center" });
+    markTimer = setTimeout(unmarkRow, 2200);
+  }
+
+  function reveal(entry: SettingEntry): void {
+    activeSection = entry.section;
+    if (entry.shortcutGroup) openShortcutGroup = entry.shortcutGroup;
+    clearTimeout(revealTimer);
+    // Some sections read their data first: wait for the row, then settle for its card.
+    let tries = 0;
+    const look = (): void => {
+      if (!settingsInner) return;
+      const row = findEntryRow(settingsInner, entry);
+      const target = row ?? (tries >= 15 ? findEntryCard(settingsInner, entry) : null);
+      if (target) markRow(target);
+      else if (tries++ < 40) revealTimer = setTimeout(look, 50);
+    };
+    revealTimer = setTimeout(look, 0);
+  }
+
+  function openFirstMatch(): void {
+    const entry = searchQuery.trim() ? filteredNav[0]?.entries[0] : undefined;
+    if (entry) reveal(entry);
+  }
+
+  onDestroy(() => {
+    clearTimeout(revealTimer);
+    unmarkRow();
   });
 
   $effect(() => {
@@ -256,6 +231,9 @@
           placeholder="Search settings..."
           bind:value={searchQuery}
           aria-label="Search settings"
+          onkeydown={(e) => {
+            if (e.key === "Enter") openFirstMatch();
+          }}
         />
         {#if searchQuery}
           <button
@@ -279,6 +257,18 @@
             <SettingsNavIcon id={item.id} />
             <span>{item.label}</span>
           </button>
+          {#each item.entries as entry}
+            <button type="button" class="nav-hit" onclick={() => reveal(entry)}>
+              <span class="nav-hit-label">
+                {#each markMatches(entry.label, searchQuery) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+              </span>
+              {#if entry.card !== entry.label}
+                <span class="nav-hit-card">
+                  {#each markMatches(entry.card, searchQuery) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+                </span>
+              {/if}
+            </button>
+          {/each}
         {/each}
         {#if filteredNav.length === 0}
           <div class="nav-empty">No matching settings</div>
@@ -288,7 +278,7 @@
   </aside>
 
   <div class="settings-main">
-    <div class="settings-inner">
+    <div class="settings-inner" bind:this={settingsInner}>
       {#if activeSection === "general"}
         <div class="sec-head">
           <div>
@@ -1019,7 +1009,7 @@
       {:else if activeSection === "monitoring"}
         <SettingsOps section="monitoring" bind:draft oncommit={() => void commitSettings()} />
       {:else if activeSection === "shortcuts"}
-        <SettingsShortcuts bind:draft oncommit={() => void commitSettings()} />
+        <SettingsShortcuts bind:draft bind:openGroupId={openShortcutGroup} oncommit={() => void commitSettings()} />
       {:else if activeSection === "backup"}
         <SettingsOps section="backup" bind:draft oncommit={() => void commitSettings()} />
       {:else}
@@ -1155,6 +1145,46 @@
 
   .nav-item.active :global(.nav-icon) {
     color: var(--accent-blue-hover);
+  }
+
+  .nav-hit {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin-left: 19px;
+    padding: 5px 10px 6px 14px;
+    border-left: 1px solid var(--border-subtle);
+    border-radius: 0 7px 7px 0;
+    color: var(--text-secondary);
+    text-align: left;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .nav-hit:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .nav-hit-label {
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+
+  .nav-hit-card {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .nav-hit mark {
+    background: none;
+    color: var(--accent-blue-hover);
+    font-weight: 600;
+  }
+
+  .settings-root :global(.setting-found) {
+    background: rgba(47, 109, 246, 0.16);
+    box-shadow: inset 0 0 0 1px var(--accent-blue);
+    border-radius: 7px;
   }
 
   .nav-empty {

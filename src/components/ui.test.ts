@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionDto, GroupDto } from "../lib/types";
 
@@ -257,6 +257,34 @@ describe("Svelte 5 Component UI Tests", () => {
 
     await fireEvent.click(navBtn);
     expect(screen.getByRole("heading", { name: "Network & Clients" })).toBeTruthy();
+  });
+
+  it("the settings search names the matching rows and leads to them", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    store.settingsOpen = true;
+    render(SettingsView);
+
+    const search = screen.getByPlaceholderText("Search settings...");
+    await fireEvent.input(search, { target: { value: "ai assi" } });
+    await fireEvent.click(screen.getByRole("button", { name: /Share with AI \(MCP\)/ }));
+    await waitFor(() => expect(scrolled).toHaveLength(1));
+    expect(scrolled[0].classList.contains("setting-found")).toBe(true);
+    expect(scrolled[0].textContent).toContain("Share with AI (MCP)");
+
+    // Enter opens the first match, in another section too.
+    await fireEvent.input(search, { target: { value: "scrollback" } });
+    await fireEvent.keyDown(search, { key: "Enter" });
+    await waitFor(() => expect(scrolled).toHaveLength(2));
+    expect(screen.getByRole("heading", { name: "Terminal & Shell" })).toBeTruthy();
+
+    // A shortcut lies in a closed group: it is opened.
+    await fireEvent.input(search, { target: { value: "split right" } });
+    await fireEvent.keyDown(search, { key: "Enter" });
+    await waitFor(() => expect(scrolled).toHaveLength(3), { timeout: 3000 });
+    expect(scrolled[2].classList.contains("kb-item")).toBe(true);
   });
 
   it("TitleBar renders macOS traffic spacer vs Linux window controls and toggles Split View", async () => {

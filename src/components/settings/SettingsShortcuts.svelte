@@ -12,12 +12,12 @@
   interface Props {
     draft: SettingsDto;
     oncommit: () => void;
+    openGroupId?: string | null;
   }
 
-  let { draft = $bindable(), oncommit }: Props = $props();
+  let { draft = $bindable(), oncommit, openGroupId = $bindable(null) }: Props = $props();
 
   let loading = $state(true);
-  let openGroupId = $state<string | null>(null);
   let recordingAction = $state<string | null>(null);
 
   const isMac = $derived(store.platform === "macos");
