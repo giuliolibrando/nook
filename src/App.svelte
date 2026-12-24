@@ -363,6 +363,19 @@
       unlistenClose?.();
     };
   });
+  const hasOpenModal = $derived(
+    store.quickConnectOpen ||
+      store.newConnectionPickerOpen ||
+      store.connectionModalOpen ||
+      store.groupModalOpen ||
+      store.importModalOpen ||
+      store.commandPaletteOpen ||
+      Boolean(store.connectionActionModal) ||
+      Boolean(store.tabActionModal) ||
+      Boolean(store.vaultUnlockPrompt) ||
+      Boolean(store.hostKeyPrompt) ||
+      store.workspaceModalOpen,
+  );
 </script>
 
 <svelte:window
@@ -374,7 +387,7 @@
 <div class="shell">
   <TitleBar />
 
-  <div class="workspace">
+  <div class="workspace" inert={hasOpenModal}>
     <ActivityRail />
     <Sidebar bind:searchInput />
 

@@ -54,6 +54,13 @@
   let loadingDetail = $state(false);
   let busy = $state(false);
   let showIconPicker = $state(false);
+  let nameInputEl = $state<HTMLInputElement | null>(null);
+
+  $effect(() => {
+    if (store.connectionModalOpen && !loadingDetail && activeSection === "basic") {
+      requestAnimationFrame(() => nameInputEl?.focus());
+    }
+  });
 
   // Test Connection state
   let testing = $state(false);
@@ -677,12 +684,15 @@
 
 {#if store.connectionModalOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="cm-backdrop"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) close();
-    }}
+    role="dialog"
+    aria-modal="true"
+    aria-label={store.editingConnection?.id
+      ? "Edit Connection"
+      : store.editingConnection
+        ? "Duplicate Connection"
+        : "New Connection"}
   >
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <form
@@ -708,7 +718,7 @@
               ? "Edit Connection"
               : store.editingConnection
                 ? "Duplicate Connection"
-                : "New Connection (Advanced)"}
+                : "New Connection"}
           </h2>
           <p>Configure detailed settings, endpoints, and automation for this host</p>
         </div>
@@ -798,8 +808,10 @@
               <div class="cm-row">
                 <div class="cm-meta"><strong>Name</strong></div>
                 <input
+                  bind:this={nameInputEl}
                   type="text"
                   class="cm-input lg"
+                  aria-label="Connection name"
                   placeholder="Connection name"
                   bind:value={draft.name}
                   required
@@ -898,7 +910,11 @@
                 <div class="cm-meta"><strong>Port</strong></div>
                 <div class="port-row">
                   <NumberStepper bind:value={draft.port} min={0} max={65535} />
-                  <span class="port-hint">{currentProtoInfo.hint}</span>
+                  <span class="port-hint">
+                    {currentProtoInfo.port > 0 && Number(draft.port) !== currentProtoInfo.port
+                      ? "Custom Port"
+                      : currentProtoInfo.hint}
+                  </span>
                 </div>
               </div>
 

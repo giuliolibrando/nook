@@ -224,6 +224,9 @@
             void desktopRefresh(sessionId);
           }
         }, 600);
+        if (protocol === "vnc" && autoResize) {
+          scheduleDynamicResize();
+        }
         requestAnimationFrame(() => canvasEl?.focus());
         break;
       }
@@ -862,7 +865,7 @@
             <input
               bind:this={passwordInputEl}
               type="password"
-              placeholder={vaultHasPassword ? "Using stored vault password" : "••••••••"}
+              placeholder={vaultHasPassword ? "Using stored vault password" : "Enter password"}
               autocomplete="current-password"
               bind:value={password}
             />

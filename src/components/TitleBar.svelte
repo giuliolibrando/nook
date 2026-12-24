@@ -2,6 +2,19 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { store } from "../lib/stores.svelte";
 
+  let tabStripEl = $state<HTMLDivElement | null>(null);
+  let tabMenuOpen = $state(false);
+
+  $effect(() => {
+    const activeId = store.activeTabId;
+    const count = store.tabs.length;
+    if (!tabStripEl || !activeId || count === 0) return;
+    requestAnimationFrame(() => {
+      const el = tabStripEl?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(activeId)}"]`);
+      el?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    });
+  });
+
   function handleTabMiddleClick(e: MouseEvent, tabId: string): void {
     if (e.button === 1) {
       e.preventDefault();
@@ -48,9 +61,10 @@
     </svg>
   </button>
 
-  <div class="tab-strip" role="tablist">
+  <div class="tab-strip" role="tablist" bind:this={tabStripEl}>
     {#each store.tabs as tab (tab.id)}
       <div
+        data-tab-id={tab.id}
         class={[
           "tab",
           !store.settingsOpen &&
@@ -210,7 +224,9 @@
         {/if}
       </div>
     {/each}
+  </div>
 
+  <div class="tab-strip-controls">
     <button
       class="icon-btn add-tab-btn"
       title="New Local Shell"
@@ -221,6 +237,77 @@
         <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
       </svg>
     </button>
+
+    {#if store.tabs.length > 1}
+      <div class="tab-list-wrap">
+        <button
+          type="button"
+          class={["icon-btn tab-list-btn", tabMenuOpen && "active"]}
+          title={`All open tabs (${store.tabs.length})`}
+          aria-label="List all open tabs"
+          aria-expanded={tabMenuOpen}
+          onclick={(e) => {
+            e.stopPropagation();
+            tabMenuOpen = !tabMenuOpen;
+          }}
+        >
+          {#if store.tabs.length >= 6}
+            <span class="tab-count">{store.tabs.length}</span>
+          {/if}
+          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 4.5 6 7.5 9 4.5" />
+          </svg>
+        </button>
+
+        {#if tabMenuOpen}
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <div class="tab-menu-backdrop" role="presentation" onclick={() => (tabMenuOpen = false)}></div>
+          <div class="tab-menu" role="menu">
+            {#each store.tabs as t (t.id)}
+              <div
+                class={["tab-menu-row", store.activeTabId === t.id && !store.settingsOpen && "active"]}
+                role="menuitem"
+                tabindex="0"
+                onclick={() => {
+                  store.focusTab(t.id);
+                  tabMenuOpen = false;
+                }}
+                onkeydown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    store.focusTab(t.id);
+                    tabMenuOpen = false;
+                  }
+                }}
+              >
+                <span
+                  class={[
+                    "status-dot",
+                    t.status === "connected" && "connected",
+                    t.status === "connecting" && "connecting",
+                    t.status === "exited" && "exited",
+                  ]}
+                ></span>
+                <span class="tab-menu-title">{t.title}</span>
+                {#if !t.pinned}
+                  <button
+                    type="button"
+                    class="tab-menu-close"
+                    aria-label={`Close ${t.title}`}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      void store.closeTab(t.id);
+                    }}
+                  >
+                    ×
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
 
   <div class="drag-fill" data-tauri-drag-region></div>
@@ -336,6 +423,105 @@
 
   .tab-strip::-webkit-scrollbar {
     display: none;
+  }
+
+  .tab-strip-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .tab-list-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .tab-list-btn {
+    width: auto;
+    min-width: 24px;
+    padding: 0 5px;
+    gap: 3px;
+  }
+
+  .tab-count {
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tab-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 140;
+  }
+
+  .tab-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 150;
+    min-width: 230px;
+    max-width: 320px;
+    max-height: 360px;
+    overflow-y: auto;
+    padding: 5px;
+    border-radius: 9px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .tab-menu-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .tab-menu-row:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .tab-menu-row.active {
+    background: var(--bg-active-row);
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+
+  .tab-menu-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tab-menu-close {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    color: var(--text-muted);
+    font-size: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .tab-menu-close:hover {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
   }
 
   .tab {

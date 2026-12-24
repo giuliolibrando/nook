@@ -44,12 +44,18 @@
       seen.add(key);
       const conn = h.connection_id ? (connById.get(h.connection_id) ?? null) : null;
       const isLocal = h.protocol.toLowerCase() === "local" || h.host === "localhost";
+      const rawProto = (conn?.protocol ?? h.protocol).toLowerCase();
+      const protoLabel = rawProto === "zerotrust" ? "CUSTOM" : rawProto.toUpperCase();
+      const hostLabel = (conn?.host ?? h.host ?? "").trim();
+      const subtitle = isLocal
+        ? "Local shell"
+        : hostLabel
+          ? `${hostLabel} · ${protoLabel}`
+          : protoLabel;
       out.push({
         key,
-        name: conn?.name || h.connection_name || h.host,
-        subtitle: isLocal
-          ? "Local shell"
-          : `${conn?.host ?? h.host} · ${(conn?.protocol ?? h.protocol).toUpperCase()}`,
+        name: conn?.name || h.connection_name || hostLabel || protoLabel,
+        subtitle,
         timeLabel: formatRelativeTime(h.started_at),
         conn,
         isLocal,
@@ -227,7 +233,13 @@
                   <span class="fav-star" aria-hidden="true">★</span>
                   <span class="item-meta">
                     <strong>{conn.name}</strong>
-                    <span>{conn.host} · {conn.protocol.toUpperCase()}</span>
+                    <span>
+                      {conn.host.trim()
+                        ? `${conn.host.trim()} · ${conn.protocol === "zerotrust" ? "CUSTOM" : conn.protocol.toUpperCase()}`
+                        : conn.protocol === "zerotrust"
+                          ? "CUSTOM"
+                          : conn.protocol.toUpperCase()}
+                    </span>
                   </span>
                 </button>
               {/each}

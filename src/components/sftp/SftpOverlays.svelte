@@ -62,6 +62,17 @@
     onCopyPath: (path: string) => void;
   } = $props();
 
+  let promptInputEl = $state<HTMLInputElement | null>(null);
+
+  $effect(() => {
+    if (prompt && prompt.kind !== "delete") {
+      requestAnimationFrame(() => {
+        promptInputEl?.focus();
+        promptInputEl?.select();
+      });
+    }
+  });
+
   function formatBytes(bytes: number, isDir: boolean): string {
     if (isDir) return "—";
     if (bytes < 1024) return `${bytes} B`;
@@ -126,13 +137,7 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 {#if prompt}
-  <div
-    class="modal-backdrop"
-    role="presentation"
-    onclick={(e) => {
-      if (e.target === e.currentTarget && !busy) prompt = null;
-    }}
-  >
+  <div class="modal-backdrop" role="presentation">
     <div class="modal-card" role="dialog" aria-modal="true">
       {#if prompt.kind === "delete"}
         <header class="modal-head">
@@ -199,6 +204,7 @@
               {/if}
             </label>
             <input
+              bind:this={promptInputEl}
               id="sftp-prompt-input"
               class="m-input"
               type="text"
@@ -437,13 +443,7 @@
 {/if}
 
 {#if editor}
-  <div
-    class="modal-backdrop"
-    role="presentation"
-    onclick={(e) => {
-      if (e.target === e.currentTarget && !editor?.saving) editor = null;
-    }}
-  >
+  <div class="modal-backdrop" role="presentation">
     <div class="modal-card editor-card" role="dialog" aria-modal="true">
       <header class="modal-head">
         <div class="ed-title">

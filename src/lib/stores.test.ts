@@ -476,4 +476,47 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(store.tabs[0].sessionId).toBe("s-local-2");
     expect(store.tabs[0].status).toBe("connected");
   });
+
+  it("prompts for ${var} placeholders in snippets and substitutes entered values", async () => {
+    const api = await import("./api");
+    vi.mocked(api.writePty).mockClear();
+    store.tabs = [
+      makeTab({ id: "t-a", title: "Srv A", sessionId: "s-a", status: "connected" }),
+    ];
+    store.activeTabId = "t-a";
+
+    const origPrompt = window.prompt;
+    window.prompt = vi.fn((_msg, def) => (def === "nginx" ? "caddy" : "443"));
+
+    await store.runSnippetInActiveTerminal({
+      id: "sn-vars",
+      name: "Check service",
+      command: "systemctl status ${service:-nginx} && ss -tlnp | grep ${port}",
+      description: null,
+      category: null,
+      tags: [],
+      confirm_before_run: false,
+    });
+
+    expect(api.writePty).toHaveBeenCalledWith(
+      "s-a",
+      "systemctl status caddy && ss -tlnp | grep 443\r",
+    );
+
+    // Cancelling any variable prompt aborts sending
+    vi.mocked(api.writePty).mockClear();
+    window.prompt = vi.fn(() => null);
+    await store.runSnippetInActiveTerminal({
+      id: "sn-vars-cancel",
+      name: "Cancel test",
+      command: "echo ${target}",
+      description: null,
+      category: null,
+      tags: [],
+      confirm_before_run: false,
+    });
+    expect(api.writePty).not.toHaveBeenCalled();
+
+    window.prompt = origPrompt;
+  });
 });

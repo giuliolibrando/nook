@@ -13,6 +13,7 @@
   import SettingsNavIcon from "./settings/SettingsNavIcon.svelte";
   import SettingsOps from "./settings/SettingsOps.svelte";
   import SettingsSecretsAgent from "./settings/SettingsSecretsAgent.svelte";
+  import SettingsShortcuts from "./settings/SettingsShortcuts.svelte";
   import ToggleSwitch from "./settings/ToggleSwitch.svelte";
 
   type SectionId =
@@ -22,6 +23,7 @@
     | "network"
     | "secrets"
     | "monitoring"
+    | "shortcuts"
     | "backup"
     | "about";
 
@@ -69,6 +71,12 @@
         "monitoring metrics cpu memory disk network throughput load average system info polling interval overrides",
     },
     {
+      id: "shortcuts",
+      label: "Shortcuts",
+      keywords:
+        "shortcuts keybindings hotkeys keyboard passthrough ctrl alt cmd customize reset",
+    },
+    {
       id: "backup",
       label: "Backup & Restore",
       keywords: "backup restore archive zip export import danger zone factory reset defaults",
@@ -95,7 +103,7 @@
     { value: "system", label: "System" },
     { value: "light", label: "Light" },
     { value: "dark", label: "Dark" },
-    { value: "light_dark", label: "Light Dark" },
+    { value: "light_dark", label: "Slate Dark" },
   ] as const;
 
   let activeSection = $state<SectionId>("general");
@@ -1030,6 +1038,8 @@
         <SettingsSecretsAgent bind:draft oncommit={() => void commitSettings()} />
       {:else if activeSection === "monitoring"}
         <SettingsOps section="monitoring" bind:draft oncommit={() => void commitSettings()} />
+      {:else if activeSection === "shortcuts"}
+        <SettingsShortcuts bind:draft oncommit={() => void commitSettings()} />
       {:else if activeSection === "backup"}
         <SettingsOps section="backup" bind:draft oncommit={() => void commitSettings()} />
       {:else}

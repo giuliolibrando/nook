@@ -520,10 +520,10 @@
       <button
         type="button"
         class="s-btn-subtle"
-        disabled={agentBusy}
+        disabled={agentBusy || Boolean(agentInfo?.running)}
         onclick={() => void handleStartAgent()}
       >
-        ▷ Start Agent
+        {agentInfo?.running ? "Agent Running" : "▷ Start Agent"}
       </button>
       <button
         type="button"

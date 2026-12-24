@@ -908,6 +908,34 @@ class NookStore {
     return null;
   }
 
+  private resolveSnippetCommand(snippet: SnippetDto): string | null {
+    const pattern = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
+    const seen = new Map<string, string>();
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(snippet.command)) !== null) {
+      const name = match[1];
+      if (!seen.has(name)) {
+        seen.set(name, match[2] ?? "");
+      }
+    }
+    if (seen.size === 0) return snippet.command;
+    if (typeof window === "undefined" || typeof window.prompt !== "function") {
+      return snippet.command;
+    }
+
+    const values = new Map<string, string>();
+    for (const [name, fallback] of seen) {
+      const entered = window.prompt(
+        `Snippet "${snippet.name}" — enter value for ${name}:`,
+        fallback,
+      );
+      if (entered === null) return null;
+      values.set(name, entered);
+    }
+
+    return snippet.command.replace(pattern, (_full, name: string) => values.get(name) ?? "");
+  }
+
   async runSnippetInActiveTerminal(snippet: SnippetDto, execute = true): Promise<void> {
     const target = this.resolveActiveTerminalTarget();
 
@@ -916,15 +944,18 @@ class NookStore {
       return;
     }
 
+    const resolvedCommand = this.resolveSnippetCommand(snippet);
+    if (resolvedCommand === null) return;
+
     if (execute && snippet.confirm_before_run && typeof window !== "undefined") {
       const ok = window.confirm(
-        `Run snippet "${snippet.name}" on ${target.title}?\n\n${snippet.command}`,
+        `Run snippet "${snippet.name}" on ${target.title}?\n\n${resolvedCommand}`,
       );
       if (!ok) return;
     }
 
     try {
-      const payload = execute ? `${snippet.command}\r` : snippet.command;
+      const payload = execute ? `${resolvedCommand}\r` : resolvedCommand;
       await writePty(target.sessionId, payload);
       this.showToast(`Sent "${snippet.name}" to ${target.title}`);
     } catch (err) {
@@ -1475,6 +1506,9 @@ class NookStore {
   }
 
   async executeSnippetOnConnection(conn: ConnectionDto, snippet: SnippetDto): Promise<void> {
+    const resolvedCommand = this.resolveSnippetCommand(snippet);
+    if (resolvedCommand === null) return;
+
     const existing = this.tabs.find(
       (t) =>
         t.kind === "terminal" &&
@@ -1485,7 +1519,7 @@ class NookStore {
     if (existing?.sessionId) {
       this.selectTab(existing.id);
       try {
-        await writePty(existing.sessionId, `${snippet.command}\n`);
+        await writePty(existing.sessionId, `${resolvedCommand}\n`);
         this.showToast(`Sent "${snippet.name}" to ${conn.name}`);
       } catch (err) {
         this.showToast(err instanceof Error ? err.message : String(err), "error");
