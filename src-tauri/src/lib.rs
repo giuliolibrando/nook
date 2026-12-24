@@ -12,6 +12,7 @@
 mod app_menu;
 mod clipboard;
 mod config_migration;
+mod config_write;
 mod conn_detail;
 mod desktop;
 #[cfg(test)]

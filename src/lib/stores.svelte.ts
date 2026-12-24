@@ -75,6 +75,7 @@ import type {
   GroupDto,
   GroupTreeNode,
   HistoryDto,
+  ImportAppliedDto,
   InventorySnapshot,
   SessionLaunch,
   SpawnedSession,
@@ -1171,7 +1172,7 @@ class NookStore {
     sourceId: string,
     sourceName: string,
     filePath: string | null = null,
-  ): Promise<boolean> {
+  ): Promise<ImportAppliedDto | null> {
     try {
       const res = await runImportSource(sourceId, filePath);
       this.applyInventory(res.inventory);
@@ -1182,10 +1183,10 @@ class NookStore {
           ? `Imported ${res.imported_count} connection${res.imported_count === 1 ? "" : "s"} from ${sourceName}${dupText}`
           : `No new connections imported from ${sourceName}${dupText}`,
       );
-      return true;
+      return res;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
-      return false;
+      return null;
     }
   }
 

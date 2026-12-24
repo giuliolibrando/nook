@@ -1,7 +1,7 @@
 <script lang="ts">
   import { listImportSources, pickImportFile } from "../lib/api";
   import { store } from "../lib/stores.svelte";
-  import type { ImportSourceDto } from "../lib/types";
+  import type { ImportAppliedDto, ImportSourceDto } from "../lib/types";
 
   let sources = $state<ImportSourceDto[]>([]);
   let loading = $state(false);
@@ -11,6 +11,21 @@
   let manualPathOpen = $state(false);
   let manualPath = $state("");
   let searchEl = $state<HTMLInputElement | null>(null);
+  /** Shown instead of the sources when an import left something out. */
+  let report = $state<ImportAppliedDto | null>(null);
+
+  const reportCounts = $derived<[string, number][]>(
+    report
+      ? [
+          ["Connections imported", report.imported_count],
+          ["Already here", report.skipped_duplicates],
+          ["Entries skipped", report.skipped_entries],
+          ["Passwords not imported", report.passwords_not_imported],
+          ["Warnings", report.warning_count],
+          ["Errors", report.error_count],
+        ]
+      : [],
+  );
 
   const filteredSources = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -32,6 +47,7 @@
     query = "";
     manualPathOpen = false;
     manualPath = "";
+    report = null;
     loading = true;
     void listImportSources()
       .then((list) => {
@@ -76,8 +92,10 @@
         }
       }
 
-      const ok = await store.runConnectionImport(src.id, src.name, chosenPath);
-      if (ok) {
+      const done = await store.runConnectionImport(src.id, src.name, chosenPath);
+      if (done && (done.passwords_not_imported > 0 || done.issues.length > 0)) {
+        report = done;
+      } else if (done) {
         close();
       }
     } catch (err) {
@@ -94,7 +112,7 @@
       close();
       return;
     }
-    if (filteredSources.length === 0) return;
+    if (report || filteredSources.length === 0) return;
 
     const currentIdx = Math.max(
       0,
@@ -128,152 +146,189 @@
     <div class="imp-modal" onclick={(e) => e.stopPropagation()}>
       <header class="imp-header">
         <div>
-          <h2>Import Connections</h2>
-          <p>Choose the source from which to import connections</p>
+          <h2>{report ? "Import Result" : "Import Connections"}</h2>
+          <p>
+            {report
+              ? "Some of the data in the source was not imported or needs attention"
+              : "Choose the source from which to import connections"}
+          </p>
         </div>
         <button type="button" class="imp-x" aria-label="Close" onclick={close}>×</button>
       </header>
 
-      <div class="search-wrap">
-        <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45">
-          <circle cx="7.2" cy="7.2" r="4.6" />
-          <path d="m10.7 10.7 3 3" stroke-linecap="round" />
-        </svg>
-        <input
-          bind:this={searchEl}
-          type="text"
-          placeholder="Search import sources..."
-          bind:value={query}
-          aria-label="Search import sources"
-        />
-        {#if query}
-          <button
-            type="button"
-            class="clear-btn"
-            aria-label="Clear search"
-            onclick={() => {
-              query = "";
-              searchEl?.focus();
-            }}
-          >
-            ×
-          </button>
-        {/if}
-      </div>
-
-      <div class="imp-body">
-        <div class="section-caption">Select Import Source</div>
-
-        {#if loading}
-          <div class="empty-msg">Scanning available import sources…</div>
-        {:else if filteredSources.length === 0}
-          <div class="empty-msg">No import sources match "{query}"</div>
-        {:else}
-          <div class="source-list">
-            {#each filteredSources as src (src.id)}
-              <button
-                type="button"
-                class={[
-                  "source-card",
-                  selectedSource?.id === src.id && "selected",
-                  !src.available && "unavailable",
-                ]}
-                onclick={() => (selectedId = src.id)}
-                ondblclick={() => {
-                  selectedId = src.id;
-                  void executeSelected();
-                }}
-              >
-                <span class="src-ico" aria-hidden="true">
-                  {#if src.icon === "code-file"}
-                    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
-                      <path d="M4.2 2.5h6.2l3.4 3.4v9.6H4.2v-13Z" stroke-linejoin="round" />
-                      <path d="m7.3 9.2-1.4 1.4 1.4 1.4M10.7 9.2l1.4 1.4-1.4 1.4" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                  {:else if src.icon === "terminal"}
-                    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
-                      <rect x="2.2" y="3" width="13.6" height="12" rx="2" />
-                      <path d="m5.5 7.4 2.4 1.9-2.4 1.9M9.2 11.2h3.2" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                  {:else if src.icon === "table"}
-                    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
-                      <rect x="2.4" y="3" width="13.2" height="12" rx="1.8" />
-                      <path d="M2.4 7.2h13.2M2.4 11.2h13.2M7.2 7.2V15" />
-                    </svg>
-                  {:else if src.icon === "desktop"}
-                    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
-                      <rect x="2.2" y="3" width="13.6" height="9.4" rx="1.6" />
-                      <path d="M6.2 15h5.6M9 12.4V15" stroke-linecap="round" />
-                    </svg>
-                  {:else}
-                    <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
-                      <path d="M4.2 2.5h6.2l3.4 3.4v9.6H4.2v-13Z" stroke-linejoin="round" />
-                      <path d="M6.5 9h5M6.5 11.8h3.5" stroke-linecap="round" />
-                    </svg>
-                  {/if}
-                </span>
-
-                <span class="src-meta">
-                  <strong>{src.name}</strong>
-                  <span>{src.description}</span>
-                </span>
-
-                <span class={["src-badge", src.available ? "available" : "missing"]}>
-                  {src.available ? "Available" : "Not Found"}
-                </span>
-              </button>
+      {#if report}
+        <div class="imp-body" role="status">
+          <dl class="report-counts">
+            {#each reportCounts as [label, count] (label)}
+              <div>
+                <dt>{label}</dt>
+                <dd>{count}</dd>
+              </div>
             {/each}
+          </dl>
+          {#if report.passwords_not_imported > 0}
+            <p class="report-note">
+              Passwords in the source are not stored. These connections ask for the password; to
+              save one, edit the connection and enter it.
+            </p>
+          {/if}
+          {#if report.issues.length > 0}
+            <div class="section-caption">Details</div>
+            <ul class="report-issues">
+              {#each report.issues as issue, index (index)}
+                <li>{issue}</li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+        <footer class="imp-footer">
+          <div class="foot-left"></div>
+          <div class="foot-right">
+            <button type="button" class="btn-import" onclick={close}>Done</button>
           </div>
-        {/if}
-
-        {#if manualPathOpen && selectedSource?.requires_file}
-          <div class="manual-row">
-            <input
-              type="text"
-              placeholder="/path/to/export-file…"
-              bind:value={manualPath}
-              onkeydown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void executeSelected();
-                }
-              }}
-            />
-          </div>
-        {/if}
-      </div>
-
-      <footer class="imp-footer">
-        <div class="foot-left">
-          {#if selectedSource?.requires_file}
+        </footer>
+      {:else}
+        <div class="search-wrap">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45">
+            <circle cx="7.2" cy="7.2" r="4.6" />
+            <path d="m10.7 10.7 3 3" stroke-linecap="round" />
+          </svg>
+          <input
+            bind:this={searchEl}
+            type="text"
+            placeholder="Search import sources..."
+            bind:value={query}
+            aria-label="Search import sources"
+          />
+          {#if query}
             <button
               type="button"
-              class="path-toggle"
-              onclick={() => (manualPathOpen = !manualPathOpen)}
+              class="clear-btn"
+              aria-label="Clear search"
+              onclick={() => {
+                query = "";
+                searchEl?.focus();
+              }}
             >
-              {manualPathOpen ? "Use OS file dialog" : "Enter path manually…"}
+              ×
             </button>
           {/if}
         </div>
 
-        <div class="foot-right">
-          <button type="button" class="btn-cancel" onclick={close}>Cancel</button>
-          <button
-            type="button"
-            class="btn-import"
-            disabled={busy || !selectedSource || !selectedSource.available}
-            onclick={() => void executeSelected()}
-          >
-            {#if busy}
-              Importing…
-            {:else if selectedSource?.requires_file}
-              Import File…
-            {:else}
-              Import Now
-            {/if}
-          </button>
+        <div class="imp-body">
+          <div class="section-caption">Select Import Source</div>
+
+          {#if loading}
+            <div class="empty-msg">Scanning available import sources…</div>
+          {:else if filteredSources.length === 0}
+            <div class="empty-msg">No import sources match "{query}"</div>
+          {:else}
+            <div class="source-list">
+              {#each filteredSources as src (src.id)}
+                <button
+                  type="button"
+                  class={[
+                    "source-card",
+                    selectedSource?.id === src.id && "selected",
+                    !src.available && "unavailable",
+                  ]}
+                  onclick={() => (selectedId = src.id)}
+                  ondblclick={() => {
+                    selectedId = src.id;
+                    void executeSelected();
+                  }}
+                >
+                  <span class="src-ico" aria-hidden="true">
+                    {#if src.icon === "code-file"}
+                      <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                        <path d="M4.2 2.5h6.2l3.4 3.4v9.6H4.2v-13Z" stroke-linejoin="round" />
+                        <path d="m7.3 9.2-1.4 1.4 1.4 1.4M10.7 9.2l1.4 1.4-1.4 1.4" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    {:else if src.icon === "terminal"}
+                      <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                        <rect x="2.2" y="3" width="13.6" height="12" rx="2" />
+                        <path d="m5.5 7.4 2.4 1.9-2.4 1.9M9.2 11.2h3.2" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    {:else if src.icon === "table"}
+                      <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                        <rect x="2.4" y="3" width="13.2" height="12" rx="1.8" />
+                        <path d="M2.4 7.2h13.2M2.4 11.2h13.2M7.2 7.2V15" />
+                      </svg>
+                    {:else if src.icon === "desktop"}
+                      <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                        <rect x="2.2" y="3" width="13.6" height="9.4" rx="1.6" />
+                        <path d="M6.2 15h5.6M9 12.4V15" stroke-linecap="round" />
+                      </svg>
+                    {:else}
+                      <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                        <path d="M4.2 2.5h6.2l3.4 3.4v9.6H4.2v-13Z" stroke-linejoin="round" />
+                        <path d="M6.5 9h5M6.5 11.8h3.5" stroke-linecap="round" />
+                      </svg>
+                    {/if}
+                  </span>
+
+                  <span class="src-meta">
+                    <strong>{src.name}</strong>
+                    <span>{src.description}</span>
+                  </span>
+
+                  <span class={["src-badge", src.available ? "available" : "missing"]}>
+                    {src.available ? "Available" : "Not Found"}
+                  </span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+
+          {#if manualPathOpen && selectedSource?.requires_file}
+            <div class="manual-row">
+              <input
+                type="text"
+                placeholder="/path/to/export-file…"
+                bind:value={manualPath}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void executeSelected();
+                  }
+                }}
+              />
+            </div>
+          {/if}
         </div>
-      </footer>
+
+        <footer class="imp-footer">
+          <div class="foot-left">
+            {#if selectedSource?.requires_file}
+              <button
+                type="button"
+                class="path-toggle"
+                onclick={() => (manualPathOpen = !manualPathOpen)}
+              >
+                {manualPathOpen ? "Use OS file dialog" : "Enter path manually…"}
+              </button>
+            {/if}
+          </div>
+
+          <div class="foot-right">
+            <button type="button" class="btn-cancel" onclick={close}>Cancel</button>
+            <button
+              type="button"
+              class="btn-import"
+              disabled={busy || !selectedSource || !selectedSource.available}
+              onclick={() => void executeSelected()}
+            >
+              {#if busy}
+                Importing…
+              {:else if selectedSource?.requires_file}
+                Import File…
+              {:else}
+                Import Now
+              {/if}
+            </button>
+          </div>
+        </footer>
+      {/if}
     </div>
   </div>
 {/if}
@@ -407,6 +462,41 @@
     overflow-y: auto;
     padding: 2px 20px 16px;
     min-height: 0;
+  }
+
+  .report-counts {
+    margin: 0 0 14px;
+    font-size: 13px;
+  }
+
+  .report-counts div {
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .report-counts dt {
+    color: var(--text-secondary);
+  }
+
+  .report-counts dd {
+    margin: 0;
+    color: var(--text-primary);
+  }
+
+  .report-note,
+  .report-issues {
+    margin: 0 0 14px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+  }
+
+  .report-issues {
+    padding-left: 18px;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 
   .section-caption {

@@ -68,6 +68,11 @@ vi.mock("../lib/api", async (importOriginal) => {
     runImportSource: vi.fn().mockResolvedValue({
       imported_count: 2,
       skipped_duplicates: 0,
+      passwords_not_imported: 0,
+      skipped_entries: 0,
+      warning_count: 0,
+      error_count: 0,
+      issues: [],
       inventory: {
         config_dir: "/tmp",
         platform: "macos",
@@ -90,6 +95,7 @@ import SettingsView from "./SettingsView.svelte";
 import Sidebar from "./Sidebar.svelte";
 import TabContextMenu from "./TabContextMenu.svelte";
 import TitleBar from "./TitleBar.svelte";
+import { runImportSource } from "../lib/api";
 import { store } from "../lib/stores.svelte";
 
 function sampleGroup(id: string, name: string): GroupDto {
@@ -299,6 +305,28 @@ describe("Svelte 5 Component UI Tests", () => {
     await vi.waitFor(() => {
       expect(store.importModalOpen).toBe(false);
     });
+  });
+
+  it("ImportModal shows what an import left out before it closes", async () => {
+    vi.mocked(runImportSource).mockResolvedValueOnce({
+      imported_count: 3,
+      skipped_duplicates: 1,
+      passwords_not_imported: 2,
+      skipped_entries: 1,
+      warning_count: 0,
+      error_count: 0,
+      issues: ["Skipped line 4: Invalid syntax"],
+      inventory: { config_dir: "/tmp", platform: "macos", groups: [], connections: [], warnings: [] },
+    });
+    store.importModalOpen = true;
+    render(ImportModal);
+    await fireEvent.click(await screen.findByText("CSV"));
+    await fireEvent.click(screen.getByRole("button", { name: /Import File/ }));
+
+    expect(await screen.findByText("Skipped line 4: Invalid syntax")).toBeTruthy();
+    expect(screen.getByText("Passwords not imported").nextElementSibling?.textContent).toBe("2");
+    await fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(store.importModalOpen).toBe(false);
   });
 
   it("GroupModal switches between Create (Standard/Proxmox/Script) and Edit modes cleanly", async () => {

@@ -458,6 +458,13 @@ export interface ImportPreviewDto {
 export interface ImportAppliedDto {
   imported_count: number;
   skipped_duplicates: number;
+  /** Passwords found in the source. They are not stored: those connections ask for theirs. */
+  passwords_not_imported: number;
+  skipped_entries: number;
+  warning_count: number;
+  error_count: number;
+  /** One line for each thing that was left out or needs attention. */
+  issues: string[];
   inventory: InventorySnapshot;
 }
 

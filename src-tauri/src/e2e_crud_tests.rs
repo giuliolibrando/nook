@@ -40,7 +40,7 @@ use crate::settings_ext::{
 use crate::vault::VaultState;
 
 pub(crate) struct TempConfigDir {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     pub(crate) cm: ConfigManager,
 }
 
