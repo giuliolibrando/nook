@@ -53,7 +53,7 @@ use ops::{
     CreateDynamicGroupInput, DynamicRefreshSummaryDto, MonitoringEventDto, MonitoringManager,
     create_dynamic_group, refresh_dynamic_folder,
 };
-use pty::{PtyLogConfig, PtyManager, SpawnedSession};
+use pty::{PtyAttachSnapshot, PtyLogConfig, PtyManager, SpawnedSession};
 use rustconn_core::config::ConfigManager;
 use rustconn_core::ssh_askpass::{self, AskpassSlot};
 use secrecy::SecretString;
@@ -557,6 +557,12 @@ fn resize_pty(
     rows: u16,
 ) -> Result<(), String> {
     pty.resize(&session_id, cols, rows)
+}
+
+/// Attaches the frontend terminal listener to a spawned PTY session and drains buffered output.
+#[tauri::command]
+fn attach_pty(pty: State<'_, PtyManager>, session_id: String) -> Result<PtyAttachSnapshot, String> {
+    pty.attach(&session_id)
 }
 
 /// Updates MCP terminal sharing mode (`none`, `read_only`, `read_write`) for a live PTY session.
@@ -1547,6 +1553,7 @@ pub fn run() {
             spawn_quick_connect,
             write_pty,
             resize_pty,
+            attach_pty,
             set_session_share_cmd,
             resolve_mcp_approval_cmd,
             close_pty,

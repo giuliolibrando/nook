@@ -165,6 +165,55 @@ pub(crate) struct SpawnedSession {
     pub(crate) command_preview: String,
 }
 
+/// Initial buffered output and exit status returned atomically by `attach_pty`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct PtyAttachSnapshot {
+    pub(crate) chunks_b64: Vec<String>,
+    pub(crate) exited: bool,
+    pub(crate) exit_code: Option<u32>,
+}
+
+const MAX_PENDING_ATTACH_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, Default)]
+pub(crate) struct PtyStreamState {
+    attached: bool,
+    pending_chunks: Vec<String>,
+    pending_bytes: usize,
+    exited: bool,
+    exit_code: Option<u32>,
+}
+
+impl PtyStreamState {
+    pub(crate) fn on_chunk(&mut self, encoded_b64: String) -> Option<String> {
+        if self.attached {
+            Some(encoded_b64)
+        } else {
+            if self.pending_bytes < MAX_PENDING_ATTACH_BYTES {
+                self.pending_bytes += encoded_b64.len();
+                self.pending_chunks.push(encoded_b64);
+            }
+            None
+        }
+    }
+
+    pub(crate) fn on_exit(&mut self, exit_code: Option<u32>) -> bool {
+        self.exited = true;
+        self.exit_code = exit_code;
+        self.attached
+    }
+
+    pub(crate) fn attach(&mut self) -> PtyAttachSnapshot {
+        self.attached = true;
+        self.pending_bytes = 0;
+        PtyAttachSnapshot {
+            chunks_b64: std::mem::take(&mut self.pending_chunks),
+            exited: self.exited,
+            exit_code: self.exit_code,
+        }
+    }
+}
+
 const MAX_SHARED_BUFFER_BYTES: usize = 128 * 1024;
 
 #[cfg_attr(
@@ -181,13 +230,14 @@ struct SharedSessionMeta {
 struct PtySession {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
-    child: Box<dyn Child + Send + Sync>,
+    child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     cleanup_paths: Vec<PathBuf>,
     #[cfg_attr(
         not(unix),
         allow(dead_code, reason = "MCP shared output buffer is read on Unix only")
     )]
     output_buffer: Arc<Mutex<String>>,
+    stream_state: Arc<Mutex<PtyStreamState>>,
     share: Option<SharedSessionMeta>,
 }
 
@@ -210,13 +260,19 @@ fn append_shared_output(buf_lock: &Arc<Mutex<String>>, raw_chunk: &[u8]) {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "reader thread receives session handles, cleanup paths, log config, shared buffer, child handle, and attach stream state"
+)]
 fn spawn_pty_reader_thread(
     app: AppHandle,
     session_id: String,
     mut reader: Box<dyn Read + Send>,
+    child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     thread_cleanup: Vec<PathBuf>,
     log_config: Option<PtyLogConfig>,
     output_buffer: Arc<Mutex<String>>,
+    stream_state: Arc<Mutex<PtyStreamState>>,
 ) -> Result<(), String> {
     let mut log_writer = log_config.as_ref().and_then(open_session_log);
     let log_timestamps = log_config.as_ref().is_some_and(|c| c.timestamps);
@@ -267,13 +323,19 @@ fn spawn_pty_reader_thread(
                             }
                         }
                         let encoded = BASE64.encode(&buf[..n]);
-                        let _ = app.emit(
-                            "pty:data",
-                            PtyDataEvent {
-                                session_id: session_id.clone(),
-                                data_b64: encoded,
-                            },
-                        );
+                        let to_emit = stream_state
+                            .lock()
+                            .ok()
+                            .and_then(|mut st| st.on_chunk(encoded));
+                        if let Some(data_b64) = to_emit {
+                            let _ = app.emit(
+                                "pty:data",
+                                PtyDataEvent {
+                                    session_id: session_id.clone(),
+                                    data_b64,
+                                },
+                            );
+                        }
                     }
                 }
             }
@@ -285,13 +347,24 @@ fn spawn_pty_reader_thread(
             if !secrets_cleaned {
                 cleanup_secret_files(&thread_cleanup);
             }
-            let _ = app.emit(
-                "pty:exit",
-                PtyExitEvent {
-                    session_id,
-                    exit_code: None,
-                },
-            );
+            let exit_code = child
+                .lock()
+                .ok()
+                .and_then(|mut c| c.wait().ok())
+                .map(|status| status.exit_code());
+            let should_emit = stream_state
+                .lock()
+                .ok()
+                .is_none_or(|mut st| st.on_exit(exit_code));
+            if should_emit {
+                let _ = app.emit(
+                    "pty:exit",
+                    PtyExitEvent {
+                        session_id,
+                        exit_code,
+                    },
+                );
+            }
         })
         .map_err(|e| format!("Failed to start PTY reader thread: {e}"))?;
     Ok(())
@@ -454,6 +527,8 @@ impl PtyManager {
 
         let thread_cleanup = cleanup_paths.clone();
         let output_buffer = Arc::new(Mutex::new(String::new()));
+        let stream_state = Arc::new(Mutex::new(PtyStreamState::default()));
+        let child_arc = Arc::new(Mutex::new(child));
 
         {
             let mut guard = self
@@ -465,9 +540,10 @@ impl PtyManager {
                 PtySession {
                     master: pair.master,
                     writer,
-                    child,
+                    child: Arc::clone(&child_arc),
                     cleanup_paths,
                     output_buffer: Arc::clone(&output_buffer),
+                    stream_state: Arc::clone(&stream_state),
                     share: None,
                 },
             );
@@ -477,9 +553,11 @@ impl PtyManager {
             app.clone(),
             session_id.clone(),
             reader,
+            child_arc,
             thread_cleanup,
             log_config,
             output_buffer,
+            stream_state,
         )?;
 
         Ok(SpawnedSession {
@@ -533,6 +611,27 @@ impl PtyManager {
             .map_err(|e| format!("PTY resize failed: {e}"))
     }
 
+    /// Atomically attaches a frontend listener to `session_id`, draining any buffered initial
+    /// output and returning any already-completed exit status so early output/exits are never lost.
+    pub(crate) fn attach(&self, session_id: &str) -> Result<PtyAttachSnapshot, String> {
+        let stream_state = {
+            let guard = self
+                .sessions
+                .lock()
+                .map_err(|_| "PTY session lock poisoned".to_string())?;
+            let state = guard
+                .get(session_id)
+                .map(|s| Arc::clone(&s.stream_state))
+                .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
+            drop(guard);
+            state
+        };
+        let mut st = stream_state
+            .lock()
+            .map_err(|_| "PTY stream state lock poisoned".to_string())?;
+        Ok(st.attach())
+    }
+
     /// Terminates and removes an active PTY session.
     pub(crate) fn close(&self, session_id: &str) -> Result<(), String> {
         let removed = {
@@ -542,8 +641,10 @@ impl PtyManager {
                 .map_err(|_| "PTY session lock poisoned".to_string())?;
             guard.remove(session_id)
         };
-        if let Some(mut session) = removed {
-            let _ = session.child.kill();
+        if let Some(session) = removed {
+            if let Ok(mut child) = session.child.lock() {
+                let _ = child.kill();
+            }
             cleanup_secret_files(&session.cleanup_paths);
         }
         Ok(())
@@ -557,9 +658,11 @@ impl PtyManager {
             };
             guard.drain().map(|(_, s)| s).collect()
         };
-        for mut session in drained {
-            let _ = session.child.kill();
-            let _ = session.child.wait();
+        for session in drained {
+            if let Ok(mut child) = session.child.lock() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             cleanup_secret_files(&session.cleanup_paths);
         }
     }

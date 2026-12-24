@@ -4,6 +4,7 @@
   import { FitAddon } from "@xterm/addon-fit";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import {
+    attachPty,
     copyTextNative,
     decodeBase64ToBytes,
     onPtyData,
@@ -443,36 +444,62 @@
       }
     });
 
+    let exitHandled = false;
+    const writeChunk = (dataB64: string) => {
+      if (!term) return;
+      const bytes = decodeBase64ToBytes(dataB64);
+      if (compiledHighlights.length > 0) {
+        const text = displayDecoder.decode(bytes, { stream: true });
+        const highlighted = applyTerminalHighlights(text, compiledHighlights);
+        term.write(highlighted === text ? bytes : textEncoder.encode(highlighted));
+      } else {
+        term.write(bytes);
+      }
+      if (tab.recording) {
+        store.appendRecordingChunk(tab.id, textDecoder.decode(bytes, { stream: true }));
+      }
+    };
+
+    const handleExit = (exitCode: number | null) => {
+      if (exitHandled) return;
+      exitHandled = true;
+      store.markSessionExited(sessionId);
+      if (monitoringActive) {
+        monitoringActive = false;
+        void stopMonitoring(sessionId);
+      }
+      if (store.settings.terminal_close_on_clean_exit && exitCode === 0) {
+        void store.closeTab(tab.id);
+        return;
+      }
+      const suffix = exitCode !== null && exitCode !== 0 ? ` (exit ${exitCode})` : "";
+      term?.writeln(`\r\n\x1b[90m[Session ended${suffix}]\x1b[0m`);
+    };
+
     unlistenData = await onPtyData((ev) => {
-      if (ev.session_id === sessionId && term) {
-        const bytes = decodeBase64ToBytes(ev.data_b64);
-        if (compiledHighlights.length > 0) {
-          const text = displayDecoder.decode(bytes, { stream: true });
-          const highlighted = applyTerminalHighlights(text, compiledHighlights);
-          term.write(highlighted === text ? bytes : textEncoder.encode(highlighted));
-        } else {
-          term.write(bytes);
-        }
-        if (tab.recording) {
-          store.appendRecordingChunk(tab.id, textDecoder.decode(bytes, { stream: true }));
-        }
+      if (ev.session_id === sessionId) {
+        writeChunk(ev.data_b64);
       }
     });
 
     unlistenExit = await onPtyExit((ev) => {
       if (ev.session_id === sessionId) {
-        store.markSessionExited(sessionId);
-        if (monitoringActive) {
-          monitoringActive = false;
-          void stopMonitoring(sessionId);
-        }
-        if (store.settings.terminal_close_on_clean_exit && ev.exit_code === 0) {
-          void store.closeTab(tab.id);
-          return;
-        }
-        term?.writeln("\r\n\x1b[90m[Session ended]\x1b[0m");
+        handleExit(ev.exit_code);
       }
     });
+
+    // Atomically drain any output or exit event that occurred before listeners were registered.
+    try {
+      const snap = await attachPty(sessionId);
+      for (const chunk of snap.chunks_b64) {
+        writeChunk(chunk);
+      }
+      if (snap.exited) {
+        handleExit(snap.exit_code);
+      }
+    } catch {
+      // Non-fatal if session already closed before mount completed.
+    }
 
     if (canMonitor && store.settings.monitoring_enabled) {
       autoMonitorTimer = setTimeout(() => {

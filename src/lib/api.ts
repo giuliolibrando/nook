@@ -263,6 +263,19 @@ export async function resizePty(sessionId: string, cols: number, rows: number): 
   return invoke<void>("resize_pty", { sessionId, cols, rows });
 }
 
+export interface PtyAttachSnapshot {
+  chunks_b64: string[];
+  exited: boolean;
+  exit_code: number | null;
+}
+
+export async function attachPty(sessionId: string): Promise<PtyAttachSnapshot> {
+  if (!isTauriRuntime()) {
+    return { chunks_b64: [], exited: false, exit_code: null };
+  }
+  return invoke<PtyAttachSnapshot>("attach_pty", { sessionId });
+}
+
 export async function setSessionShare(
   sessionId: string,
   name: string,

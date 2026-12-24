@@ -1634,3 +1634,91 @@ async fn jump_host_and_target_credentials_are_strictly_isolated() {
         let _ = fs::remove_file(path);
     }
 }
+
+#[test]
+fn pty_stream_state_never_drops_initial_output_or_exit_across_100_runs() {
+    use crate::pty::PtyStreamState;
+    use data_encoding::BASE64;
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::io::Read;
+    use std::sync::{Arc, Mutex};
+
+    let pty_system = native_pty_system();
+    for run in 0..100 {
+        let pair = pty_system
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("openpty");
+        let mut cmd = CommandBuilder::new("sh");
+        cmd.args(["-c", "echo A; exit 3"]);
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn sh");
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().expect("clone reader");
+
+        let state = Arc::new(Mutex::new(PtyStreamState::default()));
+        let emitted_chunks = Arc::new(Mutex::new(Vec::<String>::new()));
+        let emitted_exit = Arc::new(Mutex::new(None::<Option<u32>>));
+
+        let st_bg = Arc::clone(&state);
+        let chunks_bg = Arc::clone(&emitted_chunks);
+        let exit_bg = Arc::clone(&emitted_exit);
+        let handle = std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let encoded = BASE64.encode(&buf[..n]);
+                        let to_emit = st_bg.lock().unwrap().on_chunk(encoded);
+                        if let Some(chunk) = to_emit {
+                            chunks_bg.lock().unwrap().push(chunk);
+                        }
+                    }
+                }
+            }
+            let code = child.wait().ok().map(|s| s.exit_code());
+            if st_bg.lock().unwrap().on_exit(code) {
+                *exit_bg.lock().unwrap() = Some(code);
+            }
+        });
+
+        // Vary attach timing across runs (immediate, 1ms, 5ms) to exercise all race windows.
+        if run % 3 == 1 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        } else if run % 3 == 2 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        let snap = state.lock().unwrap().attach();
+        handle.join().expect("reader thread join");
+
+        let mut all_bytes = Vec::new();
+        for b64 in snap
+            .chunks_b64
+            .iter()
+            .chain(emitted_chunks.lock().unwrap().iter())
+        {
+            all_bytes.extend_from_slice(&BASE64.decode(b64.as_bytes()).expect("decode b64"));
+        }
+        let text = String::from_utf8_lossy(&all_bytes);
+        assert!(
+            text.contains('A'),
+            "run {run}: missing 'A' in captured output: {text:?}"
+        );
+
+        let final_exit = if snap.exited {
+            Some(snap.exit_code)
+        } else {
+            *emitted_exit.lock().unwrap()
+        };
+        assert_eq!(
+            final_exit,
+            Some(Some(3)),
+            "run {run}: exit code 3 must be observed exactly once"
+        );
+    }
+}
