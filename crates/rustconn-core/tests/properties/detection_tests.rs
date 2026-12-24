@@ -22,6 +22,25 @@ use rustconn_core::protocol::{
 // Property Tests for Client Detection
 // ============================================================================
 
+const KNOWN_VNC_VIEWERS: &[&str] = &[
+    "vncviewer",
+    "tigervnc",
+    "gvncviewer",
+    "xvnc4viewer",
+    "vinagre",
+    "remmina",
+    "krdc",
+];
+
+/// A known binary name or, on macOS, the executable of the detected `.app`
+/// bundle: the launcher runs that by full path.
+fn is_known_vnc_viewer(viewer: &str) -> bool {
+    KNOWN_VNC_VIEWERS.contains(&viewer)
+        || (cfg!(target_os = "macos")
+            && viewer.contains(".app/Contents/MacOS/")
+            && detect_vnc_viewer_path().is_some_and(|path| path.as_os_str() == viewer))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
 
@@ -213,22 +232,12 @@ proptest! {
     /// If a viewer is detected, it should be one of the known VNC viewers
     #[test]
     fn prop_vnc_viewer_is_known_viewer(_seed in any::<u64>()) {
-        let known_viewers = [
-            "vncviewer",
-            "tigervnc",
-            "gvncviewer",
-            "xvnc4viewer",
-            "vinagre",
-            "remmina",
-            "krdc",
-        ];
-
         if let Some(viewer_name) = detect_vnc_viewer_name() {
             prop_assert!(
-                known_viewers.contains(&viewer_name.as_str()),
+                is_known_vnc_viewer(&viewer_name),
                 "Detected VNC viewer '{}' should be one of the known viewers: {:?}",
                 viewer_name,
-                known_viewers
+                KNOWN_VNC_VIEWERS
             );
         }
     }
@@ -557,19 +566,9 @@ mod unit_tests {
 
     #[test]
     fn test_vnc_viewer_name_is_known() {
-        let known_viewers = [
-            "vncviewer",
-            "tigervnc",
-            "gvncviewer",
-            "xvnc4viewer",
-            "vinagre",
-            "remmina",
-            "krdc",
-        ];
-
         if let Some(name) = detect_vnc_viewer_name() {
             assert!(
-                known_viewers.contains(&name.as_str()),
+                is_known_vnc_viewer(&name),
                 "Detected viewer '{}' should be a known VNC viewer",
                 name
             );
