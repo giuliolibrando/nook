@@ -428,7 +428,8 @@ pub fn detect_vnc_viewer_path() -> Option<PathBuf> {
 /// the binary name of the first one found. Returns `None` if no viewer is installed.
 ///
 /// # Returns
-/// `Some(String)` with the VNC viewer binary name, or `None` if not found
+/// `Some(String)` with the VNC viewer binary name (on macOS, the full executable
+/// path when only an `.app` bundle is installed), or `None` if not found
 #[must_use]
 pub fn detect_vnc_viewer_name() -> Option<String> {
     spec::VNC_VIEWER

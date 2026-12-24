@@ -104,3 +104,9 @@ jobs:
 
       - name: Run unit & E2E CRUD test suite
         run: cargo test -p nook-app
+
+      # The core test targets use Unix sockets and `sh`, so they do not build
+      # on Windows.
+      - name: Run rustconn-core test suite
+        if: runner.os != 'Windows'
+        run: cargo test -p rustconn-core --no-fail-fast

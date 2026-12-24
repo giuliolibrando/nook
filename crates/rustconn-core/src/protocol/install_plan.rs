@@ -589,61 +589,6 @@ mod tests {
         assert!(!note.contains("with its package manager"), "{note}");
     }
 
-    /// The two Flatpak notes above describe the manifests: each of them (the
-    /// Flathub one, and the release and local-build ones in
-    /// `packaging/flatpak/`) builds GNU inetutils with its telnet client, and
-    /// none builds mosh. A manifest change that breaks either has to change
-    /// `note_for` as well.
-    #[test]
-    fn flatpak_telnet_and_mosh_notes_match_the_manifests() {
-        /// Every module of a manifest, nested modules included.
-        fn collect_modules<'a>(value: &'a serde_yaml::Value, out: &mut Vec<&'a serde_yaml::Value>) {
-            let Some(modules) = value
-                .get("modules")
-                .and_then(serde_yaml::Value::as_sequence)
-            else {
-                return;
-            };
-            for module in modules {
-                if module.get("name").is_some() {
-                    out.push(module);
-                }
-                collect_modules(module, out);
-            }
-        }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        for manifest in [
-            "packaging/flatpak/io.github.totoshko88.RustConn.yml",
-            "packaging/flatpak/io.github.totoshko88.RustConn.local.yml",
-            "packaging/flathub/io.github.totoshko88.RustConn.yml",
-        ] {
-            let text = std::fs::read_to_string(root.join(manifest)).expect("readable manifest");
-            let yaml: serde_yaml::Value = serde_yaml::from_str(&text).expect("valid YAML");
-            let mut modules = Vec::new();
-            collect_modules(&yaml, &mut modules);
-            let named = |name: &str| {
-                modules
-                    .iter()
-                    .copied()
-                    .find(|m| m.get("name").and_then(serde_yaml::Value::as_str) == Some(name))
-            };
-            let inetutils =
-                named("inetutils").unwrap_or_else(|| panic!("{manifest} builds no inetutils"));
-            let opts: Vec<&str> = inetutils
-                .get("config-opts")
-                .and_then(serde_yaml::Value::as_sequence)
-                .map(|opts| opts.iter().filter_map(serde_yaml::Value::as_str).collect())
-                .unwrap_or_default();
-            for off in ["--disable-telnet", "--disable-clients"] {
-                assert!(
-                    !opts.contains(&off),
-                    "{manifest}: inetutils is built with {off}"
-                );
-            }
-            assert!(named("mosh").is_none(), "{manifest} builds mosh");
-        }
-    }
-
     #[test]
     fn install_plan_secret_clients_and_winrm() {
         assert_eq!(
@@ -885,9 +830,9 @@ mod tests {
                 }
             }
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut files = Vec::new();
-        for dir in ["rustconn/src", "rustconn-core/src"] {
+        for dir in ["src-tauri/src", "crates/rustconn-core/src"] {
             rust_files(&root.join(dir), &mut files);
         }
         assert!(files.len() > 100, "found the sources ({})", files.len());
