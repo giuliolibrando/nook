@@ -149,6 +149,8 @@ export interface FolderProbeDto {
 
 export interface SavedFolderDto {
   group_id: string;
+  /** Why the password was not stored, although the folder was. */
+  password_refused?: string | null;
   inventory: InventorySnapshot;
   vault_warning?: string | null;
 }

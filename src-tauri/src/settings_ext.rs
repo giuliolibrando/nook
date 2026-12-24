@@ -810,7 +810,9 @@ pub(crate) fn read_connection_session_logs_with_cm(
     let mut files = Vec::new();
     for path in matched {
         let size_bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
-        let content = std::fs::read_to_string(&path).unwrap_or_default();
+        // What a terminal shows is not always valid text.
+        let bytes = std::fs::read(&path).unwrap_or_default();
+        let content = String::from_utf8_lossy(&bytes);
         let lines: Vec<&str> = content.lines().collect();
         let start = lines.len().saturating_sub(120);
         let tail = lines[start..].join("\n");
@@ -1119,6 +1121,19 @@ mod update_version_tests {
             ]
         );
         assert_eq!(shown(fixed.id), ["session_part002.log", "session.log"]);
+
+        // A part of a log can begin in the middle of a character.
+        std::fs::write(
+            logs.join("web_2026-01-02_10-00-00.log"),
+            b"\xa8 first\nsecond",
+        )
+        .expect("log");
+        let read = super::read_connection_session_logs_with_cm(&tmp.cm, &web.id.to_string());
+        assert!(
+            read.expect("read").files[0]
+                .tail
+                .ends_with(" first\nsecond")
+        );
     }
 
     #[test]

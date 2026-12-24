@@ -580,8 +580,8 @@
       const bytes = decodeBase64ToBytes(dataB64);
       const decodedText = displayDecoder.decode(bytes, { stream: true });
       if (compiledHighlights.length > 0) {
-        const highlighted = applyTerminalHighlights(decodedText, compiledHighlights);
-        term.write(highlighted === decodedText ? bytes : textEncoder.encode(highlighted));
+        // Never the bytes as they came: a character may be split between two chunks.
+        term.write(textEncoder.encode(applyTerminalHighlights(decodedText, compiledHighlights)));
       } else {
         term.write(bytes);
       }

@@ -56,6 +56,8 @@ pub(crate) struct FolderDto {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct SavedFolderDto {
     pub(crate) group_id: String,
+    /// Why the password was not stored, although the folder was.
+    pub(crate) password_refused: Option<String>,
     pub(crate) inventory: InventorySnapshot,
 }
 
@@ -299,7 +301,7 @@ pub(crate) async fn save_source(
         },
     )
     .await?;
-    let mut warning = saved.vault_warning;
+    let mut password_refused = None;
 
     if needs_password && is_given(password.as_ref()) {
         match groups.iter_mut().find(|g| g.id == group_id) {
@@ -307,15 +309,16 @@ pub(crate) async fn save_source(
             None => groups.push(group.clone()),
         }
         if let Err(error) = store_password(vault, &group, &groups, &settings, password).await {
-            warning = Some(format!("The password could not be saved: {error}"));
+            password_refused = Some(error);
         }
     }
     Ok(Edited {
         result: SavedFolderDto {
             group_id: group_id.to_string(),
+            password_refused,
             inventory: load_inventory_with_cm(cm)?,
         },
-        vault_warning: warning,
+        vault_warning: saved.vault_warning,
     })
 }
 

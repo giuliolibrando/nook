@@ -4,8 +4,7 @@
   import TerminalSession from "./TerminalSession.svelte";
   import RemoteDesktopView from "./RemoteDesktopView.svelte";
   import SftpBrowserView from "./SftpBrowserView.svelte";
-  import WorkspaceCustomTree from "./WorkspaceCustomTree.svelte";
-  import { collectPaneIds } from "../lib/customLayout";
+  import { paneRects, type PaneRect } from "../lib/customLayout";
   import { store } from "../lib/stores.svelte";
   import type { AppTab } from "../lib/types";
 
@@ -28,12 +27,18 @@
   const panes = $derived(tab.workspacePanes ?? []);
   const focusedPaneId = $derived(store.activePane(tab)?.id ?? null);
   const layout = $derived(tab.workspaceLayout ?? "dual_horizontal");
-  const customRoot = $derived(tab.workspaceCustomLayout ?? null);
-  const customPaneIdToIndex = $derived(
-    customRoot
-      ? new Map(collectPaneIds(customRoot).map((id, idx) => [id, idx]))
-      : new Map<string, number>(),
+  /** The places of the panes in a custom layout. */
+  const rects = $derived(
+    layout === "custom" && tab.workspaceCustomLayout ? paneRects(tab.workspaceCustomLayout) : [],
   );
+
+  /** With 5px around every pane, as in the other layouts. */
+  function placeStyle(rect: PaneRect | undefined): string | undefined {
+    if (!rect) return undefined;
+    const start = (pct: number) => `calc((100% - 5px) * ${pct / 100} + 5px)`;
+    const size = (pct: number) => `calc((100% - 5px) * ${pct / 100} - 5px)`;
+    return `position: absolute; left: ${start(rect.left)}; top: ${start(rect.top)}; width: ${size(rect.width)}; height: ${size(rect.height)};`;
+  }
 
   function dotClass(status: AppTab["status"]): string {
     if (status === "connected") return "green";
@@ -95,22 +100,7 @@
   }
 </script>
 
-{#if layout === "custom" && customRoot}
-  <div class={["ws-custom-root", !visible && "hidden", dragState && "is-dragging"]}>
-    <WorkspaceCustomTree
-      node={customRoot}
-      paneIdToIndex={customPaneIdToIndex}
-      {panes}
-      workspaceTab={tab}
-      {visible}
-      {focusedPaneId}
-      dragFromPaneId={dragState?.fromPaneId ?? null}
-      dragOverPaneId={dragState?.overPaneId ?? null}
-      onfocus={(id) => store.setActivePane(tab.id, id)}
-      onstartDrag={startPaneDrag}
-    />
-  </div>
-{:else}
+<!-- All layouts share the list, so that a pane that moves keeps its session and its view. -->
 <div class={["ws-grid", `layout-${layout}`, !visible && "hidden", dragState && "is-dragging"]}>
   {#each panes as pane, idx (pane.paneId)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -123,6 +113,7 @@
         dragState?.fromPaneId === pane.paneId && "dragging-source",
         dragState?.overPaneId === pane.paneId && "drop-target",
       ]}
+      style={placeStyle(rects[idx])}
       data-ws-pane-id={pane.paneId}
       onmousedown={() => store.setActivePane(tab.id, pane.paneId)}
     >
@@ -191,8 +182,12 @@
       </div>
     </div>
   {/each}
+  {#each rects.slice(panes.length) as rect, idx (idx)}
+    <div class="ws-pane" style={placeStyle(rect)}>
+      <div class="ws-pane-placeholder">{tr("Empty pane")}</div>
+    </div>
+  {/each}
 </div>
-{/if}
 
 {#if dragState}
   <div
@@ -206,26 +201,8 @@
 {/if}
 
 <style>
-  .ws-custom-root {
-    flex: 1;
-    display: flex;
-    padding: 5px;
-    min-width: 0;
-    min-height: 0;
-    background: var(--bg-app);
-  }
-
-  .ws-custom-root.hidden {
-    display: none;
-  }
-
-  .ws-custom-root.is-dragging :global(.ws-pane-body) {
-    pointer-events: none;
-    user-select: none;
-    -webkit-user-select: none;
-  }
-
   .ws-grid {
+    position: relative;
     flex: 1;
     display: grid;
     gap: 5px;
@@ -413,6 +390,15 @@
     display: flex;
     min-width: 0;
     min-height: 0;
+  }
+
+  .ws-pane-placeholder {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12.5px;
+    color: var(--text-muted);
   }
 
   .ws-grid.is-dragging .ws-pane-body {

@@ -92,7 +92,10 @@
     if (!folder?.name.trim() || sourceMissing || busy) return;
     busy = true;
     const input = { ...$state.snapshot(folder), name: folder.name.trim() };
-    await store.persistFolder(input, typedPassword(input));
+    const form = folder;
+    const saved = await store.persistFolder(input, typedPassword(input));
+    // It was saved without its password: saving again must not make another one.
+    if (!saved && input.id && folder === form) folder.id = input.id;
     busy = false;
   }
 

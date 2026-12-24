@@ -49,7 +49,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (e.key === "Escape" && modal) {
+    if (modal && store.escapesForm(e)) {
       e.preventDefault();
       close();
     }

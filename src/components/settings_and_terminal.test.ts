@@ -167,7 +167,7 @@ vi.mock("@xterm/xterm", () => ({
     modes = { bracketedPasteMode: true };
     dispose(): void {}
     write(data: Uint8Array | string): void {
-      if (data instanceof Uint8Array) {
+      if (ArrayBuffer.isView(data)) {
         mocked.xtermWrites.push(data);
       }
     }

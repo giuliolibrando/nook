@@ -119,6 +119,10 @@
       resizing = false;
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      // Otherwise the next reading of the settings brings the old width back.
+      if (store.sidebarWidth !== startWidth && !store.settingsError) {
+        void store.persistSettings({ ...store.settings, ui_sidebar_width: store.sidebarWidth }, true);
+      }
     };
 
     window.addEventListener("mousemove", onMove);

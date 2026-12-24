@@ -626,7 +626,13 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
 
     // Text copied on the remote side reaches the clipboard, or the user is told.
     mockedApi.copyTextNative.mockRejectedValueOnce("no clipboard");
-    onEvent({ type: "clipboard_text", text: "one" });
+    await new Promise((r) => setTimeout(r, 10));
+    const onNewEvent = mockedApi.startDesktopSession.mock.calls[1][2] as (ev: unknown) => void;
+    onNewEvent({ type: "connected", width: 1440, height: 900, protocol: "rdp" });
+    // The old session is over only now: the new one stays.
+    onEvent({ type: "disconnected", reason: "closed" });
+    expect(store.tabs.find((t) => t.id === "desk-tab-1")?.status).toBe("connected");
+    onNewEvent({ type: "clipboard_text", text: "one" });
     await vi.waitFor(() => expect(store.toast?.message).toContain("no clipboard"));
     expect(mockedApi.copyTextNative).toHaveBeenCalledWith("one");
   });

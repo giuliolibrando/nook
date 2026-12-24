@@ -44,7 +44,7 @@
       if (seen.has(key)) continue;
       seen.add(key);
       const conn = h.connection_id ? (connById.get(h.connection_id) ?? null) : null;
-      const isLocal = h.protocol.toLowerCase() === "local" || h.host === "localhost";
+      const isLocal = h.protocol.toLowerCase() === "local";
       const rawProto = (conn?.protocol ?? h.protocol).toLowerCase();
       const protoLabel = rawProto === "zerotrust" ? "CUSTOM" : rawProto.toUpperCase();
       const hostLabel = (conn?.host ?? h.host ?? "").trim();

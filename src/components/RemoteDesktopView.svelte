@@ -98,10 +98,14 @@
     "MetaLeft",
     "MetaRight",
   ]);
-  const pressedModifiers = new Map<
-    string,
-    { scancode: number | null; extended: boolean; keysym: number | null }
-  >();
+  interface RemoteKey {
+    scancode: number | null;
+    extended: boolean;
+    unicode: string | null;
+    keysym: number | null;
+  }
+  /** The keys that are down on the remote side, by their code. */
+  const pressedKeys = new Map<string, RemoteKey>();
 
   let resizeObserver: ResizeObserver | null = null;
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -210,7 +214,8 @@
 
   let firstFrameRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectResizeTimer: ReturnType<typeof setTimeout> | null = null;
-  let reconnectingForResize = false;
+  /** Grows with every connection and disconnection: what an older one still reports is ignored. */
+  let attempt = 0;
 
   /** When the window last changed size, to tell that the user has finished dragging its edge. */
   let lastViewportChange = 0;
@@ -225,14 +230,15 @@
         scheduleResizeReconnect(size.width, size.height);
         return;
       }
-      reconnectingForResize = true;
       const oldSid = sessionId;
       sessionId = null;
+      attempt += 1;
+      const mine = attempt;
       void closeDesktopSession(oldSid)
         .catch(() => {})
         .finally(() => {
-          reconnectingForResize = false;
-          void connect(undefined, false, { width, height });
+          // Unless the user disconnected meanwhile.
+          if (mine === attempt) void connect(undefined, false, { width, height });
         });
     }, 350);
   }
@@ -324,30 +330,36 @@
         break;
       }
       case "error": {
-        errorMessage = ev.message;
+        errorMessage = trBackend(ev.message);
         break;
       }
       case "disconnected": {
-        if (reconnectingForResize) break;
         const wasConnected = phase === "connected";
         if (ev.reason && !errorMessage) {
           errorMessage = trBackend(ev.reason);
         }
-        if (firstFrameRefreshTimer) {
-          clearTimeout(firstFrameRefreshTimer);
-          firstFrameRefreshTimer = null;
-        }
-        sessionId = null;
-        audio.close();
-        hasAudio = false;
-        displayControlReady = false;
-        rttMs = null;
-        store.updateTabState(tab.id, { sessionId: undefined, status: "exited" });
-        void store.loadHistory();
-        phase = wasConnected ? "disconnected" : "auth";
+        endSession(wasConnected ? "disconnected" : "auth");
         break;
       }
     }
+  }
+
+  /** Forgets the session, which is over. */
+  function endSession(next: Phase): void {
+    attempt += 1;
+    if (firstFrameRefreshTimer) {
+      clearTimeout(firstFrameRefreshTimer);
+      firstFrameRefreshTimer = null;
+    }
+    sessionId = null;
+    pressedKeys.clear();
+    audio.close();
+    hasAudio = false;
+    displayControlReady = false;
+    rttMs = null;
+    store.updateTabState(tab.id, { sessionId: undefined, status: "exited" });
+    void store.loadHistory();
+    phase = next;
   }
 
   let destroyed = false;
@@ -362,11 +374,14 @@
       ignoreCertificate = overrideIgnoreCert;
     }
 
+    attempt += 1;
+    const mine = attempt;
     errorMessage = null;
     certMismatch = null;
     displayControlReady = false;
     rttMs = null;
     hasFrames = false;
+    pressedKeys.clear();
     phase = "connecting";
     store.updateTabState(tab.id, { status: "connecting" });
 
@@ -395,14 +410,18 @@
           use_vault_credentials: shouldUseVault,
           save_password_to_vault: shouldSaveToVault,
         },
-        handleFrame,
-        handleDesktopEvent,
+        (frame) => {
+          if (mine === attempt) handleFrame(frame);
+        },
+        (ev) => {
+          if (mine === attempt) handleDesktopEvent(ev);
+        },
       );
       if (started.vault_warning) {
         store.showToast(tr("Password not saved: {vault_warning}", { vault_warning: trBackend(started.vault_warning) }), "error");
       }
-      if (destroyed) {
-        // The tab was closed before there was a session to close.
+      if (destroyed || mine !== attempt) {
+        // The tab was closed, or the session ended, before there was a session to close.
         void closeDesktopSession(started.session_id).catch(() => {});
         return;
       }
@@ -417,6 +436,7 @@
         commandPreview: started.target_preview,
       });
     } catch (err) {
+      if (mine !== attempt) return;
       errorMessage = err instanceof Error ? err.message : String(err);
       phase = "auth";
       store.updateTabState(tab.id, { sessionId: undefined, status: "exited" });
@@ -425,16 +445,14 @@
 
   async function disconnect(): Promise<void> {
     const sid = sessionId;
-    sessionId = null;
-    if (sid) {
-      try {
-        await closeDesktopSession(sid);
-      } catch {
-        // Ignore already-closed errors.
-      }
+    endSession("disconnected");
+    if (!sid) return;
+    try {
+      await closeDesktopSession(sid);
+      void store.loadHistory();
+    } catch {
+      // Ignore already-closed errors.
     }
-    phase = "disconnected";
-    store.updateTabState(tab.id, { sessionId: undefined, status: "exited" });
   }
 
   function scheduleDynamicResize(): void {
@@ -521,57 +539,72 @@
     void desktopWheel(sessionId, x, y, horizontal, vertical, vncMask);
   }
 
-  function releaseAllModifiers(): void {
-    if (!sessionId || phase !== "connected" || viewOnly || pressedModifiers.size === 0) {
-      pressedModifiers.clear();
-      return;
+  function sendKey(key: RemoteKey, pressed: boolean): void {
+    if (!sessionId || phase !== "connected" || viewOnly) return;
+    void desktopKey(sessionId, key.scancode, key.extended, key.unicode, key.keysym, pressed);
+  }
+
+  /** Releases on the remote side the keys that are down, or those of them that `which` takes. */
+  function releaseKeys(which: (code: string) => boolean = () => true): void {
+    for (const [code, key] of [...pressedKeys]) {
+      if (!which(code)) continue;
+      sendKey(key, false);
+      pressedKeys.delete(code);
     }
-    const sid = sessionId;
-    for (const info of pressedModifiers.values()) {
-      if (protocol === "rdp") {
-        if (info.scancode !== null) {
-          void desktopKey(sid, info.scancode, info.extended, null, null, false);
-        }
-      } else if (info.keysym !== null) {
-        void desktopKey(sid, null, false, null, info.keysym, false);
-      }
+  }
+
+  function releaseAllKeys(): void {
+    releaseKeys();
+  }
+
+  function remoteKeyOf(e: KeyboardEvent): RemoteKey | null {
+    const none = { scancode: null, extended: false, unicode: null, keysym: null };
+    if (protocol !== "rdp") {
+      const keysym = domKeyToX11Keysym(e);
+      return keysym === null ? null : { ...none, keysym };
     }
-    pressedModifiers.clear();
+    const mapped = domCodeToRdpScancode(e.code);
+    if (mapped) return { ...none, scancode: mapped[0], extended: mapped[1] };
+    return e.key.length === 1 ? { ...none, unicode: e.key } : null;
   }
 
   function forwardKey(e: KeyboardEvent, pressed: boolean): void {
     if (!sessionId || phase !== "connected" || viewOnly) return;
-    // Left to the shortcuts of the app.
-    if (store.takesKeyFromSession(e)) return;
+    const down = pressedKeys.get(e.code);
+    // Left to the shortcuts of the app, unless the remote side still has the key down.
+    if (store.takesKeyFromSession(e) && (pressed || !down)) return;
     e.preventDefault();
     e.stopPropagation();
 
-    if (protocol === "rdp") {
-      const mapped = domCodeToRdpScancode(e.code);
-      if (MODIFIER_CODES.has(e.code)) {
-        if (pressed && mapped) {
-          pressedModifiers.set(e.code, { scancode: mapped[0], extended: mapped[1], keysym: null });
-        } else {
-          pressedModifiers.delete(e.code);
-        }
+    const isMac = store.platform === "macos";
+    const isModifier = MODIFIER_CODES.has(e.code);
+    const key = remoteKeyOf(e);
+    if (isMac && e.code === "CapsLock") {
+      // It tells when the light goes on and off, not when the key goes down and up.
+      if (key) {
+        sendKey(key, true);
+        sendKey(key, false);
       }
-      if (mapped) {
-        void desktopKey(sessionId, mapped[0], mapped[1], null, null, pressed);
-      } else if (e.key.length === 1) {
-        void desktopKey(sessionId, null, false, e.key, null, pressed);
+      return;
+    }
+    if (!pressed) {
+      // The same key as when it went down: Shift may have changed what it types.
+      const released = down ?? key;
+      if (released) sendKey(released, false);
+      pressedKeys.delete(e.code);
+    } else if (key) {
+      sendKey(key, true);
+      // While Command is down, macOS does not tell when the other keys go up.
+      if (isMac && e.metaKey && !isModifier) {
+        sendKey(key, false);
+        pressedKeys.delete(e.code);
+      } else {
+        pressedKeys.set(e.code, key);
       }
-    } else {
-      const sym = domKeyToX11Keysym(e);
-      if (MODIFIER_CODES.has(e.code)) {
-        if (pressed && sym !== null) {
-          pressedModifiers.set(e.code, { scancode: null, extended: false, keysym: sym });
-        } else {
-          pressedModifiers.delete(e.code);
-        }
-      }
-      if (sym !== null) {
-        void desktopKey(sessionId, null, false, null, sym, pressed);
-      }
+    }
+    // Nor of those that went down before it.
+    if (isMac && !pressed && (e.code === "MetaLeft" || e.code === "MetaRight")) {
+      releaseKeys((code) => !MODIFIER_CODES.has(code));
     }
   }
 
@@ -647,7 +680,7 @@
     }
 
     document.addEventListener("fullscreenchange", handleFullscreenChange);
-    window.addEventListener("blur", releaseAllModifiers);
+    window.addEventListener("blur", releaseAllKeys);
 
     if (viewportEl) {
       resizeObserver = new ResizeObserver(() => {
@@ -720,9 +753,9 @@
   onDestroy(() => {
     destroyed = true;
     audio.close();
-    releaseAllModifiers();
+    releaseAllKeys();
     document.removeEventListener("fullscreenchange", handleFullscreenChange);
-    window.removeEventListener("blur", releaseAllModifiers);
+    window.removeEventListener("blur", releaseAllKeys);
     resizeObserver?.disconnect();
     if (resizeTimer) clearTimeout(resizeTimer);
     if (firstFrameRefreshTimer) clearTimeout(firstFrameRefreshTimer);
@@ -881,7 +914,7 @@
       onwheel={handleWheel}
       oncontextmenu={(e) => e.preventDefault()}
       onkeydown={(e) => forwardKey(e, true)}
-      onblur={releaseAllModifiers}
+      onblur={releaseAllKeys}
       onkeyup={(e) => forwardKey(e, false)}
     ></canvas>
 

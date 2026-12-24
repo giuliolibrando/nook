@@ -525,6 +525,21 @@ pub(crate) fn close_terminal_with_child(master: &SharedMaster, child: SharedChil
     }
 }
 
+/// Waits until a program ends and returns its exit code.
+///
+/// The program may have let go of its terminal long before: it is not kept locked meanwhile, as
+/// closing the session has to stop it.
+pub(crate) fn wait_for_exit(child: &SharedChild) -> Option<u32> {
+    loop {
+        let state = child.lock().ok()?.try_wait();
+        match state {
+            Ok(Some(status)) => return Some(status.exit_code()),
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => return None,
+        }
+    }
+}
+
 /// The most input a session keeps for a program that is not reading it.
 const MAX_QUEUED_INPUT: usize = 16 * 1024 * 1024;
 
@@ -733,11 +748,7 @@ fn spawn_pty_reader_thread(
                 let _ = lw.flush();
             }
             cleanup_secret_files(&thread_cleanup);
-            let exit_code = child
-                .lock()
-                .ok()
-                .and_then(|mut c| c.wait().ok())
-                .map(|status| status.exit_code());
+            let exit_code = wait_for_exit(&child);
             // Before the login, the last line says why it failed.
             let reason = (!record.is_ready())
                 .then(|| last_line(&output_buffer))

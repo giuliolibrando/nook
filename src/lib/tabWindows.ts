@@ -21,7 +21,7 @@ export interface MovedTab {
 
 /** What a window with moved tabs tells the main one, which asks before quitting. */
 export interface TabWindowState {
-  tabs: Pick<AppTab, "id" | "kind" | "connectionId" | "status" | "shareMode">[];
+  tabs: Pick<AppTab, "id" | "kind" | "connectionId" | "status" | "shareMode" | "launch">[];
   live: number;
   unsaved: string[];
 }

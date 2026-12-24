@@ -124,6 +124,7 @@ import type {
   WorkspaceDto,
   WorkspaceLayout,
   WorkspacePaneItem,
+  SavedFolderDto,
 } from "./types";
 
 import { collectPaneIds, deletePaneNode, isValidCustomLayout } from "./customLayout";
@@ -648,13 +649,46 @@ class NookStore {
     return probeCluster(input, password, contextsOnly);
   }
 
+  /**
+   * Saves a folder that has a login. When its password could not be stored, offers to unlock the
+   * vault; otherwise returns `null` and leaves the id of the folder in `input`, to save it again.
+   */
+  private async saveWithPassword(
+    input: { id: string | null; name: string },
+    save: () => Promise<SavedFolderDto>,
+  ): Promise<SavedFolderDto | null> {
+    let saved = await save();
+    if (!saved.password_refused) return saved;
+    input.id = saved.group_id;
+    this.applyInventory(saved.inventory);
+    const { name } = input;
+    const folder = { id: saved.group_id, name, password_source: "vault" };
+    const wasLocked = await checkConnectionSecret(saved.group_id).then((i) => i.needs_unlock, () => false);
+    if (wasLocked) {
+      if (!(await this.ensureConnectionVaultUnlocked(folder, tr("save the password of \"{name}\"", { name })))) {
+        this.showToast(tr("Saved \"{name}\", but not its password: the vault is locked", { name }), "error");
+        return null;
+      }
+      saved = await save();
+      if (!saved.password_refused) return saved;
+      this.applyInventory(saved.inventory);
+    }
+    this.showToast(
+      tr("Saved \"{name}\", but vault store failed: {error}", { name, error: trBackend(saved.password_refused) }),
+      "error",
+    );
+    return null;
+  }
+
   async persistCluster(input: ClusterDto, password: string | null): Promise<boolean> {
+    const isNew = !input.id;
     try {
-      const saved = await saveCluster(input, password);
+      const saved = await this.saveWithPassword(input, () => saveCluster(input, password));
+      if (!saved) return false;
       this.clusterReads.delete(saved.group_id);
       this.applyInventory(saved.inventory);
       this.closeConnectionForm();
-      this.showEdited(input.id ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), saved);
+      this.showEdited(!isNew ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), saved);
       if (this.expandedGroups[saved.group_id]) {
         void this.refreshDynamicFolderById(saved.group_id);
       }
@@ -1562,9 +1596,10 @@ class NookStore {
     // When invoked while a remote connection tab is active, target that host automatically
     // via inline inventory (`-i <host>,`) plus its username, port, key, and ProxyJump.
     if (script.kind === "ansible") {
+      const session = active?.kind === "workspace" ? this.activePane(active) : active;
       const activeConn =
-        active?.connectionId && active.protocol !== "local"
-          ? this.connections.find((c) => c.id === active.connectionId)
+        session?.connectionId && session.protocol !== "local"
+          ? this.connections.find((c) => c.id === session.connectionId)
           : undefined;
 
       let localTab =
@@ -1591,17 +1626,21 @@ class NookStore {
       const args = ["ansible-playbook", quotePosix(script.path)];
       if (activeConn?.host) {
         args.push("-i", quotePosix(`${activeConn.host},`));
-        if (activeConn.username) {
-          args.push("-u", quotePosix(activeConn.username));
+        const inherited = this.inheritedLogin(activeConn.group_id);
+        const username = activeConn.username || inherited.username;
+        const keyPath = activeConn.ssh_key_path || inherited.ssh_key_path;
+        if (username) {
+          args.push("-u", quotePosix(username));
         }
         if (activeConn.port && activeConn.port !== 22) {
           args.push("-e", quotePosix(`ansible_port=${activeConn.port}`));
         }
-        if (activeConn.ssh_key_path) {
-          args.push("--private-key", quotePosix(activeConn.ssh_key_path));
+        if (keyPath) {
+          args.push("--private-key", quotePosix(keyPath));
         }
         if (activeConn.ssh_proxy_jump) {
-          args.push("-e", quotePosix(`ansible_ssh_common_args=-J ${activeConn.ssh_proxy_jump}`));
+          // Not as a variable, which Ansible would split at the space.
+          args.push(quotePosix(`--ssh-common-args=-J ${activeConn.ssh_proxy_jump}`));
         }
       }
 
@@ -1765,11 +1804,13 @@ class NookStore {
   }
 
   async persistFolder(input: FolderDto, password: string | null): Promise<boolean> {
+    const isNew = !input.id;
     try {
-      const saved = await saveFolder(input, password);
+      const saved = await this.saveWithPassword(input, () => saveFolder(input, password));
+      if (!saved) return false;
       this.applyInventory(saved.inventory);
       this.folderForm = null;
-      this.showEdited(input.id ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), saved);
+      this.showEdited(!isNew ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), saved);
       if (this.expandedGroups[saved.group_id]) {
         void this.refreshDynamicFolderById(saved.group_id);
       }
@@ -3872,7 +3913,12 @@ class NookStore {
   /** Shows the window that has a session of this connection. */
   private async showMovedConnection(connectionId: string): Promise<boolean> {
     const found = Object.entries(this.tabWindows).find(([, w]) =>
-      w.tabs.some((t) => t.connectionId === connectionId && t.kind !== "sftp" && t.status !== "exited"),
+      w.tabs.some(
+        (t) =>
+          t.connectionId === connectionId && t.kind !== "sftp" &&
+          t.launch?.kind !== "tool" &&
+          t.status !== "exited",
+      ),
     );
     if (!found) return false;
     return focusWindow(found[0]).then(
@@ -3976,12 +4022,13 @@ class NookStore {
   /** What the main window has to know of this one. */
   tabWindowState(): TabWindowState {
     return {
-      tabs: this.sessionTabs().map(({ id, kind, connectionId, status, shareMode }) => ({
+      tabs: this.sessionTabs().map(({ id, kind, connectionId, status, shareMode, launch }) => ({
         id,
         kind,
         connectionId,
         status,
         shareMode,
+        launch,
       })),
       live: this.liveSessionCount(this.tabs),
       unsaved: this.unsavedFiles(this.tabs),

@@ -668,7 +668,12 @@
     }
     busy = true;
     const password = input.remote && input.auth === "password" ? clusterPassword : "";
-    if (await store.persistCluster(input, password || null)) clusterPassword = "";
+    const isCurrent = thisForm();
+    const saved = await store.persistCluster(input, password || null);
+    if (!isCurrent()) return;
+    if (saved) clusterPassword = "";
+    // It was saved without its password: saving again must not make another one.
+    else if (cluster && input.id) cluster.id = input.id;
     busy = false;
   }
 

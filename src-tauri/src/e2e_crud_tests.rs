@@ -1804,6 +1804,36 @@ async fn jump_host_and_target_credentials_are_strictly_isolated() {
     }
 }
 
+/// A program can close its terminal and go on: closing the session must still stop it.
+#[cfg(unix)]
+#[test]
+fn waiting_for_a_program_does_not_keep_it_from_being_stopped() {
+    use crate::pty::wait_for_exit;
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    let pair = native_pty_system()
+        .openpty(PtySize::default())
+        .expect("openpty");
+    let mut cmd = CommandBuilder::new("sleep");
+    cmd.arg("30");
+    let child = Arc::new(Mutex::new(pair.slave.spawn_command(cmd).expect("spawn")));
+    let shared = Arc::clone(&child);
+    let waiter = std::thread::spawn(move || wait_for_exit(&shared));
+    std::thread::sleep(Duration::from_millis(100));
+
+    let (done, stopped) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = child.lock().expect("lock").kill();
+        let _ = done.send(());
+    });
+    stopped
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the program is not kept locked");
+    assert!(waiter.join().expect("waiter").is_some());
+}
+
 #[test]
 fn pty_stream_state_never_drops_initial_output_or_exit_across_100_runs() {
     use crate::pty::{PtyStreamState, close_terminal_with_child};

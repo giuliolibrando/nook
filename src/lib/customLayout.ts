@@ -16,6 +16,34 @@ export function collectPaneIds(node: CustomLayoutNode): string[] {
   return [...collectPaneIds(node.first), ...collectPaneIds(node.second)];
 }
 
+export interface PaneRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Where each pane is, in percent of the whole and in the order of `collectPaneIds`. */
+export function paneRects(
+  node: CustomLayoutNode,
+  area: PaneRect = { left: 0, top: 0, width: 100, height: 100 },
+): PaneRect[] {
+  if (node.type === "pane") return [area];
+  const share = node.ratio / 100;
+  if (node.direction === "vertical") {
+    const width = area.width * share;
+    return [
+      ...paneRects(node.first, { ...area, width }),
+      ...paneRects(node.second, { ...area, left: area.left + width, width: area.width - width }),
+    ];
+  }
+  const height = area.height * share;
+  return [
+    ...paneRects(node.first, { ...area, height }),
+    ...paneRects(node.second, { ...area, top: area.top + height, height: area.height - height }),
+  ];
+}
+
 export function countCustomPanes(node: CustomLayoutNode): number {
   if (node.type === "pane") return 1;
   return countCustomPanes(node.first) + countCustomPanes(node.second);
