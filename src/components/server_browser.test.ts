@@ -78,6 +78,42 @@ afterEach(async () => {
 const proxies = (): AppTab[] => store.tabs.filter((t) => t.kind === "terminal");
 
 describe("browsing through a server", () => {
+  it("waits on Windows until ssh has opened the proxy", async () => {
+    vi.useFakeTimers();
+    store.platform = "windows";
+    try {
+      store.tabs.push(proxyTab("connected"));
+      const opened = store.browseThrough(conn);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mocked.openServerBrowser).not.toHaveBeenCalled();
+      mockedApi.testHostPort.mockResolvedValue({ online: true } as never);
+      await vi.advanceTimersByTimeAsync(500);
+      await opened;
+      expect(mocked.openServerBrowser).toHaveBeenCalledWith("c-1", "edge", "Cancel", 1085);
+    } finally {
+      store.platform = "macos";
+      mockedApi.testHostPort.mockResolvedValue({ online: false } as never);
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not open on Windows when the login fails", async () => {
+    vi.useFakeTimers();
+    store.platform = "windows";
+    try {
+      store.tabs.push(proxyTab("connected"));
+      const opened = store.browseThrough(conn);
+      await vi.advanceTimersByTimeAsync(500);
+      store.updateTabState("t-1", { status: "exited" });
+      await vi.advanceTimersByTimeAsync(500);
+      await opened;
+      expect(mocked.openServerBrowser).not.toHaveBeenCalled();
+    } finally {
+      store.platform = "macos";
+      vi.useRealTimers();
+    }
+  });
+
   it("opens the window when the tunnel is up, and closes the tunnel with it", async () => {
     const opened = store.browseThrough(conn);
     await vi.waitFor(() => expect(proxies()[0]?.sessionId).toBe("s-1"));

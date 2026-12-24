@@ -35,7 +35,7 @@
 - **New SSH keys:** create a key, with a passphrase if you want, in **Settings → Secrets & SSH Agent**.
 - **Group logins:** give a group a username, password, key and jump host, and its connections use them.
 - **Port forwarding:** local, remote and SOCKS forwards, saved with the connection.
-- **Browse through a server (macOS 14 or later, and Linux):** a browser window whose pages go through an SSH server, for sites that only the server can reach, including the ones on its own `localhost`.
+- **Browse through a server (on macOS it needs version 14 or later):** a browser window whose pages go through an SSH server, for sites that only the server can reach, including the ones on its own `localhost`.
 - **RDP:** the sound of the remote computer, folders of yours as drives in the session, picture quality, one-way clipboard, and the admin session.
 - **SPICE:** the desktop of a virtual machine, with TLS, a proxy, a shared folder and USB devices. It opens in `remote-viewer`, from the virt-viewer package, which you install yourself.
 - **Port knocking:** for a server that opens its SSH port only after a sequence of TCP or UDP knocks.

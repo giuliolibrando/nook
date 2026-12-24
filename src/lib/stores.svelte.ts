@@ -2275,7 +2275,7 @@ class NookStore {
     const tabId = running?.id ?? (await this.openToolTab(conn, "browser_tunnel", null));
     // A failed login is explained in the tab.
     const tab = tabId ? await this.whenConnected(tabId) : null;
-    if (tab?.launch?.kind !== "tool") return;
+    if (tab?.launch?.kind !== "tool" || !(await this.proxyAnswers(tab.id))) return;
     const ownsTab = !running;
     let label: string;
     try {
@@ -2292,6 +2292,22 @@ class NookStore {
     this.serverBrowsers.set(conn.id, { label, tabId: tab.id, ownsTab });
   }
 
+  /**
+   * Waits for the proxy of a tab, and tells whether it is there. On Windows a tab counts as
+   * connected from the start, while `ssh` opens the proxy only after the login.
+   */
+  private async proxyAnswers(tabId: string): Promise<boolean> {
+    if (this.platform !== "windows") return true;
+    const session = this.findTab(tabId)?.sessionId;
+    for (;;) {
+      const tab = this.findTab(tabId);
+      if (tab?.status !== "connected" || tab.sessionId !== session || tab.launch?.kind !== "tool") return false;
+      const proxy = await testHostPort("127.0.0.1", Number(tab.launch.arg)).catch(() => null);
+      if (proxy?.online) return true;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+  }
+
   /** A window that browsed through a server is gone: so is the tunnel that was opened for it. */
   async serverBrowserClosed(label: string): Promise<void> {
     for (const [connectionId, browser] of this.serverBrowsers) {
@@ -2306,7 +2322,9 @@ class NookStore {
   private reportTunnel(tabId: string, status: AppTab["status"]): void {
     for (const browser of this.serverBrowsers.values()) {
       if (browser.tabId !== tabId) continue;
-      void setServerBrowserTunnel(browser.label, status === "connected").catch(() => undefined);
+      const tell = (open: boolean) => setServerBrowserTunnel(browser.label, open).catch(() => undefined);
+      if (status !== "connected") void tell(false);
+      else void this.proxyAnswers(tabId).then((open) => (open ? tell(true) : undefined));
     }
   }
 

@@ -33,9 +33,13 @@ impl Drop for Proxy {
     }
 }
 
-/// Starts a proxy that passes on to the one of `ssh`.
-pub(super) async fn start_proxy(socks_port: u16, failures: Failures) -> io::Result<Proxy> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+/// Starts a proxy that passes on to the one of `ssh`. With `port` 0 the system chooses one.
+pub(super) async fn start_proxy(
+    port: u16,
+    socks_port: u16,
+    failures: Failures,
+) -> io::Result<Proxy> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let port = listener.local_addr()?.port();
     let task = tauri::async_runtime::spawn(serve(listener, move |mut near| {
         let failures = failures.clone();
@@ -362,7 +366,7 @@ mod tests {
     #[tokio::test]
     async fn the_proxy_tells_what_the_server_cannot_reach() {
         let (failures, mut failed) = tokio::sync::mpsc::unbounded_channel();
-        let proxy = start_proxy(echo_proxy().await, failures).await.unwrap();
+        let proxy = start_proxy(0, echo_proxy().await, failures).await.unwrap();
         let mut answer = String::new();
         let mut stream = socks_connect(proxy.port, "pve", 8006).await.unwrap();
         stream.read_to_string(&mut answer).await.unwrap();
@@ -399,6 +403,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows has no forwards, and takes two seconds to refuse a connection"
+    )]
     async fn a_free_port_stays_the_same() {
         let port = {
             let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();

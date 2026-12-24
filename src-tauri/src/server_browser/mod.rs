@@ -8,7 +8,8 @@ mod address;
 mod certificates;
 mod forward;
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "linux.rs")]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod native;
 
 use std::collections::{BTreeMap, HashMap};
@@ -18,7 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rustconn_core::config::ConfigManager;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 use tauri::webview::DownloadEvent;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::window::WindowBuilder;
@@ -47,7 +48,7 @@ pub(crate) enum FailureKind {
     Timeout,
     Certificate,
     Unreachable,
-    /// A port that WebKit keeps web pages away from.
+    /// A port that browsers keep web pages away from.
     Port,
 }
 
@@ -130,6 +131,11 @@ struct Inner {
     bar_height: f64,
     /// Nothing of the page that is loading has come yet.
     waiting: bool,
+    /// The next page that starts is still the one before: `WebView2` starts a page again when the
+    /// site asks for a login.
+    starts_again: bool,
+    /// The page has started again, so the site has already had an answer.
+    started_again: bool,
     forwards: Forwards,
     /// The fingerprints that the user has accepted, by `host:port`.
     accepted: BTreeMap<String, String>,
@@ -164,11 +170,33 @@ pub(crate) struct Browser {
 
 /// The open windows, by id.
 #[derive(Default)]
-pub(crate) struct ServerBrowsers(Mutex<HashMap<String, Arc<Browser>>>);
+pub(crate) struct ServerBrowsers(
+    Mutex<HashMap<String, Arc<Browser>>>,
+    /// The last port of the proxy of each connection.
+    Mutex<HashMap<String, u16>>,
+);
 
 impl ServerBrowsers {
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Arc<Browser>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts the proxy of a connection, on the port that it had before: `WebView2` lives on for a
+    /// while after its window, and then refuses to open the same store with another proxy.
+    async fn start_proxy(
+        &self,
+        connection_id: &str,
+        socks_port: u16,
+        failures: Failures,
+    ) -> std::io::Result<Proxy> {
+        let ports = || self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        let last = ports().get(connection_id).copied().unwrap_or(0);
+        let proxy = match forward::start_proxy(last, socks_port, failures.clone()).await {
+            Err(_) if last != 0 => forward::start_proxy(0, socks_port, failures).await?,
+            started => started?,
+        };
+        ports().insert(connection_id.to_string(), proxy.port);
+        Ok(proxy)
     }
 
     /// The browser that a window or a bar belongs to.
@@ -214,6 +242,7 @@ impl Browser {
     }
 
     /// `host:port` as the user knows it, for one that WebKit connects to.
+    #[cfg(not(windows))]
     fn shown_host(&self, host: &str, port: u16) -> String {
         let host = if host.contains(':') && !host.starts_with('[') {
             format!("[{host}]")
@@ -251,7 +280,8 @@ impl Browser {
     fn login_for(&self, host: &str) -> Option<(String, String)> {
         let mut inner = self.lock();
         let page = Url::parse(&inner.bar.url).ok();
-        let opening = inner.waiting && page.is_some_and(|url| address::host_and_port(&url) == host);
+        let opening = (inner.waiting || inner.started_again)
+            && page.is_some_and(|url| address::host_and_port(&url) == host);
         if let Some(login) = inner.logins.get_mut(host)
             && login.send(opening)
         {
@@ -274,6 +304,11 @@ impl Browser {
         {
             let mut inner = self.lock();
             inner.waiting = true;
+            inner.started_again = std::mem::take(&mut inner.starts_again);
+            if inner.started_again {
+                // The question stays, and a login that was sent is not sent once more.
+                return;
+            }
             for login in inner.logins.values_mut() {
                 login.sent = 0;
             }
@@ -322,6 +357,34 @@ impl Browser {
             bar.failure = certificate.is_none().then_some(Failure { kind, host });
             bar.certificate = certificate;
         });
+    }
+
+    /// Asks about a certificate that was refused, if the page is the one that needs it.
+    #[cfg(windows)]
+    fn refused_certificate(&self, host: &str) {
+        let inner = self.lock();
+        let page = Url::parse(&inner.bar.url).ok();
+        let ours = inner.waiting && page.is_some_and(|url| address::host_and_port(&url) == host);
+        drop(inner);
+        if ours {
+            self.failed(Some(FailureKind::Certificate), None);
+        }
+    }
+
+    /// The address of the page, unless the user has a question about it to answer.
+    #[cfg(windows)]
+    fn page_without_question(&self) -> Option<Url> {
+        let inner = self.lock();
+        let asked = inner.bar.certificate.is_some() || inner.bar.login.is_some();
+        Url::parse(&inner.bar.url)
+            .ok()
+            .filter(|url| !asked && address::is_web(url))
+    }
+
+    /// The page has ended because the site asks for a login, and starts again by itself.
+    #[cfg(windows)]
+    fn starts_again(&self) {
+        self.lock().starts_again = true;
     }
 
     /// The local address that leads to one of the server itself.
@@ -376,6 +439,10 @@ impl Browser {
     /// Whether Tauri would take `url` for a page of Nook, which may call its commands: with
     /// `tauri dev` they come from a port of `localhost`.
     fn is_of_nook(&self, url: &Url) -> bool {
+        #[cfg(windows)]
+        if native::is_taken(url) {
+            return true;
+        }
         let own = self.app.config().build.dev_url.as_ref();
         tauri::is_dev() && own.is_some_and(|own| own.origin() == url.origin())
     }
@@ -449,7 +516,7 @@ impl Browser {
     }
 
     /// Puts the bar over the page.
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     fn lay_out(self: &Arc<Self>) {
         let Some(window) = self.window() else {
             return;
@@ -461,7 +528,7 @@ impl Browser {
     }
 
     /// Puts the bar over the page.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     fn lay_out(self: &Arc<Self>) {
         let browser = Arc::clone(self);
         if let Ok(page) = self.page() {
@@ -546,6 +613,22 @@ impl Browser {
         #[cfg(target_os = "macos")]
         {
             page = page.profile_identifier(*store.as_bytes());
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let data = self.app.path().app_local_data_dir()?.join("browser");
+            std::fs::create_dir_all(&data)?;
+            // Only for this user: the cookies are in there.
+            #[cfg(unix)]
+            std::fs::set_permissions(&data, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+            page = page.data_directory(data.join(store.to_string()));
+        }
+        #[cfg(windows)]
+        {
+            page = page.additional_browser_args(&native::arguments(self.proxy.port));
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
             page = page.on_download({
                 let browser = Arc::clone(self);
                 move |_, event| {
@@ -559,14 +642,6 @@ impl Browser {
                     true
                 }
             });
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let data = self.app.path().app_local_data_dir()?.join("browser");
-            std::fs::create_dir_all(&data)?;
-            // Only for this user: the cookies are in there.
-            std::fs::set_permissions(&data, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-            page = page.data_directory(data.join(store.to_string()));
         }
         let start = LogicalPosition::new(0.0, 0.0);
         let size = LogicalSize::new(1100.0, BAR_HEIGHT);
@@ -608,7 +683,9 @@ pub(crate) async fn open_server_browser_cmd(
     let config_dir = config.config_dir().to_path_buf();
     let accepted = certificates::load(&config_dir, &connection_id)?;
     let (failures, mut failed) = tokio::sync::mpsc::unbounded_channel();
-    let proxy = forward::start_proxy(socks_port, failures.clone())
+    let proxy = app
+        .state::<ServerBrowsers>()
+        .start_proxy(&connection_id, socks_port, failures.clone())
         .await
         .map_err(|e| format!("Could not open a local port: {e}"))?;
     let browser = Arc::new(Browser {
@@ -626,6 +703,8 @@ pub(crate) async fn open_server_browser_cmd(
             },
             bar_height: BAR_HEIGHT,
             waiting: false,
+            starts_again: false,
+            started_again: false,
             forwards: Forwards::default(),
             accepted,
             seen: HashMap::new(),
@@ -775,7 +854,11 @@ pub(crate) async fn server_browser_login_cmd(
         password: SecretString::from(password),
         sent: 0,
     };
-    browser.lock().logins.insert(host, login);
+    {
+        let mut inner = browser.lock();
+        inner.logins.insert(host, login);
+        inner.starts_again = false;
+    }
     browser.reload().await
 }
 
