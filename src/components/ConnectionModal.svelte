@@ -152,6 +152,8 @@
       ? cluster.remote && !cluster.host.trim()
       : draft.protocol !== "kubernetes" && !draft.host.trim(),
   );
+  /** Whether there is a server to reach: not for a device, a command or a pod. */
+  const hasAddress = $derived(!["serial", "zerotrust", "kubernetes"].includes(draft.protocol.toLowerCase()));
   const isSshLike = $derived(["ssh", "sftp"].includes(draft.protocol.toLowerCase()));
   const inherited = $derived(store.inheritedLogin(draft.group_id));
 
@@ -458,8 +460,20 @@
     }
   });
 
+  /** Changes when the form opens or closes, so that an answer for an earlier one is dropped. */
+  let formId = 0;
+
+  /** Tells later whether the form that is open now is still the one on screen. */
+  function thisForm(): () => boolean {
+    const mine = formId;
+    return () => mine === formId;
+  }
+
   $effect(() => {
+    formId += 1;
     if (!store.connectionModalOpen) return;
+    const isCurrent = thisForm();
+    loadingDetail = false;
     activeSection = "basic";
     tagInput = "";
     vaultPassword = "";
@@ -504,7 +518,7 @@
       draft = createEmptyConnectionDetail("kubernetes", 0);
       void getCluster(clusterId)
         .then((loaded) => {
-          if (store.editingClusterId !== clusterId) return;
+          if (!isCurrent()) return;
           cluster = loaded;
           draft = {
             ...loaded.session,
@@ -515,22 +529,24 @@
           };
         })
         .catch((err: unknown) => {
-          if (store.editingClusterId !== clusterId) return;
+          if (!isCurrent()) return;
           store.showToast(err instanceof Error ? err.message : String(err), "error");
           close();
         })
         .finally(() => {
-          loadingDetail = false;
+          if (isCurrent()) loadingDetail = false;
         });
     } else if (editing && editing.id) {
       loadingDetail = true;
       void getConnectionDetail(editing.id)
         .then((detail) => {
+          if (!isCurrent()) return;
           draft = detail;
           initialSecretBackend =
             detail.secret_backend && !detail.secret_backend_off ? detail.secret_backend : null;
         })
         .catch((err: unknown) => {
+          if (!isCurrent()) return;
           // Saving a partly filled form would erase the settings it could not load.
           store.showToast(
             tr("Could not open \"{name}\": {error}", { name: editing.name, error: err instanceof Error ? err.message : String(err) }),
@@ -539,11 +555,12 @@
           close();
         })
         .finally(() => {
-          loadingDetail = false;
+          if (isCurrent()) loadingDetail = false;
         });
 
       void checkConnectionSecret(editing.id)
         .then((info) => {
+          if (!isCurrent()) return;
           hasStoredSecret = info.has_password;
           vaultNeedsUnlock = info.needs_unlock;
           secretBackendId = info.backend_id;
@@ -559,16 +576,16 @@
       loadingDetail = true;
       void getConnectionDetail(sourceId ?? "")
         .then((detail) => {
-          if (store.editingConnection !== editing) return;
+          if (!isCurrent()) return;
           draft = { ...detail, id: null, name: editing.name };
         })
         .catch((err) => {
-          if (store.editingConnection !== editing) return;
+          if (!isCurrent()) return;
           store.showToast(err instanceof Error ? err.message : String(err), "error");
           close();
         })
         .finally(() => {
-          loadingDetail = false;
+          if (isCurrent()) loadingDetail = false;
         });
     } else {
       const init = store.newConnectionInitialProtocol;
@@ -785,10 +802,12 @@
       return;
     }
 
+    const isCurrent = thisForm();
     revealingSecret = true;
     unlockError = null;
     try {
       const res = await revealConnectionSecret(draft.id);
+      if (!isCurrent()) return;
       secretBackendLabel = res.backend_label || secretBackendLabel;
       secretAccountHint = res.account_hint ?? secretAccountHint;
       if (res.needs_unlock) {
@@ -809,18 +828,20 @@
         store.showToast(tr("No password stored in {backend_label} for this connection", { backend_label: res.backend_label || tr("Vault") }));
       }
     } catch (err) {
-      store.showToast(err instanceof Error ? err.message : String(err), "error");
+      if (isCurrent()) store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
-      revealingSecret = false;
+      if (isCurrent()) revealingSecret = false;
     }
   }
 
   async function submitUnlockAndReveal(): Promise<void> {
     if (!draft.id || !unlockMasterSecret.trim() || revealingSecret) return;
+    const isCurrent = thisForm();
     revealingSecret = true;
     unlockError = null;
     try {
       const res = await revealConnectionSecret(draft.id, unlockMasterSecret);
+      if (!isCurrent()) return;
       unlockMasterSecret = "";
       secretBackendLabel = res.backend_label || secretBackendLabel;
       vaultNeedsUnlock = res.needs_unlock;
@@ -841,9 +862,9 @@
         }
       }
     } catch (err) {
-      unlockError = err instanceof Error ? err.message : String(err);
+      if (isCurrent()) unlockError = err instanceof Error ? err.message : String(err);
     } finally {
-      revealingSecret = false;
+      if (isCurrent()) revealingSecret = false;
     }
   }
 
@@ -859,24 +880,27 @@
       testResult = { ok: false, status: tr("Missing host"), detail: tr("Enter a host or IP first") };
       return;
     }
+    const isCurrent = thisForm();
     testing = true;
     testResult = null;
     try {
       const res = await testHostPort(host, port);
+      if (!isCurrent()) return;
       if (res.online) {
         const latency = res.latency_ms !== null && res.latency_ms !== undefined ? tr(" ({latency_ms} ms)", { latency_ms: res.latency_ms }) : "";
-        testResult = { ok: true, status: tr("Reachable"), detail: `${host}:${port}${latency}` };
+        testResult = { ok: true, status: tr("Reachable"), detail: `${res.host}:${res.port}${latency}` };
       } else {
         testResult = { ok: false, status: tr("Unreachable"), detail: trBackend(res.message) || `${host}:${port}` };
       }
     } catch (err) {
+      if (!isCurrent()) return;
       testResult = {
         ok: false,
         status: tr("Unreachable"),
         detail: err instanceof Error ? err.message : String(err),
       };
     } finally {
-      testing = false;
+      if (isCurrent()) testing = false;
     }
   }
 
@@ -893,6 +917,7 @@
       store.showToast(tr("{missing}, or clear it, before saving", { missing }), "error");
       return;
     }
+    const isCurrent = thisForm();
     busy = true;
     const newSecret =
       draft.password_source === "vault" && vaultPasswordDirty && vaultPassword.length > 0
@@ -923,6 +948,9 @@
       vaultPassword = "";
       vaultPasswordDirty = false;
       showVaultPassword = false;
+    } else if (payload.id && !draft.id && isCurrent()) {
+      // It is saved without its password: trying again must not add it a second time.
+      draft.id = payload.id;
     }
     busy = false;
   }
@@ -959,7 +987,7 @@
     ]}
     bind:active={activeSection}
     {testing}
-    testDisabled={cluster ? hostMissing : !draft.host.trim()}
+    testDisabled={cluster ? hostMissing : !draft.host.trim() || !hasAddress}
     {testResult}
     ontest={() => void handleTestConnection()}
     onsubmit={submit}

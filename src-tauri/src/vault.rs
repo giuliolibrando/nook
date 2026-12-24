@@ -416,6 +416,13 @@ pub(crate) const fn system_keyring_label() -> &'static str {
     }
 }
 
+/// Replaces `~` at the start of a path the user typed.
+fn expand_path(path: &mut Option<PathBuf>) {
+    if let Some(path) = path {
+        *path = crate::expand_home(&path.to_string_lossy());
+    }
+}
+
 fn non_empty_opt(value: Option<String>) -> Option<String> {
     value
         .map(|s| s.trim().to_string())
@@ -761,6 +768,14 @@ impl VaultState {
         settings.decrypt_passbolt_passphrase();
         settings.decrypt_portable_passphrase();
         settings.decrypt_profile_secrets();
+        for path in [
+            &mut settings.kdbx_path,
+            &mut settings.kdbx_key_file,
+            &mut settings.pass_store_dir,
+            &mut settings.portable_file_path,
+        ] {
+            expand_path(path);
+        }
 
         if settings.preferred_backend == SecretBackendType::PortableEncryptedFile
             && settings.portable_file_path.is_none()
@@ -838,6 +853,7 @@ impl VaultState {
         let mut effective = self.hydrate_settings(base, profile_id);
         if kdbx_override.is_some() {
             effective.kdbx_path = kdbx_override;
+            expand_path(&mut effective.kdbx_path);
             effective.kdbx_enabled = true;
         }
         effective
@@ -1888,6 +1904,21 @@ mod tests {
             let id = backend_type_to_id(backend);
             assert_eq!(parse_backend_type(id), backend);
         }
+    }
+
+    #[test]
+    fn vault_paths_may_start_at_the_home_folder() {
+        let home = dirs::home_dir().expect("home folder");
+        let base = SecretSettings {
+            kdbx_path: Some("~/Vault/a.kdbx".into()),
+            pass_store_dir: Some("~/.password-store".into()),
+            portable_file_path: Some("~/Sync/vault.enc".into()),
+            ..SecretSettings::default()
+        };
+        let used = VaultState::new().hydrate_settings(&base, None);
+        assert_eq!(used.kdbx_path, Some(home.join("Vault/a.kdbx")));
+        assert_eq!(used.pass_store_dir, Some(home.join(".password-store")));
+        assert_eq!(used.portable_file_path, Some(home.join("Sync/vault.enc")));
     }
 
     #[test]

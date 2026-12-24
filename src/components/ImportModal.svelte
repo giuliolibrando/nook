@@ -123,6 +123,8 @@
       return;
     }
     if (report || locked || filteredSources.length === 0) return;
+    // Enter on a button presses that button, unless it is a source to import from.
+    if (e.key === "Enter" && e.target instanceof HTMLButtonElement && !e.target.dataset.source) return;
 
     const currentIdx = Math.max(
       0,
@@ -266,6 +268,7 @@
               {#each filteredSources as src (src.id)}
                 <button
                   type="button"
+                  data-source={src.id}
                   class={[
                     "source-card",
                     selectedSource?.id === src.id && "selected",

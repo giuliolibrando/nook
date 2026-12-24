@@ -1161,6 +1161,10 @@ class NookStore {
     }
   }
 
+  /**
+   * Saves a connection, then its password. When only the password could not be saved it returns
+   * false, so that the form keeps it, and `input` has the id of the connection.
+   */
   async persistConnectionDetail(
     input: ConnectionDetailDto,
     vaultPassword?: string,
@@ -1176,7 +1180,14 @@ class NookStore {
 
       const trimmedPw = vaultPassword ?? "";
       if (trimmedPw.length > 0) {
+        const isNew = !input.id;
         try {
+          const saved = { id: res.connection_id, name: input.name, password_source: "vault" };
+          if (!(await this.ensureConnectionVaultUnlocked(saved, tr("save the password of \"{name}\"", { name: input.name })))) {
+            input.id = res.connection_id;
+            this.showToast(tr("Saved \"{name}\", but not its password: the vault is locked", { name: input.name }), "error");
+            return false;
+          }
           const backendLabel = await storeConnectionSecret(
             res.connection_id,
             input.username,
@@ -1184,9 +1195,9 @@ class NookStore {
             input.domain,
           );
           this.showEdited(
-            input.id
-              ? tr("Updated \"{name}\" · password stored in {backendLabel}", { name: input.name, backendLabel })
-              : tr("Saved \"{name}\" · password stored in {backendLabel}", { name: input.name, backendLabel }),
+            isNew
+              ? tr("Saved \"{name}\" · password stored in {backendLabel}", { name: input.name, backendLabel })
+              : tr("Updated \"{name}\" · password stored in {backendLabel}", { name: input.name, backendLabel }),
             res,
           );
         } catch (vaultErr) {
@@ -1194,6 +1205,8 @@ class NookStore {
             tr("Saved \"{name}\", but vault store failed: {error}", { name: input.name, error: vaultErr instanceof Error ? vaultErr.message : String(vaultErr) }),
             "error",
           );
+          input.id = res.connection_id;
+          return false;
         }
       } else if (clearStoredPassword) {
         try {

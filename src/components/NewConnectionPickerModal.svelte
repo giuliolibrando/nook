@@ -203,6 +203,8 @@
       return;
     }
     if (flatVisible.length === 0) return;
+    // Enter on a button presses that button.
+    if (e.key === "Enter" && e.target instanceof HTMLButtonElement) return;
 
     if (e.key === "ArrowRight" || e.key === "ArrowDown") {
       e.preventDefault();

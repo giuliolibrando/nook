@@ -511,6 +511,23 @@
     renameFolderValue = folder === DEFAULT_FOLDER ? "" : folder;
   }
 
+  /** Moves the items of a folder. The ones that cannot be saved stay in it, and the user is told. */
+  async function saveEach<T>(items: T[], save: (item: T) => Promise<boolean>): Promise<boolean> {
+    let failed = 0;
+    let error = "";
+    for (const item of items) {
+      if (await save(item)) continue;
+      failed += 1;
+      error = store.toast?.message ?? "";
+    }
+    if (failed === 0) return true;
+    store.showToast(
+      trn(failed, "{n} item was not moved: {error}", "{n} items were not moved: {error}", { error }),
+      "error",
+    );
+    return false;
+  }
+
   async function commitRenameScriptFolder(oldFolder: string, nextName: string): Promise<void> {
     if (customScriptFolders.includes(oldFolder)) {
       customScriptFolders = Array.from(
@@ -524,11 +541,11 @@
     const targets = store.scripts.filter(
       (sc) => extractScriptCategory(sc.content) === oldFolder,
     );
-    for (const sc of targets) {
-      await store.persistScript({ id: sc.id, content: withScriptCategory(sc.content, nextName) });
-    }
+    const moved = await saveEach(targets, (sc) =>
+      store.persistScript({ id: sc.id, content: withScriptCategory(sc.content, nextName) }),
+    );
     collapsedScriptFolders = { ...collapsedScriptFolders, [nextName]: false };
-    store.showToast(tr("Folder renamed to \"{nextName}\"", { nextName }));
+    if (moved) store.showToast(tr("Folder renamed to \"{nextName}\"", { nextName }));
   }
 
   async function deleteScriptFolder(folder: string): Promise<void> {
@@ -536,9 +553,10 @@
     saveStoredFolders(customScriptFolders, SCRIPT_STORAGE_KEY);
 
     const targets = store.scripts.filter((sc) => extractScriptCategory(sc.content) === folder);
-    for (const sc of targets) {
-      await store.persistScript({ id: sc.id, content: withScriptCategory(sc.content, null) });
-    }
+    const moved = await saveEach(targets, (sc) =>
+      store.persistScript({ id: sc.id, content: withScriptCategory(sc.content, null) }),
+    );
+    if (!moved) return;
     store.showToast(
       targets.length > 0
         ? trn(targets.length, "Folder \"{folder}\" deleted ({n} script moved to {general})", "Folder \"{folder}\" deleted ({n} scripts moved to {general})", { folder, general: folderLabel(DEFAULT_FOLDER) })
@@ -571,8 +589,8 @@
     const targets = store.snippets.filter(
       (s) => (s.category?.trim() || DEFAULT_FOLDER) === oldFolder,
     );
-    for (const s of targets) {
-      await store.persistSnippet({
+    const moved = await saveEach(targets, (s) =>
+      store.persistSnippet({
         id: s.id,
         name: s.name,
         command: s.command,
@@ -580,10 +598,10 @@
         description: s.description,
         tags: s.tags,
         confirm_before_run: s.confirm_before_run,
-      });
-    }
+      }),
+    );
     collapsedFolders = { ...collapsedFolders, [nextName]: false };
-    store.showToast(tr("Folder renamed to \"{nextName}\"", { nextName }));
+    if (moved) store.showToast(tr("Folder renamed to \"{nextName}\"", { nextName }));
   }
 
   async function deleteFolder(folder: string): Promise<void> {
@@ -599,8 +617,8 @@
     saveStoredFolders(customFolders);
 
     const targets = store.snippets.filter((s) => (s.category?.trim() ?? "") === folder);
-    for (const s of targets) {
-      await store.persistSnippet({
+    const moved = await saveEach(targets, (s) =>
+      store.persistSnippet({
         id: s.id,
         name: s.name,
         command: s.command,
@@ -608,8 +626,9 @@
         description: s.description,
         tags: s.tags,
         confirm_before_run: s.confirm_before_run,
-      });
-    }
+      }),
+    );
+    if (!moved) return;
     store.showToast(
       targets.length > 0
         ? trn(targets.length, "Folder \"{folder}\" deleted ({n} snippet moved to {general})", "Folder \"{folder}\" deleted ({n} snippets moved to {general})", { folder, general: folderLabel(DEFAULT_FOLDER) })

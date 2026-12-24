@@ -1433,9 +1433,11 @@
     "Save Output…": "Salva output…",
     "Save password to Vault": "Salva la password nel vault",
     "Save Recording": "Salva registrazione",
+    "save the password of \"{name}\"": "salvare la password di \"{name}\"",
     "Save Workspace": "Salva workspace",
     "Saved \"{name}\"": "Salvato: \"{name}\"",
     "Saved \"{name}\" · password stored in {backendLabel}": "Salvato: \"{name}\" · password conservata in {backendLabel}",
+    "Saved \"{name}\", but not its password: the vault is locked": "\"{name}\" salvata, ma non la sua password: il vault è bloccato",
     "Saved \"{name}\", but vault store failed: {error}": "\"{name}\" è salvato, ma il vault ha dato errore: {error}",
     "Saved password ready": "Password salvata pronta",
     "Saved script \"{id}\"": "Script \"{id}\" salvato",
@@ -2008,6 +2010,10 @@
       "one": "{n} elemento",
       "other": "{n} elementi"
     },
+    "{n} item was not moved: {error}": {
+      "one": "{n} elemento non è stato spostato: {error}",
+      "other": "{n} elementi non sono stati spostati: {error}"
+    },
     "{n} minute": {
       "one": "{n} minuto",
       "other": "{n} minuti"
@@ -2293,6 +2299,7 @@
     "Name cannot be empty": "Il nome non può essere vuoto",
     "Native import error: {}": "Errore nell'importazione: {}",
     "No clipboard helper available ({})": "Nessun programma per gli appunti disponibile ({})",
+    "No file dialog could be opened. Install zenity or kdialog.": "Impossibile aprire una finestra di scelta dei file. Installa zenity o kdialog.",
     "No free port for the SOCKS proxy: {}": "Nessuna porta libera per il proxy SOCKS: {}",
     "No inherited password found in {} for \"{}\"": "Nessuna password ereditata trovata in {} per \"{}\"",
     "No KeePass database file is configured": "Nessun file di database KeePass è configurato",

@@ -234,6 +234,25 @@ pub(crate) fn list_import_sources() -> Vec<ImportSourceDto> {
     ]
 }
 
+/// Shows the first of these file dialogs that is installed, and returns the chosen path.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn first_dialog(dialogs: &[(&str, &[&str])]) -> Result<Option<String>, String> {
+    for (program, args) in dialogs {
+        let Ok(output) = Command::new(program).args(*args).output() else {
+            continue;
+        };
+        if output.status.success() {
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok((!path.is_empty()).then_some(path));
+        }
+        // Cancelled by the user, who must not be asked again by the next one.
+        if output.status.code() == Some(1) {
+            return Ok(None);
+        }
+    }
+    Err("No file dialog could be opened. Install zenity or kdialog.".to_string())
+}
+
 /// Opens a native OS file picker dialog and returns the selected path (or `None` if cancelled).
 pub(crate) fn pick_import_file(
     title: &str,
@@ -256,23 +275,10 @@ pub(crate) fn pick_import_file(
 
     #[cfg(target_os = "linux")]
     {
-        if let Ok(output) = Command::new("zenity")
-            .args(["--file-selection", "--title", title])
-            .output()
-            && output.status.success()
-        {
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            return Ok((!path.is_empty()).then_some(path));
-        }
-        if let Ok(output) = Command::new("kdialog")
-            .args(["--getopenfilename", ".", "--title", title])
-            .output()
-            && output.status.success()
-        {
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            return Ok((!path.is_empty()).then_some(path));
-        }
-        Ok(None)
+        first_dialog(&[
+            ("zenity", &["--file-selection", "--title", title]),
+            ("kdialog", &["--getopenfilename", ".", "--title", title]),
+        ])
     }
 
     #[cfg(target_os = "windows")]
@@ -318,23 +324,16 @@ pub(crate) fn pick_directory(title: &str) -> Result<Option<String>, String> {
 
     #[cfg(target_os = "linux")]
     {
-        if let Ok(output) = Command::new("zenity")
-            .args(["--file-selection", "--directory", "--title", title])
-            .output()
-            && output.status.success()
-        {
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            return Ok((!path.is_empty()).then_some(path));
-        }
-        if let Ok(output) = Command::new("kdialog")
-            .args(["--getexistingdirectory", ".", "--title", title])
-            .output()
-            && output.status.success()
-        {
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            return Ok((!path.is_empty()).then_some(path));
-        }
-        Ok(None)
+        first_dialog(&[
+            (
+                "zenity",
+                &["--file-selection", "--directory", "--title", title],
+            ),
+            (
+                "kdialog",
+                &["--getexistingdirectory", ".", "--title", title],
+            ),
+        ])
     }
 
     #[cfg(target_os = "windows")]
@@ -382,31 +381,24 @@ pub(crate) fn pick_save_path(title: &str, default_name: &str) -> Result<Option<S
 
         #[cfg(target_os = "linux")]
         {
-            if let Ok(output) = Command::new("zenity")
-                .args([
-                    "--file-selection",
-                    "--save",
-                    "--confirm-overwrite",
-                    "--title",
-                    title,
-                    "--filename",
-                    default_name,
-                ])
-                .output()
-                && output.status.success()
-            {
-                let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                (!path.is_empty()).then_some(path)
-            } else if let Ok(output) = Command::new("kdialog")
-                .args(["--getsavefilename", default_name, "--title", title])
-                .output()
-                && output.status.success()
-            {
-                let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                (!path.is_empty()).then_some(path)
-            } else {
-                None
-            }
+            first_dialog(&[
+                (
+                    "zenity",
+                    &[
+                        "--file-selection",
+                        "--save",
+                        "--confirm-overwrite",
+                        "--title",
+                        title,
+                        "--filename",
+                        default_name,
+                    ],
+                ),
+                (
+                    "kdialog",
+                    &["--getsavefilename", default_name, "--title", title],
+                ),
+            ])?
         }
 
         #[cfg(target_os = "windows")]
@@ -923,6 +915,20 @@ mod tests {
     use rustconn_core::models::{Connection, ConnectionGroup, PasswordSource, Snippet};
 
     use super::run_import_source_with_cm;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_file_dialog_is_not_followed_by_another() {
+        let choose: (&str, &[&str]) = ("echo", &["/tmp/a file"]);
+        let cancel: (&str, &[&str]) = ("sh", &["-c", "exit 1"]);
+        let broken: (&str, &[&str]) = ("sh", &["-c", "exit 5"]);
+        let missing: (&str, &[&str]) = ("nook-no-such-dialog", &[]);
+        assert_eq!(super::first_dialog(&[cancel, choose]), Ok(None));
+        let chosen = Ok(Some("/tmp/a file".to_string()));
+        assert_eq!(super::first_dialog(&[missing, choose]), chosen);
+        assert_eq!(super::first_dialog(&[broken, choose]), chosen);
+        assert!(super::first_dialog(&[missing]).is_err());
+    }
     use crate::e2e_crud_tests::TempConfigDir;
 
     fn ssh(name: &str, host: &str) -> Connection {

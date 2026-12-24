@@ -1545,8 +1545,37 @@ pub(crate) fn session_settings(
 }
 
 /// Tests raw TCP reachability for a host & port directly from the modal before saving.
+/// The server and port of what is in the host field, which for a web page is an address such as
+/// `https://host:8443/path`.
+pub(crate) fn server_address(raw: &str, port: u16) -> (String, u16) {
+    let raw = raw.trim();
+    let (usual_port, rest) = if let Some(rest) = raw.strip_prefix("https://") {
+        (443, rest)
+    } else if let Some(rest) = raw.strip_prefix("http://") {
+        (80, rest)
+    } else {
+        (port, raw)
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    if let Some((host, after)) = authority
+        .strip_prefix('[')
+        .and_then(|inside| inside.split_once(']'))
+    {
+        let port = after.strip_prefix(':').and_then(|p| p.parse().ok());
+        return (host.to_string(), port.unwrap_or(usual_port));
+    }
+    match authority.split_once(':') {
+        Some((host, port)) if !port.contains(':') => {
+            (host.to_string(), port.parse().unwrap_or(usual_port))
+        }
+        _ => (authority.to_string(), usual_port),
+    }
+}
+
 pub(crate) async fn test_host_port(host: &str, port: u16) -> Result<HostOnlineCheckDto, String> {
-    let trimmed = host.trim();
+    let (address, port) = server_address(host, port);
+    let trimmed = address.as_str();
     if trimmed.is_empty() {
         return Err("Enter a host or IP address to test".to_string());
     }
@@ -1616,6 +1645,23 @@ mod tests {
     use super::{get_connection_detail_with_cm, quote_shell_word, save_connection_detail_with_cm};
     use crate::e2e_crud_tests::TempConfigDir;
     use crate::inventory::resolve_connection_launch_with_cm;
+
+    #[test]
+    fn finds_the_server_of_a_web_address() {
+        let of = |raw: &str, port| super::server_address(raw, port);
+        let is = |host: &str, port: u16| (host.to_string(), port);
+        assert_eq!(
+            of("https://wiki.example/a?b=c:1", 80),
+            is("wiki.example", 443)
+        );
+        assert_eq!(
+            of("http://wiki.example:8080/a", 443),
+            is("wiki.example", 8080)
+        );
+        assert_eq!(of("https://me@[fe80::1]:8443/", 443), is("fe80::1", 8443));
+        assert_eq!(of(" host.example ", 22), is("host.example", 22));
+        assert_eq!(of("fe80::1", 22), is("fe80::1", 22));
+    }
 
     fn ssh_with_key(key_source: SshKeySource) -> SshConfig {
         SshConfig {
