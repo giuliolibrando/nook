@@ -420,14 +420,15 @@ pub(crate) async fn update_group(
         }
         let (_, mut groups, settings) = load_config(cm)?;
         let group = edit_group(&mut groups, group_id, changed, Some(login))?.clone();
-        store_password(vault, &group, &groups, &settings, password)
+        Box::pin(store_password(vault, &group, &groups, &settings, password))
             .await
             .map_err(|e| format!("The password could not be saved: {e}"))
     };
     let id = parse_id(Some(group_id));
     let name = input.name.trim().to_string();
     let parent = parse_id(input.parent_id.as_deref());
-    edit_after(
+    // On Linux it is too large for the stack.
+    Box::pin(edit_after(
         vault,
         cm,
         force,
@@ -453,7 +454,7 @@ pub(crate) async fn update_group(
                 Some(login),
             )
         },
-    )
+    ))
     .await
 }
 
@@ -511,7 +512,8 @@ pub(crate) async fn save_connection_detail(
         });
     }
     let preview = input.clone();
-    edit(
+    // On Linux it is too large for the stack.
+    Box::pin(edit(
         vault,
         cm,
         force,
@@ -522,7 +524,7 @@ pub(crate) async fn save_connection_detail(
                 .map_or(Ok(()), |c| preview_connection_detail(cm, c, &preview))
         },
         || save_connection_copy_with_cm(cm, input, None),
-    )
+    ))
     .await
 }
 
