@@ -477,6 +477,23 @@ pub(crate) async fn write_remote_file(
     Ok(())
 }
 
+/// Makes a private temporary folder that is removed when Nook quits.
+pub(crate) fn new_preview_dir() -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!(
+        "nook-sftp-open-{}-{}",
+        std::process::id(),
+        Uuid::new_v4()
+    ));
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
+    let mut folder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder
+        .create(&dir)
+        .map_err(|e| format!("Failed to create temp folder: {e}"))?;
+    Ok(dir)
+}
+
 /// Downloads a remote file to a temporary preview directory and opens it with the OS default app.
 pub(crate) async fn open_remote_file(
     session: &SftpSession,
@@ -489,18 +506,7 @@ pub(crate) async fn open_remote_file(
         .find(|s| !s.is_empty())
         .ok_or_else(|| "Invalid remote file path".to_string())?;
     check_local_name(file_name, cfg!(windows))?;
-    let preview_dir = std::env::temp_dir().join(format!(
-        "nook-sftp-open-{}-{}",
-        std::process::id(),
-        Uuid::new_v4()
-    ));
-    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
-    let mut folder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-    folder
-        .create(&preview_dir)
-        .map_err(|e| format!("Failed to create temp folder: {e}"))?;
+    let preview_dir = new_preview_dir()?;
     let dest = preview_dir.join(file_name);
     let batch = format!(
         "get {} {}\n",

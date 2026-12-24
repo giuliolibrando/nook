@@ -17,6 +17,21 @@ export interface GroupDto {
   dynamic_last_error: string | null;
 }
 
+export type SshKeyKind = "ed25519" | "rsa4096";
+
+export interface NewSshKeyInput {
+  name: string;
+  kind: SshKeyKind;
+  comment: string;
+  load: boolean;
+}
+
+export interface NewSshKeyDto {
+  path: string;
+  public_key: string;
+  load_error: string | null;
+}
+
 export type ExportFormat =
   | "ansible"
   | "ssh_config"

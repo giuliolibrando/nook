@@ -23,6 +23,7 @@
     sftpWriteRemoteFile,
   } from "../lib/api";
   import { dialogs } from "../lib/dialogs.svelte";
+  import { copyDropped, entriesOfDrop, hasFiles } from "../lib/droppedFiles";
   import { NO_SELECTION, selectionAfterClick, type PaneSelection } from "../lib/sftpSelection";
   import { store } from "../lib/stores.svelte";
   import type {
@@ -559,11 +560,39 @@
     ctxMenu = null;
   }
 
+  /** Uploads what was dragged here from the Finder or another file manager. */
+  async function uploadDropped(dropped: FileSystemEntry[]): Promise<void> {
+    if (dropped.length === 0) return;
+    if (transferBusy) {
+      store.showToast(tr("Wait for the current operation to finish"), "error");
+      return;
+    }
+    // Where the user let go, even if another folder is opened while the files are read.
+    const destDir = remoteListing?.path;
+    let copied;
+    transferBusy = true;
+    try {
+      copied = await copyDropped(dropped, (name) => (transferNote = tr("Reading {name}…", { name })));
+    } catch (err) {
+      store.showToast(tr("Could not read the dropped files: {error}", { error: err instanceof Error ? err.message : String(err) }), "error");
+      return;
+    } finally {
+      transferBusy = false;
+      transferNote = null;
+    }
+    await startTransfer("upload", copied.entries, destDir);
+    await copied.release().catch(() => undefined);
+  }
+
   function handleDropOnPane(e: DragEvent, targetSide: PaneSide): void {
     e.preventDefault();
     const src = dragSource;
     dragSource = null;
     dragOverSide = null;
+    if (!src && targetSide === "remote" && hasFiles(e)) {
+      void uploadDropped(entriesOfDrop(e));
+      return;
+    }
     if (!src || src.side === targetSide) return;
     void startTransfer(targetSide === "remote" ? "upload" : "download", src.entries);
   }
@@ -864,7 +893,7 @@
       class={["pane", dragOverSide === "remote" && "drop-target"]}
       aria-label={tr("Remote files")}
       ondragover={(e) => {
-        if (dragSource?.side === "local") {
+        if (dragSource?.side === "local" || (!dragSource && hasFiles(e))) {
           e.preventDefault();
           dragOverSide = "remote";
         }

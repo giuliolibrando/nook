@@ -3553,6 +3553,7 @@ dependencies = [
  "data-encoding",
  "dirs 7.0.0",
  "nix 0.28.0",
+ "percent-encoding",
  "portable-pty",
  "reqwest",
  "ring",

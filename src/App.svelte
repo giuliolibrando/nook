@@ -36,6 +36,7 @@
   import DialogHost from "./components/DialogHost.svelte";
   import { isTauriRuntime, markFrontendReady, onMenuAction, onQuitRequested, type MenuAction, quitApp } from "./lib/api";
   import { dialogs } from "./lib/dialogs.svelte";
+  import { hasFiles } from "./lib/droppedFiles";
   import { SELECTED_CONNECTION_ACTIONS } from "./lib/shortcuts";
   import { store } from "./lib/stores.svelte";
   import type { AppTab } from "./lib/types";
@@ -349,6 +350,13 @@
     }
   }
 
+  /** A file dropped where nothing takes it would replace the whole app in the window. */
+  function refuseDroppedFiles(e: DragEvent): void {
+    if (e.defaultPrevented || !hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+  }
+
   function closeContextMenu(): void {
     if (store.contextMenu) {
       store.contextMenu = null;
@@ -435,6 +443,8 @@
   onkeydown={handleGlobalKeydown}
   onclick={closeContextMenu}
   oncontextmenu={handleGlobalContextMenu}
+  ondragover={refuseDroppedFiles}
+  ondrop={refuseDroppedFiles}
 />
 
 <div class="shell">

@@ -16,6 +16,7 @@ mod config_migration;
 mod config_write;
 mod conn_detail;
 mod desktop;
+mod dropped_files;
 #[cfg(test)]
 mod e2e_crud_tests;
 #[cfg(test)]
@@ -44,6 +45,7 @@ mod settings_ext;
 mod sftp_browser;
 mod sftp_session;
 mod sftp_transfer;
+mod ssh_keygen;
 mod terminal_share_bridge;
 mod vault;
 mod vault_move;
@@ -1669,6 +1671,17 @@ async fn add_ssh_agent_key_cmd(path: String) -> Result<SshAgentInfoDto, String> 
         .map_err(|e| format!("SSH agent add failed: {e}"))?
 }
 
+/// Makes a new SSH key in `~/.ssh`.
+#[tauri::command]
+async fn create_ssh_key_cmd(
+    key: ssh_keygen::NewKey,
+    passphrase: Option<SecretString>,
+) -> Result<ssh_keygen::NewKeyDto, String> {
+    tokio::task::spawn_blocking(move || ssh_keygen::create_key(&key, passphrase))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Removes a private key file from `ssh-agent`.
 #[tauri::command]
 async fn remove_ssh_agent_key_cmd(path: String) -> Result<SshAgentInfoDto, String> {
@@ -2167,6 +2180,28 @@ async fn export_connections_cmd(
     Box::pin(exporters::export(&vault, &cm, request, passphrase, title)).await
 }
 
+/// Makes a temporary folder for files dragged into the window.
+#[tauri::command]
+async fn begin_drop_cmd() -> Result<String, String> {
+    dropped_files::begin()
+}
+
+#[tauri::command]
+async fn add_dropped_folder_cmd(folder: String, path: String) -> Result<(), String> {
+    dropped_files::add_folder(&folder, &path)
+}
+
+/// Adds the bytes in the body of the request to a dropped file.
+#[tauri::command(async)]
+fn add_dropped_part_cmd(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    dropped_files::add_part(&request)
+}
+
+#[tauri::command]
+async fn end_drop_cmd(folder: String) -> Result<(), String> {
+    dropped_files::end(&folder)
+}
+
 /// Removes any askpass or tunnel secret files owned by the current process PID.
 pub(crate) fn remove_own_secret_files_in(dir: &std::path::Path, pid: u32) {
     let prefixes = [
@@ -2419,6 +2454,10 @@ pub fn run() {
             sftp_rename_local_cmd,
             sftp_list_remote_cmd,
             sftp_transfer_cmd,
+            begin_drop_cmd,
+            add_dropped_folder_cmd,
+            add_dropped_part_cmd,
+            end_drop_cmd,
             sftp_cancel_transfer_cmd,
             sftp_close_cmd,
             sftp_mkdir_remote_cmd,
@@ -2453,6 +2492,7 @@ pub fn run() {
             get_ssh_agent_info_cmd,
             start_ssh_agent_cmd,
             add_ssh_agent_key_cmd,
+            create_ssh_key_cmd,
             remove_ssh_agent_key_cmd,
             list_keybindings_cmd,
             set_keybinding_override_cmd,

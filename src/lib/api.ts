@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ExportedDto,
   ExportRequest,
+  NewSshKeyDto,
+  NewSshKeyInput,
   GroupInput,
   GroupLoginDto,
   McpCommandDto,
@@ -65,9 +67,13 @@ import { BackendError, trBackend } from "./i18n.svelte";
 import { DEFAULT_KEYBINDINGS } from "./shortcuts";
 
 /** Calls the backend; its errors come in the language of the interface. */
-async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+async function invoke<T>(
+  command: string,
+  args?: Record<string, unknown> | Uint8Array,
+  options?: { headers: Record<string, string> },
+): Promise<T> {
   try {
-    return await invokeBackend<T>(command, args);
+    return await invokeBackend<T>(command, args, options);
   } catch (err) {
     throw typeof err === "string" ? new BackendError(trBackend(err), err) : err;
   }
@@ -934,6 +940,30 @@ export async function startSshAgent(): Promise<SshAgentInfoDto> {
 
 export async function addSshAgentKey(path: string): Promise<SshAgentInfoDto> {
   return invoke<SshAgentInfoDto>("add_ssh_agent_key_cmd", { path });
+}
+
+/** Makes a new key in `~/.ssh`. */
+export async function createSshKey(key: NewSshKeyInput, passphrase: string | null): Promise<NewSshKeyDto> {
+  return invoke<NewSshKeyDto>("create_ssh_key_cmd", { key, passphrase });
+}
+
+/** Makes the temporary folder for files dragged into the window, and returns its path. */
+export async function beginDrop(): Promise<string> {
+  return invoke<string>("begin_drop_cmd");
+}
+
+export async function addDroppedFolder(folder: string, path: string): Promise<void> {
+  await invoke("add_dropped_folder_cmd", { folder, path });
+}
+
+export async function addDroppedPart(folder: string, path: string, part: Uint8Array): Promise<void> {
+  await invoke("add_dropped_part_cmd", part, {
+    headers: { "nook-folder": encodeURIComponent(folder), "nook-path": encodeURIComponent(path) },
+  });
+}
+
+export async function endDrop(folder: string): Promise<void> {
+  await invoke("end_drop_cmd", { folder });
 }
 
 export async function removeSshAgentKey(path: string): Promise<SshAgentInfoDto> {

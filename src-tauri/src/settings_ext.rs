@@ -166,17 +166,21 @@ pub(crate) fn detect_clients_and_tools() -> ClientsToolsDto {
     }
 }
 
-/// Queries the active SSH agent status, loaded keys, and available `~/.ssh/` key files.
-pub(crate) fn get_ssh_agent_info() -> SshAgentInfoDto {
+/// The agent of the settings, or the one of the environment.
+pub(crate) fn ssh_agent() -> SshAgentManager {
     let custom_socket = ConfigManager::new()
         .ok()
         .and_then(|cm| cm.load_settings().ok())
         .and_then(|s| s.ssh_agent_socket)
         .filter(|s| !s.trim().is_empty());
-
-    let manager = custom_socket.map_or_else(SshAgentManager::from_env, |sock| {
+    custom_socket.map_or_else(SshAgentManager::from_env, |sock| {
         SshAgentManager::new(Some(sock))
-    });
+    })
+}
+
+/// Queries the active SSH agent status, loaded keys, and available `~/.ssh/` key files.
+pub(crate) fn get_ssh_agent_info() -> SshAgentInfoDto {
+    let manager = ssh_agent();
 
     let available_keys = SshAgentManager::list_key_files()
         .unwrap_or_default()
@@ -230,14 +234,7 @@ pub(crate) fn add_ssh_agent_key(path: &str) -> Result<SshAgentInfoDto, String> {
     if !key_path.exists() {
         return Err(format!("Key file not found: {}", key_path.display()));
     }
-    let custom_socket = ConfigManager::new()
-        .ok()
-        .and_then(|cm| cm.load_settings().ok())
-        .and_then(|s| s.ssh_agent_socket)
-        .filter(|s| !s.trim().is_empty());
-    let manager = custom_socket.map_or_else(SshAgentManager::from_env, |sock| {
-        SshAgentManager::new(Some(sock))
-    });
+    let manager = ssh_agent();
     manager
         .add_own_key(key_path)
         .map_err(|e| format!("Failed to load key into agent: {e}"))?;
@@ -246,14 +243,7 @@ pub(crate) fn add_ssh_agent_key(path: &str) -> Result<SshAgentInfoDto, String> {
 
 /// Removes a key file from the running SSH agent.
 pub(crate) fn remove_ssh_agent_key(path: &str) -> Result<SshAgentInfoDto, String> {
-    let custom_socket = ConfigManager::new()
-        .ok()
-        .and_then(|cm| cm.load_settings().ok())
-        .and_then(|s| s.ssh_agent_socket)
-        .filter(|s| !s.trim().is_empty());
-    let manager = custom_socket.map_or_else(SshAgentManager::from_env, |sock| {
-        SshAgentManager::new(Some(sock))
-    });
+    let manager = ssh_agent();
     manager
         .remove_key(Path::new(path.trim()))
         .map_err(|e| format!("Failed to remove key from agent: {e}"))?;

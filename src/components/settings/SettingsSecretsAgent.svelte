@@ -15,6 +15,7 @@
     SshAgentInfoDto,
   } from "../../lib/types";
   import AddSecretBackendModal from "./AddSecretBackendModal.svelte";
+  import NewSshKey from "./NewSshKey.svelte";
   import ToggleSwitch from "./ToggleSwitch.svelte";
 
   interface Props {
@@ -46,6 +47,7 @@
   let agentBusy = $state(false);
   let customKeyPath = $state("");
   let showAddKeyInput = $state(false);
+  let newKeyOpen = $state(false);
 
   const backendNeedsUnlock = $derived(
     [
@@ -621,7 +623,19 @@
 </div>
 
 <div class="s-card">
-  <div class="s-card-title">{tr("Available Key Files (found in ~/.ssh/)")}</div>
+  <div class="s-row profiles-card-head">
+    <div class="s-card-title">{tr("Available Key Files (found in ~/.ssh/)")}</div>
+    <button type="button" class="s-btn-subtle" onclick={() => (newKeyOpen = !newKeyOpen)}>
+      {tr("+ New Key")}
+    </button>
+  </div>
+  {#if newKeyOpen}
+    <NewSshKey
+      agentRunning={agentInfo?.running ?? false}
+      oncreated={() => void refreshAgent()}
+      onclose={() => (newKeyOpen = false)}
+    />
+  {/if}
   {#if !agentInfo || agentInfo.available_keys.length === 0}
     <div class="s-empty">{tr("No private key files found in ~/.ssh/")}</div>
   {:else}
