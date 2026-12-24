@@ -323,7 +323,7 @@
     font-size: 11.5px;
     font-weight: 500;
     color: var(--text-secondary);
-    background: rgba(255, 255, 255, 0.04);
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
     border: 1px solid transparent;
   }
 
@@ -333,9 +333,9 @@
   }
 
   .ip-tab.active {
-    background: rgba(47, 109, 246, 0.22);
-    border-color: rgba(47, 109, 246, 0.55);
-    color: #93b8ff;
+    background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+    border-color: color-mix(in srgb, var(--accent-blue) 55%, transparent);
+    color: var(--text-primary);
   }
 
   .ip-body {
@@ -418,7 +418,7 @@
     font-size: 11.2px;
     font-weight: 500;
     color: var(--text-secondary);
-    background: rgba(255, 255, 255, 0.04);
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
     border: 1px solid var(--border-subtle);
   }
 

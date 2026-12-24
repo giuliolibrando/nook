@@ -286,7 +286,7 @@
 
   .modal {
     width: min(420px, calc(100vw - 32px));
-    background: #1b1b20;
+    background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     border-radius: 12px;
     padding: 18px 20px;
@@ -365,9 +365,9 @@
   }
 
   .kind-btn.active {
-    background: rgba(47, 109, 246, 0.18);
+    background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
     border-color: var(--accent-blue);
-    color: #fff;
+    color: var(--text-primary);
   }
 
   .grid-host {

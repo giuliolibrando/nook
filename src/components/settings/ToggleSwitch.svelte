@@ -42,7 +42,7 @@
   }
 
   .toggle-switch:hover:not(.disabled) {
-    border-color: rgba(255, 255, 255, 0.25);
+    border-color: color-mix(in srgb, var(--text-primary) 25%, transparent);
   }
 
   .toggle-switch.on {

@@ -298,7 +298,7 @@
     justify-content: space-between;
     gap: 12px;
     padding: 8px 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    border-top: 1px solid color-mix(in srgb, var(--text-primary) 4%, transparent);
   }
 
   .kb-item:first-child {

@@ -162,8 +162,8 @@
     height: 34px;
     padding: 0 15px;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
     color: var(--text-primary);
     font-size: 13px;
     font-weight: 500;
@@ -175,7 +175,7 @@
   }
 
   .wsh-btn:hover {
-    background: rgba(255, 255, 255, 0.11);
+    background: color-mix(in srgb, var(--text-primary) 11%, transparent);
   }
 
   .wsh-btn.primary {

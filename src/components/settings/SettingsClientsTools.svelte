@@ -209,7 +209,7 @@
     align-items: center;
     gap: 12px;
     padding: 11px 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.055);
+    border-top: 1px solid color-mix(in srgb, var(--text-primary) 5.5%, transparent);
   }
 
   .tool-row:first-of-type {

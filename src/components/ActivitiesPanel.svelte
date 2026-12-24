@@ -484,7 +484,7 @@
 
   .session-card.focused {
     border-color: var(--border-strong);
-    background: rgba(255, 255, 255, 0.03);
+    background: color-mix(in srgb, var(--text-primary) 3%, transparent);
   }
 
   .row-main {
@@ -672,7 +672,7 @@
   .history-row {
     width: 100%;
     padding: 8px 10px;
-    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    border-top: 1px solid color-mix(in srgb, var(--text-primary) 4%, transparent);
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -707,7 +707,7 @@
     align-items: flex-start;
     gap: 8px;
     padding: 8px 10px;
-    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    border-top: 1px solid color-mix(in srgb, var(--text-primary) 4%, transparent);
   }
 
   .alert-row:first-child {

@@ -608,7 +608,7 @@
   }
 
   .src-badge.missing {
-    background: rgba(255, 255, 255, 0.08);
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
     color: var(--text-muted);
   }
 

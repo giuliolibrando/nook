@@ -654,7 +654,7 @@
     width: 16px;
     height: 16px;
     border-radius: 4px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 20%, transparent);
     flex-shrink: 0;
   }
 

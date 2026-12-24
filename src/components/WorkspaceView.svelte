@@ -281,8 +281,8 @@
     height: 18px;
     padding: 0 7px;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
     color: var(--text-muted);
     font-size: 9.5px;
     font-weight: 700;
@@ -296,7 +296,7 @@
   .ws-bc-pill.on {
     background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
     border-color: color-mix(in srgb, var(--accent-blue) 65%, transparent);
-    color: #dbeafe;
+    color: var(--text-primary);
   }
 
   .ws-pane.dragging-source {
@@ -348,7 +348,7 @@
     gap: 7px;
     padding: 6px 11px;
     border-radius: 7px;
-    background: #1f2128;
+    background: var(--bg-surface);
     border: 1px solid var(--accent-blue);
     box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
     color: var(--text-primary);

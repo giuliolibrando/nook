@@ -1378,7 +1378,7 @@
     width: 34px;
     height: 5px;
     border-radius: 99px;
-    background: rgba(255, 255, 255, 0.08);
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
     overflow: hidden;
     display: inline-block;
   }
@@ -1416,6 +1416,6 @@
   }
 
   .mon-note.err {
-    color: #fca5a5;
+    color: var(--status-red);
   }
 </style>

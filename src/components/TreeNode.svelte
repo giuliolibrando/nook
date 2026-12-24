@@ -351,7 +351,7 @@
   }
 
   .refresh-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
     color: var(--text-primary);
   }
 
@@ -501,7 +501,7 @@
     letter-spacing: 0.03em;
     padding: 1px 5px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
     color: var(--text-muted);
   }
 </style>

@@ -829,7 +829,7 @@
   }
 
   .wm-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.11);
+    background: color-mix(in srgb, var(--text-primary) 11%, transparent);
   }
 
   .wm-btn.primary {

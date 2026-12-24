@@ -877,7 +877,7 @@
     gap: 12px;
     padding: 14px 22px;
     border-top: 1px solid var(--border-subtle);
-    background: #141519;
+    background: var(--bg-chrome);
   }
 
   .footer-right {

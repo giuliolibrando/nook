@@ -146,8 +146,8 @@
     overflow-y: auto;
     padding: 5px;
     border-radius: 10px;
-    background: #22232a;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: var(--bg-surface);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
     box-shadow: 0 16px 38px rgba(0, 0, 0, 0.62);
     display: flex;
     flex-direction: column;
@@ -160,7 +160,7 @@
     border-radius: 6px;
     border: none;
     background: transparent;
-    color: #e8e9ee;
+    color: var(--text-primary);
     font-size: 13px;
     display: flex;
     align-items: center;
@@ -177,7 +177,7 @@
 
   .fs-opt.active {
     background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
-    color: #ffffff;
+    color: var(--text-primary);
   }
 
   .fs-opt.active:hover {

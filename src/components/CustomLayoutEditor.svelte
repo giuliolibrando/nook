@@ -176,8 +176,8 @@
     height: 30px;
     padding: 0 10px;
     border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: #1c1d24;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
+    background: var(--bg-surface);
     color: var(--text-primary);
     font-size: 12px;
     font-weight: 500;
@@ -189,8 +189,8 @@
   }
 
   .cle-tool-btn:hover:not(:disabled) {
-    background: #252731;
-    border-color: rgba(255, 255, 255, 0.22);
+    background: var(--bg-elevated);
+    border-color: color-mix(in srgb, var(--text-primary) 22%, transparent);
   }
 
   .cle-tool-btn:disabled {
@@ -215,8 +215,8 @@
     height: 248px;
     padding: 12px;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: #121318;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 10%, transparent);
+    background: var(--bg-app);
     display: flex;
   }
 
@@ -229,7 +229,7 @@
   }
 
   .cle-tip svg {
-    color: #f5b942;
+    color: var(--status-amber);
     flex-shrink: 0;
   }
 </style>

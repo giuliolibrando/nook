@@ -1635,7 +1635,7 @@
 
   /* Dark mini-window */
   .tp-win-dark {
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
     background: #141417;
   }
   .tp-win-dark .tp-bar {
@@ -1652,7 +1652,7 @@
 
   /* Light Dark (slate) mini-window */
   .tp-win-light_dark {
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
     background: #2b323f;
   }
   .tp-win-light_dark .tp-bar {

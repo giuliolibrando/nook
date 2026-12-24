@@ -1972,7 +1972,7 @@
     justify-content: space-between;
     gap: 16px;
     padding: 11px 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid color-mix(in srgb, var(--text-primary) 5%, transparent);
     text-align: left;
   }
 
@@ -2164,7 +2164,7 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.14);
+    background: color-mix(in srgb, var(--text-primary) 14%, transparent);
     color: var(--bg-app);
     font-size: 12px;
     font-weight: 700;
@@ -2175,7 +2175,7 @@
   }
 
   .icon-clear-btn:hover {
-    background: rgba(255, 255, 255, 0.28);
+    background: color-mix(in srgb, var(--text-primary) 28%, transparent);
   }
 
   .cm-ico-btn {
@@ -2255,7 +2255,7 @@
     width: 12px;
     height: 12px;
     border-radius: 50%;
-    border: 1.6px solid rgba(255, 255, 255, 0.2);
+    border: 1.6px solid color-mix(in srgb, var(--text-primary) 20%, transparent);
     border-top-color: var(--accent-blue);
     animation: vault-spin 0.7s linear infinite;
   }

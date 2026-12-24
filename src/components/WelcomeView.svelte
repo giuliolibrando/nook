@@ -444,7 +444,7 @@
   .fav-subhead.spaced {
     margin-top: 14px;
     padding-top: 10px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid color-mix(in srgb, var(--text-primary) 5%, transparent);
   }
 
   .card-list {
@@ -462,7 +462,7 @@
     width: calc(100% + 16px);
     border-radius: 8px;
     border: none;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid color-mix(in srgb, var(--text-primary) 5%, transparent);
     background: transparent;
     color: var(--text-primary);
     text-align: left;
@@ -475,7 +475,7 @@
   }
 
   .item-row:hover {
-    background: rgba(255, 255, 255, 0.045);
+    background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
   }
 
   .item-ico {

@@ -197,7 +197,7 @@
 
   .palette {
     width: min(560px, calc(100vw - 32px));
-    background: #1b1b20;
+    background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     border-radius: 12px;
     overflow: hidden;
@@ -268,7 +268,7 @@
     font-weight: 600;
     padding: 2px 7px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.06);
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
     color: var(--text-secondary);
     flex-shrink: 0;
   }

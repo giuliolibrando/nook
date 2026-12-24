@@ -1131,13 +1131,13 @@
     font-weight: 600;
     padding: 1px 6px;
     border-radius: 5px;
-    background: rgba(255, 255, 255, 0.08);
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
     color: var(--text-muted);
   }
 
   .tab-pill.active .tab-cnt {
-    background: rgba(255, 255, 255, 0.16);
-    color: #f1f5f9;
+    background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+    color: var(--text-primary);
   }
 
   .header-actions {
@@ -1435,7 +1435,7 @@
     height: 18px;
     padding: 0 6px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
     color: var(--text-muted);
     font-size: 11px;
     font-weight: 600;
@@ -1539,7 +1539,7 @@
     font-size: 11.8px;
     color: var(--text-primary);
     background: var(--bg-app);
-    border: 1px solid rgba(255, 255, 255, 0.04);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 4%, transparent);
     padding: 6px 8px;
     border-radius: 6px;
     white-space: pre-wrap;

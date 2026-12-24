@@ -598,19 +598,19 @@
                   width="64"
                   height="64"
                   rx="10"
-                  stroke="rgba(255, 255, 255, 0.2)"
+                  stroke="var(--text-primary)" stroke-opacity="0.2"
                   stroke-width="1.4"
                   stroke-dasharray="4 4"
                 />
                 <path
                   d="M78 24c8 1 13 6 14 14"
-                  stroke="rgba(255, 255, 255, 0.35)"
+                  stroke="var(--text-primary)" stroke-opacity="0.35"
                   stroke-width="1.35"
                   stroke-linecap="round"
                 />
                 <path
                   d="M88.5 34.5 92.2 38.5 95.5 34"
-                  stroke="rgba(255, 255, 255, 0.35)"
+                  stroke="var(--text-primary)" stroke-opacity="0.35"
                   stroke-width="1.35"
                   stroke-linecap="round"
                   stroke-linejoin="round"
@@ -622,15 +622,15 @@
                   height="30"
                   rx="7"
                   fill="#1f2128"
-                  stroke="rgba(255, 255, 255, 0.22)"
+                  stroke="var(--text-primary)" stroke-opacity="0.22"
                   stroke-width="1.2"
                 />
                 <rect x="35" y="52" width="14" height="6" rx="1.5" stroke="#c8ccd4" stroke-width="1.2" />
                 <circle cx="38.5" cy="55" r="1" fill="#c8ccd4" />
                 <rect x="35" y="60" width="14" height="6" rx="1.5" stroke="#c8ccd4" stroke-width="1.2" />
                 <circle cx="38.5" cy="63" r="1" fill="#c8ccd4" />
-                <rect x="55" y="54" width="32" height="3" rx="1.5" fill="rgba(255, 255, 255, 0.35)" />
-                <rect x="55" y="61" width="22" height="2.6" rx="1.3" fill="rgba(255, 255, 255, 0.18)" />
+                <rect x="55" y="54" width="32" height="3" rx="1.5" fill="var(--text-primary)" fill-opacity="0.35" />
+                <rect x="55" y="61" width="22" height="2.6" rx="1.3" fill="var(--text-primary)" fill-opacity="0.18" />
                 <path
                   d="M86 62 98 73.5 92.2 74.2 94.5 79.5 91.8 80.7 89.5 75.3 85.8 79.2Z"
                   fill="#18191f"
