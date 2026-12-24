@@ -646,7 +646,7 @@
           type="button"
           class="tb-btn"
           title="Open SSH terminal to this host"
-          onclick={() => void store.openConnection(conn)}
+          onclick={() => void store.openSshTerminal(conn)}
         >
           SSH Terminal
         </button>

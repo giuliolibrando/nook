@@ -963,7 +963,7 @@ fn append_proxy_jump_args(ssh_args: &[String], target: &mut Vec<String>) {
 /// Resolves a connection only to check its host keys: jump hosts are left to the caller.
 pub(crate) fn resolve_host_key_launch(connection_id: &str) -> Result<LaunchCommand, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    let mut launch = resolve_connection_launch_internal(&cm, connection_id, false)?;
+    let mut launch = resolve_connection_launch_internal(&cm, connection_id, false, false)?;
     if launch.jump_context.is_some() {
         crate::strip_proxy_jump_args(&mut launch.args);
     }
@@ -975,7 +975,7 @@ pub(crate) fn jump_host_connection_ids(
     cm: &ConfigManager,
     connection_id: &str,
 ) -> Result<Vec<String>, String> {
-    let launch = resolve_connection_launch_internal(cm, connection_id, false)?;
+    let launch = resolve_connection_launch_internal(cm, connection_id, false, false)?;
     let hops = launch.jump_context.map(|jump| jump.hop_connections);
     Ok(hops
         .into_iter()
@@ -1001,7 +1001,7 @@ pub(crate) fn resolve_connection_tool_launch_with_cm(
     tool_kind: &str,
     arg: Option<&str>,
 ) -> Result<LaunchCommand, String> {
-    let mut launch = resolve_connection_launch_internal(cm, connection_id, false)?;
+    let mut launch = resolve_connection_launch_internal(cm, connection_id, false, false)?;
     if launch.program != "ssh" {
         return Err("This tool requires an SSH connection".to_string());
     }
@@ -1148,22 +1148,28 @@ pub(crate) fn update_history_with_cm(
 }
 
 /// Resolves a saved connection into an executable terminal command.
-pub(crate) fn resolve_connection_launch(connection_id: &str) -> Result<LaunchCommand, String> {
+///
+/// `as_ssh` opens a shell on the server of an SFTP connection.
+pub(crate) fn resolve_connection_launch(
+    connection_id: &str,
+    as_ssh: bool,
+) -> Result<LaunchCommand, String> {
     let config_manager = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    resolve_connection_launch_with_cm(&config_manager, connection_id)
+    resolve_connection_launch_internal(&config_manager, connection_id, true, as_ssh)
 }
 
 pub(crate) fn resolve_connection_launch_with_cm(
     config_manager: &ConfigManager,
     connection_id: &str,
 ) -> Result<LaunchCommand, String> {
-    resolve_connection_launch_internal(config_manager, connection_id, true)
+    resolve_connection_launch_internal(config_manager, connection_id, true, false)
 }
 
-fn resolve_connection_launch_internal(
+pub(crate) fn resolve_connection_launch_internal(
     config_manager: &ConfigManager,
     connection_id: &str,
     include_startup: bool,
+    as_ssh: bool,
 ) -> Result<LaunchCommand, String> {
     let target_uuid =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
@@ -1192,7 +1198,15 @@ fn resolve_connection_launch_internal(
     );
 
     match connection.protocol {
-        ProtocolType::Ssh => {
+        ProtocolType::Sftp if !as_ssh => Ok(build_sftp_launch(
+            connection,
+            &connections,
+            &groups,
+            &settings,
+            effective_user,
+            history_entry,
+        )),
+        ProtocolType::Ssh | ProtocolType::Sftp => {
             let mut launch = build_ssh_launch(
                 connection,
                 &connections,
@@ -1205,14 +1219,6 @@ fn resolve_connection_launch_internal(
             launch.vault_context = Some((connection.clone(), groups, settings));
             Ok(launch)
         }
-        ProtocolType::Sftp => Ok(build_sftp_launch(
-            connection,
-            &connections,
-            &groups,
-            &settings,
-            effective_user,
-            history_entry,
-        )),
         ProtocolType::Mosh => {
             let mut effective = connection.clone();
             effective.username = effective_user;

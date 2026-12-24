@@ -227,7 +227,7 @@ impl MonitoringManager {
             .ok_or_else(|| format!("Connection not found: {connection_id}"))?
             .clone();
 
-        if conn.protocol != ProtocolType::Ssh {
+        if !matches!(conn.protocol, ProtocolType::Ssh | ProtocolType::Sftp) {
             return Err("Host monitoring is only available for SSH sessions".to_string());
         }
         if conn.monitoring_config.as_ref().and_then(|mc| mc.enabled) == Some(false) {

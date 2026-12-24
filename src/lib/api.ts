@@ -239,10 +239,12 @@ export async function spawnConnection(
   cols: number,
   rows: number,
   launchId: string,
+  asSsh = false,
 ): Promise<SpawnedSession> {
   return invoke<SpawnedSession>("spawn_connection", {
     connectionId,
     launchId,
+    asSsh,
     cols,
     rows,
   });

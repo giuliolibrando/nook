@@ -1949,7 +1949,7 @@ class NookStore {
       case "local":
         return spawnLocalShell(100, 30);
       case "connection":
-        return spawnConnection(launch.connectionId, 100, 30, launchId);
+        return spawnConnection(launch.connectionId, 100, 30, launchId, launch.asSsh);
       case "quick":
         return spawnQuickConnect(launch.target, 100, 30, launch.protocol, password);
       case "tool":
@@ -2633,6 +2633,26 @@ class NookStore {
     const opened = await this.openTerminalTab(
       { kind: "connection", connectionId: conn.id },
       { title: conn.name, protocol: conn.protocol },
+    );
+    return opened.tabId;
+  }
+
+  /** Opens a terminal on the server that an SFTP browser shows. */
+  async openSshTerminal(conn: ConnectionDto): Promise<string | null> {
+    if (conn.protocol !== "sftp") return this.openConnection(conn);
+    const existing = this.tabs.find(
+      (t) => t.connectionId === conn.id && t.kind === "terminal" &&
+        t.launch?.kind === "connection" &&
+        t.status !== "exited",
+    );
+    if (existing) {
+      this.selectTab(existing.id);
+      return existing.id;
+    }
+    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return null;
+    const opened = await this.openTerminalTab(
+      { kind: "connection", connectionId: conn.id, asSsh: true },
+      { title: conn.name, protocol: "ssh" },
     );
     return opened.tabId;
   }

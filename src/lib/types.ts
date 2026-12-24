@@ -489,7 +489,8 @@ export type ConnectionToolKind =
 /** What a terminal tab runs, so that Reconnect and Duplicate start the same thing again. */
 export type SessionLaunch =
   | { kind: "local" }
-  | { kind: "connection"; connectionId: string }
+  /** `asSsh`: a shell on the server of an SFTP connection. */
+  | { kind: "connection"; connectionId: string; asSsh?: boolean }
   | { kind: "quick"; target: string; protocol: string; usesPassword: boolean }
   | { kind: "tool"; connectionId: string; toolKind: ConnectionToolKind; arg: string | null };
 

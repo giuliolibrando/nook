@@ -1096,6 +1096,14 @@ mod tests {
             launch.ssh_args().last().map(String::as_str),
             Some("ops@2001:db8::1")
         );
+        // "SSH Terminal" in its browser opens a shell instead.
+        let shell = crate::inventory::resolve_connection_launch_internal(&cm, &id, true, true)
+            .expect("shell");
+        assert_eq!(shell.program, "ssh");
+        assert_eq!(
+            shell.args.last().map(String::as_str),
+            Some("ops@2001:db8::1")
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

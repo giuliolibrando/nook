@@ -538,10 +538,11 @@ async fn check_port_before_connecting(launch: &inventory::LaunchCommand) -> Resu
 /// Spawns a saved connection (SSH / SFTP / Telnet / MOSH) inside a PTY using `rustconn-core`,
 /// wiring vault credentials through `SSH_ASKPASS` when available.
 ///
-/// `launch_id` names this launch for `cancel_launch_cmd`.
+/// `launch_id` names this launch for `cancel_launch_cmd`. `as_ssh` opens a shell on the server of
+/// an SFTP connection.
 #[expect(
     clippy::too_many_arguments,
-    reason = "Tauri command handler receives AppHandle, three States, and four RPC parameters"
+    reason = "Tauri command handler receives AppHandle, three States, and five RPC parameters"
 )]
 #[tauri::command]
 async fn spawn_connection(
@@ -551,11 +552,14 @@ async fn spawn_connection(
     launches: State<'_, PendingLaunches>,
     connection_id: String,
     launch_id: String,
+    as_ssh: Option<bool>,
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedSession, String> {
     let cancelled = launches.begin(&launch_id);
-    let spawned = launch_connection(&app, &pty, &vault, &connection_id, &cancelled, cols, rows);
+    let launch = resolve_connection_launch(&connection_id, as_ssh.unwrap_or(false));
+    let spawned =
+        async { launch_connection(&app, &pty, &vault, launch?, &cancelled, cols, rows).await };
     let spawned = Box::pin(spawned).await;
     launches.end(&launch_id);
     if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
@@ -571,12 +575,11 @@ async fn launch_connection(
     app: &AppHandle,
     pty: &PtyManager,
     vault: &VaultState,
-    connection_id: &str,
+    mut launch: inventory::LaunchCommand,
     cancelled: &Arc<AtomicBool>,
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedSession, String> {
-    let mut launch = resolve_connection_launch(connection_id)?;
     let mut record = SessionRecord::default();
     let mut log = None;
     if let Some((conn, _, _)) = launch.vault_context.clone() {

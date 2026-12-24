@@ -390,6 +390,31 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
       );
     });
 
+    it("opens a terminal on the server of an SFTP connection", async () => {
+      const conn = { ...store.connections[0], id: "c-sftp", name: "Files", protocol: "sftp" };
+      store.connections = [...store.connections, conn];
+      const tab: AppTab = {
+        id: "sftp-shell",
+        kind: "sftp",
+        title: "SFTP: Files",
+        connectionId: conn.id,
+        protocol: "sftp",
+        status: "connected",
+      };
+      store.tabs = [tab];
+      render(SftpBrowserView, { props: { tab, visible: true } });
+      const button = await screen.findByRole("button", { name: "SSH Terminal" });
+      await fireEvent.click(button);
+      await vi.waitFor(() => expect(store.tabs).toHaveLength(2));
+      expect(store.tabs[1]).toMatchObject({
+        kind: "terminal",
+        protocol: "ssh",
+        launch: { kind: "connection", connectionId: "c-sftp", asSsh: true },
+      });
+      await fireEvent.click(button);
+      expect(store.tabs).toHaveLength(2);
+    });
+
     it("asks before it discards unsaved edits", async () => {
       await openBrowser();
       const open = async () => {
