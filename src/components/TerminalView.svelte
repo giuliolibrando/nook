@@ -126,9 +126,24 @@
           case "system_info":
             sysInfo = ev;
             break;
-          case "error":
+          case "error": {
             monitoringError = ev.message;
+            const low = ev.message.toLowerCase();
+            if (
+              low.includes("permission denied") ||
+              low.includes("authentication failed") ||
+              low.includes("publickey") ||
+              low.includes("host key verification failed") ||
+              low.includes("exit status: 255") ||
+              low.includes("status: 255")
+            ) {
+              monitoringActive = false;
+              if (tab.sessionId) {
+                void stopMonitoring(tab.sessionId);
+              }
+            }
             break;
+          }
           case "stopped":
             monitoringActive = false;
             break;
@@ -458,13 +473,50 @@
     });
 
     let exitHandledFor: string | null = null;
+    let autoMonitorTriggered = false;
+    let shouldAutoMonitor = false;
+
+    const maybeTriggerAutoMonitor = (rawText: string) => {
+      if (autoMonitorTriggered || !shouldAutoMonitor || monitoringActive) return;
+      const clean = rawText
+        .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "")
+        .trim();
+      if (!clean) return;
+      const lower = clean.toLowerCase();
+      // Never start monitoring while SSH is still prompting for password, passphrase, or host key.
+      if (
+        lower.includes("password:") ||
+        lower.includes("passphrase") ||
+        lower.includes("continue connecting") ||
+        lower.includes("verification code") ||
+        clean.startsWith("Warning:")
+      ) {
+        return;
+      }
+      if (
+        clean.includes("Last login") ||
+        clean.endsWith("$") ||
+        clean.endsWith("#") ||
+        clean.endsWith("%") ||
+        clean.endsWith(">")
+      ) {
+        autoMonitorTriggered = true;
+        autoMonitorTimer = setTimeout(() => {
+          if (tab.status === "connected" && !monitoringActive) {
+            void toggleMonitoring();
+          }
+        }, 600);
+      }
+    };
+
     const writeChunk = (dataB64: string) => {
       if (!term) return;
       const bytes = decodeBase64ToBytes(dataB64);
+      const decodedText = displayDecoder.decode(bytes, { stream: true });
+      maybeTriggerAutoMonitor(decodedText);
       if (compiledHighlights.length > 0) {
-        const text = displayDecoder.decode(bytes, { stream: true });
-        const highlighted = applyTerminalHighlights(text, compiledHighlights);
-        term.write(highlighted === text ? bytes : textEncoder.encode(highlighted));
+        const highlighted = applyTerminalHighlights(decodedText, compiledHighlights);
+        term.write(highlighted === decodedText ? bytes : textEncoder.encode(highlighted));
       } else {
         term.write(bytes);
       }
@@ -530,17 +582,10 @@
       }
     }
 
-    const shouldAutoMonitor =
+    shouldAutoMonitor =
       canMonitor &&
       (connDetail?.monitoring_override === "enabled" ||
         (connDetail?.monitoring_override !== "disabled" && store.settings.monitoring_enabled));
-    if (shouldAutoMonitor) {
-      autoMonitorTimer = setTimeout(() => {
-        if (tab.status === "connected" && !monitoringActive) {
-          void toggleMonitoring();
-        }
-      }, 1500);
-    }
 
     resizeObserver = new ResizeObserver(() => {
       syncSize();

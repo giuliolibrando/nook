@@ -805,7 +805,7 @@ async fn run_ssh_command(
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 Err(format!(
-                    "SSH command failed (exit {}): {} {}",
+                    "SSH command failed ({}): {} {}",
                     output.status,
                     stderr.trim(),
                     stdout.trim()
