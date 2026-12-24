@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { Terminal } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
   import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -11,6 +11,7 @@
     isTauriRuntime,
     onPtyData,
     onPtyExit,
+    onPtyReady,
     readTextNative,
     resizePty,
     resolveTerminalTheme,
@@ -45,6 +46,7 @@
   const textEncoder = new TextEncoder();
   let unlistenData: (() => void) | null = null;
   let unlistenExit: (() => void) | null = null;
+  let unlistenReady: (() => void) | null = null;
   let removePasteListener: (() => void) | null = null;
   let terminalBg = $state<string | null>(null);
   let pendingPasteText = $state<string | null>(null);
@@ -55,6 +57,8 @@
   let activeSessionId = $state<string | null>(null);
 
   let connDetail = $state<ConnectionDetailDto | null>(null);
+
+  const connection = $derived(store.connections.find((c) => c.id === tab.connectionId));
 
   const pendingPasteLines = $derived(
     pendingPasteText ? pendingPasteText.replace(/\r\n/g, "\n").split(/\r|\n/).length : 0,
@@ -74,7 +78,8 @@
   let monitoringError = $state<string | null>(null);
   let metrics = $state<Extract<MonitoringEventDto, { type: "update" }> | null>(null);
   let sysInfo = $state<Extract<MonitoringEventDto, { type: "system_info" }> | null>(null);
-  let autoMonitorTimer: ReturnType<typeof setTimeout> | null = null;
+  let detailLoaded = $state(false);
+  let autoMonitoredSession: string | null = null;
 
   function formatGiB(kib: number): string {
     const gib = kib / (1024 * 1024);
@@ -106,10 +111,11 @@
 
   async function toggleMonitoring(): Promise<void> {
     if (!tab.sessionId || !tab.connectionId) return;
+    const sid = tab.sessionId;
     if (monitoringActive) {
       monitoringActive = false;
       monitoringError = null;
-      await stopMonitoring(tab.sessionId);
+      await stopMonitoring(sid);
       requestAnimationFrame(() => syncSize());
       return;
     }
@@ -117,7 +123,9 @@
     monitoringActive = true;
     monitoringError = null;
     try {
-      await startMonitoring(tab.sessionId, tab.connectionId, (ev) => {
+      await startMonitoring(sid, tab.connectionId, (ev) => {
+        // The monitor of a session that has been replaced by Reconnect.
+        if (sid !== tab.sessionId) return;
         switch (ev.type) {
           case "update":
             metrics = ev;
@@ -138,9 +146,7 @@
               low.includes("status: 255")
             ) {
               monitoringActive = false;
-              if (tab.sessionId) {
-                void stopMonitoring(tab.sessionId);
-              }
+              void stopMonitoring(sid);
             }
             break;
           }
@@ -431,7 +437,7 @@
     void applyTerminalColorTheme(s.terminal_color_theme);
 
     const onHostPaste = (e: ClipboardEvent): void => {
-      if (!store.settings.terminal_confirm_multiline_paste || tab.status !== "connected") return;
+      if (!store.settings.terminal_confirm_multiline_paste || tab.status === "exited") return;
       const text = e.clipboardData?.getData("text/plain") ?? "";
       if (text && /[\r\n]/.test(text)) {
         e.preventDefault();
@@ -473,47 +479,11 @@
     });
 
     let exitHandledFor: string | null = null;
-    let autoMonitorTriggered = false;
-    let shouldAutoMonitor = false;
-
-    const maybeTriggerAutoMonitor = (rawText: string) => {
-      if (autoMonitorTriggered || !shouldAutoMonitor || monitoringActive) return;
-      const clean = rawText
-        .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "")
-        .trim();
-      if (!clean) return;
-      const lower = clean.toLowerCase();
-      // Never start monitoring while SSH is still prompting for password, passphrase, or host key.
-      if (
-        lower.includes("password:") ||
-        lower.includes("passphrase") ||
-        lower.includes("continue connecting") ||
-        lower.includes("verification code") ||
-        clean.startsWith("Warning:")
-      ) {
-        return;
-      }
-      if (
-        clean.includes("Last login") ||
-        clean.endsWith("$") ||
-        clean.endsWith("#") ||
-        clean.endsWith("%") ||
-        clean.endsWith(">")
-      ) {
-        autoMonitorTriggered = true;
-        autoMonitorTimer = setTimeout(() => {
-          if (tab.status === "connected" && !monitoringActive) {
-            void toggleMonitoring();
-          }
-        }, 600);
-      }
-    };
 
     const writeChunk = (dataB64: string) => {
       if (!term) return;
       const bytes = decodeBase64ToBytes(dataB64);
       const decodedText = displayDecoder.decode(bytes, { stream: true });
-      maybeTriggerAutoMonitor(decodedText);
       if (compiledHighlights.length > 0) {
         const highlighted = applyTerminalHighlights(decodedText, compiledHighlights);
         term.write(highlighted === decodedText ? bytes : textEncoder.encode(highlighted));
@@ -556,12 +526,17 @@
       }
     });
 
+    unlistenReady = await onPtyReady((sid) => {
+      if (sid === activeSessionId) store.markSessionReady(sid);
+    });
+
     const attachToSession = async (sid: string) => {
       try {
         const snap = await attachPty(sid);
         for (const chunk of snap.chunks_b64) {
           writeChunk(chunk);
         }
+        if (snap.ready) store.markSessionReady(sid);
         if (snap.exited) {
           handleExit(sid, snap.exit_code);
         }
@@ -582,10 +557,7 @@
       }
     }
 
-    shouldAutoMonitor =
-      canMonitor &&
-      (connDetail?.monitoring_override === "enabled" ||
-        (connDetail?.monitoring_override !== "disabled" && store.settings.monitoring_enabled));
+    detailLoaded = true;
 
     resizeObserver = new ResizeObserver(() => {
       syncSize();
@@ -611,12 +583,30 @@
     }
   }
 
+  // Starts the monitor by itself once the login is over, also after Reconnect.
+  $effect(() => {
+    const sid = tab.sessionId;
+    if (!sid || !canMonitor || !detailLoaded || tab.status !== "connected") return;
+    const override = connDetail?.monitoring_override;
+    const wanted =
+      override === "enabled" || (override !== "disabled" && store.settings.monitoring_enabled);
+    if (!wanted || autoMonitoredSession === sid) return;
+    autoMonitoredSession = sid;
+    untrack(() => {
+      if (!monitoringActive) void toggleMonitoring();
+    });
+  });
+
   // Re-attach seamlessly when the same tab is reconnected with a new PTY sessionId, preserving scrollback.
   $effect(() => {
     const nextSid = tab.sessionId ?? null;
     if (!nextSid || !activeSessionId || nextSid === activeSessionId || !term) return;
     activeSessionId = nextSid;
     lastExitCode = null;
+    // The monitor belonged to the previous session.
+    monitoringActive = false;
+    monitoringError = null;
+    metrics = null;
     term.writeln("\r\n\x1b[90m--- Reconnected ---\x1b[0m\r\n");
     void attachHelper?.(nextSid);
     requestAnimationFrame(() => {
@@ -662,7 +652,6 @@
   });
 
   onDestroy(() => {
-    if (autoMonitorTimer) clearTimeout(autoMonitorTimer);
     if (monitoringActive && tab.sessionId) {
       void stopMonitoring(tab.sessionId);
     }
@@ -671,6 +660,7 @@
     unregisterHandle?.();
     unlistenData?.();
     unlistenExit?.();
+    unlistenReady?.();
     term?.dispose();
   });
 </script>
@@ -781,7 +771,8 @@
     <div class="exited-bar">
       <div class="exited-left">
         <span>
-          Session disconnected{lastExitCode !== null && lastExitCode !== 0 ? ` (exit ${lastExitCode})` : ""}
+          {tab.error ??
+            `Session disconnected${lastExitCode !== null && lastExitCode !== 0 ? ` (exit ${lastExitCode})` : ""}`}
         </span>
         {#if tab.commandPreview}
           <button
@@ -805,6 +796,15 @@
         >
           {reconnecting ? "Reconnecting…" : "Reconnect"}
         </button>
+        {#if connection}
+          <button
+            type="button"
+            class="bar-btn"
+            onclick={() => store.openEditConnectionModal(connection)}
+          >
+            Edit
+          </button>
+        {/if}
         <button type="button" class="bar-btn" onclick={() => void store.closeTab(tab.id, true)}>
           Close Tab
         </button>
@@ -835,7 +835,7 @@
         type="button"
         role="menuitem"
         class="tctx-item"
-        disabled={tab.status !== "connected"}
+        disabled={tab.status === "exited"}
         onclick={() => void pasteFromClipboard()}
       >
         <i class="fa-regular fa-paste tctx-ico" aria-hidden="true"></i>
@@ -1127,13 +1127,20 @@
   .terminal-host {
     flex: 1;
     min-height: 0;
-    padding: 8px 10px 6px;
     overflow: hidden;
   }
 
+  /* Not on the host: the fit addon ignores its padding and would make the last row too low. */
+  .terminal-host :global(.xterm) {
+    height: 100%;
+    padding: 8px 10px 6px;
+  }
+
   .exited-bar {
-    height: 34px;
-    padding: 0 14px;
+    min-height: 34px;
+    flex-shrink: 0;
+    padding: 4px 14px;
+    gap: 10px;
     background: rgba(241, 92, 92, 0.12);
     border-top: 1px solid rgba(241, 92, 92, 0.35);
     display: flex;

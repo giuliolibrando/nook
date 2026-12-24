@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use chrono::Utc;
 use rustconn_core::config::{AppSettings, ConfigManager};
@@ -1095,15 +1096,13 @@ fn resolve_username(connection: &Connection, groups: &[ConnectionGroup]) -> Opti
     None
 }
 
-/// Appends a connection event to `history.toml` (best effort, never fails the launch).
-pub(crate) fn append_history(entry: ConnectionHistoryEntry) {
-    let Ok(config_manager) = ConfigManager::new() else {
-        return;
-    };
-    append_history_with_cm(&config_manager, entry);
-}
+/// Held while `history.toml` is read, changed and written, because sessions end on their own
+/// threads.
+static HISTORY_LOCK: Mutex<()> = Mutex::new(());
 
+/// Appends a connection event to `history.toml` (best effort, never fails the launch).
 pub(crate) fn append_history_with_cm(cm: &ConfigManager, entry: ConnectionHistoryEntry) {
+    let _lock = HISTORY_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let Ok(mut entries) = cm.load_history() else {
         tracing::warn!("Refusing to append history: history.toml is unreadable");
         return;
@@ -1114,6 +1113,22 @@ pub(crate) fn append_history_with_cm(cm: &ConfigManager, entry: ConnectionHistor
         entries.drain(0..excess);
     }
     let _ = cm.save_history(&entries);
+}
+
+/// Changes one entry of `history.toml`, unless the user has cleared it meanwhile.
+pub(crate) fn update_history_with_cm(
+    cm: &ConfigManager,
+    id: Uuid,
+    change: impl FnOnce(&mut ConnectionHistoryEntry),
+) {
+    let _lock = HISTORY_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let Ok(mut entries) = cm.load_history() else {
+        return;
+    };
+    if let Some(entry) = entries.iter_mut().find(|e| e.id == id) {
+        change(entry);
+        let _ = cm.save_history(&entries);
+    }
 }
 
 /// Resolves a saved connection into an executable terminal command.
@@ -1211,7 +1226,9 @@ fn resolve_connection_launch_internal(
         | ProtocolType::Serial
         | ProtocolType::ZeroTrust
         | ProtocolType::WinRm => {
-            build_cli_protocol_launch(connection, effective_user, history_entry)
+            let mut launch = build_cli_protocol_launch(connection, effective_user, history_entry)?;
+            launch.vault_context = Some((connection.clone(), groups, settings));
+            Ok(launch)
         }
         other => Err(format!(
             "Protocol {other} does not launch in a terminal PTY"

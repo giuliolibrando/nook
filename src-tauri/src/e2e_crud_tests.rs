@@ -1759,14 +1759,17 @@ fn pre_connect_post_disconnect_local_vars_and_per_connection_logging_work() {
         .expect("pre_connect_task")
         .command
         .as_str();
-    crate::pty::run_shell_hook(pre_cmd, &env).expect("pre-connect hook succeeds");
+    let limit = std::time::Duration::from_secs(10);
+    let never = std::sync::atomic::AtomicBool::new(false);
+    crate::session_record::run_shell_task(pre_cmd, &env, limit, &never)
+        .expect("pre-connect hook succeeds");
     assert_eq!(
         fs::read_to_string(&marker).expect("read marker"),
         "10.20.30.40:production"
     );
 
     // 2. Failing pre-connect hook returns a clear error.
-    let err = crate::pty::run_shell_hook("echo boom >&2; exit 7", &env)
+    let err = crate::session_record::run_shell_task("echo boom >&2; exit 7", &env, limit, &never)
         .expect_err("failing hook must return Err");
     assert!(err.contains('7') && err.contains("boom"), "got: {err}");
 

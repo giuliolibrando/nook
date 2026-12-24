@@ -537,6 +537,139 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(store.tabs[0].status).toBe("connected");
   });
 
+  /** Waits until `ready` holds, for work the store does in the background. */
+  const until = (ready: () => boolean) => vi.waitFor(() => expect(ready()).toBe(true));
+
+  it("reconnects and closes the panes of a workspace", async () => {
+    const api = await import("./api");
+    vi.spyOn(api, "checkConnectionHostKeys").mockResolvedValue({ status: "known" } as never);
+    const conns = ["w1", "w2"].map((id) => makeConn({ id, name: id, protocol: "ssh" }));
+    const rdp = makeConn({ id: "w3", name: "w3", protocol: "rdp", domain: "LAB", rdp_disable_nla: true });
+    store.connections = [...conns, rdp];
+    const layout = {
+      type: "split",
+      id: "s1",
+      direction: "vertical",
+      ratio: 50,
+      first: { type: "pane", id: "a" },
+      second: {
+        type: "split",
+        id: "s2",
+        direction: "horizontal",
+        ratio: 50,
+        first: { type: "pane", id: "b" },
+        second: { type: "pane", id: "c" },
+      },
+    } as const;
+    store.tabs = [];
+    let next = 0;
+    vi.mocked(api.spawnConnection).mockImplementation(async (id) => {
+      next += 1;
+      if (id === "w2" && next === 2) throw new Error("no route to host");
+      return { session_id: `pane-${next}`, title: id, command_preview: "ssh", connecting: true };
+    });
+    await store.openWorkspace({
+      id: "ws",
+      name: "Lab",
+      layout: "custom",
+      customLayout: layout,
+      connectionIds: ["w1", "w2", "w3"],
+    } as never);
+    const panes = () => store.tabs[0].workspacePanes!.map((p) => p.tab);
+    expect(panes()[2].desktopConfig).toMatchObject({
+      domain: "LAB",
+      nlaEnabled: false,
+      ignoreCertificate: false,
+    });
+
+    expect(panes()[0].status).toBe("connecting");
+    store.markSessionReady("pane-1");
+    expect(panes()[0].status).toBe("connected");
+    expect(panes()[1]).toMatchObject({ status: "exited", error: "no route to host" });
+
+    expect(await store.reconnectTab(panes()[1].id)).toBe(true);
+    expect(panes()[1]).toMatchObject({ status: "connecting", sessionId: "pane-3" });
+    expect(store.activePane(store.tabs[0])?.id).toBe(panes()[1].id);
+
+    await store.closeTab(panes()[0].id, true);
+    expect(api.closePty).toHaveBeenCalledWith("pane-1");
+    expect(panes().map((t) => t.connectionId)).toEqual(["w2", "w3"]);
+    expect(store.tabs[0].workspaceCustomLayout).toEqual(layout.second);
+  });
+
+  it("starts the same quick connection again on Reconnect and Duplicate", async () => {
+    const api = await import("./api");
+    vi.spyOn(api, "checkQuickConnectHostKey").mockResolvedValue({ status: "known" } as never);
+    const spawn = vi
+      .spyOn(api, "spawnQuickConnect")
+      .mockResolvedValue({ session_id: "q-1", title: "root@srv", command_preview: "ssh" });
+    store.tabs = [];
+    await store.openQuickConnect("root@srv:2222", "ssh", "first");
+    const tab = store.tabs[0];
+    expect(tab.title).toBe("root@srv");
+    expect(JSON.stringify(tab)).not.toContain("first");
+    const args = ["root@srv:2222", 100, 30, "ssh", "typed"];
+    await answering(() => store.reconnectTab(tab.id), { password: "typed" });
+    expect(spawn).toHaveBeenLastCalledWith(...args);
+    await answering(() => store.duplicateTab(store.tabs[0]), { password: "typed" });
+    expect(spawn).toHaveBeenCalledTimes(3);
+    expect(spawn).toHaveBeenLastCalledWith(...args);
+    expect(store.tabs).toHaveLength(2);
+  });
+
+  it("sends a snippet with its values, once confirmed and only after the login", async () => {
+    const api = await import("./api");
+    vi.spyOn(api, "checkConnectionHostKeys").mockResolvedValue({ status: "known" } as never);
+    vi.mocked(api.spawnConnection).mockResolvedValue({
+      session_id: "sn",
+      title: "srv",
+      command_preview: "ssh",
+      connecting: true,
+    });
+    vi.mocked(api.writePty).mockClear();
+    store.tabs = [];
+    const conn = makeConn({ id: "sn-conn", name: "srv", protocol: "ssh" });
+    const snippet = {
+      id: "s",
+      name: "Restart",
+      command: "restart ${unit}",
+      description: null,
+      category: null,
+      tags: [],
+      confirm_before_run: true,
+    };
+    await answering(() => store.executeSnippetOnConnection(conn, snippet), false);
+    expect(store.tabs).toHaveLength(0);
+
+    const running = store.executeSnippetOnConnection(conn, snippet);
+    await until(() => dialogs.current?.kind === "input");
+    dialogs.accept({ unit: "web" });
+    await until(() => dialogs.current?.kind === "confirm");
+    dialogs.accept();
+    await until(() => store.tabs[0]?.sessionId === "sn");
+    expect(api.writePty).not.toHaveBeenCalled();
+    store.markSessionReady("sn");
+    await running;
+    expect(api.writePty).toHaveBeenCalledWith("sn", "restart web\r");
+  });
+
+  it("cancels a connection whose tab is closed while it is being opened", async () => {
+    const api = await import("./api");
+    vi.spyOn(api, "checkConnectionHostKeys").mockResolvedValue({ status: "known" } as never);
+    const cancel = vi.spyOn(api, "cancelLaunch").mockResolvedValue(undefined);
+    let finish: (s: { session_id: string; title: string; command_preview: string }) => void = () => {};
+    vi.mocked(api.spawnConnection).mockReturnValueOnce(new Promise((r) => (finish = r)));
+    store.tabs = [];
+    const opening = store.openConnection(makeConn({ id: "slow", name: "slow", protocol: "ssh" }));
+    await until(() => store.tabs.length === 1);
+    await store.closeTab(store.tabs[0].id, true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    finish({ session_id: "late", title: "slow", command_preview: "ssh" });
+    await opening;
+    expect(api.closePty).toHaveBeenCalledWith("late");
+    expect(store.tabs.some((t) => t.sessionId === "late")).toBe(false);
+  });
+
   it("shows every unknown host key on the way, jump host first, before connecting", async () => {
     const api = await import("./api");
     const hostKey = (name: string, status: "unknown" | "known", jump: boolean) => ({

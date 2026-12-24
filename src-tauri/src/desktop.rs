@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, Response};
 use uuid::Uuid;
 
-use crate::inventory::{append_history, resolve_desktop_connection};
+use crate::inventory::resolve_desktop_connection;
+use crate::session_record::SessionRecord;
 use crate::vault::VaultState;
 
 /// Binary frame packet header tag: RGBA dirty rectangle.
@@ -131,9 +132,14 @@ fn send_vnc_reliable(tx: &VncCommandSender, cmd: VncClientCommand) {
     }
 }
 
+struct DesktopSession {
+    sender: DesktopSender,
+    record: SessionRecord,
+}
+
 /// Manages active embedded RDP and VNC client sessions.
 pub(crate) struct DesktopManager {
-    sessions: Arc<Mutex<HashMap<String, DesktopSender>>>,
+    sessions: Arc<Mutex<HashMap<String, DesktopSession>>>,
 }
 
 impl DesktopManager {
@@ -184,6 +190,7 @@ impl DesktopManager {
             .ok_or_else(|| "RDP client did not expose a command channel".to_string())?;
 
         let session_id = Uuid::new_v4().to_string();
+        let record = SessionRecord::default().with_history(Some(history_entry));
         {
             let mut guard = self
                 .sessions
@@ -191,14 +198,15 @@ impl DesktopManager {
                 .map_err(|_| "Desktop session store lock poisoned".to_string())?;
             guard.insert(
                 session_id.clone(),
-                DesktopSender::Rdp {
-                    tx: cmd_tx.clone(),
-                    view_only: AtomicBool::new(initial_view_only),
+                DesktopSession {
+                    sender: DesktopSender::Rdp {
+                        tx: cmd_tx.clone(),
+                        view_only: AtomicBool::new(initial_view_only),
+                    },
+                    record: record.clone(),
                 },
             );
         }
-
-        append_history(history_entry);
 
         let sessions_ref = Arc::clone(&self.sessions);
         let sid_thread = session_id.clone();
@@ -206,7 +214,7 @@ impl DesktopManager {
         std::thread::Builder::new()
             .name(format!("nook-rdp-{}", &session_id[..8]))
             .spawn(move || {
-                pump_rdp_events(client, &cmd_tx, &on_frame, &on_event);
+                pump_rdp_events(client, &cmd_tx, &on_frame, &on_event, &record);
                 if let Ok(mut guard) = sessions_ref.lock() {
                     guard.remove(&sid_thread);
                 }
@@ -242,6 +250,7 @@ impl DesktopManager {
             .ok_or_else(|| "VNC client did not expose a command channel".to_string())?;
 
         let session_id = Uuid::new_v4().to_string();
+        let record = SessionRecord::default().with_history(Some(history_entry));
         {
             let mut guard = self
                 .sessions
@@ -249,14 +258,15 @@ impl DesktopManager {
                 .map_err(|_| "Desktop session store lock poisoned".to_string())?;
             guard.insert(
                 session_id.clone(),
-                DesktopSender::Vnc {
-                    tx: cmd_tx,
-                    view_only: AtomicBool::new(initial_view_only),
+                DesktopSession {
+                    sender: DesktopSender::Vnc {
+                        tx: cmd_tx,
+                        view_only: AtomicBool::new(initial_view_only),
+                    },
+                    record: record.clone(),
                 },
             );
         }
-
-        append_history(history_entry);
 
         let sessions_ref = Arc::clone(&self.sessions);
         let sid_thread = session_id.clone();
@@ -264,7 +274,7 @@ impl DesktopManager {
         std::thread::Builder::new()
             .name(format!("nook-vnc-{}", &session_id[..8]))
             .spawn(move || {
-                pump_vnc_events(client, &on_frame, &on_event);
+                pump_vnc_events(client, &on_frame, &on_event, &record);
                 if let Ok(mut guard) = sessions_ref.lock() {
                     guard.remove(&sid_thread);
                 }
@@ -289,7 +299,7 @@ impl DesktopManager {
             .lock()
             .map_err(|_| "Desktop session store lock poisoned".to_string())?
             .get(session_id)
-            .map(f);
+            .map(|session| f(&session.sender));
         Ok(out)
     }
 
@@ -558,8 +568,8 @@ impl DesktopManager {
                 .map_err(|_| "Desktop session store lock poisoned".to_string())?;
             guard.remove(session_id)
         };
-        if let Some(sender) = handle {
-            match sender {
+        if let Some(session) = handle {
+            match session.sender {
                 DesktopSender::Rdp { tx, .. } => {
                     let _ = tx.send(RdpClientCommand::Disconnect);
                 }
@@ -573,14 +583,15 @@ impl DesktopManager {
 
     /// Gracefully disconnects every active RDP/VNC session on application exit.
     pub(crate) fn close_all(&self) {
-        let handles: Vec<DesktopSender> = {
+        let handles: Vec<DesktopSession> = {
             let Ok(mut guard) = self.sessions.lock() else {
                 return;
             };
             guard.drain().map(|(_, h)| h).collect()
         };
-        for sender in handles {
-            match sender {
+        for session in handles {
+            session.record.finish(None, None);
+            match session.sender {
                 DesktopSender::Rdp { tx, .. } => {
                     let _ = tx.send(RdpClientCommand::Disconnect);
                 }
@@ -814,6 +825,7 @@ fn pump_rdp_events(
     cmd_tx: &RdpCommandSender,
     on_frame: &Channel<Response>,
     on_event: &Channel<DesktopEvent>,
+    record: &SessionRecord,
 ) {
     let mut last_error: Option<String> = None;
 
@@ -821,6 +833,7 @@ fn pump_rdp_events(
         while let Ok(event) = rx.recv() {
             match event {
                 RdpClientEvent::Connected { width, height } => {
+                    record.mark_ready();
                     let _ = on_event.send(DesktopEvent::Connected {
                         width: u32::from(width),
                         height: u32::from(height),
@@ -909,8 +922,10 @@ fn pump_rdp_events(
                     let _ = on_event.send(DesktopEvent::Error { message: msg });
                 }
                 RdpClientEvent::Disconnected => {
+                    // First, so that the frontend finds the end in the history.
+                    record.finish(None, last_error.clone());
                     let _ = on_event.send(DesktopEvent::Disconnected {
-                        reason: last_error.take(),
+                        reason: last_error.clone(),
                     });
                     break;
                 }
@@ -947,6 +962,7 @@ fn pump_rdp_events(
         }
     }
 
+    record.finish(None, last_error);
     client.disconnect();
 }
 
@@ -954,6 +970,7 @@ fn pump_vnc_events(
     mut client: VncClient,
     on_frame: &Channel<Response>,
     on_event: &Channel<DesktopEvent>,
+    record: &SessionRecord,
 ) {
     let mut last_error: Option<String> = None;
 
@@ -961,6 +978,7 @@ fn pump_vnc_events(
         while let Ok(event) = rx.recv() {
             match event {
                 VncClientEvent::Connected => {
+                    record.mark_ready();
                     let _ = on_event.send(DesktopEvent::Connected {
                         width: 0,
                         height: 0,
@@ -993,8 +1011,10 @@ fn pump_vnc_events(
                     let _ = on_event.send(DesktopEvent::Error { message: msg });
                 }
                 VncClientEvent::Disconnected => {
+                    // First, so that the frontend finds the end in the history.
+                    record.finish(None, last_error.clone());
                     let _ = on_event.send(DesktopEvent::Disconnected {
-                        reason: last_error.take(),
+                        reason: last_error.clone(),
                     });
                     break;
                 }
@@ -1005,6 +1025,7 @@ fn pump_vnc_events(
         }
     }
 
+    record.finish(None, last_error);
     client.disconnect();
 }
 

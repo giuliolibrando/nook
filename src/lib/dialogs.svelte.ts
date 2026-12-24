@@ -21,6 +21,8 @@ export interface InputField {
   name: string;
   label: string;
   initial?: string;
+  /** Hides what is typed. */
+  secret?: boolean;
 }
 
 export interface InputOptions {

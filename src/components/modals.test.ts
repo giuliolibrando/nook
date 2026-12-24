@@ -239,6 +239,9 @@ describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
         started_at: new Date().toISOString(),
         successful: true,
         is_quick_connect: false,
+        ended_at: null,
+        exit_code: null,
+        error_message: null,
       },
     ];
 

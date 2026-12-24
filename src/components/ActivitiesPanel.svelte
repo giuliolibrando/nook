@@ -26,12 +26,13 @@
   }
 
   const activeTunnels = $derived(
-    store.tabs.filter((t) => isTunnelTab(t) && t.status !== "exited"),
+    store.sessionTabs().filter((t) => isTunnelTab(t) && t.status !== "exited"),
   );
 
   const liveSessions = $derived(
-    store.tabs.filter(
+    store.sessionTabs().filter(
       (t) =>
+        t.status !== "exited" &&
         (t.kind === "terminal" || t.kind === "desktop" || t.kind === "sftp" || t.kind === "web") &&
         !isTunnelTab(t),
     ),
@@ -112,8 +113,28 @@
       store.openQuickDesktop(proto, target);
       return;
     }
-    const target = `${item.username ? `${item.username}@` : ""}${item.host}${item.port !== 22 ? `:${item.port}` : ""}`;
-    await store.openQuickConnect(target);
+    const defaultPort = proto === "telnet" ? 23 : 22;
+    const target = `${item.username ? `${item.username}@` : ""}${item.host}${item.port !== defaultPort ? `:${item.port}` : ""}`;
+    await store.openQuickConnect(target, proto);
+  }
+
+  /** How a past session ended: its duration, or why there was none. */
+  function outcome(item: HistoryDto): { text: string; failed: boolean } {
+    if (!item.ended_at) return { text: item.successful ? "" : "Not completed", failed: false };
+    if (!item.successful) return { text: item.error_message ?? "Failed", failed: true };
+    const secs = Math.max(
+      0,
+      Math.round((Date.parse(item.ended_at) - Date.parse(item.started_at)) / 1000),
+    );
+    const lasted =
+      secs < 60
+        ? `${secs}s`
+        : secs < 3600
+          ? `${Math.floor(secs / 60)}m`
+          : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
+    const reason =
+      item.error_message ?? (item.exit_code ? `exit code ${item.exit_code}` : null);
+    return { text: reason ? `${lasted} · ${reason}` : lasted, failed: false };
   }
 
   async function clearAll(): Promise<void> {
@@ -158,7 +179,7 @@
                     class={[
                       "dot",
                       tab.status === "connected" && "connected",
-                      tab.status === "exited" && "exited",
+                      tab.status === "connecting" && "connecting",
                     ]}
                   ></span>
                   <div class="row-text">
@@ -303,6 +324,11 @@
                   <span class="row-sub">
                     {item.protocol.toUpperCase()} · {item.username ? `${item.username}@` : ""}{item.host}:{item.port}
                   </span>
+                  {#if outcome(item).text}
+                    <span class={["row-meta", outcome(item).failed && "failed"]}>
+                      {outcome(item).text}
+                    </span>
+                  {/if}
                 </div>
                 <span class="time">{formatTime(item.started_at)}</span>
               </button>
@@ -483,8 +509,8 @@
     box-shadow: 0 0 6px rgba(56, 211, 153, 0.4);
   }
 
-  .dot.exited {
-    background: var(--status-red);
+  .dot.connecting {
+    background: var(--status-amber);
   }
 
   .tunnel-ico {
@@ -521,6 +547,11 @@
   .row-meta {
     font-size: 10.5px;
     color: var(--text-muted);
+  }
+
+  .row-meta.failed {
+    color: var(--status-red);
+    overflow-wrap: anywhere;
   }
 
   .ok-txt {

@@ -55,6 +55,9 @@ pub(crate) struct HistoryDto {
     pub(crate) started_at: String,
     pub(crate) successful: bool,
     pub(crate) is_quick_connect: bool,
+    pub(crate) ended_at: Option<String>,
+    pub(crate) exit_code: Option<u32>,
+    pub(crate) error_message: Option<String>,
 }
 
 /// Serializable highlight rule DTO for Local Shell & Logs settings.
@@ -501,6 +504,9 @@ pub(crate) fn load_history_with_cm(cm: &ConfigManager) -> Result<Vec<HistoryDto>
             started_at: h.started_at.to_rfc3339(),
             successful: h.successful,
             is_quick_connect: h.connection_id.is_nil(),
+            ended_at: h.ended_at.map(|t| t.to_rfc3339()),
+            exit_code: h.exit_code,
+            error_message: h.error_message,
         })
         .collect())
 }

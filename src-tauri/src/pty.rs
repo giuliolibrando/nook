@@ -17,6 +17,8 @@ use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::session_record::SessionRecord;
+
 /// Optional session log destination attached to a spawned PTY session.
 #[derive(Debug, Clone)]
 pub(crate) struct PtyLogConfig {
@@ -86,55 +88,62 @@ fn open_session_log(cfg: &PtyLogConfig) -> Option<BufWriter<File>> {
     }
 }
 
-fn strip_ansi_bytes(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
-    let mut i = 0;
-    while i < input.len() {
-        if input[i] == 0x1b && i + 1 < input.len() && input[i + 1] == b'[' {
-            i += 2;
-            while i < input.len() && !(0x40..=0x7e).contains(&input[i]) {
-                i += 1;
-            }
-            if i < input.len() {
-                i += 1;
-            }
-        } else if input[i] == 0x1b && i + 1 < input.len() && input[i + 1] == b']' {
-            // Skip OSC sequence terminated by BEL (0x07) or ST (ESC \)
-            i += 2;
-            while i < input.len() {
-                if input[i] == 0x07 {
-                    i += 1;
-                    break;
+/// Removes terminal escape sequences from a stream, however its chunks split them.
+#[derive(Default)]
+struct AnsiStripper {
+    state: AnsiState,
+}
+
+#[derive(Default, Clone, Copy)]
+enum AnsiState {
+    #[default]
+    Text,
+    Escape,
+    /// `ESC (` and the like: one more byte follows.
+    Designation,
+    Csi,
+    /// OSC, DCS, APC and PM, which end with BEL or `ESC \`.
+    ControlString,
+    ControlStringEscape,
+}
+
+impl AnsiStripper {
+    fn strip(&mut self, input: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(input.len());
+        for &byte in input {
+            self.state = match (self.state, byte) {
+                (AnsiState::Text | AnsiState::Escape | AnsiState::Csi, 0x1b) => AnsiState::Escape,
+                (AnsiState::Text, _) => {
+                    out.push(byte);
+                    AnsiState::Text
                 }
-                if input[i] == 0x1b && i + 1 < input.len() && input[i + 1] == b'\\' {
-                    i += 2;
-                    break;
+                (AnsiState::Escape, b'[') => AnsiState::Csi,
+                (AnsiState::Escape, b']' | b'P' | b'_' | b'^') => AnsiState::ControlString,
+                (AnsiState::Escape, 0x20..=0x2f) => AnsiState::Designation,
+                (AnsiState::Csi, 0x20..=0x3f) => AnsiState::Csi,
+                (AnsiState::ControlString | AnsiState::ControlStringEscape, 0x1b) => {
+                    AnsiState::ControlStringEscape
                 }
-                i += 1;
-            }
-        } else {
-            out.push(input[i]);
-            i += 1;
+                (AnsiState::ControlString, 0x07)
+                | (AnsiState::ControlStringEscape, b'\\')
+                | (AnsiState::Escape | AnsiState::Designation | AnsiState::Csi, _) => {
+                    AnsiState::Text
+                }
+                (AnsiState::ControlString | AnsiState::ControlStringEscape, _) => {
+                    AnsiState::ControlString
+                }
+            };
         }
+        out
     }
-    out
 }
 
 fn write_log_chunk(
     writer: &mut BufWriter<File>,
-    chunk: &[u8],
+    data: &[u8],
     timestamps: bool,
-    strip_ansi: bool,
     at_line_start: &mut bool,
 ) {
-    let owned;
-    let data: &[u8] = if strip_ansi {
-        owned = strip_ansi_bytes(chunk);
-        &owned
-    } else {
-        chunk
-    };
-
     if timestamps {
         for &byte in data {
             if byte == b'\r' {
@@ -176,12 +185,16 @@ pub(crate) struct SpawnedSession {
     pub(crate) session_id: String,
     pub(crate) title: String,
     pub(crate) command_preview: String,
+    /// The login is not over yet; `pty:ready` follows.
+    pub(crate) connecting: bool,
+    pub(crate) warning: Option<String>,
 }
 
 /// Initial buffered output and exit status returned atomically by `attach_pty`.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct PtyAttachSnapshot {
     pub(crate) chunks_b64: Vec<String>,
+    pub(crate) ready: bool,
     pub(crate) exited: bool,
     pub(crate) exit_code: Option<u32>,
 }
@@ -221,6 +234,7 @@ impl PtyStreamState {
         self.pending_bytes = 0;
         PtyAttachSnapshot {
             chunks_b64: std::mem::take(&mut self.pending_chunks),
+            ready: false,
             exited: self.exited,
             exit_code: self.exit_code,
         }
@@ -240,81 +254,56 @@ struct SharedSessionMeta {
     writable: bool,
 }
 
-/// Optional shell hook executed once when a PTY session disconnects or closes.
-#[derive(Debug, Clone)]
-pub(crate) struct PostDisconnectHook {
-    pub(crate) command: String,
+/// How to tell that a session has got past its login.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum LoginCheck {
+    /// There is none, or no way to know.
+    #[default]
+    None,
+    /// The program puts the terminal in raw mode once the remote session is open. While `ssh` asks
+    /// for a password or about a host key, the terminal is still in line mode.
+    RawMode,
+    /// As above, but the login itself runs on the other side, as with telnet.
+    RemoteLogin,
+}
+
+impl LoginCheck {
+    pub(crate) fn for_program(program: &str) -> Self {
+        if cfg!(not(unix)) {
+            return Self::None;
+        }
+        match program {
+            "ssh" | "mptcpize" | "mosh" => Self::RawMode,
+            "telnet" => Self::RemoteLogin,
+            _ => Self::None,
+        }
+    }
+}
+
+/// Whether the last line of a telnet session belongs to a login still going on.
+fn awaits_remote_login(output: &str) -> bool {
+    let line = output.rsplit('\n').next().unwrap_or_default().trim();
+    let lower = line.to_lowercase();
+    line.is_empty()
+        || ["login:", "username:", "password:"]
+            .iter()
+            .any(|p| lower.contains(p))
+}
+
+/// A program to run in a terminal, and what belongs to its session.
+#[derive(Default)]
+pub(crate) struct PtyCommand {
+    pub(crate) title: String,
+    pub(crate) program: String,
+    pub(crate) args: Vec<String>,
     pub(crate) env: HashMap<String, String>,
-    ran: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl PostDisconnectHook {
-    pub(crate) fn new(command: String, env: HashMap<String, String>) -> Self {
-        Self {
-            command,
-            env,
-            ran: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        }
-    }
-
-    pub(crate) fn run_once(&self) {
-        if self
-            .ran
-            .compare_exchange(
-                false,
-                true,
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-            )
-            .is_err()
-        {
-            return;
-        }
-        let cmd = self.command.clone();
-        let env = self.env.clone();
-        std::thread::spawn(move || {
-            let _ = run_shell_hook(&cmd, &env);
-        });
-    }
-}
-
-/// Executes a user-configured shell hook (`pre_connect` or `post_disconnect`) with connection env.
-pub(crate) fn run_shell_hook(command: &str, env: &HashMap<String, String>) -> Result<(), String> {
-    let trimmed = command.trim();
-    if trimmed.is_empty() {
-        return Ok(());
-    }
-    #[cfg(windows)]
-    let mut cmd = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", trimmed]);
-        c
-    };
-    #[cfg(not(windows))]
-    let mut cmd = {
-        let mut c = std::process::Command::new("sh");
-        c.args(["-c", trimmed]);
-        c
-    };
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Failed to run task '{trimmed}': {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let code = output
-            .status
-            .code()
-            .map_or_else(|| "signal".to_string(), |c| c.to_string());
-        return Err(if stderr.is_empty() {
-            format!("Task exited with status {code}")
-        } else {
-            format!("Task exited with status {code}: {stderr}")
-        });
-    }
-    Ok(())
+    /// `NAME=value` pairs such as `SSH_ASKPASS` and `_RC_TGT_PW_FILE`.
+    pub(crate) secret_env: Vec<Zeroizing<String>>,
+    /// Temporary secret files, removed as soon as they are no longer needed.
+    pub(crate) cleanup_paths: Vec<PathBuf>,
+    pub(crate) log: Option<PtyLogConfig>,
+    pub(crate) record: SessionRecord,
+    pub(crate) login: LoginCheck,
 }
 
 struct PtySession {
@@ -322,7 +311,7 @@ struct PtySession {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     cleanup_paths: Vec<PathBuf>,
-    post_disconnect: Option<PostDisconnectHook>,
+    record: SessionRecord,
     #[cfg_attr(
         not(unix),
         allow(dead_code, reason = "MCP shared output buffer is read on Unix only")
@@ -394,7 +383,7 @@ fn spawn_pty_reader_thread(
     mut reader: Box<dyn Read + Send>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     thread_cleanup: Vec<PathBuf>,
-    post_disconnect: Option<PostDisconnectHook>,
+    record: SessionRecord,
     log_config: Option<PtyLogConfig>,
     output_buffer: Arc<Mutex<String>>,
     stream_state: Arc<Mutex<PtyStreamState>>,
@@ -407,21 +396,17 @@ fn spawn_pty_reader_thread(
         .spawn(move || {
             let mut buf = [0u8; 4096];
             let mut utf8_carry = Vec::new();
+            let mut ansi = AnsiStripper::default();
             let mut at_line_start = true;
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        let stripped = ansi.strip(&buf[..n]);
                         if let Some(ref mut lw) = log_writer {
-                            write_log_chunk(
-                                lw,
-                                &buf[..n],
-                                log_timestamps,
-                                log_strip_ansi,
-                                &mut at_line_start,
-                            );
+                            let data = if log_strip_ansi { &stripped } else { &buf[..n] };
+                            write_log_chunk(lw, data, log_timestamps, &mut at_line_start);
                         }
-                        let stripped = strip_ansi_bytes(&buf[..n]);
                         let decoded = decode_utf8_streaming(&mut utf8_carry, &stripped);
                         append_shared_text(&output_buffer, &decoded);
                         let encoded = BASE64.encode(&buf[..n]);
@@ -447,14 +432,16 @@ fn spawn_pty_reader_thread(
                 let _ = lw.flush();
             }
             cleanup_secret_files(&thread_cleanup);
-            if let Some(ref hook) = post_disconnect {
-                hook.run_once();
-            }
             let exit_code = child
                 .lock()
                 .ok()
                 .and_then(|mut c| c.wait().ok())
                 .map(|status| status.exit_code());
+            // Before the login, the last line says why it failed.
+            let reason = (!record.is_ready())
+                .then(|| last_line(&output_buffer))
+                .flatten();
+            record.finish(exit_code, reason);
             let should_emit = stream_state
                 .lock()
                 .ok()
@@ -471,6 +458,12 @@ fn spawn_pty_reader_thread(
         })
         .map_err(|e| format!("Failed to start PTY reader thread: {e}"))?;
     Ok(())
+}
+
+fn last_line(output: &Mutex<String>) -> Option<String> {
+    let text = output.lock().ok()?.clone();
+    let line = text.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    Some(line.chars().take(200).collect())
 }
 
 /// How long a secret file stays after `ssh` last read it. A server that offers both
@@ -557,75 +550,42 @@ impl PtyManager {
         rows: u16,
     ) -> Result<SpawnedSession, String> {
         let (program, args, title) = default_shell_command();
-        self.spawn_command_with_log(
+        self.spawn(
             app,
-            title,
-            &program,
-            &args,
-            &HashMap::new(),
-            &[],
-            Vec::new(),
-            None,
-            None,
+            PtyCommand {
+                title,
+                program,
+                args,
+                ..PtyCommand::default()
+            },
             cols,
             rows,
         )
     }
 
-    /// Spawns an arbitrary command (such as `ssh` or a shell) inside a new PTY.
-    ///
-    /// `secret_env` carries `NAME=value` pairs (such as `SSH_ASKPASS` / `_RC_TGT_PW_FILE`),
-    /// and `cleanup_paths` lists temporary secret files removed when the PTY exits or closes.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "PTY spawn takes explicit command, args, env, askpass cleanup paths, and geometry"
+    /// Runs a program such as `ssh` or a shell inside a new PTY.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PTY spawn wires environment, reader and writer handles, and the session threads"
     )]
-    pub(crate) fn spawn_command(
+    pub(crate) fn spawn(
         &self,
         app: &AppHandle,
-        title: String,
-        program: &str,
-        args: &[String],
-        extra_env: &HashMap<String, String>,
-        secret_env: &[Zeroizing<String>],
-        cleanup_paths: Vec<PathBuf>,
+        command: PtyCommand,
         cols: u16,
         rows: u16,
     ) -> Result<SpawnedSession, String> {
-        self.spawn_command_with_log(
-            app,
+        let PtyCommand {
             title,
             program,
             args,
-            extra_env,
+            env: extra_env,
             secret_env,
             cleanup_paths,
-            None,
-            None,
-            cols,
-            rows,
-        )
-    }
-
-    /// Spawns a PTY command with an optional session log file destination.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "PTY spawn takes explicit command, args, env, askpass cleanup paths, log config, and geometry"
-    )]
-    pub(crate) fn spawn_command_with_log(
-        &self,
-        app: &AppHandle,
-        title: String,
-        program: &str,
-        args: &[String],
-        extra_env: &HashMap<String, String>,
-        secret_env: &[Zeroizing<String>],
-        cleanup_paths: Vec<PathBuf>,
-        log_config: Option<PtyLogConfig>,
-        post_disconnect: Option<PostDisconnectHook>,
-        cols: u16,
-        rows: u16,
-    ) -> Result<SpawnedSession, String> {
+            log: log_config,
+            record,
+            login,
+        } = command;
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -639,8 +599,8 @@ impl PtyManager {
                 format!("Failed to open PTY: {e}")
             })?;
 
-        let mut cmd = CommandBuilder::new(program);
-        for arg in args {
+        let mut cmd = CommandBuilder::new(&program);
+        for arg in &args {
             cmd.arg(arg);
         }
 
@@ -650,10 +610,10 @@ impl PtyManager {
         for (k, v) in crate::locale_env::utf8_locale_overrides() {
             cmd.env(k, v);
         }
-        for (k, v) in extra_env {
+        for (k, v) in &extra_env {
             cmd.env(k, v);
         }
-        for entry in secret_env {
+        for entry in &secret_env {
             if let Some((k, v)) = entry.split_once('=') {
                 cmd.env(k, v);
             }
@@ -661,7 +621,7 @@ impl PtyManager {
 
         let child = pair.slave.spawn_command(cmd).map_err(|e| {
             cleanup_secret_files(&cleanup_paths);
-            format_spawn_error(program, &e.to_string())
+            format_spawn_error(&program, &e.to_string())
         })?;
 
         // Close our handle to the slave side so EOF propagates when the child exits.
@@ -678,7 +638,7 @@ impl PtyManager {
 
         let session_id = Uuid::new_v4().to_string();
         let command_preview = if args.is_empty() {
-            program.to_string()
+            program
         } else {
             format!("{program} {}", args.join(" "))
         };
@@ -700,7 +660,7 @@ impl PtyManager {
                     writer: Arc::new(Mutex::new(writer)),
                     child: Arc::clone(&child_arc),
                     cleanup_paths,
-                    post_disconnect: post_disconnect.clone(),
+                    record: record.clone(),
                     output_buffer: Arc::clone(&output_buffer),
                     stream_state: Arc::clone(&stream_state),
                     share: None,
@@ -720,17 +680,90 @@ impl PtyManager {
             reader,
             child_arc,
             thread_cleanup,
-            post_disconnect,
+            record.clone(),
             log_config,
             output_buffer,
             stream_state,
         )?;
+        if login == LoginCheck::None {
+            record.mark_ready();
+        } else {
+            self.watch_login(app.clone(), session_id.clone(), login);
+        }
 
         Ok(SpawnedSession {
             session_id,
             title,
             command_preview,
+            connecting: login != LoginCheck::None,
+            warning: record.warning(),
         })
+    }
+
+    /// Emits `pty:ready` when the login of a session is over.
+    fn watch_login(&self, app: AppHandle, session_id: String, login: LoginCheck) {
+        let manager = self.clone();
+        let watcher = std::thread::Builder::new().name("nook-login-watch".to_string());
+        let started = watcher.spawn(move || {
+            let mut previous = String::new();
+            while let Some((raw_mode, output)) = manager.login_state(&session_id) {
+                let settled = output == previous;
+                if raw_mode
+                    && (login == LoginCheck::RawMode || (settled && !awaits_remote_login(&output)))
+                {
+                    if manager.mark_ready(&session_id) {
+                        let _ = app.emit("pty:ready", session_id);
+                    }
+                    return;
+                }
+                previous = output;
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
+        if let Err(err) = started {
+            tracing::warn!(%err, "The session will keep looking as if it were connecting");
+        }
+    }
+
+    fn mark_ready(&self, session_id: &str) -> bool {
+        self.sessions
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(session_id).map(|s| s.record.clone()))
+            .is_some_and(|record| record.mark_ready())
+    }
+
+    /// Whether the terminal is in raw mode and what it last showed, or `None` once the session is
+    /// over.
+    #[cfg(unix)]
+    fn login_state(&self, session_id: &str) -> Option<(bool, String)> {
+        use nix::sys::termios::LocalFlags;
+        let (raw_mode, output, exited) = {
+            let guard = self.sessions.lock().ok()?;
+            let session = guard.get(session_id)?;
+            let raw_mode = session
+                .master
+                .get_termios()
+                .is_some_and(|t| !t.local_flags.contains(LocalFlags::ICANON));
+            let state = (
+                raw_mode,
+                Arc::clone(&session.output_buffer),
+                Arc::clone(&session.stream_state),
+            );
+            drop(guard);
+            state
+        };
+        if exited.lock().is_ok_and(|state| state.exited) {
+            return None;
+        }
+        let output = output.lock().ok()?.clone();
+        let tail: String = output.chars().rev().take(300).collect();
+        Some((raw_mode, tail.chars().rev().collect()))
+    }
+
+    #[cfg(not(unix))]
+    fn login_state(&self, _session_id: &str) -> Option<(bool, String)> {
+        None
     }
 
     /// Sends raw UTF-8 terminal input bytes to the PTY without holding the global session map lock.
@@ -782,22 +815,24 @@ impl PtyManager {
     /// Atomically attaches a frontend listener to `session_id`, draining any buffered initial
     /// output and returning any already-completed exit status so early output/exits are never lost.
     pub(crate) fn attach(&self, session_id: &str) -> Result<PtyAttachSnapshot, String> {
-        let stream_state = {
+        let (stream_state, record) = {
             let guard = self
                 .sessions
                 .lock()
                 .map_err(|_| "PTY session lock poisoned".to_string())?;
-            let state = guard
+            let found = guard
                 .get(session_id)
-                .map(|s| Arc::clone(&s.stream_state))
+                .map(|s| (Arc::clone(&s.stream_state), s.record.clone()))
                 .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
             drop(guard);
-            state
+            found
         };
-        let mut st = stream_state
+        let mut snapshot = stream_state
             .lock()
-            .map_err(|_| "PTY stream state lock poisoned".to_string())?;
-        Ok(st.attach())
+            .map_err(|_| "PTY stream state lock poisoned".to_string())?
+            .attach();
+        snapshot.ready = record.is_ready();
+        Ok(snapshot)
     }
 
     /// Terminates and removes an active PTY session.
@@ -810,13 +845,12 @@ impl PtyManager {
             guard.remove(session_id)
         };
         if let Some(session) = removed {
+            // First, so that the signal does not count as the session's own exit.
+            session.record.finish(None, None);
             if let Ok(mut child) = session.child.lock() {
                 let _ = child.kill();
             }
             cleanup_secret_files(&session.cleanup_paths);
-            if let Some(ref hook) = session.post_disconnect {
-                hook.run_once();
-            }
         }
         Ok(())
     }
@@ -830,6 +864,7 @@ impl PtyManager {
             guard.drain().map(|(_, s)| s).collect()
         };
         for session in drained {
+            session.record.finish(None, None);
             if let Ok(mut child) = session.child.lock() {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -1174,6 +1209,39 @@ mod secret_reaper_tests {
         std::thread::sleep(ms(900));
         assert!(!unread[0].exists(), "never removed when nothing reads it");
         let _ = std::fs::remove_file(&script);
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::{AnsiStripper, awaits_remote_login};
+
+    #[test]
+    fn escape_sequences_are_removed_wherever_the_stream_is_cut() {
+        let input = "a\x1b[1;32mgreen\x1b[0m \x1b]0;title\x07b\x1b]8;;http://x\x1b\\link \x1b(Bè\n";
+        for size in 1..input.len() {
+            let mut ansi = AnsiStripper::default();
+            let out: Vec<u8> = input
+                .as_bytes()
+                .chunks(size)
+                .flat_map(|chunk| ansi.strip(chunk))
+                .collect();
+            assert_eq!(String::from_utf8_lossy(&out), "agreen blink è\n", "{size}");
+        }
+    }
+
+    #[test]
+    fn a_telnet_login_is_over_only_past_its_prompts() {
+        for waiting in [
+            "",
+            "host login: ",
+            "host login: bob",
+            "Password: ",
+            "Password: \n",
+        ] {
+            assert!(awaits_remote_login(waiting), "{waiting:?}");
+        }
+        assert!(!awaits_remote_login("Last login: today\nbob@host:~$ "));
     }
 }
 

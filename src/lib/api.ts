@@ -5,6 +5,7 @@ import type {
   ClientsToolsDto,
   CloudSyncStatusDto,
   ConnectionDetailDto,
+  ConnectionToolKind,
   ConnectionSecretInfoDto,
   CopyPasswordResultDto,
   CreateDynamicGroupInput,
@@ -232,12 +233,20 @@ export async function spawnConnection(
   connectionId: string,
   cols: number,
   rows: number,
+  launchId: string,
 ): Promise<SpawnedSession> {
   return invoke<SpawnedSession>("spawn_connection", {
     connectionId,
+    launchId,
     cols,
     rows,
   });
+}
+
+/** Stops a connection that `spawnConnection` is still opening, with its pre-connect task. */
+export async function cancelLaunch(launchId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("cancel_launch_cmd", { launchId });
 }
 
 export async function spawnQuickConnect(
@@ -268,11 +277,12 @@ export interface PtyAttachSnapshot {
   chunks_b64: string[];
   exited: boolean;
   exit_code: number | null;
+  ready: boolean;
 }
 
 export async function attachPty(sessionId: string): Promise<PtyAttachSnapshot> {
   if (!isTauriRuntime()) {
-    return { chunks_b64: [], exited: false, exit_code: null };
+    return { chunks_b64: [], exited: false, exit_code: null, ready: true };
   }
   return invoke<PtyAttachSnapshot>("attach_pty", { sessionId });
 }
@@ -311,6 +321,14 @@ export async function onPtyData(cb: (event: PtyDataEvent) => void): Promise<Unli
     return () => {};
   }
   return listen<PtyDataEvent>("pty:data", (ev) => cb(ev.payload));
+}
+
+/** The login of a session is over. */
+export async function onPtyReady(cb: (sessionId: string) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<string>("pty:ready", (ev) => cb(ev.payload));
 }
 
 export async function onPtyExit(cb: (event: PtyExitEvent) => void): Promise<UnlistenFn> {
@@ -871,7 +889,7 @@ export async function readConnectionSessionLogs(connectionId: string): Promise<S
 
 export async function spawnConnectionTool(
   connectionId: string,
-  toolKind: "edit_remote_file" | "setup_key_auth" | "browser_tunnel" | "run_local_script",
+  toolKind: ConnectionToolKind,
   arg: string | null,
   cols: number,
   rows: number,

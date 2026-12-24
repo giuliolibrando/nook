@@ -108,6 +108,10 @@ export interface HistoryDto {
   started_at: string;
   successful: boolean;
   is_quick_connect: boolean;
+  /** Missing while the session is open. */
+  ended_at: string | null;
+  exit_code: number | null;
+  error_message: string | null;
 }
 
 export interface HighlightRuleDto {
@@ -469,7 +473,23 @@ export interface SpawnedSession {
   session_id: string;
   title: string;
   command_preview: string;
+  /** The login is not over yet; `pty:ready` follows. */
+  connecting?: boolean;
+  warning?: string | null;
 }
+
+export type ConnectionToolKind =
+  | "edit_remote_file"
+  | "setup_key_auth"
+  | "browser_tunnel"
+  | "run_local_script";
+
+/** What a terminal tab runs, so that Reconnect and Duplicate start the same thing again. */
+export type SessionLaunch =
+  | { kind: "local" }
+  | { kind: "connection"; connectionId: string }
+  | { kind: "quick"; target: string; protocol: string; usesPassword: boolean }
+  | { kind: "tool"; connectionId: string; toolKind: ConnectionToolKind; arg: string | null };
 
 export interface PtyDataEvent {
   session_id: string;
@@ -790,7 +810,10 @@ export interface AppTab {
   protocol?: string;
   commandPreview?: string;
   status: SessionStatus;
+  /** Why the last attempt to connect failed. */
+  error?: string;
   startedAt?: string;
+  launch?: SessionLaunch;
   desktopConfig?: DesktopTabConfig;
   webConfig?: WebTabConfig;
   pinned?: boolean;
@@ -803,6 +826,7 @@ export interface AppTab {
   workspaceLayout?: WorkspaceLayout;
   workspaceCustomLayout?: CustomLayoutNode;
   workspacePanes?: WorkspacePaneItem[];
+  activePaneId?: string;
 }
 
 export type RailSection =

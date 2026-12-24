@@ -1,6 +1,6 @@
 <script lang="ts">
   import Self from "./WorkspaceCustomTree.svelte";
-  import TerminalView from "./TerminalView.svelte";
+  import TerminalSession from "./TerminalSession.svelte";
   import RemoteDesktopView from "./RemoteDesktopView.svelte";
   import SftpBrowserView from "./SftpBrowserView.svelte";
   import { store } from "../lib/stores.svelte";
@@ -103,17 +103,13 @@
           />
         {:else if leafPane.tab.kind === "sftp"}
           <SftpBrowserView tab={leafPane.tab} {visible} />
-        {:else if leafPane.tab.sessionId}
-          <TerminalView
+        {:else}
+          <TerminalSession
             tab={leafPane.tab}
             {visible}
             focused={visible && focusedPaneId === leafPane.paneId}
             hideMonitoringBar={!store.settings.ui_workspace_show_monitoring_bar}
           />
-        {:else}
-          <div class="ws-pane-placeholder">
-            {leafPane.tab.status === "exited" ? "Connection failed" : "Connecting…"}
-          </div>
         {/if}
       </div>
     </div>

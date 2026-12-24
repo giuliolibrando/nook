@@ -3552,6 +3552,7 @@ dependencies = [
  "chrono",
  "data-encoding",
  "dirs 7.0.0",
+ "nix 0.28.0",
  "portable-pty",
  "reqwest",
  "ring",

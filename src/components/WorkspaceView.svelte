@@ -1,5 +1,5 @@
 <script lang="ts">
-  import TerminalView from "./TerminalView.svelte";
+  import TerminalSession from "./TerminalSession.svelte";
   import RemoteDesktopView from "./RemoteDesktopView.svelte";
   import SftpBrowserView from "./SftpBrowserView.svelte";
   import WorkspaceCustomTree from "./WorkspaceCustomTree.svelte";
@@ -15,7 +15,6 @@
     visible: boolean;
   } = $props();
 
-  let focusedPaneId = $state<string | null>(null);
   let dragState = $state<{
     fromPaneId: string;
     title: string;
@@ -25,6 +24,7 @@
   } | null>(null);
 
   const panes = $derived(tab.workspacePanes ?? []);
+  const focusedPaneId = $derived(store.activePane(tab)?.id ?? null);
   const layout = $derived(tab.workspaceLayout ?? "dual_horizontal");
   const customRoot = $derived(tab.workspaceCustomLayout ?? null);
   const customPaneIdToIndex = $derived(
@@ -32,12 +32,6 @@
       ? new Map(collectPaneIds(customRoot).map((id, idx) => [id, idx]))
       : new Map<string, number>(),
   );
-
-  $effect(() => {
-    if (panes.length > 0 && (!focusedPaneId || !panes.some((p) => p.paneId === focusedPaneId))) {
-      focusedPaneId = panes[0].paneId;
-    }
-  });
 
   function dotClass(status: AppTab["status"]): string {
     if (status === "connected") return "green";
@@ -88,7 +82,7 @@
         dragState = null;
         if (targetPaneId && targetPaneId !== paneId) {
           store.swapWorkspacePanes(tab.id, paneId, targetPaneId);
-          focusedPaneId = paneId;
+          store.setActivePane(tab.id, paneId);
         }
       }
     };
@@ -110,7 +104,7 @@
       {focusedPaneId}
       dragFromPaneId={dragState?.fromPaneId ?? null}
       dragOverPaneId={dragState?.overPaneId ?? null}
-      onfocus={(id) => (focusedPaneId = id)}
+      onfocus={(id) => store.setActivePane(tab.id, id)}
       onstartDrag={startPaneDrag}
     />
   </div>
@@ -128,7 +122,7 @@
         dragState?.overPaneId === pane.paneId && "drop-target",
       ]}
       data-ws-pane-id={pane.paneId}
-      onmousedown={() => (focusedPaneId = pane.paneId)}
+      onmousedown={() => store.setActivePane(tab.id, pane.paneId)}
     >
       <div
         class="ws-pane-bar"
@@ -174,17 +168,13 @@
           />
         {:else if pane.tab.kind === "sftp"}
           <SftpBrowserView tab={pane.tab} {visible} />
-        {:else if pane.tab.sessionId}
-          <TerminalView
+        {:else}
+          <TerminalSession
             tab={pane.tab}
             {visible}
             focused={visible && focusedPaneId === pane.paneId}
             hideMonitoringBar={!store.settings.ui_workspace_show_monitoring_bar}
           />
-        {:else}
-          <div class="ws-pane-placeholder">
-            {pane.tab.status === "exited" ? "Connection failed" : "Connecting…"}
-          </div>
         {/if}
       </div>
     </div>
@@ -409,12 +399,4 @@
     -webkit-user-select: none;
   }
 
-  .ws-pane-placeholder {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 12.5px;
-    color: var(--text-muted);
-  }
 </style>

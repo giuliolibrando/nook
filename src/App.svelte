@@ -5,7 +5,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import WelcomeView from "./components/WelcomeView.svelte";
   import SettingsView from "./components/SettingsView.svelte";
-  import TerminalView from "./components/TerminalView.svelte";
+  import TerminalSession from "./components/TerminalSession.svelte";
   import RemoteDesktopView from "./components/RemoteDesktopView.svelte";
   import SftpBrowserView from "./components/SftpBrowserView.svelte";
   import WebBookmarkView from "./components/WebBookmarkView.svelte";
@@ -260,9 +260,10 @@
           ? store.secondaryTabId
           : store.activeTabId;
       const targetTab = store.tabs.find((t) => t.id === targetId);
-      if (targetTab?.kind === "terminal") {
+      const session = targetTab?.kind === "workspace" ? store.activePane(targetTab) : targetTab;
+      if (session?.kind === "terminal") {
         e.preventDefault();
-        void store.reconnectTab(targetId);
+        void store.reconnectTab(session.id);
         return;
       }
     }
@@ -540,7 +541,7 @@
             {:else if tab.kind === "web"}
               <WebBookmarkView {tab} visible={paneSlot(tab.id) !== "hidden"} />
             {:else}
-              <TerminalView
+              <TerminalSession
                 {tab}
                 visible={paneSlot(tab.id) !== "hidden"}
                 focused={store.splitMode === "none" ? paneSlot(tab.id) === "primary" : store.focusedPane === paneSlot(tab.id)}

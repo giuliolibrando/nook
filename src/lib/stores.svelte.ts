@@ -2,6 +2,7 @@ import {
   DEFAULT_SETTINGS,
   acceptSshHostKey,
   applySshConfigImport,
+  cancelLaunch,
   checkAppUpdate,
   checkConnectionOnline,
   checkConnectionSecret,
@@ -66,6 +67,7 @@ import type {
   AppTab,
   ConnectionDetailDto,
   ConnectionDto,
+  ConnectionToolKind,
   CreateDynamicGroupInput,
   CustomLayoutNode,
   DesktopTabConfig,
@@ -73,6 +75,8 @@ import type {
   GroupTreeNode,
   HistoryDto,
   InventorySnapshot,
+  SessionLaunch,
+  SpawnedSession,
   ProtocolFilter,
   RailSection,
   SaveConnectionInput,
@@ -94,7 +98,7 @@ import type {
   WorkspacePaneItem,
 } from "./types";
 
-import { isValidCustomLayout } from "./customLayout";
+import { collectPaneIds, deletePaneNode, isValidCustomLayout } from "./customLayout";
 import { dialogs } from "./dialogs.svelte";
 
 const WORKSPACES_STORAGE_KEY = "nook.workspaces.v1";
@@ -252,6 +256,10 @@ class NookStore {
   >();
   private recordingBuffers = new Map<string, string[]>();
   private ephemeralDesktopPasswords = new Map<string, string>();
+  private launchCounter = 0;
+  /** Sessions being started, by tab. */
+  private pendingLaunches = new Map<string, string>();
+  private connectionWaiters = new Map<string, (() => void)[]>();
 
   // Tabs & Split View
   tabs = $state<AppTab[]>([
@@ -920,6 +928,18 @@ class NookStore {
     }
   }
 
+  /** The pane of a workspace that the user is working in. */
+  activePane(workspace: AppTab): AppTab | null {
+    const panes = workspace.workspacePanes ?? [];
+    return (panes.find((p) => p.paneId === workspace.activePaneId) ?? panes[0])?.tab ?? null;
+  }
+
+  setActivePane(workspaceTabId: string, paneId: string): void {
+    const workspace = this.tabs.find((t) => t.id === workspaceTabId);
+    if (!workspace || workspace.activePaneId === paneId) return;
+    this.patchTab(workspaceTabId, { activePaneId: paneId });
+  }
+
   private resolveActiveTerminalTarget(): AppTab | null {
     const focusedTabId =
       this.splitMode !== "none" && this.focusedPane === "secondary" && this.secondaryTabId
@@ -930,11 +950,9 @@ class NookStore {
     if (active.kind === "terminal" && active.sessionId && active.status === "connected") {
       return active;
     }
-    if (active.kind === "workspace" && active.workspacePanes) {
-      const pane = active.workspacePanes.find(
-        (p) => p.tab.kind === "terminal" && p.tab.sessionId && p.tab.status === "connected",
-      );
-      return pane?.tab ?? null;
+    if (active.kind === "workspace") {
+      const pane = this.activePane(active);
+      if (pane?.kind === "terminal" && pane.sessionId && pane.status === "connected") return pane;
     }
     return null;
   }
@@ -1484,98 +1502,84 @@ class NookStore {
 
   async openConnectionTool(
     conn: ConnectionDto,
-    toolKind: "edit_remote_file" | "setup_key_auth" | "browser_tunnel" | "run_local_script",
+    toolKind: ConnectionToolKind,
     arg: string | null = null,
   ): Promise<boolean> {
     if (!(await this.ensureConnectionHostKeysTrusted(conn))) return false;
-    try {
-      const spawned = await spawnConnectionTool(conn.id, toolKind, arg, 110, 32);
-      const tabId = `tool-${spawned.session_id}`;
-      this.activateNewTab({
-        id: tabId,
-        kind: "terminal",
-        title: spawned.title,
-        sessionId: spawned.session_id,
-        connectionId: conn.id,
-        protocol: conn.protocol,
-        commandPreview: spawned.command_preview,
-        status: "connected",
-        startedAt: new Date().toISOString(),
-      });
+    const { tabId, started } = await this.openTerminalTab(
+      { kind: "tool", connectionId: conn.id, toolKind, arg },
+      { title: conn.name, protocol: conn.protocol },
+    );
+    if (!started) return false;
 
-      if (toolKind === "browser_tunnel") {
-        const port = (arg ?? "1080").trim() || "1080";
-        const startUrl =
-          this.settings.ui_tunnel_browser_start_url.trim() || "https://ifconfig.me";
-        if (this.settings.ui_open_tunnelled_browser_in_embedded) {
-          this.activateNewTab({
-            id: `web-tunnel-${conn.id}-${Date.now()}`,
-            kind: "web",
-            title: `Browser (${conn.name})`,
+    if (toolKind === "browser_tunnel") {
+      const port = (arg ?? "1080").trim() || "1080";
+      const startUrl =
+        this.settings.ui_tunnel_browser_start_url.trim() || "https://ifconfig.me";
+      if (this.settings.ui_open_tunnelled_browser_in_embedded) {
+        this.activateNewTab({
+          id: `web-tunnel-${conn.id}-${Date.now()}`,
+          kind: "web",
+          title: `Browser (${conn.name})`,
+          connectionId: conn.id,
+          protocol: "web",
+          commandPreview: startUrl,
+          status: "connected",
+          startedAt: new Date().toISOString(),
+          webConfig: {
+            url: startUrl,
             connectionId: conn.id,
-            protocol: "web",
-            commandPreview: startUrl,
-            status: "connected",
-            startedAt: new Date().toISOString(),
-            webConfig: {
-              url: startUrl,
-              connectionId: conn.id,
-              socksPort: port,
-              tunnelTabId: tabId,
-            },
-          });
-        } else {
-          try {
-            await openExternalUrl(startUrl);
-            this.showToast(`SOCKS5 tunnel active on 127.0.0.1:${port} — opened ${startUrl}`);
-          } catch {
-            this.showToast(`SOCKS5 tunnel active on 127.0.0.1:${port}`);
-          }
+            socksPort: port,
+            tunnelTabId: tabId,
+          },
+        });
+      } else {
+        try {
+          await openExternalUrl(startUrl);
+          this.showToast(`SOCKS5 tunnel active on 127.0.0.1:${port} — opened ${startUrl}`);
+        } catch {
+          this.showToast(`SOCKS5 tunnel active on 127.0.0.1:${port}`);
         }
       }
-      return true;
-    } catch (err) {
-      this.showToast(err instanceof Error ? err.message : String(err), "error");
-      return false;
     }
+    return true;
   }
 
   async executeSnippetOnConnection(conn: ConnectionDto, snippet: SnippetDto): Promise<void> {
     const resolvedCommand = await this.resolveSnippetCommand(snippet);
     if (resolvedCommand === null) return;
+    if (!(await this.confirmSnippetRun(snippet, resolvedCommand, conn.name))) return;
 
-    const existing = this.tabs.find(
+    const existing = this.sessionTabs().find(
       (t) =>
         t.kind === "terminal" &&
+        t.launch?.kind !== "tool" &&
         t.connectionId === conn.id &&
         t.sessionId &&
         t.status === "connected",
     );
-    if (existing?.sessionId) {
-      this.selectTab(existing.id);
-      try {
-        await writePty(existing.sessionId, `${resolvedCommand}\n`);
-        this.showToast(`Sent "${snippet.name}" to ${conn.name}`);
-      } catch (err) {
-        this.showToast(err instanceof Error ? err.message : String(err), "error");
+    let tabId = existing?.id ?? null;
+    if (tabId) {
+      this.selectTab(tabId);
+    } else {
+      tabId = await this.openConnection(conn);
+      if (!tabId) return;
+      if (this.findTab(tabId)?.status === "connecting") {
+        this.showToast(`"${snippet.name}" will run once ${conn.name} is connected`);
       }
-      return;
     }
 
-    await this.openConnection(conn);
-    const opened = this.tabs.find(
-      (t) =>
-        t.kind === "terminal" &&
-        t.connectionId === conn.id &&
-        t.sessionId &&
-        t.status === "connected",
-    );
-    if (opened?.sessionId) {
-      const sid = opened.sessionId;
-      setTimeout(() => {
-        void writePty(sid, `${snippet.command}\n`).catch(() => {});
-      }, 900);
-      this.showToast(`Opened ${conn.name} and queued "${snippet.name}"`);
+    // While the user is still logging in, the command would end up in the password prompt.
+    const target = await this.whenConnected(tabId);
+    if (!target?.sessionId) {
+      this.showToast(`"${snippet.name}" was not run: ${conn.name} is not connected`, "error");
+      return;
+    }
+    try {
+      await writePty(target.sessionId, `${resolvedCommand}\r`);
+      this.showToast(`Sent "${snippet.name}" to ${conn.name}`);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
   }
 
@@ -1841,7 +1845,10 @@ class NookStore {
     return { roots, ungrouped: sortConns(ungrouped) };
   }
 
-  selectTab(tabId: string): void {
+  selectTab(id: string): void {
+    const workspace = this.workspaceOf(id);
+    if (workspace) this.setActivePane(workspace.id, id);
+    const tabId = workspace?.id ?? id;
     this.settingsOpen = false;
     if (this.splitMode !== "none" && this.focusedPane === "secondary") {
       if (tabId === this.activeTabId) {
@@ -1858,9 +1865,148 @@ class NookStore {
     this.activeTabId = tabId;
   }
 
+  /** Every session, whether it has a tab of its own or a pane in a workspace. */
+  sessionTabs(): AppTab[] {
+    return this.tabs.flatMap((t) =>
+      t.kind === "workspace" ? (t.workspacePanes ?? []).map((p) => p.tab) : [t],
+    );
+  }
+
+  findTab(tabId: string): AppTab | undefined {
+    return this.tabs.find((t) => t.id === tabId) ?? this.sessionTabs().find((t) => t.id === tabId);
+  }
+
+  private workspaceOf(tabId: string): AppTab | undefined {
+    return this.tabs.find((t) => t.workspacePanes?.some((p) => p.tab.id === tabId));
+  }
+
+  /** Changes a tab, or the tab inside a workspace pane. */
+  private patchTab(tabId: string, patch: Partial<AppTab>): void {
+    this.tabs = this.tabs.map((t) => {
+      if (t.id === tabId) return { ...t, ...patch };
+      if (!t.workspacePanes?.some((p) => p.tab.id === tabId)) return t;
+      return {
+        ...t,
+        workspacePanes: t.workspacePanes.map((p) =>
+          p.tab.id === tabId ? { ...p, tab: { ...p.tab, ...patch } } : p,
+        ),
+      };
+    });
+    if (patch.status && patch.status !== "connecting") this.settleWaiters(tabId);
+  }
+
+  private settleWaiters(tabId: string): void {
+    const waiters = this.connectionWaiters.get(tabId) ?? [];
+    this.connectionWaiters.delete(tabId);
+    for (const settle of waiters) settle();
+  }
+
+  /** Waits until a session is past its login; `null` when it ended before that. */
+  private async whenConnected(tabId: string): Promise<AppTab | null> {
+    if (this.findTab(tabId)?.status === "connecting") {
+      await new Promise<void>((settle) => {
+        this.connectionWaiters.set(tabId, [...(this.connectionWaiters.get(tabId) ?? []), settle]);
+      });
+    }
+    const tab = this.findTab(tabId);
+    return tab?.status === "connected" ? tab : null;
+  }
+
+  /** Opens a tab that is still connecting, then starts its session. */
+  private async openTerminalTab(
+    launch: SessionLaunch,
+    { title, protocol }: { title: string; protocol: string },
+    password: string | null = null,
+  ): Promise<{ tabId: string; started: boolean }> {
+    const tabId = `pty-${this.nextLaunchId()}`;
+    this.activateNewTab({
+      id: tabId,
+      kind: "terminal",
+      title,
+      protocol,
+      connectionId: "connectionId" in launch ? launch.connectionId : undefined,
+      status: "connecting",
+      startedAt: new Date().toISOString(),
+      launch,
+    });
+    return { tabId, started: await this.startSession(tabId, launch, password) };
+  }
+
+  private nextLaunchId(): string {
+    this.launchCounter += 1;
+    return `${Date.now().toString(36)}-${this.launchCounter}`;
+  }
+
+  private spawn(
+    launch: SessionLaunch,
+    launchId: string,
+    password: string | null,
+  ): Promise<SpawnedSession> {
+    switch (launch.kind) {
+      case "local":
+        return spawnLocalShell(100, 30);
+      case "connection":
+        return spawnConnection(launch.connectionId, 100, 30, launchId);
+      case "quick":
+        return spawnQuickConnect(launch.target, 100, 30, launch.protocol, password);
+      case "tool":
+        return spawnConnectionTool(launch.connectionId, launch.toolKind, launch.arg, 110, 32);
+    }
+  }
+
+  /** Starts the session of a tab already on screen; a failure is shown in the tab. */
+  private async startSession(
+    tabId: string,
+    launch: SessionLaunch,
+    password: string | null = null,
+  ): Promise<boolean> {
+    const launchId = this.nextLaunchId();
+    this.pendingLaunches.set(tabId, launchId);
+    this.patchTab(tabId, { status: "connecting", error: undefined });
+    const isCurrent = (): boolean => this.pendingLaunches.get(tabId) === launchId;
+    try {
+      const spawned = await this.spawn(launch, launchId, password);
+      if (!isCurrent()) {
+        // Closed or cancelled meanwhile.
+        await closePty(spawned.session_id).catch(() => {});
+        return false;
+      }
+      this.pendingLaunches.delete(tabId);
+      const isFirst = !this.findTab(tabId)?.sessionId;
+      this.patchTab(tabId, {
+        sessionId: spawned.session_id,
+        commandPreview: spawned.command_preview,
+        status: spawned.connecting ? "connecting" : "connected",
+        startedAt: new Date().toISOString(),
+        ...(isFirst ? { title: spawned.title } : {}),
+      });
+      if (spawned.warning) this.showToast(spawned.warning, "error");
+      return true;
+    } catch (err) {
+      if (!isCurrent()) return false;
+      this.pendingLaunches.delete(tabId);
+      this.patchTab(tabId, {
+        status: "exited",
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    } finally {
+      this.persistSessionRestoreSnapshot();
+      void this.loadHistory();
+    }
+  }
+
+  private cancelPendingLaunch(tabId: string): void {
+    const launchId = this.pendingLaunches.get(tabId);
+    if (!launchId) return;
+    this.pendingLaunches.delete(tabId);
+    void cancelLaunch(launchId).catch(() => {});
+  }
+
   /** Brings a session tab to the front and moves keyboard focus into it. */
   focusTab(tabId: string): void {
     this.selectTab(tabId);
+    if (!this.findTab(tabId)) return;
     this.focusRequest = { tabId, nonce: (this.focusRequest?.nonce ?? 0) + 1 };
   }
 
@@ -2314,18 +2460,7 @@ class NookStore {
             protocol: proto,
             status: "connecting",
             startedAt: new Date().toISOString(),
-            desktopConfig: {
-              connectionId: conn.id,
-              protocol: proto,
-              host: conn.host,
-              port: conn.port,
-              username: conn.username,
-              domain: null,
-              ignoreCertificate: true,
-              nlaEnabled: true,
-              viewOnly: false,
-              scaleToFit: true,
-            },
+            desktopConfig: this.desktopConfigOf(conn, proto),
           },
         };
       }
@@ -2340,6 +2475,7 @@ class NookStore {
           protocol: conn.protocol,
           status: "connecting",
           startedAt: new Date().toISOString(),
+          launch: { kind: "connection", connectionId: conn.id },
         },
       };
     });
@@ -2354,6 +2490,7 @@ class NookStore {
       workspaceLayout: ws.layout,
       workspaceCustomLayout: ws.customLayout,
       workspacePanes: panes,
+      activePaneId: panes[0].paneId,
     };
     this.activateNewTab(tab);
 
@@ -2362,46 +2499,31 @@ class NookStore {
     }
 
     await Promise.all(
-      panes.map(async (pane) => {
-        if (pane.tab.kind !== "terminal") return;
-        try {
-          const spawned = await spawnConnection(pane.connectionId, 80, 24);
-          this.updateWorkspacePane(tabId, pane.paneId, {
-            sessionId: spawned.session_id,
-            commandPreview: spawned.command_preview,
-            status: "connected",
-          });
-        } catch (err) {
-          this.updateWorkspacePane(tabId, pane.paneId, { status: "exited" });
-          this.showToast(
-            `${pane.tab.title}: ${err instanceof Error ? err.message : String(err)}`,
-            "error",
-          );
-        }
-      }),
+      panes.map(({ tab: pane }) =>
+        pane.launch ? this.startSession(pane.id, pane.launch) : Promise.resolve(true),
+      ),
     );
   }
 
-  private updateWorkspacePane(
-    workspaceTabId: string,
-    paneId: string,
-    patch: Partial<AppTab>,
-  ): void {
-    this.tabs = this.tabs.map((t) => {
-      if (t.id !== workspaceTabId || !t.workspacePanes) return t;
-      return {
-        ...t,
-        workspacePanes: t.workspacePanes.map((p) =>
-          p.paneId === paneId ? { ...p, tab: { ...p.tab, ...patch } } : p,
-        ),
-      };
-    });
+  private desktopConfigOf(conn: ConnectionDto, protocol: "rdp" | "vnc"): DesktopTabConfig {
+    return {
+      connectionId: conn.id,
+      protocol,
+      host: conn.host,
+      port: conn.port,
+      username: conn.username,
+      domain: conn.domain,
+      ignoreCertificate: conn.rdp_ignore_cert,
+      nlaEnabled: !conn.rdp_disable_nla,
+      viewOnly: conn.view_only,
+      scaleToFit: conn.vnc_scaling,
+    };
   }
 
   swapWorkspacePanes(workspaceTabId: string, fromPaneId: string, toPaneId: string): void {
     if (fromPaneId === toPaneId) return;
     let updatedWorkspaceId: string | undefined;
-    let nextConnectionOrder: string[] | null = null;
+    let nextConnectionOrder: string[] = [];
 
     this.tabs = this.tabs.map((t) => {
       if (t.id !== workspaceTabId || !t.workspacePanes) return t;
@@ -2418,11 +2540,14 @@ class NookStore {
     });
 
     // Persist the new pane order on the saved workspace so future launches keep it.
-    if (updatedWorkspaceId && nextConnectionOrder) {
+    if (updatedWorkspaceId) {
       const order = nextConnectionOrder;
       this.commitWorkspaces(
         this.workspaces.map((w) =>
-          w.id === updatedWorkspaceId ? { ...w, connectionIds: order } : w,
+          // After a pane has been closed, the open ones are not the whole workspace.
+          w.id === updatedWorkspaceId && w.connectionIds.length === order.length
+            ? { ...w, connectionIds: order }
+            : w,
         ),
       );
     }
@@ -2446,68 +2571,45 @@ class NookStore {
   }
 
   async openLocalShell(): Promise<void> {
-    try {
-      const spawned = await spawnLocalShell(100, 30);
-      const tab: AppTab = {
-        id: `pty-${spawned.session_id}`,
-        kind: "terminal",
-        title: spawned.title,
-        sessionId: spawned.session_id,
-        protocol: "local",
-        commandPreview: spawned.command_preview,
-        status: "connected",
-        startedAt: new Date().toISOString(),
-      };
-      this.activateNewTab(tab);
-    } catch (err) {
-      this.showToast(err instanceof Error ? err.message : String(err), "error");
-    }
+    await this.openTerminalTab({ kind: "local" }, { title: "Local Shell", protocol: "local" });
   }
 
-  async openConnection(conn: ConnectionDto, forceNew = false): Promise<void> {
+  /** Opens a connection, or shows its open session. Returns the tab it is in. */
+  async openConnection(conn: ConnectionDto, forceNew = false): Promise<string | null> {
     this.selectedConnectionId = conn.id;
 
     if (conn.protocol === "web") {
       this.openWebBookmark(conn);
-      return;
+      return null;
     }
 
     if (!forceNew && !this.settings.ui_double_click_opens_new_session && conn.protocol !== "sftp") {
       const existing = this.tabs.find(
-        (t) => t.connectionId === conn.id && t.kind !== "sftp" && t.status !== "exited",
+        (t) => t.connectionId === conn.id && t.kind !== "sftp" &&
+          t.launch?.kind !== "tool" &&
+          t.status !== "exited",
       );
       if (existing) {
         this.selectTab(existing.id);
-        return;
+        return existing.id;
       }
     }
 
-    if (!(await this.ensureConnectionHostKeysTrusted(conn))) return;
+    if (!(await this.ensureConnectionHostKeysTrusted(conn))) return null;
 
     const unlocked = await this.ensureConnectionVaultUnlocked(
       conn,
       `connect to "${conn.name}"`,
     );
-    if (!unlocked) return;
+    if (!unlocked) return null;
 
     if (conn.protocol === "sftp") {
       this.openSftpBrowser(conn);
-      return;
+      return null;
     }
 
     if (conn.protocol === "rdp" || conn.protocol === "vnc") {
-      const desktopConfig: DesktopTabConfig = {
-        connectionId: conn.id,
-        protocol: conn.protocol,
-        host: conn.host,
-        port: conn.port,
-        username: conn.username,
-        domain: conn.domain,
-        ignoreCertificate: conn.rdp_ignore_cert,
-        nlaEnabled: !conn.rdp_disable_nla,
-        viewOnly: conn.view_only,
-        scaleToFit: conn.vnc_scaling,
-      };
+      const desktopConfig = this.desktopConfigOf(conn, conn.protocol);
       const tab: AppTab = {
         id: `desktop-${conn.id}-${Date.now()}`,
         kind: "desktop",
@@ -2520,27 +2622,14 @@ class NookStore {
         desktopConfig,
       };
       this.activateNewTab(tab);
-      return;
+      return tab.id;
     }
 
-    try {
-      const spawned = await spawnConnection(conn.id, 100, 30);
-      const tab: AppTab = {
-        id: `pty-${spawned.session_id}`,
-        kind: "terminal",
-        title: spawned.title,
-        connectionId: conn.id,
-        sessionId: spawned.session_id,
-        protocol: conn.protocol,
-        commandPreview: spawned.command_preview,
-        status: "connected",
-        startedAt: new Date().toISOString(),
-      };
-      this.activateNewTab(tab);
-      void this.loadHistory();
-    } catch (err) {
-      this.showToast(err instanceof Error ? err.message : String(err), "error");
-    }
+    const opened = await this.openTerminalTab(
+      { kind: "connection", connectionId: conn.id },
+      { title: conn.name, protocol: conn.protocol },
+    );
+    return opened.tabId;
   }
 
   openSftpBrowser(conn: ConnectionDto): void {
@@ -2690,7 +2779,7 @@ class NookStore {
     tabId: string,
     patch: { sessionId?: string | undefined; status?: SessionStatus; commandPreview?: string },
   ): void {
-    this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, ...patch } : t));
+    this.patchTab(tabId, patch);
   }
 
   async openQuickConnect(
@@ -2698,100 +2787,105 @@ class NookStore {
     protocol = "ssh",
     password: string | null = null,
   ): Promise<boolean> {
-    try {
+    if (
+      (protocol === "ssh" || protocol === "mosh") &&
+      !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)))
+    ) {
+      return false;
+    }
+    this.quickConnectOpen = false;
+    const { started } = await this.openTerminalTab(
+      { kind: "quick", target, protocol, usesPassword: Boolean(password) },
+      { title: target, protocol },
+      password,
+    );
+    return started;
+  }
+
+  private tabOfSession(sessionId: string): AppTab | undefined {
+    return this.sessionTabs().find((t) => t.sessionId === sessionId);
+  }
+
+  /** The login of a session is over. */
+  markSessionReady(sessionId: string): void {
+    const tab = this.tabOfSession(sessionId);
+    if (tab?.status !== "connecting") return;
+    this.patchTab(tab.id, { status: "connected" });
+    void this.loadHistory();
+  }
+
+  markSessionExited(sessionId: string): void {
+    const tab = this.tabOfSession(sessionId);
+    if (!tab) return;
+    this.patchTab(tab.id, { status: "exited" });
+    void this.loadHistory();
+  }
+
+  /** What must be settled with the user before a terminal session starts again. */
+  private async prepareLaunch(
+    launch: SessionLaunch,
+    action: "connect" | "reconnect",
+  ): Promise<{ password: string | null } | null> {
+    if (launch.kind === "local") return { password: null };
+    if (launch.kind === "quick") {
+      const { target, protocol, usesPassword } = launch;
       if (
         (protocol === "ssh" || protocol === "mosh") &&
         !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)))
       ) {
-        return false;
+        return null;
       }
-      const spawned = await spawnQuickConnect(target, 100, 30, protocol, password);
-      const tab: AppTab = {
-        id: `pty-${spawned.session_id}`,
-        kind: "terminal",
-        title: spawned.title,
-        sessionId: spawned.session_id,
-        protocol,
-        commandPreview: spawned.command_preview,
-        status: "connected",
-        startedAt: new Date().toISOString(),
-      };
-      this.activateNewTab(tab);
-      this.quickConnectOpen = false;
-      void this.loadHistory();
-      return true;
-    } catch (err) {
-      this.showToast(err instanceof Error ? err.message : String(err), "error");
-      return false;
+      if (!usesPassword) return { password: null };
+      const values = await dialogs.input({
+        title: `Password for ${target}`,
+        message: "Nook does not keep the passwords typed in Quick Connect.",
+        fields: [{ name: "password", label: "Password", secret: true }],
+        confirmLabel: action === "connect" ? "Connect" : "Reconnect",
+      });
+      return values && { password: values.password || null };
     }
+    const conn = this.connections.find((c) => c.id === launch.connectionId);
+    if (conn) {
+      if (!(await this.ensureConnectionHostKeysTrusted(conn))) return null;
+      if (!(await this.ensureConnectionVaultUnlocked(conn, `${action} to "${conn.name}"`))) {
+        return null;
+      }
+    }
+    return { password: null };
   }
 
-  markSessionExited(sessionId: string): void {
-    this.tabs = this.tabs.map((t) => {
-      if (t.sessionId === sessionId) {
-        return { ...t, status: "exited" };
-      }
-      if (t.workspacePanes?.some((p) => p.tab.sessionId === sessionId)) {
-        return {
-          ...t,
-          workspacePanes: t.workspacePanes.map((p) =>
-            p.tab.sessionId === sessionId ? { ...p, tab: { ...p.tab, status: "exited" } } : p,
-          ),
-        };
-      }
-      return t;
-    });
+  private launchOf(tab: AppTab): SessionLaunch {
+    if (tab.launch) return tab.launch;
+    if (tab.connectionId) return { kind: "connection", connectionId: tab.connectionId };
+    if (tab.protocol === "local") return { kind: "local" };
+    return {
+      kind: "quick",
+      target: tab.title,
+      protocol: tab.protocol ?? "ssh",
+      usesPassword: false,
+    };
   }
 
   async reconnectTab(tabId: string): Promise<boolean> {
-    const tab = this.tabs.find((t) => t.id === tabId);
-    if (!tab || tab.kind !== "terminal") return false;
+    const tab = this.findTab(tabId);
+    if (!tab || tab.kind !== "terminal" || this.pendingLaunches.has(tabId)) return false;
 
-    if (tab.sessionId) {
+    const launch = this.launchOf(tab);
+    const prepared = await this.prepareLaunch(launch, "reconnect");
+    const current = this.findTab(tabId);
+    if (!prepared || !current) return false;
+
+    if (current.sessionId) {
       try {
-        await stopMonitoring(tab.sessionId);
-        await closePty(tab.sessionId);
+        await stopMonitoring(current.sessionId);
+        await closePty(current.sessionId);
       } catch {
         // Ignore already-closed session.
       }
     }
-
-    try {
-      let spawned: { session_id: string; title: string; command_preview: string };
-      if (tab.connectionId) {
-        const conn = this.connections.find((c) => c.id === tab.connectionId);
-        if (conn) {
-          if (!(await this.ensureConnectionHostKeysTrusted(conn))) return false;
-          const unlocked = await this.ensureConnectionVaultUnlocked(
-            conn,
-            `reconnect to "${conn.name}"`,
-          );
-          if (!unlocked) return false;
-        }
-        spawned = await spawnConnection(tab.connectionId, 100, 30);
-      } else if (tab.protocol === "local") {
-        spawned = await spawnLocalShell(100, 30);
-      } else {
-        spawned = await spawnQuickConnect(tab.title, 100, 30, tab.protocol || "ssh", null);
-      }
-
-      this.tabs = this.tabs.map((t) =>
-        t.id === tabId
-          ? {
-              ...t,
-              sessionId: spawned.session_id,
-              commandPreview: spawned.command_preview,
-              status: "connected",
-              startedAt: new Date().toISOString(),
-            }
-          : t,
-      );
-      this.focusTab(tabId);
-      return true;
-    } catch (err) {
-      this.showToast(err instanceof Error ? err.message : String(err), "error");
-      return false;
-    }
+    if (!(await this.startSession(tabId, launch, prepared.password))) return false;
+    this.focusTab(tabId);
+    return true;
   }
 
   private liveSessionCount(tabs: AppTab[]): number {
@@ -2846,10 +2940,10 @@ class NookStore {
     }
   }
 
-  async closeTab(tabId: string, skipConfirm = false): Promise<void> {
-    const tab = this.tabs.find((t) => t.id === tabId);
-    if (!tab) return;
-    if (!skipConfirm && !(await this.confirmClosingTabs([tab]))) return;
+  /** Ends what a tab runs and forgets what was kept for it. */
+  private async endSession(tab: AppTab): Promise<void> {
+    this.cancelPendingLaunch(tab.id);
+    this.settleWaiters(tab.id);
     if (tab.sessionId) {
       try {
         if (tab.kind === "desktop") {
@@ -2862,25 +2956,41 @@ class NookStore {
         // Ignore already-closed session errors.
       }
     }
+    this.terminalHandles.delete(tab.id);
+    this.recordingBuffers.delete(tab.id);
+  }
 
-    if (tab.workspacePanes) {
-      for (const pane of tab.workspacePanes) {
-        if (pane.tab.sessionId) {
-          try {
-            if (pane.tab.kind === "desktop") {
-              await closeDesktopSession(pane.tab.sessionId);
-            } else {
-              await stopMonitoring(pane.tab.sessionId);
-              await closePty(pane.tab.sessionId);
-            }
-          } catch {
-            // Ignore already-closed child session errors.
-          }
-        }
-        this.terminalHandles.delete(pane.tab.id);
-        this.recordingBuffers.delete(pane.tab.id);
-      }
+  private async closeWorkspacePane(workspaceTabId: string, paneTab: AppTab): Promise<void> {
+    const workspace = this.tabs.find((t) => t.id === workspaceTabId);
+    const panes = workspace?.workspacePanes ?? [];
+    const idx = panes.findIndex((p) => p.tab.id === paneTab.id);
+    if (!workspace || idx === -1) return;
+    if (panes.length === 1) {
+      await this.closeTab(workspaceTabId, true);
+      return;
     }
+    const layout = workspace.workspaceCustomLayout;
+    const leafId = layout && collectPaneIds(layout)[idx];
+    this.patchTab(workspaceTabId, {
+      workspacePanes: panes.filter((p) => p.tab.id !== paneTab.id),
+      ...(leafId ? { workspaceCustomLayout: deletePaneNode(layout, leafId) } : {}),
+    });
+    await this.endSession(paneTab);
+    void this.loadHistory();
+  }
+
+  async closeTab(tabId: string, skipConfirm = false): Promise<void> {
+    const tab = this.findTab(tabId);
+    if (!tab) return;
+    if (!skipConfirm && !(await this.confirmClosingTabs([tab]))) return;
+    const workspace = this.workspaceOf(tabId);
+    if (workspace) {
+      await this.closeWorkspacePane(workspace.id, tab);
+      return;
+    }
+    await this.endSession(tab);
+    for (const pane of tab.workspacePanes ?? []) await this.endSession(pane.tab);
+    void this.loadHistory();
 
     const idx = this.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
@@ -2904,8 +3014,6 @@ class NookStore {
     }
 
     this.tabs = nextTabs;
-    this.terminalHandles.delete(tabId);
-    this.recordingBuffers.delete(tabId);
     if (this.activeTabId === tabId) {
       const fallback = nextTabs[Math.max(0, idx - 1)];
       this.activeTabId = fallback.id;
@@ -3157,7 +3265,18 @@ class NookStore {
   }
 
   async duplicateTab(tab: AppTab): Promise<void> {
-    if (tab.connectionId) {
+    if (tab.kind === "terminal") {
+      const launch = this.launchOf(tab);
+      const prepared = await this.prepareLaunch(launch, "connect");
+      if (!prepared) return;
+      await this.openTerminalTab(
+        launch,
+        { title: tab.title, protocol: tab.protocol ?? "ssh" },
+        prepared.password,
+      );
+      return;
+    }
+    if (tab.connectionId && tab.kind !== "web") {
       const conn = this.connections.find((c) => c.id === tab.connectionId);
       if (conn) {
         if (tab.kind === "sftp") {
@@ -3168,11 +3287,37 @@ class NookStore {
         return;
       }
     }
-    if (tab.kind === "terminal") {
-      await this.openLocalShell();
+    if (tab.kind === "desktop" && tab.desktopConfig) {
+      this.activateNewTab({
+        ...this.freshTab(tab),
+        id: `desktop-quick-${this.nextLaunchId()}`,
+        status: "connecting",
+      });
+    } else if (tab.kind === "web" && tab.webConfig) {
+      this.activateNewTab({
+        ...this.freshTab(tab),
+        id: `web-${this.nextLaunchId()}`,
+        status: "connecting",
+      });
     } else {
       this.showToast("This tab cannot be duplicated", "error");
     }
+  }
+
+  /** A copy of a tab without the state of its session. */
+  private freshTab(tab: AppTab): AppTab {
+    return {
+      id: tab.id,
+      kind: tab.kind,
+      title: tab.title,
+      connectionId: tab.connectionId,
+      protocol: tab.protocol,
+      commandPreview: tab.commandPreview,
+      status: tab.status,
+      startedAt: new Date().toISOString(),
+      desktopConfig: tab.desktopConfig,
+      webConfig: tab.webConfig,
+    };
   }
 
   async closeOtherTabs(keepTabId: string): Promise<void> {

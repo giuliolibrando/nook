@@ -738,10 +738,16 @@ fn apply_automation(conn: &mut Connection, input: &ConnectionDetailDto) {
         })
         .collect();
 
-    conn.pre_connect_task =
-        non_empty(input.pre_connect_command.clone()).map(ConnectionTask::new_pre_connect);
-    conn.post_disconnect_task =
-        non_empty(input.post_disconnect_command.clone()).map(ConnectionTask::new_post_disconnect);
+    conn.pre_connect_task = edited_task(
+        conn.pre_connect_task.take(),
+        input.pre_connect_command.clone(),
+        ConnectionTask::new_pre_connect,
+    );
+    conn.post_disconnect_task = edited_task(
+        conn.post_disconnect_task.take(),
+        input.post_disconnect_command.clone(),
+        ConnectionTask::new_post_disconnect,
+    );
     conn.postpend = non_empty(input.output_filter_command.clone()).map(|raw| {
         let mut parts = crate::pty::split_shell_words(&raw).into_iter();
         let command = parts.next().unwrap_or_default();
@@ -752,6 +758,20 @@ fn apply_automation(conn: &mut Connection, input: &ConnectionDetailDto) {
             enabled: input.output_filter_enabled,
         }
     });
+}
+
+/// Applies the command from the form, keeping the conditions, time limit and failure handling of
+/// the task, which the form does not show.
+fn edited_task(
+    current: Option<ConnectionTask>,
+    command: Option<String>,
+    new: fn(String) -> ConnectionTask,
+) -> Option<ConnectionTask> {
+    let command = non_empty(command)?;
+    Some(match current {
+        Some(task) => ConnectionTask { command, ..task },
+        None => new(command),
+    })
 }
 
 fn resolve_saved_secret_backend(

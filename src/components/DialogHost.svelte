@@ -82,7 +82,7 @@
             <label class="dlg-field">
               <span>{field.label}</span>
               <input
-                type="text"
+                type={field.secret ? "password" : "text"}
                 autocomplete="off"
                 autocapitalize="off"
                 spellcheck="false"

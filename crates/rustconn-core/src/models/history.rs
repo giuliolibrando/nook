@@ -33,6 +33,9 @@ pub struct ConnectionHistoryEntry {
     pub error_message: Option<String>,
     /// Session duration in seconds (calculated when ended)
     pub duration_seconds: Option<i64>,
+    /// Exit code of the session's program, when it ran one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<u32>,
 }
 
 impl ConnectionHistoryEntry {
@@ -59,6 +62,7 @@ impl ConnectionHistoryEntry {
             successful: true,
             error_message: None,
             duration_seconds: None,
+            exit_code: None,
         }
     }
 

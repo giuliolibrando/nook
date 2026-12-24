@@ -225,6 +225,12 @@ pub(crate) async fn asks_no_host_key_question(ssh_args: &[String]) -> bool {
     }
 }
 
+/// The address `ssh` connects to, or `None` when it goes through a proxy.
+pub(crate) async fn direct_address(ssh_args: &[String]) -> Option<(String, u16)> {
+    let config = EffectiveConfig::resolve(ssh_args).await.ok()?;
+    (!config.has_proxy).then_some((config.host, config.port))
+}
+
 /// The options that make `ssh` stop after the key check, writing a new key to `scratch`.
 fn probe_options(scratch: &Path, config: &EffectiveConfig) -> Vec<String> {
     let quoted: Vec<String> = std::iter::once(scratch.display().to_string())

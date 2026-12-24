@@ -28,11 +28,15 @@ mod jump_proxy;
 mod locale_env;
 mod ops;
 mod pty;
+mod session_record;
 mod settings_ext;
 mod sftp_browser;
 mod terminal_share_bridge;
 mod vault;
 mod web_probe;
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use config_migration::{LegacyDirs, migrate_legacy_rustconn_config};
 use conn_detail::{
@@ -46,30 +50,30 @@ use extras::{
     load_history, load_scripts, load_settings, load_snippets, preview_ssh_config_import,
     save_script, save_settings, save_snippet,
 };
-use host_key::{PendingHostKeys, SshHostKeyCheckDto, asks_no_host_key_question, check_host_keys};
+use host_key::{
+    PendingHostKeys, SshHostKeyCheckDto, asks_no_host_key_question, check_host_keys, direct_address,
+};
 use importers::{
     ImportSourceDto, list_import_sources, pick_directory, pick_import_file, run_import_source,
     save_text_file,
 };
 use inventory::{
-    InventorySnapshot, SaveConnectionInput, append_history, connection_command_preview,
-    create_group, delete_connection, delete_group, duplicate_connection,
-    duplicate_connection_range, load_inventory, move_connection, parse_quick_connect,
-    rename_connection, resolve_connection_launch, resolve_connection_tool_launch,
-    resolve_host_key_launch, save_connection, set_group_expanded, toggle_connection_favorite,
-    update_group,
+    InventorySnapshot, SaveConnectionInput, connection_command_preview, create_group,
+    delete_connection, delete_group, duplicate_connection, duplicate_connection_range,
+    load_inventory, move_connection, parse_quick_connect, rename_connection,
+    resolve_connection_launch, resolve_connection_tool_launch, resolve_host_key_launch,
+    save_connection, set_group_expanded, toggle_connection_favorite, update_group,
 };
 use jump_proxy::{JumpHop, nested_proxy_command};
 use ops::{
     CreateDynamicGroupInput, DynamicRefreshSummaryDto, MonitoringEventDto, MonitoringManager,
     create_dynamic_group, refresh_dynamic_folder,
 };
-use pty::{
-    PostDisconnectHook, PtyAttachSnapshot, PtyLogConfig, PtyManager, SpawnedSession, run_shell_hook,
-};
+use pty::{LoginCheck, PtyAttachSnapshot, PtyCommand, PtyLogConfig, PtyManager, SpawnedSession};
 use rustconn_core::config::ConfigManager;
 use rustconn_core::ssh_askpass::{self, AskpassSlot};
 use secrecy::SecretString;
+use session_record::{PendingLaunches, SessionRecord};
 use settings_ext::{
     BackupArchiveResultDto, ClientsToolsDto, CloudSyncStatusDto, HostOnlineCheckDto,
     KeybindingGroupDto, SessionLogsDto, SshAgentInfoDto, TerminalThemePaletteDto, UpdateCheckDto,
@@ -490,100 +494,134 @@ async fn withhold_password_from_host_key_question(
     secret_env.retain(|e| !e.starts_with(&file_entry) && !e.starts_with("SSH_ASKPASS"));
 }
 
+/// Fails early when the server does not answer, if the user has asked for this check.
+async fn check_port_before_connecting(launch: &inventory::LaunchCommand) -> Result<(), String> {
+    use rustconn_core::models::ProtocolType;
+    let Some((conn, _, settings)) = &launch.vault_context else {
+        return Ok(());
+    };
+    if !settings.connection.pre_connect_port_check
+        || conn.skip_port_check
+        || conn.host.trim().is_empty()
+    {
+        return Ok(());
+    }
+    let (host, port) = match conn.protocol {
+        // The address `ssh` connects to, unless it goes through a jump host or a proxy command.
+        ProtocolType::Ssh | ProtocolType::Sftp | ProtocolType::Mosh => {
+            match direct_address(&launch.ssh_args()).await {
+                Some(address) => address,
+                None => return Ok(()),
+            }
+        }
+        ProtocolType::Telnet => (conn.host.clone(), conn.port),
+        _ => return Ok(()),
+    };
+    let timeout_secs = u64::from(settings.connection.port_check_timeout_secs.clamp(1, 30));
+    match rustconn_core::host_check::check_host_online(&host, port, timeout_secs).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "Pre-connect check failed: {host}:{port} is unreachable (timeout {timeout_secs}s)"
+        )),
+        Err(err) => Err(format!("Pre-connect check failed for {host}:{port}: {err}")),
+    }
+}
+
 /// Spawns a saved connection (SSH / SFTP / Telnet / MOSH) inside a PTY using `rustconn-core`,
 /// wiring vault credentials through `SSH_ASKPASS` when available.
+///
+/// `launch_id` names this launch for `cancel_launch_cmd`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri command handler receives AppHandle, three States, and four RPC parameters"
+)]
 #[tauri::command]
 async fn spawn_connection(
     app: AppHandle,
     pty: State<'_, PtyManager>,
     vault: State<'_, VaultState>,
+    launches: State<'_, PendingLaunches>,
     connection_id: String,
+    launch_id: String,
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedSession, String> {
-    let mut launch = resolve_connection_launch(&connection_id)?;
-
-    if let Some((ref conn, _, ref settings)) = launch.vault_context {
-        let uses_proxy_jump = launch
-            .args
-            .iter()
-            .any(|a| a == "-J" || a.starts_with("ProxyJump="));
-        if settings.connection.pre_connect_port_check
-            && !conn.skip_port_check
-            && !uses_proxy_jump
-            && !conn.host.trim().is_empty()
-        {
-            let timeout_secs = u64::from(settings.connection.port_check_timeout_secs.clamp(1, 30));
-            match rustconn_core::host_check::check_host_online(&conn.host, conn.port, timeout_secs)
-                .await
-            {
-                Ok(true) => {}
-                Ok(false) => {
-                    return Err(format!(
-                        "Pre-connect check failed: {}:{} is unreachable (timeout {timeout_secs}s)",
-                        conn.host, conn.port
-                    ));
-                }
-                Err(err) => {
-                    return Err(format!(
-                        "Pre-connect check failed for {}:{}: {err}",
-                        conn.host, conn.port
-                    ));
-                }
-            }
+    let cancelled = launches.begin(&launch_id);
+    let spawned = launch_connection(&app, &pty, &vault, &connection_id, &cancelled, cols, rows);
+    let spawned = Box::pin(spawned).await;
+    launches.end(&launch_id);
+    if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Ok(session) = spawned {
+            pty.close(&session.session_id)?;
         }
+        return Err("Cancelled".to_string());
     }
+    spawned
+}
 
-    let mut post_disconnect_hook: Option<PostDisconnectHook> = None;
-    let mut per_conn_log: Option<PtyLogConfig> = None;
-
-    if let Some((ref conn, _, _)) = launch.vault_context {
-        let task_env = build_connection_task_env(conn);
+async fn launch_connection(
+    app: &AppHandle,
+    pty: &PtyManager,
+    vault: &VaultState,
+    connection_id: &str,
+    cancelled: &Arc<AtomicBool>,
+    cols: u16,
+    rows: u16,
+) -> Result<SpawnedSession, String> {
+    let mut launch = resolve_connection_launch(connection_id)?;
+    let mut record = SessionRecord::default();
+    let mut log = None;
+    if let Some((conn, _, _)) = launch.vault_context.clone() {
+        let task_env = build_connection_task_env(&conn);
         for (k, v) in &task_env {
             launch.env.entry(k.clone()).or_insert_with(|| v.clone());
         }
-        if let Some(ref pre) = conn.pre_connect_task
-            && !pre.command.trim().is_empty()
-        {
-            let cmd_str = pre.command.clone();
-            let env_clone = task_env.clone();
-            tokio::task::spawn_blocking(move || run_shell_hook(&cmd_str, &env_clone))
-                .await
-                .map_err(|e| format!("Pre-connect task panicked: {e}"))?
-                .map_err(|e| format!("Pre-connect task failed: {e}"))?;
-        }
-        if let Some(ref post) = conn.post_disconnect_task
-            && !post.command.trim().is_empty()
-        {
-            post_disconnect_hook = Some(PostDisconnectHook::new(post.command.clone(), task_env));
-        }
         if let Ok(cm) = ConfigManager::new() {
-            per_conn_log = build_session_log_config_for_connection(&cm, Some(conn), &launch.title);
+            log = build_session_log_config_for_connection(&cm, Some(&conn), &launch.title);
         }
+        // The task may be what makes the server reachable, such as a VPN.
+        let cancelled = Arc::clone(cancelled);
+        record =
+            tokio::task::spawn_blocking(move || SessionRecord::open(&conn, &task_env, &cancelled))
+                .await
+                .map_err(|e| format!("Pre-connect task panicked: {e}"))??;
     }
+    let record = record.with_history(launch.history_entry.take());
+    let prepared = async {
+        check_port_before_connecting(&launch).await?;
+        let (mut secret_env, cleanup_paths) =
+            prepare_ssh_askpass_and_proxy(&mut launch, vault).await?;
+        withhold_password_from_host_key_question(&launch, &mut secret_env).await;
+        Ok::<_, String>((secret_env, cleanup_paths))
+    }
+    .await;
+    let (secret_env, cleanup_paths) =
+        prepared.inspect_err(|err| record.finish(None, Some(err.clone())))?;
 
-    let (mut secret_env, cleanup_paths) =
-        prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
-    withhold_password_from_host_key_question(&launch, &mut secret_env).await;
-
-    let log_config = per_conn_log.or_else(|| build_session_log_config(&launch.title));
-    let spawned = pty.spawn_command_with_log(
-        &app,
-        launch.title,
-        &launch.program,
-        &launch.args,
-        &launch.env,
-        &secret_env,
-        cleanup_paths,
-        log_config,
-        post_disconnect_hook,
+    let login = LoginCheck::for_program(&launch.program);
+    pty.spawn(
+        app,
+        PtyCommand {
+            log: log.or_else(|| build_session_log_config(&launch.title)),
+            title: launch.title,
+            program: launch.program,
+            args: launch.args,
+            env: launch.env,
+            secret_env,
+            cleanup_paths,
+            record: record.clone(),
+            login,
+        },
         cols,
         rows,
-    )?;
-    if let Some(entry) = launch.history_entry {
-        append_history(entry);
-    }
-    Ok(spawned)
+    )
+    .inspect_err(|err| record.finish(None, Some(err.clone())))
+}
+
+/// Stops a connection that is still being opened, with its pre-connect task.
+#[tauri::command]
+fn cancel_launch_cmd(launches: State<'_, PendingLaunches>, launch_id: String) {
+    launches.cancel(&launch_id);
 }
 
 /// Spawns a Quick Connect session (`ssh`, `telnet`, `mosh`) from a target string (`user@host[:port]`),
@@ -656,24 +694,25 @@ async fn spawn_quick_connect(
         }
     }
 
-    let log_config = build_session_log_config(&launch.title);
-    let spawned = pty.spawn_command_with_log(
+    let record = SessionRecord::default().with_history(launch.history_entry);
+    let login = LoginCheck::for_program(&launch.program);
+    pty.spawn(
         &app,
-        launch.title,
-        &launch.program,
-        &launch.args,
-        &launch.env,
-        &secret_env,
-        cleanup_paths,
-        log_config,
-        None,
+        PtyCommand {
+            log: build_session_log_config(&launch.title),
+            title: launch.title,
+            program: launch.program,
+            args: launch.args,
+            env: launch.env,
+            secret_env,
+            cleanup_paths,
+            record: record.clone(),
+            login,
+        },
         cols,
         rows,
-    )?;
-    if let Some(entry) = launch.history_entry {
-        append_history(entry);
-    }
-    Ok(spawned)
+    )
+    .inspect_err(|err| record.finish(None, Some(err.clone())))
 }
 
 /// Sends keyboard input bytes to an active PTY session.
@@ -1532,14 +1571,17 @@ async fn spawn_connection_tool_cmd(
         prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
     withhold_password_from_host_key_question(&launch, &mut secret_env).await;
 
-    pty.spawn_command(
+    pty.spawn(
         &app,
-        launch.title,
-        &launch.program,
-        &launch.args,
-        &launch.env,
-        &secret_env,
-        cleanup_paths,
+        PtyCommand {
+            title: launch.title,
+            program: launch.program,
+            args: launch.args,
+            env: launch.env,
+            secret_env,
+            cleanup_paths,
+            ..PtyCommand::default()
+        },
         cols,
         rows,
     )
@@ -1790,6 +1832,7 @@ pub fn run() {
         .manage(pty)
         .manage(FrontendReady::default())
         .manage(PendingHostKeys::default())
+        .manage(PendingLaunches::default())
         .manage(StartupProblem(startup_problem))
         .setup(move |app| {
             let share_bridge = TerminalShareBridge::start(app.handle().clone(), pty_for_share);
@@ -1822,6 +1865,7 @@ pub fn run() {
             apply_ssh_config_import_cmd,
             spawn_local_shell,
             spawn_connection,
+            cancel_launch_cmd,
             spawn_quick_connect,
             write_pty,
             resize_pty,
