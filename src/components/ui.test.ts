@@ -377,4 +377,33 @@ describe("Svelte 5 Component UI Tests", () => {
     await fireEvent.click(screen.getByText("Broadcast Input"));
     expect(store.tabs[0].broadcast).toBe(true);
   });
+
+  it("Sidebar search keeps all rapidly typed characters (<120ms) and filters to matching connections", async () => {
+    const Sidebar = (await import("./Sidebar.svelte")).default;
+    store.connections = [
+      sampleConn("c-ssh", "ssh-prod", "ssh", null),
+      sampleConn("c-vnc", "vnc-desktop", "vnc", null),
+    ];
+    store.groups = [];
+    store.searchQuery = "";
+    store.activeRail = "connections";
+
+    render(Sidebar);
+    const input = screen.getByPlaceholderText("Search...") as HTMLInputElement;
+
+    // Simulate rapid typing well under the 120ms debounce window
+    await fireEvent.input(input, { target: { value: "v" } });
+    expect(input.value).toBe("v");
+    await fireEvent.input(input, { target: { value: "vn" } });
+    expect(input.value).toBe("vn");
+    await fireEvent.input(input, { target: { value: "vnc" } });
+    expect(input.value).toBe("vnc");
+
+    // Wait for debounce to apply
+    await new Promise((r) => setTimeout(r, 160));
+    expect(input.value).toBe("vnc");
+    expect(store.searchQuery).toBe("vnc");
+    expect(screen.getByText("vnc-desktop")).toBeTruthy();
+    expect(screen.queryByText("ssh-prod")).toBeNull();
+  });
 });

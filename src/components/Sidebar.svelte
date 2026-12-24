@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
   import SnippetsPanel from "./SnippetsPanel.svelte";
@@ -13,9 +14,11 @@
 
   $effect(() => {
     const ext = store.searchQuery;
-    if (ext === "" && searchInputValue !== "") {
-      searchInputValue = "";
-    }
+    untrack(() => {
+      if (ext === "" && !searchDebounceTimer && searchInputValue !== "") {
+        searchInputValue = "";
+      }
+    });
   });
 
   function applySearchImmediate(val: string): void {
