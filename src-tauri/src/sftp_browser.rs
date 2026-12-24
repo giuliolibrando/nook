@@ -419,8 +419,9 @@ pub(crate) fn open_external_url(raw_url: &str) -> Result<(), String> {
     let status = std::process::Command::new("open").arg(&url).spawn();
 
     #[cfg(target_os = "windows")]
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "start", "", &url])
+    // Not through `cmd`, which would run what follows an `&` in an address.
+    let status = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", &url])
         .spawn();
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]

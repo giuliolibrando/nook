@@ -189,3 +189,24 @@ describe("Sharing with the assistant", () => {
     expect(store.toast?.message).toContain("no longer shared");
   });
 });
+
+describe("Terminal links", () => {
+  it("open with the modifier only, and only web pages", async () => {
+    store.tabs = [
+      { id: "t-1", kind: "terminal", title: "a", protocol: "local", status: "connected", sessionId: "s-1" },
+    ];
+    render(TerminalView, { props: { tab: store.tabs[0], visible: true } });
+    await vi.waitFor(() => expect(xterm.linkHandlers).toHaveLength(1));
+    const [open] = xterm.linkHandlers;
+    const click = (init: MouseEventInit) => new MouseEvent("click", init);
+
+    xterm.linkOptions[0].hover?.(click({}), "https://example.com/a");
+    expect(await screen.findByText(/Ctrl\+click to open https:\/\/example\.com\/a/)).toBeTruthy();
+
+    open(click({}), "https://example.com/a");
+    open(click({ ctrlKey: true }), "file:///etc/passwd");
+    expect(mockedApi.openExternalUrl).not.toHaveBeenCalled();
+    open(click({ ctrlKey: true }), "https://example.com/a");
+    expect(mockedApi.openExternalUrl).toHaveBeenCalledWith("https://example.com/a");
+  });
+});

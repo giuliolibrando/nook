@@ -12,6 +12,7 @@
     onPtyData,
     onPtyExit,
     onPtyReady,
+    openExternalUrl,
     readTextNative,
     resizePty,
     resolveTerminalTheme,
@@ -51,6 +52,8 @@
   let terminalBg = $state<string | null>(null);
   let pendingPasteText = $state<string | null>(null);
   let ctxMenu = $state<{ x: number; y: number; hasSelection: boolean } | null>(null);
+  /** Address of the link under the pointer. */
+  let hoveredLink = $state<string | null>(null);
   let showExitDetails = $state(false);
   let reconnecting = $state(false);
   let lastExitCode = $state<number | null>(null);
@@ -387,6 +390,27 @@
     requestAnimationFrame(() => term?.focus());
   }
 
+  /** Links come from the remote host: only web pages open, and only on purpose. */
+  function openLink(e: MouseEvent, uri: string): void {
+    if (!(store.platform === "macos" ? e.metaKey : e.ctrlKey)) return;
+    if (!/^https?:\/\//i.test(uri)) {
+      store.showToast("Only http and https links can be opened", "error");
+      return;
+    }
+    openExternalUrl(uri).catch((err) => {
+      store.showToast(err instanceof Error ? err.message : String(err), "error");
+    });
+  }
+
+  const linkEvents = {
+    hover: (_e: MouseEvent, uri: string): void => {
+      hoveredLink = uri;
+    },
+    leave: (): void => {
+      hoveredLink = null;
+    },
+  };
+
   function syncSize(): void {
     if (!term || !fitAddon || !visible || !tab.sessionId) return;
     try {
@@ -414,6 +438,8 @@
       // Keeps every theme readable, such as a dark blue path on black.
       minimumContrastRatio: 4.5,
       scrollback: s.terminal_scrollback_lines || 10000,
+      // Links whose text is not their address.
+      linkHandler: { activate: openLink, ...linkEvents },
       theme: {
         background: "#111113",
         foreground: "#e4e4e7",
@@ -441,7 +467,7 @@
 
     fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    term.loadAddon(new WebLinksAddon());
+    term.loadAddon(new WebLinksAddon(openLink, linkEvents));
     // Unless keys are meant for the session, those of the app go on to its own handler.
     term.attachCustomKeyEventHandler((e) => e.type !== "keydown" || !store.takesKeyFromSession(e));
     term.open(containerEl);
@@ -712,6 +738,12 @@
     bind:this={containerEl}
     oncontextmenu={(e) => void handleRightClick(e)}
   ></div>
+
+  {#if hoveredLink}
+    <div class="link-hint">
+      {store.platform === "macos" ? "⌘" : "Ctrl"}+click to open {hoveredLink}
+    </div>
+  {/if}
 
   {#if canMonitor && tab.status === "connected"}
     <div class="monitor-bar">
@@ -992,6 +1024,24 @@
 
   .proxy-hint {
     color: var(--text-muted);
+  }
+
+  .link-hint {
+    position: absolute;
+    left: 8px;
+    bottom: 38px;
+    z-index: 30;
+    max-width: calc(100% - 16px);
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
   }
 
   .term-ctx-menu {
