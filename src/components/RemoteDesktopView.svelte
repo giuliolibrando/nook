@@ -1106,6 +1106,7 @@
     transform: none;
     opacity: 1;
     pointer-events: auto;
+    flex-wrap: wrap;
     justify-content: center;
     border-width: 0 0 1px;
     border-radius: 0;
