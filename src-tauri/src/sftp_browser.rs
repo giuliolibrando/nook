@@ -14,7 +14,7 @@ use rustconn_core::models::{Connection, ConnectionGroup, ProtocolConfig};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::sftp_session::SftpSession;
+use crate::sftp_session::{SftpSession, private_temp_file};
 use crate::vault::VaultState;
 
 /// Single file or directory row rendered in the dual-pane SFTP browser.
@@ -443,8 +443,10 @@ pub(crate) async fn read_remote_file(
     remote_path: &str,
 ) -> Result<String, String> {
     let clean = normalize_posix_path(remote_path);
-    let tmp_path = std::env::temp_dir().join(format!("nook-sftp-view-{}", Uuid::new_v4()));
-    let _guard = SecretFileGuard(vec![tmp_path.clone()]);
+    // Created first: `sftp` writes into it and leaves its permissions alone.
+    let staged =
+        private_temp_file("view", b"").map_err(|e| format!("Failed to create temp file: {e}"))?;
+    let tmp_path = &staged.0[0];
     let batch = format!(
         "get {} {}\n",
         quote_sftp_arg(&clean)?,
@@ -462,10 +464,9 @@ pub(crate) async fn write_remote_file(
     content: &str,
 ) -> Result<(), String> {
     let clean = normalize_posix_path(remote_path);
-    let tmp_path = std::env::temp_dir().join(format!("nook-sftp-edit-{}", Uuid::new_v4()));
-    let _guard = SecretFileGuard(vec![tmp_path.clone()]);
-    std::fs::write(&tmp_path, content.as_bytes())
+    let staged = private_temp_file("edit", content.as_bytes())
         .map_err(|e| format!("Failed to stage edited file: {e}"))?;
+    let tmp_path = &staged.0[0];
     let batch = format!(
         "put {} {}\n",
         quote_sftp_arg(&tmp_path.display().to_string())?,
@@ -492,7 +493,11 @@ pub(crate) async fn open_remote_file(
         std::process::id(),
         Uuid::new_v4()
     ));
-    std::fs::create_dir_all(&preview_dir)
+    let mut folder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder
+        .create(&preview_dir)
         .map_err(|e| format!("Failed to create temp folder: {e}"))?;
     let dest = preview_dir.join(file_name);
     let batch = format!(

@@ -676,18 +676,23 @@ fn control_path() -> PathBuf {
 /// Writes the script of a transfer where `sftp` reads it. Not on standard input: that is a
 /// terminal here, which cuts long lines.
 fn script_file(script: &str) -> Result<SecretFileGuard, String> {
+    private_temp_file("script", script.as_bytes())
+        .map_err(|e| format!("Failed to prepare the transfer: {e}"))
+}
+
+/// Creates a temporary file that no other local user can read. It goes with the guard.
+pub(crate) fn private_temp_file(kind: &str, content: &[u8]) -> std::io::Result<SecretFileGuard> {
     use std::io::Write;
 
-    let path = std::env::temp_dir().join(format!("nook-sftp-script-{}", Uuid::new_v4()));
+    let path = std::env::temp_dir().join(format!("nook-sftp-{kind}-{}", Uuid::new_v4()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(&path)
-        .and_then(|mut file| file.write_all(script.as_bytes()))
-        .map_err(|e| format!("Failed to prepare the transfer: {e}"))?;
-    Ok(SecretFileGuard(vec![path]))
+    let mut file = options.open(&path)?;
+    let guard = SecretFileGuard(vec![path]);
+    file.write_all(content)?;
+    Ok(guard)
 }
 
 struct Running {
