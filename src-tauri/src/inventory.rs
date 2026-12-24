@@ -133,6 +133,40 @@ pub(crate) struct LaunchCommand {
     pub(crate) jump_context: Option<JumpLaunchContext>,
 }
 
+impl LaunchCommand {
+    /// The arguments with which plain `ssh` reaches the same server.
+    pub(crate) fn ssh_args(&self) -> Vec<String> {
+        match self.program.as_str() {
+            "mosh" => {
+                let port = self
+                    .args
+                    .windows(2)
+                    .find(|w| w[0] == "--ssh")
+                    .and_then(|w| w[1].strip_prefix("ssh -p "));
+                port.map(|p| ["-p".to_string(), p.to_string()])
+                    .into_iter()
+                    .flatten()
+                    .chain(self.args.last().cloned())
+                    .collect()
+            }
+            // `mptcpize run ssh …`
+            "mptcpize" => self.args.iter().skip(2).cloned().collect(),
+            "sftp" => self
+                .args
+                .iter()
+                .map(|a| {
+                    if a == "-P" {
+                        "-p".to_string()
+                    } else {
+                        a.clone()
+                    }
+                })
+                .collect(),
+            _ => self.args.clone(),
+        }
+    }
+}
+
 /// Returns the current platform identifier for frontend chrome adjustments.
 #[must_use]
 pub(crate) const fn current_platform() -> &'static str {
@@ -916,6 +950,24 @@ fn append_proxy_jump_args(ssh_args: &[String], target: &mut Vec<String>) {
     }
 }
 
+/// Resolves a connection only to check its host keys: jump hosts are left to the caller and the
+/// options the SFTP browser adds are included.
+pub(crate) fn resolve_host_key_launch(connection_id: &str) -> Result<LaunchCommand, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let mut launch = resolve_connection_launch_internal(&cm, connection_id, false)?;
+    if launch.jump_context.is_some() {
+        crate::strip_proxy_jump_args(&mut launch.args);
+    }
+    if launch.program == "sftp"
+        && let Some((conn, _, _)) = &launch.vault_context
+    {
+        let mut args = crate::sftp_browser::sftp_ssh_options(conn);
+        args.append(&mut launch.args);
+        launch.args = args;
+    }
+    Ok(launch)
+}
+
 /// Builds a specialized SSH tool launch command (edit remote file, ssh-copy-id, run script, tunnel).
 pub(crate) fn resolve_connection_tool_launch(
     connection_id: &str,
@@ -1319,7 +1371,7 @@ fn split_command_tokens(
     Ok((program.clone(), args.to_vec()))
 }
 
-fn build_jump_launch_context(
+pub(crate) fn build_jump_launch_context(
     connection: &Connection,
     connections: &[Connection],
     groups: &[ConnectionGroup],

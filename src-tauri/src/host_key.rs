@@ -1,315 +1,528 @@
-//! SSH host key verification (`known_hosts` lookup, `ssh-keyscan` probe, SHA-256 fingerprint,
-//! and explicit user approval) so new hosts with saved vault passwords work safely without
-//! `StrictHostKeyChecking=no` and changed host keys are blocked.
+//! SSH host key verification before a connection starts.
+//!
+//! A forced askpass helper cannot answer the question about an unknown key, so the key is read
+//! and shown to the user first. `ssh` itself does the check, with the arguments of the real
+//! connection: aliases, `ProxyCommand`, jump hosts, hashed names, `@revoked` and
+//! `@cert-authority` entries then mean what they mean when connecting.
 
-use std::io::Write;
+use std::collections::HashMap;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::Stdio;
+use std::sync::Mutex;
+use std::time::Duration;
 
 use data_encoding::{BASE64, BASE64_NOPAD};
 use ring::digest;
 use serde::Serialize;
+use tokio::process::Command;
 
-/// Result of checking a remote SSH host's public key against `~/.ssh/known_hosts`.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+use crate::jump_proxy::{JumpHop, destination_args, nested_proxy_command};
+
+/// Long enough for jump hosts that answer slowly.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(40);
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HostKeyStatus {
+    Known,
+    Unknown,
+    Changed,
+    Revoked,
+    /// The server did not answer.
+    Unreachable,
+    /// The key cannot be read without the user, for example behind a jump host that asks for a
+    /// password. `ssh` asks in the terminal instead.
+    Unverified,
+}
+
+/// Result of checking a server's public key against the user's `known_hosts` files.
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct SshHostKeyCheckDto {
-    /// `"known"`, `"unknown"`, `"changed"`, or `"unreachable"`.
-    pub(crate) status: String,
+    pub(crate) status: HostKeyStatus,
     pub(crate) host: String,
     pub(crate) port: u16,
+    pub(crate) is_jump_host: bool,
+    /// The name of the entry in `known_hosts`, such as `[host]:2222`.
+    pub(crate) known_hosts_name: String,
+    pub(crate) known_hosts_file: Option<String>,
     pub(crate) key_type: Option<String>,
     pub(crate) fingerprint: Option<String>,
     pub(crate) expected_fingerprint: Option<String>,
-    pub(crate) key_b64: Option<String>,
+    pub(crate) detail: Option<String>,
 }
 
-/// Formats a host/port pair in OpenSSH `known_hosts` notation (`host` for port 22, `[host]:port` otherwise).
-#[must_use]
-pub(crate) fn format_known_hosts_host(host: &str, port: u16) -> String {
-    let trimmed = host.trim();
-    if port == 22 {
-        trimmed.to_string()
-    } else {
-        format!("[{trimmed}]:{port}")
+/// Keys shown to the user and not yet accepted. The frontend names one by its fingerprint and
+/// never supplies the key itself.
+#[derive(Default)]
+pub(crate) struct PendingHostKeys(Mutex<HashMap<(String, String), PendingKey>>);
+
+struct PendingKey {
+    line: String,
+    file: PathBuf,
+}
+
+impl PendingHostKeys {
+    /// Adds the key the user accepted to the user's `known_hosts` file.
+    pub(crate) fn accept(&self, known_hosts_name: &str, fingerprint: &str) -> Result<(), String> {
+        let pending = self
+            .0
+            .lock()
+            .map_err(|_| "Host key registry lock poisoned".to_string())?
+            .remove(&(known_hosts_name.to_string(), fingerprint.to_string()))
+            .ok_or_else(|| "This host key is no longer waiting for approval".to_string())?;
+        append_known_host(&pending.file, &pending.line)
     }
 }
 
-/// Computes the OpenSSH-compatible `SHA256:<unpadded-base64>` fingerprint of a base64 public key blob.
-#[must_use]
-pub(crate) fn compute_sha256_fingerprint(key_b64: &str) -> Option<String> {
+/// Computes the OpenSSH-compatible `SHA256:<unpadded-base64>` fingerprint of a base64 public key.
+fn sha256_fingerprint(key_b64: &str) -> Option<String> {
     let raw = BASE64.decode(key_b64.trim().as_bytes()).ok()?;
     let hash = digest::digest(&digest::SHA256, &raw);
     Some(format!("SHA256:{}", BASE64_NOPAD.encode(hash.as_ref())))
 }
 
-/// Parses `ssh-keyscan` or `ssh-keygen -F` output lines into `(key_type, key_b64)` pairs.
-#[must_use]
-pub(crate) fn parse_host_key_lines(output: &str) -> Vec<(String, String)> {
-    let mut keys = Vec::new();
-    for line in output.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let mut parts = trimmed.split_whitespace();
-        let _host_token = parts.next();
-        let Some(key_type) = parts.next() else {
-            continue;
-        };
-        let Some(key_b64) = parts.next() else {
-            continue;
-        };
-        if key_type.starts_with("ssh-")
-            || key_type.starts_with("ecdsa-")
-            || key_type.starts_with("sk-")
-        {
-            keys.push((key_type.to_string(), key_b64.to_string()));
-        }
-    }
-    keys
+/// Splits a `known_hosts` line into name, key type and key, without its marker.
+fn known_hosts_fields(line: &str) -> Option<(&str, &str, &str)> {
+    let mut fields = line.split_whitespace().skip_while(|f| f.starts_with('@'));
+    Some((fields.next()?, fields.next()?, fields.next()?))
 }
 
-fn key_type_priority(key_type: &str) -> u8 {
-    match key_type {
-        "ssh-ed25519" => 0,
-        "ecdsa-sha2-nistp256" => 1,
-        "ecdsa-sha2-nistp384" => 2,
-        "ecdsa-sha2-nistp521" => 3,
-        "ssh-rsa" => 4,
-        _ => 5,
-    }
-}
-
-/// Pure comparison of scanned server keys against `known_hosts` entries for `(host, port)`.
-#[must_use]
-pub(crate) fn evaluate_host_keys(
-    host: &str,
-    port: u16,
-    scanned: &[(String, String)],
-    known: &[(String, String)],
-) -> SshHostKeyCheckDto {
-    if scanned.is_empty() {
-        return SshHostKeyCheckDto {
-            status: "unreachable".to_string(),
-            host: host.to_string(),
-            port,
-            key_type: None,
-            fingerprint: None,
-            expected_fingerprint: None,
-            key_b64: None,
-        };
-    }
-
-    // Pick the strongest scanned key to display to the user if prompting.
-    let mut sorted_scanned = scanned.to_vec();
-    sorted_scanned.sort_by_key(|(kt, _)| key_type_priority(kt));
-    let (primary_type, primary_b64) = &sorted_scanned[0];
-    let primary_fp = compute_sha256_fingerprint(primary_b64);
-
-    if known.is_empty() {
-        return SshHostKeyCheckDto {
-            status: "unknown".to_string(),
-            host: host.to_string(),
-            port,
-            key_type: Some(primary_type.clone()),
-            fingerprint: primary_fp,
-            expected_fingerprint: None,
-            key_b64: Some(primary_b64.clone()),
-        };
-    }
-
-    // Known if ANY presented key matches an existing known_hosts entry for this host.
-    let matched = sorted_scanned
-        .iter()
-        .find(|(kt, b64)| known.iter().any(|(k_kt, k_b64)| k_kt == kt && k_b64 == b64));
-    if let Some((m_type, m_b64)) = matched {
-        return SshHostKeyCheckDto {
-            status: "known".to_string(),
-            host: host.to_string(),
-            port,
-            key_type: Some(m_type.clone()),
-            fingerprint: compute_sha256_fingerprint(m_b64),
-            expected_fingerprint: None,
-            key_b64: None,
-        };
-    }
-
-    // Host IS in known_hosts, but none of the presented keys match -> CHANGED (possible MITM).
-    let expected_fp = known
-        .iter()
-        .find(|(k_kt, _)| k_kt == primary_type)
-        .or_else(|| known.first())
-        .and_then(|(_, k_b64)| compute_sha256_fingerprint(k_b64));
-
-    SshHostKeyCheckDto {
-        status: "changed".to_string(),
-        host: host.to_string(),
-        port,
-        key_type: Some(primary_type.clone()),
-        fingerprint: primary_fp,
-        expected_fingerprint: expected_fp,
-        key_b64: Some(primary_b64.clone()),
-    }
-}
-
-fn default_known_hosts_path() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or_else(|| "Could not locate home directory".to_string())?;
-    Ok(home.join(".ssh").join("known_hosts"))
-}
-
-/// Probes `(host, port)` via `ssh-keyscan` and checks `~/.ssh/known_hosts` via `ssh-keygen -F`.
-pub(crate) fn check_ssh_host_key(host: &str, port: u16) -> Result<SshHostKeyCheckDto, String> {
-    let clean_host = host.trim();
-    if clean_host.is_empty() {
-        return Err("Host cannot be empty".to_string());
-    }
-    let known_hosts_path = default_known_hosts_path()?;
-    let host_pattern = format_known_hosts_host(clean_host, port);
-
-    // 1. Query existing entries in ~/.ssh/known_hosts (handles both plain & hashed entries).
-    let known_entries = if known_hosts_path.is_file() {
-        let out = Command::new("ssh-keygen")
-            .args(["-F", &host_pattern, "-f"])
-            .arg(&known_hosts_path)
-            .output();
-        match out {
-            Ok(o) if o.status.success() => {
-                parse_host_key_lines(&String::from_utf8_lossy(&o.stdout))
-            }
-            _ => Vec::new(),
-        }
-    } else {
-        Vec::new()
-    };
-
-    // 2. Fetch live server host keys via ssh-keyscan (5s timeout).
-    let scan = Command::new("ssh-keyscan")
-        .args(["-T", "5", "-p", &port.to_string(), clean_host])
-        .output()
-        .map_err(|e| format!("Failed to run ssh-keyscan: {e}"))?;
-
-    let scanned_entries = parse_host_key_lines(&String::from_utf8_lossy(&scan.stdout));
-    Ok(evaluate_host_keys(
-        clean_host,
-        port,
-        &scanned_entries,
-        &known_entries,
-    ))
-}
-
-/// Appends an explicitly user-approved host key entry into `known_hosts_path`.
-pub(crate) fn accept_host_key_into(
-    known_hosts_path: &Path,
-    host: &str,
-    port: u16,
-    key_type: &str,
-    key_b64: &str,
-) -> Result<(), String> {
-    let clean_host = host.trim();
-    let clean_type = key_type.trim();
-    let clean_b64 = key_b64.trim();
-
-    if clean_host.is_empty() || clean_type.is_empty() || clean_b64.is_empty() {
-        return Err("Invalid host key parameters".to_string());
-    }
-    if clean_host.contains(['\n', '\r', ' '])
-        || clean_type.contains(['\n', '\r', ' '])
-        || clean_b64.contains(['\n', '\r', ' '])
-    {
-        return Err("Host key fields must not contain whitespace or newlines".to_string());
-    }
-    if compute_sha256_fingerprint(clean_b64).is_none() {
-        return Err("Host key payload is not valid base64".to_string());
-    }
-
-    if let Some(parent) = known_hosts_path.parent()
+fn append_known_host(path: &Path, line: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent()
         && !parent.exists()
     {
         std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create ~/.ssh directory: {e}"))?;
+            .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
     }
-
-    let host_pattern = format_known_hosts_host(clean_host, port);
-    let line = format!("{host_pattern} {clean_type} {clean_b64}\n");
-
+    let is_new = !path.exists();
     let mut file = std::fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
-        .open(known_hosts_path)
-        .map_err(|e| format!("Failed to open known_hosts: {e}"))?;
-
+        .open(path)
+        .map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
     #[cfg(unix)]
-    {
+    if is_new {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(known_hosts_path, std::fs::Permissions::from_mode(0o600));
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = is_new;
+
+    // Without a newline at the end of the file, the new entry would become part of the last one.
+    let mut last = *b"\n";
+    if file.seek(SeekFrom::End(-1)).is_ok() {
+        let _ = file.read_exact(&mut last);
+    }
+    let separator = if last == *b"\n" { "" } else { "\n" };
+    file.write_all(format!("{separator}{}\n", line.trim()).as_bytes())
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+/// What `ssh -G` says about a destination.
+struct EffectiveConfig {
+    host: String,
+    port: u16,
+    known_hosts_name: String,
+    user_files: Vec<String>,
+    global_files: Vec<String>,
+    accepts_new_keys: bool,
+    has_proxy: bool,
+}
+
+impl EffectiveConfig {
+    fn parse(output: &str) -> Self {
+        let get = |key: &str| {
+            output.lines().find_map(|line| {
+                let (name, value) = line.split_once(' ')?;
+                (name == key && value != "none").then(|| value.trim().to_string())
+            })
+        };
+        let files = |key: &str| -> Vec<String> {
+            get(key)
+                .map(|v| v.split_whitespace().map(String::from).collect())
+                .unwrap_or_default()
+        };
+        let host = get("hostname").unwrap_or_default();
+        let port = get("port").and_then(|p| p.parse().ok()).unwrap_or(22);
+        let name = get("hostkeyalias").unwrap_or_else(|| host.clone());
+        Self {
+            known_hosts_name: if port == 22 {
+                name
+            } else {
+                format!("[{name}]:{port}")
+            },
+            user_files: files("userknownhostsfile"),
+            global_files: files("globalknownhostsfile"),
+            accepts_new_keys: get("stricthostkeychecking")
+                .is_some_and(|v| matches!(v.as_str(), "false" | "no" | "off" | "accept-new")),
+            has_proxy: get("proxyjump").is_some() || get("proxycommand").is_some(),
+            host,
+            port,
+        }
     }
 
-    file.write_all(line.as_bytes())
-        .map_err(|e| format!("Failed to write known_hosts: {e}"))?;
-    Ok(())
+    async fn resolve(ssh_args: &[String]) -> Result<Self, String> {
+        let output = Command::new("ssh")
+            .arg("-G")
+            .args(ssh_args)
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .map_err(|e| format!("Failed to run ssh: {e}"))?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+        Ok(Self::parse(&String::from_utf8_lossy(&output.stdout)))
+    }
+
+    /// Whether any `known_hosts` file has an entry for the destination.
+    async fn has_entry(&self) -> bool {
+        for file in self.user_files.iter().chain(&self.global_files) {
+            let found = Command::new("ssh-keygen")
+                .args(["-F", &self.known_hosts_name, "-f", file])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .await;
+            if found.is_ok_and(|status| status.success()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn result(&self, status: HostKeyStatus) -> SshHostKeyCheckDto {
+        SshHostKeyCheckDto {
+            status,
+            host: self.host.clone(),
+            port: self.port,
+            is_jump_host: false,
+            known_hosts_name: self.known_hosts_name.clone(),
+            known_hosts_file: self.user_files.first().cloned(),
+            key_type: None,
+            fingerprint: None,
+            expected_fingerprint: None,
+            detail: None,
+        }
+    }
 }
 
-/// Appends an explicitly user-approved host key entry into `~/.ssh/known_hosts`.
-pub(crate) fn accept_ssh_host_key(
-    host: &str,
-    port: u16,
-    key_type: &str,
-    key_b64: &str,
-) -> Result<(), String> {
-    let path = default_known_hosts_path()?;
-    accept_host_key_into(&path, host, port, key_type, key_b64)
+/// Whether `ssh` will connect without a question about the host key. A forced askpass helper
+/// would answer that question with the password.
+pub(crate) async fn asks_no_host_key_question(ssh_args: &[String]) -> bool {
+    match EffectiveConfig::resolve(ssh_args).await {
+        Ok(config) => config.accepts_new_keys || config.has_entry().await,
+        // `ssh` reports the same problem itself.
+        Err(_) => true,
+    }
 }
 
-#[cfg(test)]
+/// The options that make `ssh` stop after the key check, writing a new key to `scratch`.
+fn probe_options(scratch: &Path, config: &EffectiveConfig) -> Vec<String> {
+    let quoted: Vec<String> = std::iter::once(scratch.display().to_string())
+        .chain(config.user_files.iter().cloned())
+        .map(|f| format!("\"{}\"", f.replace('%', "%%")))
+        .collect();
+    let known_hosts = format!("UserKnownHostsFile={}", quoted.join(" "));
+    [
+        known_hosts.as_str(),
+        "StrictHostKeyChecking=accept-new",
+        "HashKnownHosts=no",
+        "UpdateHostKeys=no",
+        "CheckHostIP=no",
+        "BatchMode=yes",
+        "PreferredAuthentications=none",
+        "ConnectTimeout=10",
+        "LogLevel=DEBUG1",
+        "ControlMaster=no",
+        "ControlPath=none",
+        "ClearAllForwardings=yes",
+        "ForwardAgent=no",
+        "PermitLocalCommand=no",
+        "RemoteCommand=none",
+        "RequestTTY=no",
+    ]
+    .iter()
+    .flat_map(|option| ["-o".to_string(), (*option).to_string()])
+    .collect()
+}
+
+/// The fingerprint of the entry named by `Offending … key in <file>:<line>`.
+fn offending_fingerprint(stderr: &str) -> Option<String> {
+    let place = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("Offending ")?.split_once(" key in "))?
+        .1;
+    let (file, number) = place.trim().rsplit_once(':')?;
+    let index = number.parse::<usize>().ok()?.checked_sub(1)?;
+    let content = std::fs::read_to_string(file).ok()?;
+    let (_, _, key) = known_hosts_fields(content.lines().nth(index)?)?;
+    sha256_fingerprint(key)
+}
+
+/// Connects far enough to read the server's key.
+async fn probe(
+    ssh_args: &[String],
+    env: &[(String, String)],
+    pending: &PendingHostKeys,
+) -> Result<SshHostKeyCheckDto, String> {
+    let config = EffectiveConfig::resolve(ssh_args).await?;
+    let scratch = std::env::temp_dir().join(format!("nook-host-key-{}", uuid::Uuid::new_v4()));
+    let child = Command::new("ssh")
+        .args(probe_options(&scratch, &config))
+        .args(ssh_args)
+        .arg("exit")
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(PROBE_TIMEOUT, child).await;
+    let new_key = std::fs::read_to_string(&scratch).unwrap_or_default();
+    let _ = std::fs::remove_file(&scratch);
+    let stderr = match output {
+        Ok(Ok(out)) => String::from_utf8_lossy(&out.stderr).into_owned(),
+        Ok(Err(e)) => return Err(format!("Failed to run ssh: {e}")),
+        Err(_) => "Timed out while reading the host key".to_string(),
+    };
+
+    if let Some(line) = new_key.lines().next()
+        && let Some((name, key_type, key)) = known_hosts_fields(line)
+        && let Some(fingerprint) = sha256_fingerprint(key)
+    {
+        let file = config
+            .user_files
+            .first()
+            .map(PathBuf::from)
+            .or_else(|| Some(dirs::home_dir()?.join(".ssh").join("known_hosts")))
+            .ok_or_else(|| "Could not locate the known_hosts file".to_string())?;
+        if let Ok(mut keys) = pending.0.lock() {
+            keys.insert(
+                (name.to_string(), fingerprint.clone()),
+                PendingKey {
+                    line: line.to_string(),
+                    file,
+                },
+            );
+        }
+        let mut result = config.result(HostKeyStatus::Unknown);
+        result.known_hosts_name = name.to_string();
+        result.key_type = Some(key_type.to_string());
+        result.fingerprint = Some(fingerprint);
+        return Ok(result);
+    }
+    if stderr.contains("REVOKED HOST KEY DETECTED") {
+        return Ok(config.result(HostKeyStatus::Revoked));
+    }
+    if stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        let mut result = config.result(HostKeyStatus::Changed);
+        result.fingerprint = stderr
+            .lines()
+            .find(|l| l.starts_with("SHA256:"))
+            .map(|l| l.trim_end_matches('.').to_string());
+        result.key_type = stderr.lines().find_map(|l| {
+            let rest = l.strip_prefix("The fingerprint for the ")?;
+            Some(rest.split_once(" key sent")?.0.to_string())
+        });
+        result.expected_fingerprint = offending_fingerprint(&stderr);
+        return Ok(result);
+    }
+    if stderr.contains(" is known and matches the ") {
+        return Ok(config.result(HostKeyStatus::Known));
+    }
+
+    let status = if !config.has_proxy {
+        HostKeyStatus::Unreachable
+    } else if config.has_entry().await {
+        // `ssh` still refuses a key that differs from the entry.
+        HostKeyStatus::Known
+    } else {
+        HostKeyStatus::Unverified
+    };
+    let mut result = config.result(status);
+    result.detail = stderr
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty() && !l.starts_with("debug") && !l.starts_with("OpenSSH_"))
+        .map(String::from);
+    Ok(result)
+}
+
+fn through(hops: &[JumpHop], offset: usize, total: usize) -> Vec<String> {
+    if hops.is_empty() {
+        return Vec::new();
+    }
+    let command = nested_proxy_command(hops, offset, total, true);
+    vec!["-o".to_string(), format!("ProxyCommand={command}")]
+}
+
+/// Checks the keys on the way to a server and its own, and returns the first one that needs the
+/// user, or the server's. `hops` are its jump hosts, the nearest to the server first, and `env`
+/// holds their secrets.
+pub(crate) async fn check_host_keys(
+    ssh_args: &[String],
+    hops: &[JumpHop],
+    env: &[(String, String)],
+    pending: &PendingHostKeys,
+) -> Result<SshHostKeyCheckDto, String> {
+    let total = hops.len();
+    let mut target_args = through(hops, 0, total);
+    target_args.extend_from_slice(ssh_args);
+    let target = probe(&target_args, env, pending).await?;
+    if hops.is_empty() || matches!(target.status, HostKeyStatus::Known | HostKeyStatus::Unknown) {
+        return Ok(target);
+    }
+    for index in (0..total).rev() {
+        let mut args = through(&hops[index + 1..], index + 1, total);
+        args.extend(destination_args(&hops[index].spec));
+        let mut hop = probe(&args, env, pending).await?;
+        if hop.status != HostKeyStatus::Known {
+            hop.is_jump_host = true;
+            return Ok(hop);
+        }
+    }
+    Ok(target)
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn evaluates_unknown_known_and_changed_host_keys() {
-        let key_a = BASE64.encode(b"fake-ed25519-key-material-A");
-        let key_b = BASE64.encode(b"fake-ed25519-key-material-B");
-        let scanned_a = vec![("ssh-ed25519".to_string(), key_a)];
-        let scanned_b = vec![("ssh-ed25519".to_string(), key_b)];
-
-        // Unknown host
-        let unk = evaluate_host_keys("10.0.0.5", 2222, &scanned_a, &[]);
-        assert_eq!(unk.status, "unknown");
-        assert!(
-            unk.fingerprint
-                .as_deref()
-                .is_some_and(|f| f.starts_with("SHA256:"))
-        );
-
-        // Known matching host
-        let known = evaluate_host_keys("10.0.0.5", 2222, &scanned_a, &scanned_a);
-        assert_eq!(known.status, "known");
-
-        // Changed host key (MITM)
-        let changed = evaluate_host_keys("10.0.0.5", 2222, &scanned_b, &scanned_a);
-        assert_eq!(changed.status, "changed");
-        assert_ne!(changed.fingerprint, changed.expected_fingerprint);
-        assert!(changed.expected_fingerprint.is_some());
+    /// A real `sshd`, started by `ssh` itself through a `ProxyCommand`. Tests are skipped where
+    /// it is not installed.
+    struct Lab {
+        dir: PathBuf,
     }
 
-    #[test]
-    fn accept_host_key_writes_formatted_line_to_known_hosts() {
-        let tmp_dir = std::env::temp_dir().join(format!("nook-hk-{}", uuid::Uuid::new_v4()));
-        let kh = tmp_dir.join("known_hosts");
-        let key_b64 = BASE64.encode(b"valid-host-key-bytes");
+    impl Lab {
+        fn new() -> Option<Self> {
+            if !Path::new("/usr/sbin/sshd").exists() {
+                return None;
+            }
+            let dir = std::env::temp_dir().join(format!("nook-hk-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).expect("dir");
+            std::fs::write(dir.join("sshd_config"), "UsePAM no\n").expect("config");
+            let lab = Self { dir };
+            lab.keygen("server");
+            lab.keygen("other");
+            Some(lab)
+        }
 
-        accept_host_key_into(&kh, "192.168.1.42", 2201, "ssh-ed25519", &key_b64)
-            .expect("accept host key");
+        fn keygen(&self, name: &str) {
+            let status = std::process::Command::new("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(self.dir.join(name))
+                .status()
+                .expect("ssh-keygen");
+            assert!(status.success());
+        }
 
-        let content = std::fs::read_to_string(&kh).expect("read known_hosts");
-        assert_eq!(
-            content,
-            format!("[192.168.1.42]:2201 ssh-ed25519 {key_b64}\n")
+        fn public_key(&self, name: &str) -> String {
+            let line = std::fs::read_to_string(self.dir.join(format!("{name}.pub"))).expect("pub");
+            let mut fields = line.split_whitespace();
+            format!(
+                "{} {}",
+                fields.next().expect("type"),
+                fields.next().expect("key")
+            )
+        }
+
+        fn known_hosts(&self) -> PathBuf {
+            self.dir.join("known_hosts")
+        }
+
+        /// The arguments for `alias`, defined only in an ssh configuration file.
+        fn args(&self) -> Vec<String> {
+            let dir = self.dir.display();
+            let config = format!(
+                "Host alias\n  HostName server.invalid\n  Port 2201\n  UserKnownHostsFile {dir}/known_hosts\n  GlobalKnownHostsFile /dev/null\n  ProxyCommand /usr/sbin/sshd -i -f {dir}/sshd_config -h {dir}/server 2>/dev/null\n"
+            );
+            let path = self.dir.join("ssh_config");
+            std::fs::write(&path, config).expect("ssh_config");
+            vec!["-F".into(), path.display().to_string(), "alias".into()]
+        }
+
+        async fn status(&self, pending: &PendingHostKeys) -> SshHostKeyCheckDto {
+            check_host_keys(&self.args(), &[], &[], pending)
+                .await
+                .expect("check")
+        }
+    }
+
+    impl Drop for Lab {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_accepted_key_is_known_even_after_a_line_without_a_newline() {
+        let Some(lab) = Lab::new() else { return };
+        let unrelated = format!("unrelated.invalid {}", lab.public_key("other"));
+        std::fs::write(lab.known_hosts(), &unrelated).expect("known_hosts");
+        let pending = PendingHostKeys::default();
+
+        let found = lab.status(&pending).await;
+        assert_eq!(found.status, HostKeyStatus::Unknown, "{found:?}");
+        assert_eq!(found.known_hosts_name, "[server.invalid]:2201");
+        assert!(!asks_no_host_key_question(&lab.args()).await);
+        let fingerprint = found.fingerprint.expect("fingerprint");
+        assert!(
+            pending
+                .accept(&found.known_hosts_name, "SHA256:other")
+                .is_err()
         );
-        let _ = std::fs::remove_dir_all(&tmp_dir);
+        pending
+            .accept(&found.known_hosts_name, &fingerprint)
+            .expect("accept");
+
+        let content = std::fs::read_to_string(lab.known_hosts()).expect("read");
+        assert_eq!(content.lines().next(), Some(unrelated.as_str()));
+        assert_eq!(lab.status(&pending).await.status, HostKeyStatus::Known);
+        assert!(asks_no_host_key_question(&lab.args()).await);
+    }
+
+    #[tokio::test]
+    async fn changed_and_revoked_keys_are_reported() {
+        let Some(lab) = Lab::new() else { return };
+        let pending = PendingHostKeys::default();
+        let other = lab.public_key("other");
+        std::fs::write(
+            lab.known_hosts(),
+            format!("# comment\n[server.invalid]:2201 {other}\n"),
+        )
+        .expect("known_hosts");
+        let changed = lab.status(&pending).await;
+        assert_eq!(changed.status, HostKeyStatus::Changed, "{changed:?}");
+        assert_eq!(
+            changed.expected_fingerprint,
+            sha256_fingerprint(other.split_once(' ').expect("key").1)
+        );
+        assert!(
+            changed.fingerprint.is_some() && changed.fingerprint != changed.expected_fingerprint
+        );
+
+        let server = lab.public_key("server");
+        std::fs::write(lab.known_hosts(), format!("@revoked * {server}\n")).expect("known_hosts");
+        assert_eq!(lab.status(&pending).await.status, HostKeyStatus::Revoked);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_does_not_answer_is_unreachable() {
+        let args = ["-F", "/dev/null", "-p", "1", "127.0.0.1"].map(String::from);
+        let result = check_host_keys(&args, &[], &[], &PendingHostKeys::default())
+            .await
+            .expect("check");
+        assert_eq!(result.status, HostKeyStatus::Unreachable);
+        assert!(result.detail.is_some_and(|d| d.contains("refused")));
     }
 }

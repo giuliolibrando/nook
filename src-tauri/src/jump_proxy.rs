@@ -1,0 +1,124 @@
+//! The nested `ProxyCommand` that reaches a server through its jump hosts, each with its own
+//! key and password.
+
+use std::path::PathBuf;
+
+use rustconn_core::ssh_tunnel::{
+    askpass_disabled_proxy_prefix, askpass_proxy_prefix, shell_single_quote, shell_word,
+};
+
+/// One jump host of a chain, with only the credentials that belong to it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct JumpHop {
+    /// `[user@]host[:port]`.
+    pub(crate) spec: String,
+    pub(crate) identity: Option<PathBuf>,
+    /// The askpass helper that answers with this hop's own password.
+    pub(crate) askpass: Option<PathBuf>,
+}
+
+/// The `ssh` arguments that name the hop `spec` as the destination.
+pub(crate) fn destination_args(spec: &str) -> Vec<String> {
+    let (user, host_port) = spec
+        .rsplit_once('@')
+        .map_or((None, spec), |(user, rest)| (Some(user), rest));
+    let is_port = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    let (host, port) = match host_port.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((host, after)) => (host, after.strip_prefix(':')),
+        None => match host_port.rsplit_once(':') {
+            // More than one colon is a bare IPv6 address.
+            Some((host, port)) if is_port(port) && !host.contains(':') => (host, Some(port)),
+            _ => (host_port, None),
+        },
+    };
+    let mut args = Vec::new();
+    if let Some(port) = port.filter(|p| is_port(p) && *p != "22") {
+        args.extend(["-p".to_string(), port.to_string()]);
+    }
+    let destination = user.map_or_else(|| host.to_string(), |user| format!("{user}@{host}"));
+    if destination.starts_with('-') {
+        args.push("--".to_string());
+    }
+    args.push(destination);
+    args
+}
+
+/// Builds the `ProxyCommand` through `hops`, nearest to the target first.
+///
+/// `offset` is the position of `hops[0]` in the whole chain of `total` hops. With `probe`, no hop
+/// may ask anything and one whose key is unknown fails.
+pub(crate) fn nested_proxy_command(
+    hops: &[JumpHop],
+    offset: usize,
+    total: usize,
+    probe: bool,
+) -> String {
+    let Some((hop, deeper)) = hops.split_first() else {
+        return String::new();
+    };
+    let mut parts = hop.askpass.as_ref().map_or_else(
+        || askpass_disabled_proxy_prefix(total),
+        |script| askpass_proxy_prefix(script, offset, total),
+    );
+    parts.extend(["ssh", "-W", "%h:%p"].map(String::from));
+    // The askpass helper would answer the question about an unknown key with the password. The
+    // key was already shown to the user, see `host_key`.
+    if probe || hop.askpass.is_some() {
+        parts.extend(["-o", "StrictHostKeyChecking=yes"].map(String::from));
+    }
+    if probe && hop.askpass.is_none() {
+        parts.extend(["-o", "BatchMode=yes"].map(String::from));
+    }
+    if let Some(key) = &hop.identity {
+        parts.push("-i".to_string());
+        parts.push(shell_word(&key.display().to_string().replace('%', "%%")));
+        parts.extend(["-o", "IdentitiesOnly=yes"].map(String::from));
+    }
+    if !deeper.is_empty() {
+        let inner = nested_proxy_command(deeper, offset + 1, total, probe);
+        // This `ssh` expands the `%` tokens of the whole value, nested command included, so the
+        // ones meant for the next `ssh` are escaped.
+        let inner = inner.replace('%', "%%");
+        parts.push("-o".to_string());
+        parts.push(format!("ProxyCommand={}", shell_single_quote(&inner)));
+    }
+    parts.extend(destination_args(&hop.spec).iter().map(|a| shell_word(a)));
+    parts.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JumpHop, destination_args, nested_proxy_command};
+
+    #[test]
+    fn destination_of_a_hop() {
+        assert_eq!(destination_args("ops@gw:2222"), ["-p", "2222", "ops@gw"]);
+        assert_eq!(destination_args("[::1]:2222"), ["-p", "2222", "::1"]);
+        assert_eq!(destination_args("fe80::1"), ["fe80::1"]);
+        assert_eq!(destination_args("gw:22"), ["gw"]);
+        assert_eq!(destination_args("-oX"), ["--", "-oX"]);
+    }
+
+    #[test]
+    fn each_hop_gets_only_its_own_key_and_its_own_address() {
+        let hop = |spec: &str, key: Option<&str>| JumpHop {
+            spec: spec.to_string(),
+            identity: key.map(Into::into),
+            askpass: None,
+        };
+        let hops = [
+            hop("near", Some("/k/near")),
+            hop("middle", None),
+            hop("far", Some("/k/far")),
+        ];
+        let command = nested_proxy_command(&hops, 0, 3, false);
+        let (near, rest) = command.split_once("ProxyCommand=").expect("nested");
+        let (middle, far) = rest.split_once("ProxyCommand=").expect("nested twice");
+        assert!(near.contains("/k/near") && !near.contains("/k/far"));
+        assert!(!middle.contains("/k/"));
+        assert!(far.contains("/k/far") && !far.contains("/k/near"));
+        assert!(near.contains("-W %h:%p"));
+        assert!(middle.contains("-W %%h:%%p"));
+        assert!(far.contains("-W %%%%h:%%%%p"));
+    }
+}

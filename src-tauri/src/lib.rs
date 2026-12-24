@@ -24,6 +24,7 @@ mod extras;
 mod host_key;
 mod importers;
 mod inventory;
+mod jump_proxy;
 mod locale_env;
 mod ops;
 mod pty;
@@ -45,7 +46,7 @@ use extras::{
     load_history, load_scripts, load_settings, load_snippets, preview_ssh_config_import,
     save_script, save_settings, save_snippet,
 };
-use host_key::{SshHostKeyCheckDto, accept_ssh_host_key, check_ssh_host_key};
+use host_key::{PendingHostKeys, SshHostKeyCheckDto, asks_no_host_key_question, check_host_keys};
 use importers::{
     ImportSourceDto, list_import_sources, pick_directory, pick_import_file, run_import_source,
     save_text_file,
@@ -54,9 +55,11 @@ use inventory::{
     InventorySnapshot, SaveConnectionInput, append_history, connection_command_preview,
     create_group, delete_connection, delete_group, duplicate_connection,
     duplicate_connection_range, load_inventory, move_connection, parse_quick_connect,
-    rename_connection, resolve_connection_launch, resolve_connection_tool_launch, save_connection,
-    set_group_expanded, toggle_connection_favorite, update_group,
+    rename_connection, resolve_connection_launch, resolve_connection_tool_launch,
+    resolve_host_key_launch, save_connection, set_group_expanded, toggle_connection_favorite,
+    update_group,
 };
+use jump_proxy::{JumpHop, nested_proxy_command};
 use ops::{
     CreateDynamicGroupInput, DynamicRefreshSummaryDto, MonitoringEventDto, MonitoringManager,
     create_dynamic_group, refresh_dynamic_folder,
@@ -359,13 +362,62 @@ fn strip_proxy_jump_args(args: &mut Vec<String>) {
     *args = cleaned;
 }
 
+type SecretEnv = Vec<zeroize::Zeroizing<String>>;
+
+/// The jump hosts of a launch, each with its own key and password.
+#[derive(Default)]
+pub(crate) struct JumpHops {
+    pub(crate) hops: Vec<JumpHop>,
+    pub(crate) passwords: Vec<(AskpassSlot, SecretString)>,
+}
+
+pub(crate) async fn resolve_jump_hops(
+    jump: Option<&inventory::JumpLaunchContext>,
+    groups: &[rustconn_core::models::ConnectionGroup],
+    settings: &rustconn_core::config::AppSettings,
+    vault: &VaultState,
+) -> Result<JumpHops, String> {
+    let Some(jump) = jump else {
+        return Ok(JumpHops::default());
+    };
+    let mut resolved = JumpHops::default();
+    for (index, spec) in jump.chain.hops.iter().enumerate() {
+        let mut hop = JumpHop {
+            spec: spec.clone(),
+            identity: jump.hop_identity_files.get(index).cloned().flatten(),
+            askpass: None,
+        };
+        let password = match jump.hop_connections.get(index).and_then(Option::as_ref) {
+            Some(conn) => vault
+                .resolve_for_connection(conn, groups, settings)
+                .await?
+                .and_then(|c| c.password),
+            None => None,
+        };
+        if let Some(password) = password {
+            let slot = AskpassSlot::JumpHost(index);
+            match ssh_askpass::helper_script(slot) {
+                Ok(script) => {
+                    hop.askpass = Some(script);
+                    resolved.passwords.push((slot, password));
+                }
+                Err(err) => {
+                    tracing::warn!(%err, hop = index, "Failed to prepare jump-host SSH_ASKPASS script");
+                }
+            }
+        }
+        resolved.hops.push(hop);
+    }
+    Ok(resolved)
+}
+
 /// Resolves target and jump-host vault credentials and rewrites `-J` into an isolated nested
 /// `ProxyCommand` whenever jump-host key/password isolation is required so target credentials can
 /// never leak to a jump host and jump-host keys/passwords are honored.
 pub(crate) async fn prepare_ssh_askpass_and_proxy(
     launch: &mut inventory::LaunchCommand,
     vault: &VaultState,
-) -> Result<(Vec<zeroize::Zeroizing<String>>, Vec<std::path::PathBuf>), String> {
+) -> Result<(SecretEnv, Vec<std::path::PathBuf>), String> {
     if !launch.supports_ssh_askpass {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -378,63 +430,19 @@ pub(crate) async fn prepare_ssh_askpass_and_proxy(
         .await?
         .and_then(|c| c.password);
 
-    let mut jump_passwords: Vec<(AskpassSlot, SecretString)> = Vec::new();
-    let mut hop_scripts: Vec<Option<std::path::PathBuf>> = Vec::new();
-
-    if let Some(ref jump_ctx) = launch.jump_context {
-        for (idx, hop_opt) in jump_ctx.hop_connections.iter().enumerate() {
-            let hop_pw = if let Some(hop_conn) = hop_opt {
-                vault
-                    .resolve_for_connection(hop_conn, &groups, &settings)
-                    .await?
-                    .and_then(|c| c.password)
-            } else {
-                None
-            };
-            if let Some(pw) = hop_pw {
-                let slot = AskpassSlot::JumpHost(idx);
-                match ssh_askpass::helper_script(slot) {
-                    Ok(script) => {
-                        jump_passwords.push((slot, pw));
-                        hop_scripts.push(Some(script));
-                    }
-                    Err(err) => {
-                        tracing::warn!(%err, hop = idx, "Failed to prepare jump-host SSH_ASKPASS script");
-                        hop_scripts.push(None);
-                    }
-                }
-            } else {
-                hop_scripts.push(None);
-            }
-        }
-
-        let any_hop_key = jump_ctx.hop_identity_files.iter().any(Option::is_some);
-        let needs_proxy_isolation =
-            !jump_passwords.is_empty() || any_hop_key || target_password.is_some();
-
-        if needs_proxy_isolation && !jump_ctx.chain.is_empty() {
-            strip_proxy_jump_args(&mut launch.args);
-            let hop_refs: Vec<&str> = jump_ctx.chain.hops.iter().map(String::as_str).collect();
-            let script_refs: Vec<Option<&std::path::Path>> =
-                hop_scripts.iter().map(|p| p.as_deref()).collect();
-            let hop_key_str = jump_ctx
-                .hop_identity_files
-                .iter()
-                .flatten()
-                .next()
-                .map(|p| p.display().to_string());
-            let proxy_cmd = rustconn_core::ssh_tunnel::build_nested_proxy_command_with_askpass(
-                &hop_refs,
-                hop_key_str.as_deref(),
-                None,
-                rustconn_core::ssh_tunnel::HopHostKeys::UserConfig,
-                &script_refs,
-                0,
-                hop_refs.len(),
-            );
-            launch.args.insert(0, format!("ProxyCommand={proxy_cmd}"));
-            launch.args.insert(0, "-o".to_string());
-        }
+    let JumpHops {
+        hops,
+        passwords: jump_passwords,
+    } = resolve_jump_hops(launch.jump_context.as_ref(), &groups, &settings, vault).await?;
+    let needs_proxy_isolation = target_password.is_some()
+        || hops
+            .iter()
+            .any(|hop| hop.askpass.is_some() || hop.identity.is_some());
+    if needs_proxy_isolation && !hops.is_empty() {
+        strip_proxy_jump_args(&mut launch.args);
+        let proxy = nested_proxy_command(&hops, 0, hops.len(), false);
+        launch.args.insert(0, format!("ProxyCommand={proxy}"));
+        launch.args.insert(0, "-o".to_string());
     }
 
     let target_script = if target_password.is_some() {
@@ -459,6 +467,27 @@ pub(crate) async fn prepare_ssh_askpass_and_proxy(
     }
 
     Ok(ssh_askpass::child_env(&jump_passwords, target_pair))
+}
+
+/// Takes the target's password back when `ssh` is going to ask about the host key: the askpass
+/// helper would answer with the password and the connection would fail. `ssh` then asks both in
+/// the terminal.
+async fn withhold_password_from_host_key_question(
+    launch: &inventory::LaunchCommand,
+    secret_env: &mut SecretEnv,
+) {
+    let file_entry = format!("{}=", ssh_askpass::TARGET_PASSWORD_ENV);
+    let Some(file) = secret_env
+        .iter()
+        .find_map(|e| e.strip_prefix(&file_entry).map(std::path::PathBuf::from))
+    else {
+        return;
+    };
+    if asks_no_host_key_question(&launch.ssh_args()).await {
+        return;
+    }
+    let _ = std::fs::remove_file(file);
+    secret_env.retain(|e| !e.starts_with(&file_entry) && !e.starts_with("SSH_ASKPASS"));
 }
 
 /// Spawns a saved connection (SSH / SFTP / Telnet / MOSH) inside a PTY using `rustconn-core`,
@@ -533,7 +562,9 @@ async fn spawn_connection(
         }
     }
 
-    let (secret_env, cleanup_paths) = prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
+    let (mut secret_env, cleanup_paths) =
+        prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
+    withhold_password_from_host_key_question(&launch, &mut secret_env).await;
 
     let log_config = per_conn_log.or_else(|| build_session_log_config(&launch.title));
     let spawned = pty.spawn_command_with_log(
@@ -558,7 +589,7 @@ async fn spawn_connection(
 /// Spawns a Quick Connect session (`ssh`, `telnet`, `mosh`) from a target string (`user@host[:port]`),
 /// optionally passing a transient password/passphrase through `SSH_ASKPASS` (never on argv).
 #[tauri::command]
-fn spawn_quick_connect(
+async fn spawn_quick_connect(
     app: AppHandle,
     pty: State<'_, PtyManager>,
     target: String,
@@ -621,6 +652,7 @@ fn spawn_quick_connect(
             let (env_entries, paths) = ssh_askpass::child_env(&[], Some((&secret, &script)));
             secret_env = env_entries;
             cleanup_paths = paths;
+            withhold_password_from_host_key_question(&launch, &mut secret_env).await;
         }
     }
 
@@ -1496,7 +1528,9 @@ async fn spawn_connection_tool_cmd(
 ) -> Result<SpawnedSession, String> {
     let mut launch = resolve_connection_tool_launch(&connection_id, &tool_kind, arg.as_deref())?;
 
-    let (secret_env, cleanup_paths) = prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
+    let (mut secret_env, cleanup_paths) =
+        prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
+    withhold_password_from_host_key_question(&launch, &mut secret_env).await;
 
     pty.spawn_command(
         &app,
@@ -1562,25 +1596,53 @@ async fn export_text_file_cmd(
         .map_err(|e| format!("Save file dialog failed: {e}"))?
 }
 
-/// Checks a remote SSH host's public key against `~/.ssh/known_hosts`.
+/// Checks the host keys on the way to a saved connection, jump hosts included.
 #[tauri::command]
-async fn check_ssh_host_key_cmd(host: String, port: u16) -> Result<SshHostKeyCheckDto, String> {
-    tokio::task::spawn_blocking(move || check_ssh_host_key(&host, port))
-        .await
-        .map_err(|e| format!("Host key check failed: {e}"))?
+async fn check_connection_host_keys_cmd(
+    vault: State<'_, VaultState>,
+    pending: State<'_, PendingHostKeys>,
+    connection_id: String,
+) -> Result<SshHostKeyCheckDto, String> {
+    let launch = resolve_host_key_launch(&connection_id)?;
+    let JumpHops { hops, passwords } = match &launch.vault_context {
+        Some((_, groups, settings)) => {
+            resolve_jump_hops(launch.jump_context.as_ref(), groups, settings, &vault).await?
+        }
+        None => JumpHops::default(),
+    };
+    let (secret_env, files) = ssh_askpass::child_env(&passwords, None);
+    let mut env: Vec<(String, String)> = launch.env.clone().into_iter().collect();
+    env.extend(
+        secret_env
+            .iter()
+            .filter_map(|e| e.split_once('='))
+            .map(|(k, v)| (k.to_string(), v.to_string())),
+    );
+    let result = check_host_keys(&launch.ssh_args(), &hops, &env, &pending).await;
+    for file in files {
+        let _ = std::fs::remove_file(file);
+    }
+    result
 }
 
-/// Appends a user-approved SSH host key to `~/.ssh/known_hosts`.
+/// Checks the host key of a Quick Connect target.
 #[tauri::command]
-async fn accept_ssh_host_key_cmd(
-    host: String,
-    port: u16,
-    key_type: String,
-    key_b64: String,
+async fn check_quick_connect_host_key_cmd(
+    pending: State<'_, PendingHostKeys>,
+    target: String,
+) -> Result<SshHostKeyCheckDto, String> {
+    let launch = parse_quick_connect(&target)?;
+    check_host_keys(&launch.ssh_args(), &[], &[], &pending).await
+}
+
+/// Adds a host key the user approved to `known_hosts`.
+#[tauri::command]
+fn accept_ssh_host_key_cmd(
+    pending: State<'_, PendingHostKeys>,
+    known_hosts_name: String,
+    fingerprint: String,
 ) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || accept_ssh_host_key(&host, port, &key_type, &key_b64))
-        .await
-        .map_err(|e| format!("Failed to save host key: {e}"))?
+    pending.accept(&known_hosts_name, &fingerprint)
 }
 
 /// Executes the chosen import source (auto-detected or from a selected file) and merges connections.
@@ -1727,6 +1789,7 @@ pub fn run() {
     builder
         .manage(pty)
         .manage(FrontendReady::default())
+        .manage(PendingHostKeys::default())
         .manage(StartupProblem(startup_problem))
         .setup(move |app| {
             let share_bridge = TerminalShareBridge::start(app.handle().clone(), pty_for_share);
@@ -1851,7 +1914,8 @@ pub fn run() {
             list_import_sources_cmd,
             pick_import_file_cmd,
             export_text_file_cmd,
-            check_ssh_host_key_cmd,
+            check_connection_host_keys_cmd,
+            check_quick_connect_host_key_cmd,
             accept_ssh_host_key_cmd,
             run_import_source_cmd,
             frontend_ready_cmd,

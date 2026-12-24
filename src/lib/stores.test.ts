@@ -537,6 +537,53 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(store.tabs[0].status).toBe("connected");
   });
 
+  it("shows every unknown host key on the way, jump host first, before connecting", async () => {
+    const api = await import("./api");
+    const hostKey = (name: string, status: "unknown" | "known", jump: boolean) => ({
+      status,
+      host: name,
+      port: 22,
+      is_jump_host: jump,
+      known_hosts_name: name,
+      known_hosts_file: null,
+      key_type: "ssh-ed25519",
+      fingerprint: `SHA256:${name}`,
+      expected_fingerprint: null,
+      detail: null,
+    });
+    const check = vi
+      .spyOn(api, "checkConnectionHostKeys")
+      .mockResolvedValueOnce(hostKey("gateway", "unknown", true))
+      .mockResolvedValueOnce(hostKey("server", "unknown", false))
+      .mockResolvedValueOnce(hostKey("server", "known", false));
+    const accept = vi.spyOn(api, "acceptSshHostKey").mockResolvedValue(undefined);
+    vi.mocked(api.spawnConnection).mockClear();
+    const conn = makeConn({ id: "via-jump", name: "server", protocol: "ssh", ssh_proxy_jump: "gateway" });
+
+    const opening = store.openConnection(conn, true);
+    await vi.waitFor(() => expect(store.hostKeyPrompt?.host).toBe("gateway"));
+    await store.confirmHostKeyPrompt();
+    await vi.waitFor(() => expect(store.hostKeyPrompt?.host).toBe("server"));
+    expect(api.spawnConnection).not.toHaveBeenCalled();
+    await store.confirmHostKeyPrompt();
+    await opening;
+    expect(accept.mock.calls).toEqual([
+      ["gateway", "SHA256:gateway"],
+      ["server", "SHA256:server"],
+    ]);
+    expect(api.spawnConnection).toHaveBeenCalledTimes(1);
+
+    vi.mocked(api.spawnConnection).mockClear();
+    check.mockResolvedValueOnce(hostKey("server", "unknown", false));
+    const refused = store.openConnection(conn, true);
+    await vi.waitFor(() => expect(store.hostKeyPrompt).not.toBeNull());
+    store.cancelHostKeyPrompt();
+    await refused;
+    expect(api.spawnConnection).not.toHaveBeenCalled();
+    check.mockRestore();
+    accept.mockRestore();
+  });
+
   it("prompts for ${var} placeholders in snippets and substitutes entered values", async () => {
     const api = await import("./api");
     vi.mocked(api.writePty).mockClear();

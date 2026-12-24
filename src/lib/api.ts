@@ -33,6 +33,7 @@ import type {
   ScriptDto,
   SessionLogsDto,
   SettingsDto,
+  SshHostKeyCheckDto,
   SnippetDto,
   SpawnedSession,
   SshAgentInfoDto,
@@ -978,32 +979,33 @@ export async function testHostPort(host: string, port: number): Promise<HostOnli
   return invoke<HostOnlineCheckDto>("test_host_port_cmd", { host, port });
 }
 
-export async function checkSshHostKey(
-  host: string,
-  port: number,
-): Promise<import("./types").SshHostKeyCheckDto> {
-  if (!isTauriRuntime()) {
-    return {
-      status: "known",
-      host,
-      port,
-      key_type: null,
-      fingerprint: null,
-      expected_fingerprint: null,
-      key_b64: null,
-    };
-  }
-  return invoke<import("./types").SshHostKeyCheckDto>("check_ssh_host_key_cmd", { host, port });
+const KNOWN_HOST_KEY: SshHostKeyCheckDto = {
+  status: "known",
+  host: "",
+  port: 22,
+  is_jump_host: false,
+  known_hosts_name: "",
+  known_hosts_file: null,
+  key_type: null,
+  fingerprint: null,
+  expected_fingerprint: null,
+  detail: null,
+};
+
+/** The first host key on the way to a connection that needs the user, jump hosts included. */
+export async function checkConnectionHostKeys(connectionId: string): Promise<SshHostKeyCheckDto> {
+  if (!isTauriRuntime()) return KNOWN_HOST_KEY;
+  return invoke<SshHostKeyCheckDto>("check_connection_host_keys_cmd", { connectionId });
 }
 
-export async function acceptSshHostKey(
-  host: string,
-  port: number,
-  keyType: string,
-  keyB64: string,
-): Promise<void> {
+export async function checkQuickConnectHostKey(target: string): Promise<SshHostKeyCheckDto> {
+  if (!isTauriRuntime()) return KNOWN_HOST_KEY;
+  return invoke<SshHostKeyCheckDto>("check_quick_connect_host_key_cmd", { target });
+}
+
+export async function acceptSshHostKey(knownHostsName: string, fingerprint: string): Promise<void> {
   if (!isTauriRuntime()) return;
-  return invoke<void>("accept_ssh_host_key_cmd", { host, port, keyType, keyB64 });
+  return invoke<void>("accept_ssh_host_key_cmd", { knownHostsName, fingerprint });
 }
 
 export async function listImportSources(): Promise<ImportSourceDto[]> {

@@ -5,7 +5,8 @@ import {
   checkAppUpdate,
   checkConnectionOnline,
   checkConnectionSecret,
-  checkSshHostKey,
+  checkConnectionHostKeys,
+  checkQuickConnectHostKey,
   clearHistory,
   closeDesktopSession,
   closePty,
@@ -1486,6 +1487,7 @@ class NookStore {
     toolKind: "edit_remote_file" | "setup_key_auth" | "browser_tunnel" | "run_local_script",
     arg: string | null = null,
   ): Promise<boolean> {
+    if (!(await this.ensureConnectionHostKeysTrusted(conn))) return false;
     try {
       const spawned = await spawnConnectionTool(conn.id, toolKind, arg, 110, 32);
       const tabId = `tool-${spawned.session_id}`;
@@ -2201,30 +2203,48 @@ class NookStore {
   hostKeyPrompt = $state<SshHostKeyCheckDto | null>(null);
   private hostKeyPromptResolve: ((ok: boolean) => void) | null = null;
 
-  async ensureSshHostKeyTrusted(host: string, port: number): Promise<boolean> {
-    const cleanHost = host.trim();
-    if (!cleanHost) return true;
-    try {
-      const check = await checkSshHostKey(cleanHost, port || 22);
-      if (check.status === "known" || check.status === "unreachable") {
+  /**
+   * Shows every host key on the way that the user has not accepted yet. Returns false when the
+   * connection must not go on.
+   */
+  private async ensureHostKeysTrusted(check: () => Promise<SshHostKeyCheckDto>): Promise<boolean> {
+    let previous = "";
+    for (;;) {
+      const result = await check();
+      if (result.status !== "unknown" && result.status !== "changed" && result.status !== "revoked") {
         return true;
       }
-      return await new Promise<boolean>((resolve) => {
+      const shown = `${result.known_hosts_name} ${result.fingerprint}`;
+      if (result.status === "unknown" && shown === previous) {
+        throw new Error(`The host key of ${result.known_hosts_name} could not be saved`);
+      }
+      previous = shown;
+      const accepted = await new Promise<boolean>((resolve) => {
+        this.hostKeyPromptResolve?.(false);
         this.hostKeyPromptResolve = resolve;
-        this.hostKeyPrompt = check;
+        this.hostKeyPrompt = result;
       });
-    } catch {
-      return true;
+      if (!accepted) return false;
+    }
+  }
+
+  private async ensureConnectionHostKeysTrusted(conn: ConnectionDto): Promise<boolean> {
+    if (!["ssh", "sftp", "mosh"].includes(conn.protocol)) return true;
+    try {
+      return await this.ensureHostKeysTrusted(() => checkConnectionHostKeys(conn.id));
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
     }
   }
 
   async confirmHostKeyPrompt(): Promise<void> {
     const current = this.hostKeyPrompt;
-    if (!current || current.status !== "unknown" || !current.key_type || !current.key_b64) {
+    if (!current || current.status !== "unknown" || !current.fingerprint) {
       this.cancelHostKeyPrompt();
       return;
     }
-    await acceptSshHostKey(current.host, current.port, current.key_type, current.key_b64);
+    await acceptSshHostKey(current.known_hosts_name, current.fingerprint);
     const resolve = this.hostKeyPromptResolve;
     this.hostKeyPromptResolve = null;
     this.hostKeyPrompt = null;
@@ -2248,10 +2268,7 @@ class NookStore {
     }
 
     for (const conn of conns) {
-      if ((conn.protocol === "ssh" || conn.protocol === "sftp") && !conn.ssh_proxy_jump) {
-        const trusted = await this.ensureSshHostKeyTrusted(conn.host, conn.port || 22);
-        if (!trusted) return;
-      }
+      if (!(await this.ensureConnectionHostKeysTrusted(conn))) return;
       const ready = await this.ensureConnectionVaultUnlocked(conn, `connect to "${conn.name}"`);
       if (!ready) return;
     }
@@ -2455,10 +2472,7 @@ class NookStore {
       }
     }
 
-    if ((conn.protocol === "ssh" || conn.protocol === "sftp") && !conn.ssh_proxy_jump) {
-      const trusted = await this.ensureSshHostKeyTrusted(conn.host, conn.port || 22);
-      if (!trusted) return;
-    }
+    if (!(await this.ensureConnectionHostKeysTrusted(conn))) return;
 
     const unlocked = await this.ensureConnectionVaultUnlocked(
       conn,
@@ -2674,33 +2688,13 @@ class NookStore {
     protocol = "ssh",
     password: string | null = null,
   ): Promise<boolean> {
-    if (protocol === "ssh") {
-      const raw = target.trim().replace(/^ssh:\/\//, "");
-      const hostPort = raw.includes("@") ? raw.slice(raw.indexOf("@") + 1) : raw;
-      let qcHost = hostPort;
-      let qcPort = 22;
-      if (hostPort.startsWith("[")) {
-        const close = hostPort.indexOf("]");
-        if (close > 1) {
-          qcHost = hostPort.slice(1, close);
-          const rest = hostPort.slice(close + 1);
-          if (rest.startsWith(":")) {
-            const p = Number.parseInt(rest.slice(1), 10);
-            if (p >= 1 && p <= 65535) qcPort = p;
-          }
-        }
-      } else if (hostPort.includes(":")) {
-        const idx = hostPort.lastIndexOf(":");
-        const p = Number.parseInt(hostPort.slice(idx + 1), 10);
-        if (p >= 1 && p <= 65535) {
-          qcHost = hostPort.slice(0, idx);
-          qcPort = p;
-        }
-      }
-      const trusted = await this.ensureSshHostKeyTrusted(qcHost, qcPort);
-      if (!trusted) return false;
-    }
     try {
+      if (
+        (protocol === "ssh" || protocol === "mosh") &&
+        !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)))
+      ) {
+        return false;
+      }
       const spawned = await spawnQuickConnect(target, 100, 30, protocol, password);
       const tab: AppTab = {
         id: `pty-${spawned.session_id}`,
@@ -2757,10 +2751,7 @@ class NookStore {
       if (tab.connectionId) {
         const conn = this.connections.find((c) => c.id === tab.connectionId);
         if (conn) {
-          if ((conn.protocol === "ssh" || conn.protocol === "sftp") && !conn.ssh_proxy_jump) {
-            const trusted = await this.ensureSshHostKeyTrusted(conn.host, conn.port || 22);
-            if (!trusted) return false;
-          }
+          if (!(await this.ensureConnectionHostKeysTrusted(conn))) return false;
           const unlocked = await this.ensureConnectionVaultUnlocked(
             conn,
             `reconnect to "${conn.name}"`,

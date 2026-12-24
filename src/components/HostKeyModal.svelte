@@ -5,7 +5,15 @@
   let errorMsg = $state<string | null>(null);
 
   const prompt = $derived(store.hostKeyPrompt);
-  const isChanged = $derived(prompt?.status === "changed");
+  const isRevoked = $derived(prompt?.status === "revoked");
+  const isChanged = $derived(prompt?.status === "changed" || isRevoked);
+  // Quoted, because a shell would expand the brackets of `[host]:port`.
+  const removeCommand = $derived(
+    `ssh-keygen -R '${prompt?.known_hosts_name}'` +
+      (prompt?.known_hosts_file && !prompt.known_hosts_file.endsWith("/.ssh/known_hosts")
+        ? ` -f '${prompt.known_hosts_file}'`
+        : ""),
+  );
 
   async function handleAccept(): Promise<void> {
     if (!prompt || isChanged || accepting) return;
@@ -44,17 +52,23 @@
         </div>
         <div class="hk-heading">
           <h2 id="hk-title">
-            {#if isChanged}
+            {#if isRevoked}
+              Host Key Revoked — Connection Blocked
+            {:else if isChanged}
               Host Key Changed — Connection Blocked
+            {:else if prompt.is_jump_host}
+              Verify Jump Host Key
             {:else}
               Verify SSH Host Key
             {/if}
           </h2>
           <p class="hk-sub">
-            {#if isChanged}
+            {#if isRevoked}
+              The key of <strong>{prompt.host}:{prompt.port}</strong> is marked as revoked in <code>known_hosts</code>. Do not connect until its administrator has replaced it.
+            {:else if isChanged}
               The remote host identification for <strong>{prompt.host}:{prompt.port}</strong> does not match the key stored in <code>known_hosts</code>. This could indicate a man-in-the-middle attack or a reinstalled server.
             {:else}
-              The authenticity of host <strong>{prompt.host}:{prompt.port}</strong> cannot be established. Confirm the fingerprint before connecting.
+              The authenticity of {prompt.is_jump_host ? "jump host" : "host"} <strong>{prompt.host}:{prompt.port}</strong> cannot be established. Confirm the fingerprint before connecting.
             {/if}
           </p>
         </div>
@@ -62,7 +76,7 @@
 
       <div class="hk-details">
         <div class="hk-row">
-          <span class="hk-label">Host</span>
+          <span class="hk-label">{prompt.is_jump_host ? "Jump Host" : "Host"}</span>
           <code class="hk-val">{prompt.host}:{prompt.port}</code>
         </div>
         {#if prompt.key_type}
@@ -85,9 +99,9 @@
         {/if}
       </div>
 
-      {#if isChanged}
+      {#if isChanged && !isRevoked}
         <p class="hk-note">
-          Remove the old entry with <code>ssh-keygen -R {prompt.port === 22 ? prompt.host : `[${prompt.host}]:${prompt.port}`}</code> only if you intentionally rebuilt this server.
+          Remove the old entry with <code>{removeCommand}</code> only if you intentionally rebuilt this server.
         </p>
       {/if}
 

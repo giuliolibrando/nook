@@ -816,13 +816,17 @@ export type RailSection =
   | "help";
 
 export interface SshHostKeyCheckDto {
-  status: "known" | "unknown" | "changed" | "unreachable";
+  /** `unverified`: the key cannot be read without the user, so `ssh` asks in the terminal. */
+  status: "known" | "unknown" | "changed" | "revoked" | "unreachable" | "unverified";
   host: string;
   port: number;
+  is_jump_host: boolean;
+  known_hosts_name: string;
+  known_hosts_file: string | null;
   key_type: string | null;
   fingerprint: string | null;
   expected_fingerprint: string | null;
-  key_b64: string | null;
+  detail: string | null;
 }
 
 export type SortMode = "order" | "name-asc" | "name-desc";

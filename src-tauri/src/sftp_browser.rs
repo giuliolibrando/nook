@@ -10,7 +10,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use rustconn_core::config::{AppSettings, ConfigManager};
-use rustconn_core::connection::resolve_proxy_jump_value;
 use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
 use rustconn_core::models::{Connection, ConnectionGroup, ProtocolConfig};
 use rustconn_core::sftp::apply_agent_env_async;
@@ -20,6 +19,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use uuid::Uuid;
 
+use crate::JumpHops;
+use crate::inventory::build_jump_launch_context;
+use crate::jump_proxy::nested_proxy_command;
 use crate::vault::VaultState;
 
 /// Single file or directory row rendered in the dual-pane SFTP browser.
@@ -657,25 +659,29 @@ fn resolve_effective_username(
     None
 }
 
-fn apply_sftp_ssh_options(cmd: &mut Command, conn: &Connection) {
+/// The `-o` options of a connection that `sftp` needs too.
+pub(crate) fn sftp_ssh_options(conn: &Connection) -> Vec<String> {
+    let mut options = Vec::new();
     if let ProtocolConfig::Ssh(ref cfg) | ProtocolConfig::Sftp(ref cfg) = conn.protocol_config {
         if cfg.identities_only {
-            cmd.arg("-o").arg("IdentitiesOnly=yes");
+            options.push("IdentitiesOnly=yes".to_string());
         }
         if let Some(ref proxy_cmd) = cfg.proxy_command
             && !proxy_cmd.trim().is_empty()
         {
-            cmd.arg("-o")
-                .arg(format!("ProxyCommand={}", proxy_cmd.trim()));
+            options.push(format!("ProxyCommand={}", proxy_cmd.trim()));
         }
         for (k, v) in &cfg.custom_options {
-            let key = k.trim();
-            let val = v.trim();
+            let (key, val) = (k.trim(), v.trim());
             if !key.is_empty() && !val.is_empty() {
-                cmd.arg("-o").arg(format!("{key}={val}"));
+                options.push(format!("{key}={val}"));
             }
         }
     }
+    options
+        .into_iter()
+        .flat_map(|option| ["-o".to_string(), option])
+        .collect()
 }
 
 #[expect(
@@ -718,7 +724,7 @@ async fn run_sftp_batch_with_cm(
     // preventing OpenSSH `sftp` from octal-escaping non-ASCII filenames.
     ensure_utf8_locale_async(&mut cmd);
     // Forward per-connection SSH custom options & IdentitiesOnly first (OpenSSH is first-option-wins).
-    apply_sftp_ssh_options(&mut cmd, &conn);
+    cmd.args(sftp_ssh_options(&conn));
     cmd.arg("-o")
         .arg("ConnectTimeout=12")
         .arg("-o")
@@ -728,32 +734,36 @@ async fn run_sftp_batch_with_cm(
         .arg("-o")
         .arg("StrictHostKeyChecking=yes");
 
-    let mut cleanup_paths = Vec::new();
-    if let Some(password) = vault_creds.and_then(|c| c.password) {
+    let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network);
+    let JumpHops { hops, passwords } =
+        crate::resolve_jump_hops(jump.as_ref(), &groups, &settings, vault).await?;
+    if !hops.is_empty() {
+        // Not `-J`: its `ssh` would inherit the askpass helper of the target.
+        let proxy = nested_proxy_command(&hops, 0, hops.len(), false);
+        cmd.arg("-o").arg(format!("ProxyCommand={proxy}"));
+    }
+
+    let password = vault_creds.and_then(|c| c.password);
+    if password.is_some() {
         // OpenSSH `sftp -b -` implicitly enables BatchMode=yes, which disables
         // SSH_ASKPASS. Setting BatchMode=no first (first-wins in OpenSSH) lets
         // SSH_ASKPASS supply the vault password non-interactively.
         cmd.arg("-o").arg("BatchMode=no");
-        if let Ok(script) = ssh_askpass::helper_script(AskpassSlot::Target) {
-            let (secret_env, paths) = ssh_askpass::child_env(&[], Some((&password, &script)));
-            cleanup_paths = paths;
-            for entry in secret_env {
-                if let Some((k, v)) = entry.split_once('=') {
-                    cmd.env(k, v);
-                }
-            }
-        }
     } else {
         cmd.arg("-o").arg("BatchMode=yes");
     }
+    let script = password
+        .as_ref()
+        .and_then(|_| ssh_askpass::helper_script(AskpassSlot::Target).ok());
+    let target = password.as_ref().zip(script.as_deref());
+    let (secret_env, cleanup_paths) = ssh_askpass::child_env(&passwords, target);
+    for entry in secret_env {
+        if let Some((k, v)) = entry.split_once('=') {
+            cmd.env(k, v);
+        }
+    }
 
     let _guard = SecretFileGuard(cleanup_paths);
-
-    if let Some(proxy_jump) =
-        resolve_proxy_jump_value(&conn, &connections, &groups, &settings.network)
-    {
-        cmd.arg("-J").arg(proxy_jump);
-    }
 
     if conn.port != 22 {
         cmd.arg("-P").arg(conn.port.to_string());
