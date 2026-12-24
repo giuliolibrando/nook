@@ -606,6 +606,10 @@ fn apply_sftp_ssh_options(cmd: &mut Command, conn: &Connection) {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "SFTP batch runner configures SSH options, UTF-8 locale, askpass, proxy jump, and I/O"
+)]
 async fn run_sftp_batch_with_cm(
     cm: &ConfigManager,
     vault: &VaultState,
@@ -638,6 +642,9 @@ async fn run_sftp_batch_with_cm(
         .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
 
     let mut cmd = Command::new("sftp");
+    // Ensure a UTF-8 locale even when launched from macOS Finder (which omits LANG/LC_CTYPE),
+    // preventing OpenSSH `sftp` from octal-escaping non-ASCII filenames.
+    ensure_utf8_locale_async(&mut cmd);
     // Forward per-connection SSH custom options & IdentitiesOnly first (OpenSSH is first-option-wins).
     apply_sftp_ssh_options(&mut cmd, &conn);
     cmd.arg("-o")
@@ -869,10 +876,11 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
         return None;
     }
 
-    let full_path = join_posix_path(base_dir, raw_name);
+    let decoded_name = unescape_sftp_octal(raw_name);
+    let full_path = join_posix_path(base_dir, &decoded_name);
 
     Some(FileEntryDto {
-        name: raw_name.to_string(),
+        name: decoded_name,
         path: full_path,
         is_dir,
         is_symlink,
@@ -882,6 +890,61 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
         owner: owner.to_string(),
         group: group.to_string(),
     })
+}
+
+/// Ensures the spawned `sftp` child has a UTF-8 `LANG`/`LC_CTYPE` so OpenSSH does not
+/// octal-escape accented or emoji filenames when Nook is launched from a GUI session.
+fn ensure_utf8_locale_async(cmd: &mut Command) {
+    let has_utf8 = |key: &str| {
+        std::env::var(key).is_ok_and(|v| {
+            let up = v.to_ascii_uppercase();
+            up.contains("UTF-8") || up.contains("UTF8")
+        })
+    };
+    if !has_utf8("LC_ALL") && !has_utf8("LC_CTYPE") {
+        #[cfg(target_os = "macos")]
+        {
+            cmd.env("LC_CTYPE", "UTF-8");
+            if !has_utf8("LANG") {
+                cmd.env("LANG", "en_US.UTF-8");
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            cmd.env("LC_CTYPE", "C.UTF-8");
+            if !has_utf8("LANG") {
+                cmd.env("LANG", "C.UTF-8");
+            }
+        }
+    }
+}
+
+/// Decodes OpenSSH `vis`-style `\NNN` 3-digit octal byte escapes (e.g. `\303\250` → `è`)
+/// back into UTF-8 filenames while preserving literal backslashes that are not octal escapes.
+pub(crate) fn unescape_sftp_octal(input: &str) -> String {
+    if !input.contains('\\') {
+        return input.to_string();
+    }
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\'
+            && i + 3 < bytes.len()
+            && matches!(bytes[i + 1], b'0'..=b'3')
+            && matches!(bytes[i + 2], b'0'..=b'7')
+            && matches!(bytes[i + 3], b'0'..=b'7')
+        {
+            let val =
+                ((bytes[i + 1] - b'0') << 6) | ((bytes[i + 2] - b'0') << 3) | (bytes[i + 3] - b'0');
+            out.push(val);
+            i += 4;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
 }
 
 fn sort_entries(entries: &mut [FileEntryDto]) {
@@ -972,6 +1035,24 @@ lrwxrwxrwx    1 root     root           11 Dec 20 12:00 current -> /srv/v2
     fn quote_sftp_arg_escapes_quotes_and_backslashes() {
         assert_eq!(quote_sftp_arg("/tmp/a b"), "\"/tmp/a b\"");
         assert_eq!(quote_sftp_arg("a\"b\\c"), "\"a\\\"b\\\\c\"");
+        assert_eq!(
+            quote_sftp_arg("/tmp/con spazi è 'apici' \"virgolette\" 🚀.txt"),
+            "\"/tmp/con spazi è 'apici' \\\"virgolette\\\" 🚀.txt\""
+        );
+    }
+
+    #[test]
+    fn parse_sftp_ls_decodes_octal_utf8_and_preserves_unicode_filenames() {
+        let output = "\
+-rw-r--r-- 1 ops ops 42 Dec 24 01:00 con spazi \\303\\250.txt\n\
+-rw-r--r-- 1 ops ops 10 Dec 24 01:00 rocket \\360\\237\\232\\200.txt\n\
+-rw-r--r-- 1 ops ops 15 Dec 24 01:00 già utf8 'apici' \"q\" 🚀.txt\n";
+        let entries = parse_sftp_ls_output(output, "/home/ops");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].name, "con spazi è.txt");
+        assert_eq!(entries[0].path, "/home/ops/con spazi è.txt");
+        assert_eq!(entries[1].name, "rocket 🚀.txt");
+        assert_eq!(entries[2].name, "già utf8 'apici' \"q\" 🚀.txt");
     }
 
     #[test]
