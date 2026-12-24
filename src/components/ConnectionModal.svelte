@@ -1384,14 +1384,6 @@
 
                 <label class="cm-row check-row">
                   <div class="cm-meta">
-                    <strong>Waypipe</strong>
-                    <span>Wayland application forwarding via waypipe</span>
-                  </div>
-                  <input type="checkbox" class="cm-check" bind:checked={draft.ssh_waypipe} />
-                </label>
-
-                <label class="cm-row check-row">
-                  <div class="cm-meta">
                     <strong>X11 Forwarding</strong>
                     <span>Forward X11 display to local host (-X)</span>
                   </div>
@@ -1645,7 +1637,7 @@
               <div class="cm-row">
                 <div class="cm-meta">
                   <strong>Max Size (MB)</strong>
-                  <span>Maximum log file size (0 = no limit)</span>
+                  <span>A longer session continues in another file (0 = no limit)</span>
                 </div>
                 <NumberStepper bind:value={draft.log_max_size_mb} min={0} max={1000} />
               </div>
@@ -1673,24 +1665,8 @@
 
               <div class="cm-row">
                 <div class="cm-meta">
-                  <strong>Log Activity</strong>
-                  <span>Record connection and disconnection events</span>
-                </div>
-                <ToggleSwitch bind:checked={draft.log_activity} ariaLabel="Log Activity" />
-              </div>
-
-              <div class="cm-row">
-                <div class="cm-meta">
-                  <strong>Log Input</strong>
-                  <span>Record keyboard input sent to remote</span>
-                </div>
-                <ToggleSwitch bind:checked={draft.log_input} ariaLabel="Log Input" />
-              </div>
-
-              <div class="cm-row">
-                <div class="cm-meta">
                   <strong>Log Output</strong>
-                  <span>Record terminal output from remote</span>
+                  <span>When off, this connection writes no log</span>
                 </div>
                 <ToggleSwitch bind:checked={draft.log_output} ariaLabel="Log Output" />
               </div>

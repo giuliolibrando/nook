@@ -187,7 +187,8 @@ pub(crate) struct ConnectionDetailDto {
     pub(crate) log_activity: bool,
     #[serde(default)]
     pub(crate) log_input: bool,
-    #[serde(default)]
+    /// Off only when the user turned it off, see `LogConfig::omit_output`.
+    #[serde(default = "default_true")]
     pub(crate) log_output: bool,
     #[serde(default)]
     pub(crate) log_timestamps: bool,
@@ -526,7 +527,7 @@ pub(crate) fn get_connection_detail_with_cm(
         log_max_files: log.max_files.unwrap_or(0),
         log_activity: log.log_activity,
         log_input: log.log_input,
-        log_output: log.log_output,
+        log_output: !log.omit_output,
         log_timestamps: log.log_timestamps,
         auto_username_prompt: conn.automation.username_prompt.clone(),
         auto_password_prompt: conn.automation.password_prompt.clone(),
@@ -685,7 +686,8 @@ fn apply_vars_and_logging(conn: &mut Connection, input: &ConnectionDetailDto) {
         })
         .collect();
 
-    conn.log_config = if input.log_enabled || input.log_input || input.log_output {
+    let previous = conn.log_config.take();
+    conn.log_config = if input.log_enabled || previous.is_some() || !input.log_output {
         Some(LogConfig {
             enabled: input.log_enabled,
             path_template: if input.log_path_template.trim().is_empty() {
@@ -703,8 +705,9 @@ fn apply_vars_and_logging(conn: &mut Connection, input: &ConnectionDetailDto) {
             max_files: (input.log_max_files > 0).then_some(input.log_max_files),
             log_activity: input.log_activity,
             log_input: input.log_input,
-            log_output: input.log_output,
+            log_output: previous.map_or(input.log_output, |log| log.log_output),
             log_timestamps: input.log_timestamps,
+            omit_output: !input.log_output,
         })
     } else {
         None

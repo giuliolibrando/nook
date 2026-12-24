@@ -984,7 +984,7 @@ export function createEmptyConnectionDetail(
     log_max_files: 0,
     log_activity: true,
     log_input: false,
-    log_output: false,
+    log_output: true,
     log_timestamps: false,
     auto_username_prompt: null,
     auto_password_prompt: null,

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
 
 use chrono::Local;
+use chrono::format::StrftimeItems;
 use data_encoding::BASE64;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
@@ -25,8 +26,97 @@ use crate::session_record::SessionRecord;
 pub(crate) struct PtyLogConfig {
     pub(crate) path: PathBuf,
     pub(crate) timestamps: bool,
+    /// Format of the timestamps; the default one when it is empty or not valid.
+    pub(crate) timestamp_format: String,
     pub(crate) strip_ansi: bool,
     pub(crate) retention_days: u32,
+    /// Size at which the log goes on in another file; 0 for no limit.
+    pub(crate) max_bytes: u64,
+    pub(crate) own_files: Option<OwnLogFiles>,
+}
+
+const LOG_TIMESTAMP: &str = "%Y-%m-%d %H:%M:%S";
+
+/// How the logs of one connection are named, and how many of them are kept.
+#[derive(Debug, Clone)]
+pub(crate) struct OwnLogFiles {
+    before_date: String,
+    /// What follows the date, without the extension. `None` when the name has no date.
+    after_date: Option<String>,
+    max_files: usize,
+}
+
+impl OwnLogFiles {
+    /// `file_name` still has its `${date}`.
+    pub(crate) fn new(file_name: &str, max_files: u32) -> Self {
+        let stem = Path::new(file_name)
+            .file_stem()
+            .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+        let (before, after) = match stem.split_once("${date}") {
+            Some((before, after)) => (before.to_string(), Some(after.to_string())),
+            None => (stem, None),
+        };
+        Self {
+            before_date: before,
+            after_date: after,
+            max_files: usize::try_from(max_files).unwrap_or(usize::MAX),
+        }
+    }
+
+    fn includes(&self, path: &Path) -> bool {
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        let stem = split_log_part(stem).0;
+        let Some(rest) = stem.strip_prefix(&self.before_date) else {
+            return false;
+        };
+        match &self.after_date {
+            None => rest.is_empty(),
+            Some(after) => rest.strip_suffix(after.as_str()).is_some_and(|date| {
+                chrono::NaiveDateTime::parse_from_str(date, "%Y-%m-%d_%H-%M-%S").is_ok()
+            }),
+        }
+    }
+
+    /// Deletes the oldest logs beyond the limit. `current` counts, and stays.
+    fn prune(&self, current: &Path) {
+        let Some(entries) = current.parent().and_then(|dir| std::fs::read_dir(dir).ok()) else {
+            return;
+        };
+        let mut older: Vec<(SystemTime, PathBuf)> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path != current && self.includes(path) && is_nook_log(path))
+            .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+            .collect();
+        older.sort();
+        let excess = (older.len() + 1).saturating_sub(self.max_files);
+        for (_, path) in older.into_iter().take(excess) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Splits the number of a further part off the name of a log.
+fn split_log_part(stem: &str) -> (&str, u32) {
+    stem.rsplit_once("_part")
+        .and_then(|(base, number)| Some((base, number.parse().ok()?)))
+        .unwrap_or((stem, 1))
+}
+
+/// The file with a further part of the log at `path`.
+fn log_part_path(path: &Path, part: u32) -> PathBuf {
+    if part <= 1 {
+        return path.to_path_buf();
+    }
+    let mut name = path.file_stem().unwrap_or_default().to_os_string();
+    name.push(format!("_part{part:03}"));
+    if let Some(extension) = path.extension() {
+        name.push(".");
+        name.push(extension);
+    }
+    path.with_file_name(name)
 }
 
 /// First line of every session log, by which Nook recognises its own files.
@@ -66,26 +156,125 @@ fn prune_expired_logs(dir: &Path, retention_days: u32) {
     }
 }
 
-fn open_session_log(cfg: &PtyLogConfig) -> Option<BufWriter<File>> {
-    if let Some(parent) = cfg.path.parent() {
-        if let Err(err) = std::fs::create_dir_all(parent) {
-            tracing::warn!(%err, dir = %parent.display(), "Failed to create session log directory");
-            return None;
+/// The log of a running session.
+struct SessionLog {
+    config: PtyLogConfig,
+    timestamp_format: String,
+    writer: BufWriter<File>,
+    part: u32,
+    written: u64,
+    at_line_start: bool,
+}
+
+impl SessionLog {
+    fn open(config: &PtyLogConfig) -> Option<Self> {
+        if let Some(parent) = config.path.parent() {
+            if let Err(err) = std::fs::create_dir_all(parent) {
+                tracing::warn!(%err, dir = %parent.display(), "Failed to create session log directory");
+                return None;
+            }
+            prune_expired_logs(parent, config.retention_days);
         }
-        prune_expired_logs(parent, cfg.retention_days);
+        // Without a date in its name, a log goes on where the previous session left it.
+        let is_full = |path: &Path| {
+            config.max_bytes > 0 && path.metadata().is_ok_and(|m| m.len() >= config.max_bytes)
+        };
+        let mut part = 1;
+        while is_full(&log_part_path(&config.path, part)) {
+            part += 1;
+        }
+        let (writer, written) = Self::open_part(config, part)?;
+        let format = config.timestamp_format.trim();
+        let is_valid = !format.is_empty()
+            && StrftimeItems::new(format).all(|item| !matches!(item, chrono::format::Item::Error));
+        Some(Self {
+            config: config.clone(),
+            timestamp_format: if is_valid { format } else { LOG_TIMESTAMP }.to_string(),
+            writer,
+            part,
+            written,
+            at_line_start: true,
+        })
     }
-    match OpenOptions::new().create(true).append(true).open(&cfg.path) {
-        Ok(file) => {
-            let mut writer = BufWriter::new(file);
-            let stamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-            let _ = writeln!(writer, "{LOG_HEADER_PREFIX}{stamp} ===");
-            let _ = writer.flush();
-            Some(writer)
+
+    fn open_part(config: &PtyLogConfig, part: u32) -> Option<(BufWriter<File>, u64)> {
+        let path = log_part_path(&config.path, part);
+        match OpenOptions::new().create(true).append(true).open(&path) {
+            Ok(file) => {
+                let mut writer = BufWriter::new(file);
+                let stamp = Local::now().format(LOG_TIMESTAMP);
+                // Each part starts like a log of its own, by which Nook recognises it.
+                let _ = writeln!(writer, "{LOG_HEADER_PREFIX}{stamp} ===");
+                let _ = writer.flush();
+                let size = writer.get_ref().metadata().map_or(0, |m| m.len());
+                if let Some(own) = &config.own_files {
+                    own.prune(&path);
+                }
+                Some((writer, size))
+            }
+            Err(err) => {
+                tracing::warn!(%err, path = %path.display(), "Failed to open session log file");
+                None
+            }
         }
-        Err(err) => {
-            tracing::warn!(%err, path = %cfg.path.display(), "Failed to open session log file");
-            None
+    }
+
+    fn write(&mut self, mut data: &[u8]) {
+        // The next part starts with a new line, unless none comes for a long time.
+        const LONGEST_LINE: u64 = 64 * 1024;
+        let max = self.config.max_bytes;
+        if max > 0 && self.written >= max {
+            let line_end = if self.at_line_start {
+                Some(0)
+            } else {
+                data.iter().position(|b| *b == b'\n').map(|end| end + 1)
+            };
+            if line_end.is_some() || self.written >= max.saturating_add(LONGEST_LINE) {
+                let (rest_of_line, next) = data.split_at(line_end.unwrap_or(0));
+                self.write_text(rest_of_line);
+                data = next;
+                if let Some((writer, written)) = Self::open_part(&self.config, self.part + 1) {
+                    self.writer = writer;
+                    self.written = written;
+                    self.part += 1;
+                }
+            }
         }
+        self.write_text(data);
+        let _ = self.writer.flush();
+    }
+
+    fn write_text(&mut self, data: &[u8]) {
+        if !self.config.timestamps {
+            let _ = self.writer.write_all(data);
+            self.written += data.len() as u64;
+            if let Some(last) = data.last() {
+                self.at_line_start = *last == b'\n';
+            }
+            return;
+        }
+        for &byte in data {
+            if byte == b'\r' {
+                continue;
+            }
+            if self.at_line_start && byte != b'\n' {
+                let stamp = log_timestamp(&self.timestamp_format);
+                let _ = write!(self.writer, "[{stamp}] ");
+                self.written += stamp.len() as u64 + 3;
+            }
+            self.at_line_start = byte == b'\n';
+            let _ = self.writer.write_all(&[byte]);
+            self.written += 1;
+        }
+    }
+}
+
+/// The current time in a valid format. A plain `Z` at its end says that the time is in UTC.
+fn log_timestamp(format: &str) -> String {
+    if format.ends_with('Z') && !format.ends_with("%Z") {
+        chrono::Utc::now().format(format).to_string()
+    } else {
+        Local::now().format(format).to_string()
     }
 }
 
@@ -137,33 +326,6 @@ impl AnsiStripper {
         }
         out
     }
-}
-
-fn write_log_chunk(
-    writer: &mut BufWriter<File>,
-    data: &[u8],
-    timestamps: bool,
-    at_line_start: &mut bool,
-) {
-    if timestamps {
-        for &byte in data {
-            if byte == b'\r' {
-                continue;
-            }
-            if *at_line_start && byte != b'\n' {
-                let ts = Local::now().format("[%Y-%m-%d %H:%M:%S] ");
-                let _ = write!(writer, "{ts}");
-                *at_line_start = false;
-            }
-            let _ = writer.write_all(&[byte]);
-            if byte == b'\n' {
-                *at_line_start = true;
-            }
-        }
-    } else {
-        let _ = writer.write_all(data);
-    }
-    let _ = writer.flush();
 }
 
 /// Payload emitted on the `pty:data` event whenever the PTY produces output.
@@ -496,8 +658,7 @@ fn spawn_pty_reader_thread(
     output_buffer: Arc<Mutex<String>>,
     stream_state: Arc<Mutex<PtyStreamState>>,
 ) -> Result<(), String> {
-    let mut log_writer = log_config.as_ref().and_then(open_session_log);
-    let log_timestamps = log_config.as_ref().is_some_and(|c| c.timestamps);
+    let mut log_writer = log_config.as_ref().and_then(SessionLog::open);
     let log_strip_ansi = log_config.as_ref().is_some_and(|c| c.strip_ansi);
     std::thread::Builder::new()
         .name(format!("nook-pty-{}", &session_id[..8]))
@@ -505,15 +666,14 @@ fn spawn_pty_reader_thread(
             let mut buf = [0u8; 4096];
             let mut utf8_carry = Vec::new();
             let mut ansi = AnsiStripper::default();
-            let mut at_line_start = true;
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let stripped = ansi.strip(&buf[..n]);
-                        if let Some(ref mut lw) = log_writer {
+                        if let Some(ref mut log) = log_writer {
                             let data = if log_strip_ansi { &stripped } else { &buf[..n] };
-                            write_log_chunk(lw, data, log_timestamps, &mut at_line_start);
+                            log.write(data);
                         }
                         let decoded = decode_utf8_streaming(&mut utf8_carry, &stripped);
                         append_shared_text(&output_buffer, &decoded);
@@ -534,7 +694,7 @@ fn spawn_pty_reader_thread(
                     }
                 }
             }
-            if let Some(ref mut lw) = log_writer {
+            if let Some(lw) = log_writer.as_mut().map(|log| &mut log.writer) {
                 let stamp = Local::now().format("%Y-%m-%d %H:%M:%S");
                 let _ = writeln!(lw, "\n=== Session ended at {stamp} ===");
                 let _ = lw.flush();
@@ -1427,8 +1587,108 @@ mod stream_tests {
 
 #[cfg(test)]
 mod log_retention_tests {
-    use super::{LOG_HEADER_PREFIX, prune_expired_logs};
+    use super::{
+        LOG_HEADER_PREFIX, OwnLogFiles, PtyLogConfig, SessionLog, log_timestamp, prune_expired_logs,
+    };
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_log_goes_on_in_another_file_and_only_the_newest_are_kept() {
+        let dir = std::env::temp_dir().join(format!("nook-logs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let header = format!("{LOG_HEADER_PREFIX}2020-01-01 00:00:00 ===\n");
+        let aged = |name: &str| {
+            std::fs::write(dir.join(name), &header).expect("write");
+            std::fs::File::options()
+                .write(true)
+                .open(dir.join(name))
+                .and_then(|f| f.set_modified(SystemTime::now() - Duration::from_hours(3)))
+                .expect("age");
+        };
+        let others = [
+            "srv_2_2026-01-01_00-00-00.log",
+            "srv_notes.log",
+            "other_2026-01-01_00-00-00.log",
+        ];
+        for name in others {
+            aged(name);
+        }
+        aged("srv_2026-01-01_00-00-00.log");
+        std::fs::write(dir.join("srv_2026-01-02_00-00-00.log"), "not by Nook").expect("write");
+
+        let mut config = PtyLogConfig {
+            path: dir.join("srv_2026-12-24_10-00-00.log"),
+            timestamps: false,
+            timestamp_format: String::new(),
+            strip_ansi: true,
+            retention_days: 0,
+            max_bytes: header.len() as u64 + 20,
+            own_files: None,
+        };
+        let read = |name: &str| {
+            let text = std::fs::read_to_string(dir.join(name)).expect("read");
+            let (first, rest) = text.split_once('\n').expect("header");
+            assert!(first.starts_with(LOG_HEADER_PREFIX));
+            rest.to_string()
+        };
+        let mut log = SessionLog::open(&config).expect("open");
+        for chunk in [
+            "0123456789",
+            "0123456789",
+            "end\nsecond part\n",
+            "more text\n",
+            "third\n",
+        ] {
+            log.write(chunk.as_bytes());
+        }
+        assert_eq!(
+            read("srv_2026-12-24_10-00-00.log"),
+            "01234567890123456789end\n"
+        );
+        assert_eq!(
+            read("srv_2026-12-24_10-00-00_part002.log"),
+            "second part\nmore text\n"
+        );
+        assert_eq!(read("srv_2026-12-24_10-00-00_part003.log"), "third\n");
+
+        // The next session of the same name goes on in the last part, which its header fills.
+        config.own_files = Some(OwnLogFiles::new("srv_${date}.log", 2));
+        let mut log = SessionLog::open(&config).expect("open");
+        log.write(b"fourth\n");
+        assert!(read("srv_2026-12-24_10-00-00_part003.log").starts_with("third\n==="));
+        assert_eq!(read("srv_2026-12-24_10-00-00_part004.log"), "fourth\n");
+        assert!(!dir.join("srv_2026-01-01_00-00-00.log").exists());
+        assert!(!dir.join("srv_2026-12-24_10-00-00.log").exists());
+        assert!(!dir.join("srv_2026-12-24_10-00-00_part002.log").exists());
+        assert!(dir.join("srv_2026-01-02_00-00-00.log").exists());
+        assert!(others.iter().all(|name| dir.join(name).exists()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_lines_have_the_chosen_timestamp() {
+        let dir = std::env::temp_dir().join(format!("nook-logs-{}", uuid::Uuid::new_v4()));
+        for (format, length) in [("%H:%M:%S", 8), ("%Y-%m-%dT%H:%M:%SZ", 20), ("%Q", 19)] {
+            let config = PtyLogConfig {
+                path: dir.join(format!("{length}.log")),
+                timestamps: true,
+                timestamp_format: format.to_string(),
+                strip_ansi: true,
+                retention_days: 0,
+                max_bytes: 0,
+                own_files: None,
+            };
+            let mut log = SessionLog::open(&config).expect("open");
+            log.write(b"te");
+            log.write(b"xt\r\n");
+            let text = std::fs::read_to_string(&config.path).expect("read");
+            let line = text.lines().nth(1).expect("line");
+            assert_eq!(line.find("] text"), Some(length + 1), "{line}");
+        }
+        let utc = chrono::Utc::now().format("%Y-%m-%dT%H").to_string();
+        assert!(log_timestamp("%Y-%m-%dT%HZ").starts_with(&utc));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_expired_logs_written_by_nook_are_deleted() {

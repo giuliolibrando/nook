@@ -94,6 +94,9 @@ pub struct LogConfig {
     pub log_output: bool,
     /// Prepend `[HH:MM:SS]` timestamps to each log line
     pub log_timestamps: bool,
+    /// The user chose not to record terminal output. Apart from `log_output`, which is off by
+    /// default and was off in the files of users whose output was recorded all the same.
+    pub omit_output: bool,
 }
 
 impl Default for LogConfig {
@@ -111,6 +114,7 @@ impl Default for LogConfig {
             log_input: false,
             log_output: false,
             log_timestamps: false,
+            omit_output: false,
         }
     }
 }
@@ -405,6 +409,9 @@ impl serde::Serialize for LogConfig {
         state.serialize_field("log_input", &self.log_input)?;
         state.serialize_field("log_output", &self.log_output)?;
         state.serialize_field("log_timestamps", &self.log_timestamps)?;
+        if self.omit_output {
+            state.serialize_field("omit_output", &true)?;
+        }
         state.end()
     }
 }
@@ -435,6 +442,8 @@ impl<'de> serde::Deserialize<'de> for LogConfig {
             log_output: bool,
             #[serde(default)]
             log_timestamps: bool,
+            #[serde(default)]
+            omit_output: bool,
         }
 
         fn default_log_activity() -> bool {
@@ -453,6 +462,7 @@ impl<'de> serde::Deserialize<'de> for LogConfig {
             log_input: helper.log_input,
             log_output: helper.log_output,
             log_timestamps: helper.log_timestamps,
+            omit_output: helper.omit_output,
         })
     }
 }

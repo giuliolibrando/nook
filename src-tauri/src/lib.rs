@@ -71,7 +71,10 @@ use ops::{
     CreateDynamicGroupInput, DynamicRefreshSummaryDto, MonitoringEventDto, MonitoringManager,
     create_dynamic_group, refresh_dynamic_folder,
 };
-use pty::{LoginCheck, PtyAttachSnapshot, PtyCommand, PtyLogConfig, PtyManager, SpawnedSession};
+use pty::{
+    LoginCheck, OwnLogFiles, PtyAttachSnapshot, PtyCommand, PtyLogConfig, PtyManager,
+    SpawnedSession,
+};
 use rustconn_core::config::ConfigManager;
 use rustconn_core::ssh_askpass::{self, AskpassSlot};
 use secrecy::SecretString;
@@ -143,6 +146,12 @@ pub(crate) fn expand_home(raw: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(trimmed)
 }
 
+/// A connection name as it appears in the names of its logs.
+fn log_name(name: &str) -> String {
+    name.to_lowercase()
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "_")
+}
+
 pub(crate) fn build_session_log_config_for_connection(
     cm: &ConfigManager,
     conn: Option<&rustconn_core::models::Connection>,
@@ -153,9 +162,7 @@ pub(crate) fn build_session_log_config_for_connection(
     let log_dir = cm.config_dir().join(expand_home(
         &settings.logging.log_directory.to_string_lossy(),
     ));
-    let safe_name = fallback_name
-        .to_lowercase()
-        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let safe_name = log_name(fallback_name);
     let date_stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
 
     if let Some(c) = conn
@@ -171,11 +178,32 @@ pub(crate) fn build_session_log_config_for_connection(
                 .replace("${date}", &date_stamp)
         };
         let path = log_dir.join(expand_home(&expanded));
+        if lc.omit_output {
+            return None;
+        }
+        let max_files = lc.max_files.filter(|max| *max > 0);
+        let own_files = max_files.and_then(|max| {
+            let template = std::path::Path::new(raw_tpl).file_name()?.to_str()?;
+            // The files of another connection do not count, so they must have other names.
+            let is_shared = !template.contains("${connection_name}")
+                || cm
+                    .load_connections()
+                    .ok()?
+                    .iter()
+                    .any(|other| other.id != c.id && log_name(&other.name) == safe_name);
+            (!is_shared).then(|| {
+                let template = template.replace("${connection_name}", &safe_name);
+                OwnLogFiles::new(&template, max)
+            })
+        });
         return Some(PtyLogConfig {
             path,
             timestamps: lc.log_timestamps,
+            timestamp_format: lc.timestamp_format.clone(),
             strip_ansi: true,
             retention_days: lc.retention_days,
+            max_bytes: u64::from(lc.max_size_mb) * 1024 * 1024,
+            own_files,
         });
     }
 
@@ -186,8 +214,11 @@ pub(crate) fn build_session_log_config_for_connection(
     Some(PtyLogConfig {
         path: log_dir.join(filename),
         timestamps: settings.terminal.log_timestamps,
+        timestamp_format: String::new(),
         strip_ansi: true,
         retention_days: settings.logging.retention_days,
+        max_bytes: 0,
+        own_files: None,
     })
 }
 
@@ -613,7 +644,7 @@ async fn launch_connection(
     pty.spawn(
         app,
         PtyCommand {
-            log: log.or_else(|| build_session_log_config(&launch.title)),
+            log,
             title: launch.title,
             program: launch.program,
             args: launch.args,
