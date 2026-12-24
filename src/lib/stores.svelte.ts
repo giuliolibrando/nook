@@ -1,9 +1,11 @@
 import {
   DEFAULT_SETTINGS,
+  acceptSshHostKey,
   applySshConfigImport,
   checkAppUpdate,
   checkConnectionOnline,
   checkConnectionSecret,
+  checkSshHostKey,
   clearHistory,
   closeDesktopSession,
   closePty,
@@ -80,6 +82,7 @@ import type {
   SnippetDto,
   SortMode,
   SplitMode,
+  SshHostKeyCheckDto,
   UpdateCheckDto,
   VaultStatusDto,
   WorkspaceDto,
@@ -2030,6 +2033,46 @@ class NookStore {
     return added.length;
   }
 
+  hostKeyPrompt = $state<SshHostKeyCheckDto | null>(null);
+  private hostKeyPromptResolve: ((ok: boolean) => void) | null = null;
+
+  async ensureSshHostKeyTrusted(host: string, port: number): Promise<boolean> {
+    const cleanHost = host.trim();
+    if (!cleanHost) return true;
+    try {
+      const check = await checkSshHostKey(cleanHost, port || 22);
+      if (check.status === "known" || check.status === "unreachable") {
+        return true;
+      }
+      return await new Promise<boolean>((resolve) => {
+        this.hostKeyPromptResolve = resolve;
+        this.hostKeyPrompt = check;
+      });
+    } catch {
+      return true;
+    }
+  }
+
+  async confirmHostKeyPrompt(): Promise<void> {
+    const current = this.hostKeyPrompt;
+    if (!current || current.status !== "unknown" || !current.key_type || !current.key_b64) {
+      this.cancelHostKeyPrompt();
+      return;
+    }
+    await acceptSshHostKey(current.host, current.port, current.key_type, current.key_b64);
+    const resolve = this.hostKeyPromptResolve;
+    this.hostKeyPromptResolve = null;
+    this.hostKeyPrompt = null;
+    resolve?.(true);
+  }
+
+  cancelHostKeyPrompt(): void {
+    const resolve = this.hostKeyPromptResolve;
+    this.hostKeyPromptResolve = null;
+    this.hostKeyPrompt = null;
+    resolve?.(false);
+  }
+
   async openWorkspace(ws: WorkspaceDto): Promise<void> {
     const conns = ws.connectionIds
       .map((id) => this.connections.find((c) => c.id === id))
@@ -2040,6 +2083,10 @@ class NookStore {
     }
 
     for (const conn of conns) {
+      if ((conn.protocol === "ssh" || conn.protocol === "sftp") && !conn.ssh_proxy_jump) {
+        const trusted = await this.ensureSshHostKeyTrusted(conn.host, conn.port || 22);
+        if (!trusted) return;
+      }
       const ready = await this.ensureConnectionVaultUnlocked(conn, `connect to "${conn.name}"`);
       if (!ready) return;
     }
@@ -2240,6 +2287,11 @@ class NookStore {
         this.selectTab(existing.id);
         return;
       }
+    }
+
+    if ((conn.protocol === "ssh" || conn.protocol === "sftp") && !conn.ssh_proxy_jump) {
+      const trusted = await this.ensureSshHostKeyTrusted(conn.host, conn.port || 22);
+      if (!trusted) return;
     }
 
     const unlocked = await this.ensureConnectionVaultUnlocked(
@@ -2456,6 +2508,32 @@ class NookStore {
     protocol = "ssh",
     password: string | null = null,
   ): Promise<boolean> {
+    if (protocol === "ssh") {
+      const raw = target.trim().replace(/^ssh:\/\//, "");
+      const hostPort = raw.includes("@") ? raw.slice(raw.indexOf("@") + 1) : raw;
+      let qcHost = hostPort;
+      let qcPort = 22;
+      if (hostPort.startsWith("[")) {
+        const close = hostPort.indexOf("]");
+        if (close > 1) {
+          qcHost = hostPort.slice(1, close);
+          const rest = hostPort.slice(close + 1);
+          if (rest.startsWith(":")) {
+            const p = Number.parseInt(rest.slice(1), 10);
+            if (p >= 1 && p <= 65535) qcPort = p;
+          }
+        }
+      } else if (hostPort.includes(":")) {
+        const idx = hostPort.lastIndexOf(":");
+        const p = Number.parseInt(hostPort.slice(idx + 1), 10);
+        if (p >= 1 && p <= 65535) {
+          qcHost = hostPort.slice(0, idx);
+          qcPort = p;
+        }
+      }
+      const trusted = await this.ensureSshHostKeyTrusted(qcHost, qcPort);
+      if (!trusted) return false;
+    }
     try {
       const spawned = await spawnQuickConnect(target, 100, 30, protocol, password);
       const tab: AppTab = {

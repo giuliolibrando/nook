@@ -22,6 +22,7 @@ rustconn-core = { path = "../crates/rustconn-core", default-features = false, fe
 tauri = { version = "2", features = [] }
 portable-pty = "0.9"
 data-encoding = "2.10"
+ring = { workspace = true }
 secrecy = { workspace = true }
 zeroize = { workspace = true }
 dirs = { workspace = true }

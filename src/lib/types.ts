@@ -812,6 +812,16 @@ export type RailSection =
   | "settings"
   | "help";
 
+export interface SshHostKeyCheckDto {
+  status: "known" | "unknown" | "changed" | "unreachable";
+  host: string;
+  port: number;
+  key_type: string | null;
+  fingerprint: string | null;
+  expected_fingerprint: string | null;
+  key_b64: string | null;
+}
+
 export type SortMode = "order" | "name-asc" | "name-desc";
 export type ProtocolFilter = "all" | "ssh" | "rdp" | "vnc" | "other";
 

@@ -18,6 +18,7 @@ mod e2e_extended_tests;
 #[cfg(test)]
 mod e2e_tests;
 mod extras;
+mod host_key;
 mod importers;
 mod inventory;
 mod ops;
@@ -38,6 +39,7 @@ use extras::{
     load_history, load_scripts, load_settings, load_snippets, preview_ssh_config_import,
     save_script, save_settings, save_snippet,
 };
+use host_key::{SshHostKeyCheckDto, accept_ssh_host_key, check_ssh_host_key};
 use importers::{
     ImportSourceDto, list_import_sources, pick_directory, pick_import_file, run_import_source,
     save_text_file,
@@ -1448,6 +1450,27 @@ async fn export_text_file_cmd(
         .map_err(|e| format!("Save file dialog failed: {e}"))?
 }
 
+/// Checks a remote SSH host's public key against `~/.ssh/known_hosts`.
+#[tauri::command]
+async fn check_ssh_host_key_cmd(host: String, port: u16) -> Result<SshHostKeyCheckDto, String> {
+    tokio::task::spawn_blocking(move || check_ssh_host_key(&host, port))
+        .await
+        .map_err(|e| format!("Host key check failed: {e}"))?
+}
+
+/// Appends a user-approved SSH host key to `~/.ssh/known_hosts`.
+#[tauri::command]
+async fn accept_ssh_host_key_cmd(
+    host: String,
+    port: u16,
+    key_type: String,
+    key_b64: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || accept_ssh_host_key(&host, port, &key_type, &key_b64))
+        .await
+        .map_err(|e| format!("Failed to save host key: {e}"))?
+}
+
 /// Executes the chosen import source (auto-detected or from a selected file) and merges connections.
 #[tauri::command]
 async fn run_import_source_cmd(
@@ -1639,6 +1662,8 @@ pub fn run() {
             list_import_sources_cmd,
             pick_import_file_cmd,
             export_text_file_cmd,
+            check_ssh_host_key_cmd,
+            accept_ssh_host_key_cmd,
             run_import_source_cmd,
         ])
         .build(tauri::generate_context!())

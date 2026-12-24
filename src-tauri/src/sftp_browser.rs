@@ -654,7 +654,7 @@ async fn run_sftp_batch_with_cm(
         .arg("-o")
         .arg("ServerAliveCountMax=2")
         .arg("-o")
-        .arg("StrictHostKeyChecking=accept-new");
+        .arg("StrictHostKeyChecking=yes");
 
     let mut cleanup_paths = Vec::new();
     if let Some(password) = vault_creds.and_then(|c| c.password) {

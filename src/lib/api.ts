@@ -968,6 +968,34 @@ export async function testHostPort(host: string, port: number): Promise<HostOnli
   return invoke<HostOnlineCheckDto>("test_host_port_cmd", { host, port });
 }
 
+export async function checkSshHostKey(
+  host: string,
+  port: number,
+): Promise<import("./types").SshHostKeyCheckDto> {
+  if (!isTauriRuntime()) {
+    return {
+      status: "known",
+      host,
+      port,
+      key_type: null,
+      fingerprint: null,
+      expected_fingerprint: null,
+      key_b64: null,
+    };
+  }
+  return invoke<import("./types").SshHostKeyCheckDto>("check_ssh_host_key_cmd", { host, port });
+}
+
+export async function acceptSshHostKey(
+  host: string,
+  port: number,
+  keyType: string,
+  keyB64: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("accept_ssh_host_key_cmd", { host, port, keyType, keyB64 });
+}
+
 export async function listImportSources(): Promise<ImportSourceDto[]> {
   if (!isTauriRuntime()) return [];
   return invoke<ImportSourceDto[]>("list_import_sources_cmd");

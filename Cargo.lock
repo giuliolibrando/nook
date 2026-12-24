@@ -3554,6 +3554,7 @@ dependencies = [
  "dirs 7.0.0",
  "portable-pty",
  "reqwest",
+ "ring",
  "rustconn-core",
  "secrecy",
  "serde",

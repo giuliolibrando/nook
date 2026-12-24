@@ -23,6 +23,7 @@
   import TabActionModal from "./components/TabActionModal.svelte";
   import McpApprovalModal from "./components/McpApprovalModal.svelte";
   import VaultUnlockModal from "./components/VaultUnlockModal.svelte";
+  import HostKeyModal from "./components/HostKeyModal.svelte";
   import WorkspaceModal from "./components/WorkspaceModal.svelte";
   import WorkspacesHomeView from "./components/WorkspacesHomeView.svelte";
   import WorkspaceView from "./components/WorkspaceView.svelte";
@@ -613,6 +614,7 @@
   <TabActionModal />
   <McpApprovalModal />
   <VaultUnlockModal />
+  <HostKeyModal />
   <WorkspaceModal />
 
   {#if store.pointerDragConn}
