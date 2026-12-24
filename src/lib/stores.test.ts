@@ -86,6 +86,7 @@ function resetStore(): void {
   store.sortMode = "order";
   store.clearAllFilters();
   store.settingsOpen = false;
+  store.settings = { ...store.settings, ui_confirm_close_connected_tab: false };
   store.tabs = [{ id: "welcome", kind: "welcome", title: "Welcome", status: "connected" }];
   store.activeTabId = "welcome";
   store.closeSplit();
@@ -418,6 +419,30 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     await store.deleteGroupById(grp);
     expect(api.deleteConnection).toHaveBeenCalledWith("c-del");
     expect(api.deleteGroup).toHaveBeenCalledWith("g-del");
+
+    window.confirm = origConfirm;
+  });
+
+  it("confirms before closing a connected tab when ui_confirm_close_connected_tab is enabled", async () => {
+    store.settings = { ...store.settings, ui_confirm_close_connected_tab: true };
+    const origConfirm = window.confirm;
+
+    expect(store.activeSessionCount()).toBe(3);
+
+    window.confirm = vi.fn(() => false);
+    await store.closeTab("t-a");
+    expect(store.tabs.some((t) => t.id === "t-a")).toBe(true);
+
+    window.confirm = vi.fn(() => true);
+    await store.closeTab("t-a");
+    expect(store.tabs.some((t) => t.id === "t-a")).toBe(false);
+
+    // Exited tabs close without prompting
+    store.markSessionExited("s-b");
+    window.confirm = vi.fn(() => false);
+    await store.closeTab("t-b");
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(store.tabs.some((t) => t.id === "t-b")).toBe(false);
 
     window.confirm = origConfirm;
   });

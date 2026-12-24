@@ -2577,11 +2577,46 @@ class NookStore {
     );
   }
 
-  async closeTab(tabId: string): Promise<void> {
+  activeSessionCount(): number {
+    let count = 0;
+    for (const t of this.tabs) {
+      if ((t.kind === "terminal" || t.kind === "desktop") && t.status === "connected" && t.sessionId) {
+        count += 1;
+      } else if (t.kind === "workspace" && t.workspacePanes) {
+        count += t.workspacePanes.filter(
+          (p) => p.tab.status === "connected" && Boolean(p.tab.sessionId),
+        ).length;
+      }
+    }
+    return count;
+  }
+
+  async closeTab(tabId: string, skipConfirm = false): Promise<void> {
     const idx = this.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
 
     const tab = this.tabs[idx];
+    const hasLiveSession =
+      ((tab.kind === "terminal" || tab.kind === "desktop") &&
+        tab.status === "connected" &&
+        Boolean(tab.sessionId)) ||
+      (tab.kind === "workspace" &&
+        Boolean(
+          tab.workspacePanes?.some(
+            (p) => p.tab.status === "connected" && Boolean(p.tab.sessionId),
+          ),
+        ));
+
+    if (
+      !skipConfirm &&
+      hasLiveSession &&
+      this.settings.ui_confirm_close_connected_tab &&
+      typeof window !== "undefined" &&
+      typeof window.confirm === "function"
+    ) {
+      const ok = window.confirm(`Close active session "${tab.title}"?`);
+      if (!ok) return;
+    }
     if (tab.sessionId) {
       try {
         if (tab.kind === "desktop") {

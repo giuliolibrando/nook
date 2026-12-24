@@ -27,6 +27,7 @@
   import WorkspaceModal from "./components/WorkspaceModal.svelte";
   import WorkspacesHomeView from "./components/WorkspacesHomeView.svelte";
   import WorkspaceView from "./components/WorkspaceView.svelte";
+  import { isTauriRuntime } from "./lib/api";
   import { store } from "./lib/stores.svelte";
 
   let searchInput = $state<HTMLInputElement | null>(null);
@@ -322,6 +323,32 @@
 
   onMount(() => {
     void store.bootstrap();
+
+    let unlistenClose: (() => void) | null = null;
+    if (isTauriRuntime()) {
+      void import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) =>
+          getCurrentWindow().onCloseRequested((event) => {
+            const activeCount = store.activeSessionCount();
+            if (store.settings.ui_confirm_close_connected_tab && activeCount > 0) {
+              const ok = window.confirm(
+                `Close Nook? ${activeCount} active session${activeCount === 1 ? "" : "s"} will be disconnected.`,
+              );
+              if (!ok) {
+                event.preventDefault();
+              }
+            }
+          }),
+        )
+        .then((fn) => {
+          unlistenClose = fn;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      unlistenClose?.();
+    };
   });
 </script>
 
