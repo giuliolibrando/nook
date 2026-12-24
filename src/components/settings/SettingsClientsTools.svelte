@@ -123,39 +123,6 @@
   </div>
 
   <div class="s-card">
-    <div class="s-card-title">Zero Trust Clients</div>
-    {#each data.zero_trust_clients as tool (tool.id)}
-      <div class="tool-row">
-        <span class={["tool-mark", tool.installed ? "ok" : "missing"]}>
-          {tool.installed ? "✓" : "×"}
-        </span>
-        <div class="s-meta">
-          <strong>{tool.label}</strong>
-          <span class={tool.path ? "mono-sub" : ""}>
-            {tool.installed ? (tool.path ?? "Installed") : "Not installed"}
-          </span>
-        </div>
-        <div class="tool-badges">
-          {#if tool.installed}
-            {#if tool.version}
-              <span class="pill-tag">{tool.version}</span>
-            {/if}
-            <span class="pill-tag muted">{tool.source}</span>
-          {:else}
-            <button
-              type="button"
-              class="s-btn-subtle"
-              onclick={() => (activeHintTool = tool)}
-            >
-              Install…
-            </button>
-          {/if}
-        </div>
-      </div>
-    {/each}
-  </div>
-
-  <div class="s-card">
     <div class="s-card-title">Container Orchestration</div>
     {#each data.container_clients as tool (tool.id)}
       <div class="tool-row">

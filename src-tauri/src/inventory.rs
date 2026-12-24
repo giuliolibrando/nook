@@ -1537,7 +1537,7 @@ fn build_cli_protocol_launch(
         ProtocolType::ZeroTrust => (
             ZeroTrustProtocol::new()
                 .build_command(connection)
-                .ok_or_else(|| "Failed to build Zero Trust / Custom command".to_string())?,
+                .ok_or_else(|| "Failed to build the custom command".to_string())?,
             "sh",
         ),
         ProtocolType::WinRm => {

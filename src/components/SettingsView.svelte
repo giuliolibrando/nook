@@ -56,7 +56,7 @@
       id: "network",
       label: "Network & Clients",
       keywords:
-        "network proxy jump host proxyjump bastion port check timeout pre-connect clients tools binaries ssh rdp vnc spice waypipe telnet sftp mosh zero trust aws ssm tailscale cloudflare gcloud azure teleport boundary hoop kubectl container",
+        "network proxy jump host proxyjump bastion port check timeout pre-connect clients tools binaries ssh rdp vnc spice waypipe telnet sftp mosh kubectl container",
     },
     {
       id: "secrets",

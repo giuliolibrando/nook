@@ -14,7 +14,6 @@ vi.mock("../lib/api", async (importOriginal) => {
     listTerminalThemes: vi.fn().mockResolvedValue(["Follow System", "Catppuccin Mocha", "Nord"]),
     detectClientsTools: vi.fn().mockResolvedValue({
       core_clients: [],
-      zero_trust_clients: [],
       container_clients: [],
       openh264_available: false,
     }),
@@ -85,6 +84,7 @@ vi.mock("../lib/api", async (importOriginal) => {
 });
 
 import ConnectionContextMenu from "./ConnectionContextMenu.svelte";
+import ConnectionModal from "./ConnectionModal.svelte";
 import GroupContextMenu from "./GroupContextMenu.svelte";
 import GroupModal from "./GroupModal.svelte";
 import ImportModal from "./ImportModal.svelte";
@@ -222,6 +222,21 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(store.newConnectionPickerOpen).toBe(false);
     expect(store.connectionModalOpen).toBe(true);
     expect(store.newConnectionInitialProtocol).toEqual({ id: "kubernetes", port: 6443 });
+  });
+
+  it("offers a custom command, also when editing one, and no Zero Trust", async () => {
+    store.openNewConnectionModal();
+    render(NewConnectionPickerModal);
+    render(ConnectionModal);
+    expect(await screen.findByText("Custom Command")).toBeTruthy();
+    expect(screen.queryByText(/Zero Trust/i)).toBeNull();
+    await fireEvent.click(screen.getByText("Custom Command"));
+    // The backend stores a custom command under this name.
+    const chosen = await screen.findByDisplayValue<HTMLSelectElement>("Custom Command");
+    expect(chosen.value).toBe("zerotrust");
+    expect(screen.getByPlaceholderText("command to run")).toBeTruthy();
+    expect(screen.queryByText(/Zero Trust/i)).toBeNull();
+    store.connectionModalOpen = false;
   });
 
   it("SettingsView renders all 7 consolidated sections, filters navigation by search, and switches active section", async () => {

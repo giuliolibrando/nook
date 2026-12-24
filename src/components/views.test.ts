@@ -88,7 +88,6 @@ vi.mock("../lib/api", async (importOriginal) => {
     listTerminalThemes: vi.fn().mockResolvedValue(["Follow System", "Nord"]),
     detectClientsTools: vi.fn().mockResolvedValue({
       core_clients: [],
-      zero_trust_clients: [],
       container_clients: [],
       openh264_available: false,
     }),

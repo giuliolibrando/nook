@@ -895,7 +895,6 @@ export async function detectClientsTools(): Promise<ClientsToolsDto> {
   if (!isTauriRuntime()) {
     return {
       core_clients: [],
-      zero_trust_clients: [],
       container_clients: [],
       openh264_available: false,
     };

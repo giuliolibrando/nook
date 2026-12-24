@@ -345,7 +345,6 @@ export interface DetectedToolDto {
 
 export interface ClientsToolsDto {
   core_clients: DetectedToolDto[];
-  zero_trust_clients: DetectedToolDto[];
   container_clients: DetectedToolDto[];
   openh264_available: boolean;
 }

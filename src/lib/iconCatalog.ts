@@ -36,7 +36,7 @@ const EMOJI_ENTRIES: IconCatalogEntry[] = [
   { id: "📡", name: "satellite-emoji", label: "Router / Gateway", category: "emojis", emoji: "📡", searchText: "router gateway proxy antenna" },
   { id: "🛠️", name: "tools-emoji", label: "Ops / Maintenance", category: "emojis", emoji: "🛠️", searchText: "tools ops devops maintenance" },
   { id: "🚀", name: "rocket-emoji", label: "Deploy / Launch", category: "emojis", emoji: "🚀", searchText: "rocket deploy launch prod" },
-  { id: "🛡️", name: "shield-emoji", label: "Security / VPN", category: "emojis", emoji: "🛡️", searchText: "shield vpn firewall zerotrust" },
+  { id: "🛡️", name: "shield-emoji", label: "Security / VPN", category: "emojis", emoji: "🛡️", searchText: "shield vpn firewall" },
   { id: "📦", name: "box-emoji", label: "Container / Package", category: "emojis", emoji: "📦", searchText: "box container lxc package" },
   { id: "🧪", name: "lab-emoji", label: "Staging / Test", category: "emojis", emoji: "🧪", searchText: "staging test lab sandbox" },
   { id: "🍓", name: "pi-emoji", label: "Raspberry Pi", category: "emojis", emoji: "🍓", searchText: "raspberry pi arm sbc" },

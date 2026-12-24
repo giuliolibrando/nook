@@ -49,7 +49,6 @@ const mocked = vi.hoisted(() => {
           install_hint: "brew install mosh",
         },
       ],
-      zero_trust_clients: [],
       container_clients: [],
       openh264_available: true,
     }),

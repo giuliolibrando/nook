@@ -1585,7 +1585,7 @@ async fn refresh_dynamic_folder_cmd(
     refresh_dynamic_folder(&vault, &group_id).await
 }
 
-/// Detects installed protocol clients, Zero Trust CLIs, kubectl, and OpenH264.
+/// Detects installed protocol clients, kubectl, and OpenH264.
 #[tauri::command]
 async fn detect_clients_tools_cmd() -> Result<ClientsToolsDto, String> {
     tokio::task::spawn_blocking(detect_clients_and_tools)

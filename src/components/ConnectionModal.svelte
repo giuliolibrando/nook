@@ -27,9 +27,9 @@
     { id: "telnet", label: "Telnet", port: 23, hint: "Telnet, Unencrypted" },
     { id: "winrm", label: "WinRM", port: 5985, hint: "WinRM HTTP" },
     { id: "serial", label: "Serial", port: 0, hint: "Console Port" },
-    { id: "custom", label: "Custom Command", port: 22, hint: "CLI Tool" },
+    // The id under which the backend stores a custom command.
+    { id: "zerotrust", label: "Custom Command", port: 22, hint: "CLI Tool" },
     { id: "kubernetes", label: "Kubernetes", port: 6443, hint: "Kube API" },
-    { id: "zerotrust", label: "Zero Trust", port: 443, hint: "Cloud Access" },
     { id: "web", label: "Web", port: 443, hint: "HTTPS" },
   ] as const;
 
@@ -130,8 +130,7 @@
   const HOST_FIELDS: Record<string, [label: string, placeholder: string]> = {
     serial: ["Device", "/dev/ttyUSB0 or COM3"],
     kubernetes: ["Pod", "pod name"],
-    custom: ["Command", "command to run"],
-    zerotrust: ["Command or target", "command to run"],
+    zerotrust: ["Command", "command to run"],
     web: ["Host", "https://host.local"],
   };
   const hostField = $derived(HOST_FIELDS[draft.protocol.toLowerCase()] ?? ["Host", "hostname or IP"]);

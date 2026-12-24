@@ -100,7 +100,7 @@
           keywords: "serial console port tty usb uart com",
         },
         {
-          id: "custom",
+          id: "zerotrust",
           label: "Custom Command",
           subtitle: "Run any CLI tool",
           defaultPort: 22,
@@ -111,7 +111,7 @@
     {
       id: "infrastructure",
       title: "INFRASTRUCTURE",
-      cols: 4,
+      cols: 3,
       items: [
         {
           id: "kubernetes",
@@ -119,13 +119,6 @@
           subtitle: "Cluster & pods",
           defaultPort: 6443,
           keywords: "kubernetes k8s kubectl pod container cluster",
-        },
-        {
-          id: "zerotrust",
-          label: "Zero Trust",
-          subtitle: "Cloud access",
-          defaultPort: 443,
-          keywords: "zero trust aws ssm gcloud azure tailscale cloudflare teleport boundary hoop",
         },
         {
           id: "proxmox",
@@ -329,7 +322,7 @@
                           <rect x="5" y="3.2" width="8" height="11.6" rx="1.6" />
                           <path d="M7.5 6.8h3M7.5 9.6h3M9 14.8v1.2M9 2v1.2" stroke-linecap="round" />
                         </svg>
-                      {:else if card.id === "custom"}
+                      {:else if card.id === "zerotrust"}
                         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
                           <circle cx="7.2" cy="7.4" r="2.2" />
                           <path d="M7.2 3.8v1.1M7.2 9.9V11M3.6 7.4h1.1M9.7 7.4h1.1" stroke-linecap="round" />
@@ -341,12 +334,6 @@
                           <polygon points="9,2.2 14.8,5.5 14.8,12.5 9,15.8 3.2,12.5 3.2,5.5" stroke-linejoin="round" />
                           <circle cx="9" cy="9" r="2.1" />
                           <path d="M9 2.2v4.7M14.8 5.5l-4 2.3M14.8 12.5l-4-2.3M9 15.8v-4.7M3.2 12.5l4-2.3M3.2 5.5l4 2.3" />
-                        </svg>
-                      {:else if card.id === "zerotrust"}
-                        <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
-                          <rect x="4" y="8" width="10" height="7" rx="1.6" />
-                          <path d="M6.2 8V5.8a2.8 2.8 0 0 1 5.6 0V8" />
-                          <circle cx="9" cy="11.5" r="0.9" fill="currentColor" stroke="none" />
                         </svg>
                       {:else if card.id === "web"}
                         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">

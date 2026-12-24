@@ -8,10 +8,8 @@ use std::time::Duration;
 use chrono::Local;
 use rustconn_core::config::{AppSettings, ConfigManager};
 use rustconn_core::protocol::{
-    ClientInfo, detect_aws_cli, detect_azure_cli, detect_boundary, detect_cloudflared,
-    detect_component, detect_gcloud_cli, detect_hoop, detect_kubectl, detect_mosh,
-    detect_rdp_client, detect_spice_client, detect_ssh_client, detect_tailscale, detect_teleport,
-    detect_telnet_client, detect_vnc_client, detect_waypipe,
+    ClientInfo, detect_kubectl, detect_mosh, detect_rdp_client, detect_spice_client,
+    detect_ssh_client, detect_telnet_client, detect_vnc_client, detect_waypipe,
 };
 use rustconn_core::rdp_client::openh264_download;
 use rustconn_core::ssh_agent::SshAgentManager;
@@ -39,7 +37,6 @@ pub(crate) struct DetectedToolDto {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ClientsToolsDto {
     pub(crate) core_clients: Vec<DetectedToolDto>,
-    pub(crate) zero_trust_clients: Vec<DetectedToolDto>,
     pub(crate) container_clients: Vec<DetectedToolDto>,
     pub(crate) openh264_available: bool,
 }
@@ -142,12 +139,8 @@ fn detect_sftp_binary() -> ClientInfo {
     )
 }
 
-/// Detects installed protocol clients, Zero Trust CLIs, `kubectl`, and OpenH264.
+/// Detects installed protocol clients, `kubectl`, and OpenH264.
 pub(crate) fn detect_clients_and_tools() -> ClientsToolsDto {
-    let ssm = detect_component("session-manager-plugin").unwrap_or_else(|| {
-        ClientInfo::not_installed("AWS SSM Plugin", "Required for AWS SSM sessions")
-    });
-
     let core_clients = vec![
         info_to_dto("ssh", "SSH Client", detect_ssh_client()),
         info_to_dto("rdp", "RDP Client", detect_rdp_client()),
@@ -159,18 +152,6 @@ pub(crate) fn detect_clients_and_tools() -> ClientsToolsDto {
         info_to_dto("mosh", "MOSH Client", detect_mosh()),
     ];
 
-    let zero_trust_clients = vec![
-        info_to_dto("aws", "AWS CLI", detect_aws_cli()),
-        info_to_dto("aws-ssm", "AWS SSM Plugin", ssm),
-        info_to_dto("tailscale", "Tailscale CLI", detect_tailscale()),
-        info_to_dto("cloudflared", "Cloudflare CLI", detect_cloudflared()),
-        info_to_dto("gcloud", "Google Cloud CLI", detect_gcloud_cli()),
-        info_to_dto("az", "Azure CLI", detect_azure_cli()),
-        info_to_dto("tsh", "Teleport CLI", detect_teleport()),
-        info_to_dto("boundary", "Boundary CLI", detect_boundary()),
-        info_to_dto("hoop", "Hoop CLI", detect_hoop()),
-    ];
-
     let container_clients = vec![info_to_dto("kubectl", "kubectl", detect_kubectl())];
     let openh264_available = openh264_download::cached_openh264_path().is_some()
         || Path::new("/opt/homebrew/lib/libopenh264.dylib").exists()
@@ -180,7 +161,6 @@ pub(crate) fn detect_clients_and_tools() -> ClientsToolsDto {
 
     ClientsToolsDto {
         core_clients,
-        zero_trust_clients,
         container_clients,
         openh264_available,
     }

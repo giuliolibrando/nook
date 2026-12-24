@@ -76,8 +76,6 @@
       resolvedId = "web";
     } else if (c.protocol === "sftp") {
       resolvedId = "folder";
-    } else if (c.protocol === "zerotrust") {
-      resolvedId = "shield";
     } else if (c.protocol === "kubernetes") {
       resolvedId = "container";
     } else {
