@@ -1655,10 +1655,10 @@ async fn jump_host_and_target_credentials_are_strictly_isolated() {
 
 #[test]
 fn pty_stream_state_never_drops_initial_output_or_exit_across_100_runs() {
-    use crate::pty::PtyStreamState;
+    use crate::pty::{PtyStreamState, close_terminal_with_child};
     use data_encoding::BASE64;
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-    use std::io::Read;
+    use std::io::{Read, Write as _};
     use std::sync::{Arc, Mutex};
 
     let pty_system = native_pty_system();
@@ -1671,11 +1671,27 @@ fn pty_stream_state_never_drops_initial_output_or_exit_across_100_runs() {
                 pixel_height: 0,
             })
             .expect("openpty");
-        let mut cmd = CommandBuilder::new("sh");
-        cmd.args(["-c", "echo A; exit 3"]);
-        let mut child = pair.slave.spawn_command(cmd).expect("spawn sh");
+        let cmd = if cfg!(windows) {
+            let mut cmd = CommandBuilder::new("cmd.exe");
+            cmd.args(["/C", "echo A& exit 3"]);
+            cmd
+        } else {
+            let mut cmd = CommandBuilder::new("sh");
+            cmd.args(["-c", "echo A; exit 3"]);
+            cmd
+        };
+        let child = pair.slave.spawn_command(cmd).expect("spawn shell");
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().expect("clone reader");
+        // Kept to the end of the run, as in a session.
+        let mut writer = pair.master.take_writer().expect("take writer");
+        let child = Arc::new(Mutex::new(child));
+        let master = Arc::new(Mutex::new(Some(pair.master)));
+        if cfg!(windows) {
+            // The console asks for the cursor position first. In the app, xterm.js answers.
+            writer.write_all(b"\x1b[1;1R").expect("answer the console");
+            close_terminal_with_child(&master, Arc::clone(&child));
+        }
 
         let state = Arc::new(Mutex::new(PtyStreamState::default()));
         let emitted_chunks = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1698,7 +1714,7 @@ fn pty_stream_state_never_drops_initial_output_or_exit_across_100_runs() {
                     }
                 }
             }
-            let code = child.wait().ok().map(|s| s.exit_code());
+            let code = child.lock().unwrap().wait().ok().map(|s| s.exit_code());
             if st_bg.lock().unwrap().on_exit(code) {
                 *exit_bg.lock().unwrap() = Some(code);
             }
@@ -1748,10 +1764,14 @@ fn pre_connect_post_disconnect_local_vars_and_per_connection_logging_work() {
 
     let mut detail = sample_full_ssh_detail("AppBox", "10.20.30.40", None);
     detail.ssh_proxy_jump = None;
-    detail.pre_connect_command = Some(format!(
-        "printf '%s:%s' \"$NOOK_HOST\" \"$ENV\" > '{}'",
-        marker.display()
-    ));
+    detail.pre_connect_command = Some(if cfg!(windows) {
+        format!("echo %NOOK_HOST%:%ENV%> \"{}\"", marker.display())
+    } else {
+        format!(
+            "printf '%s:%s' \"$NOOK_HOST\" \"$ENV\" > '{}'",
+            marker.display()
+        )
+    });
     detail.log_enabled = true;
     detail.log_path_template = "custom_${connection_name}.log".to_string();
     detail.log_timestamps = true;
@@ -1782,12 +1802,17 @@ fn pre_connect_post_disconnect_local_vars_and_per_connection_logging_work() {
     crate::session_record::run_shell_task(pre_cmd, &env, limit, &never)
         .expect("pre-connect hook succeeds");
     assert_eq!(
-        fs::read_to_string(&marker).expect("read marker"),
+        fs::read_to_string(&marker).expect("read marker").trim_end(),
         "10.20.30.40:production"
     );
 
     // 2. Failing pre-connect hook returns a clear error.
-    let err = crate::session_record::run_shell_task("echo boom >&2; exit 7", &env, limit, &never)
+    let failing = if cfg!(windows) {
+        "echo boom 1>&2& exit 7"
+    } else {
+        "echo boom >&2; exit 7"
+    };
+    let err = crate::session_record::run_shell_task(failing, &env, limit, &never)
         .expect_err("failing hook must return Err");
     assert!(err.contains('7') && err.contains("boom"), "got: {err}");
 

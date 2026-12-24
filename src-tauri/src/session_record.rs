@@ -52,8 +52,10 @@ impl PendingLaunches {
 fn spawn_shell(command: &str, env: &HashMap<String, String>) -> Result<Child, String> {
     #[cfg(windows)]
     let mut cmd = {
+        use std::os::windows::process::CommandExt as _;
         let mut c = Command::new("cmd");
-        c.args(["/C", command]);
+        // As typed: `cmd` does not understand the escaped quotes that `args` would write.
+        c.raw_arg(format!("/S /C \"{command}\""));
         c
     };
     #[cfg(not(windows))]

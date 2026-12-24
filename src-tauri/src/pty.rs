@@ -306,10 +306,40 @@ pub(crate) struct PtyCommand {
     pub(crate) login: LoginCheck,
 }
 
+/// The terminal of a session, or `None` once it was closed.
+pub(crate) type SharedMaster = Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>;
+pub(crate) type SharedChild = Arc<Mutex<Box<dyn Child + Send + Sync>>>;
+
+/// Closes the terminal when its program ends.
+///
+/// The output of a Windows pseudoconsole has no end of its own: without this, the reader waits
+/// forever and the session looks open after its program is gone.
+pub(crate) fn close_terminal_with_child(master: &SharedMaster, child: SharedChild) {
+    // Weak, so that closing the session still closes its terminal at once.
+    let master = Arc::downgrade(master);
+    let watcher = std::thread::Builder::new().name("nook-pty-exit".to_string());
+    let started = watcher.spawn(move || {
+        while child
+            .lock()
+            .is_ok_and(|mut child| matches!(child.try_wait(), Ok(None)))
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let terminal = master
+            .upgrade()
+            .and_then(|master| master.lock().ok()?.take());
+        // Outside the lock: Windows may wait here until the last output was read.
+        drop(terminal);
+    });
+    if let Err(err) = started {
+        tracing::warn!(%err, "The session will look open after its program ends");
+    }
+}
+
 struct PtySession {
-    master: Box<dyn MasterPty + Send>,
+    master: SharedMaster,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
+    child: SharedChild,
     cleanup_paths: Vec<PathBuf>,
     record: SessionRecord,
     #[cfg_attr(
@@ -647,6 +677,10 @@ impl PtyManager {
         let output_buffer = Arc::new(Mutex::new(String::new()));
         let stream_state = Arc::new(Mutex::new(PtyStreamState::default()));
         let child_arc = Arc::new(Mutex::new(child));
+        let master = Arc::new(Mutex::new(Some(pair.master)));
+        if cfg!(windows) {
+            close_terminal_with_child(&master, Arc::clone(&child_arc));
+        }
 
         {
             let mut guard = self
@@ -656,7 +690,7 @@ impl PtyManager {
             guard.insert(
                 session_id.clone(),
                 PtySession {
-                    master: pair.master,
+                    master,
                     writer: Arc::new(Mutex::new(writer)),
                     child: Arc::clone(&child_arc),
                     cleanup_paths,
@@ -743,7 +777,10 @@ impl PtyManager {
             let session = guard.get(session_id)?;
             let raw_mode = session
                 .master
-                .get_termios()
+                .lock()
+                .ok()?
+                .as_ref()
+                .and_then(|master| master.get_termios())
                 .is_some_and(|t| !t.local_flags.contains(LocalFlags::ICANON));
             let state = (
                 raw_mode,
@@ -805,8 +842,15 @@ impl PtyManager {
         let session = guard
             .get(session_id)
             .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
-        session
+        let master = session
             .master
+            .lock()
+            .map_err(|_| "PTY lock poisoned".to_string())?;
+        // The program has ended, and its terminal with it.
+        let Some(master) = master.as_ref() else {
+            return Ok(());
+        };
+        master
             .resize(PtySize {
                 rows: rows.max(2),
                 cols: cols.max(4),
