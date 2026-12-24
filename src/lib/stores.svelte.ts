@@ -121,6 +121,7 @@ import type {
 
 import { collectPaneIds, deletePaneNode, isValidCustomLayout } from "./customLayout";
 import { dialogs } from "./dialogs.svelte";
+import { remoteScriptCommand } from "./remoteScript";
 import {
   DEFAULT_KEYBINDINGS,
   SELECTED_CONNECTION_ACTIONS,
@@ -1407,13 +1408,7 @@ class NookStore {
           payload = `${quotePosix(script.path)}\r`;
         }
       } else {
-        const body = script.content.replace(/\r\n/g, "\n").trimEnd();
-        const marker = "__NOOK_SCRIPT_EOF__";
-        if (script.kind === "python") {
-          payload = `python3 - <<'${marker}'\n${body}\n${marker}\r`;
-        } else {
-          payload = `bash <<'${marker}'\n${body}\n${marker}\r`;
-        }
+        payload = `${remoteScriptCommand(script)}\r`;
       }
       await writePty(target.sessionId, payload);
       this.focusTab(target.id);
