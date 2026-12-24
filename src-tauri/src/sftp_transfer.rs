@@ -277,7 +277,7 @@ fn walk_local(items: &[TransferItem], remote_dir: &str) -> Result<LocalTree, Str
     let mut tree = LocalTree::default();
     let mut pending = Vec::new();
     for item in items {
-        let path = expand_tilde_local(item.path.trim());
+        let path = expand_tilde_local(&item.path);
         // The selected item may be a link; the ones inside a folder are not followed.
         let meta = std::fs::metadata(&path).map_err(|e| read_error(&path, e))?;
         pending.push((path, meta, remote_dir.to_string(), 0));
@@ -561,7 +561,7 @@ pub(crate) async fn transfer(
     let planning = async {
         let plan = match direction {
             Direction::Download => {
-                let local_dir = expand_tilde_local(dest_dir.trim());
+                let local_dir = expand_tilde_local(dest_dir);
                 plan_download(session, vault, &items, &local_dir).await?
             }
             Direction::Upload => {
@@ -873,6 +873,8 @@ mod tests {
             fs::write(from.join("a[1]*.txt"), "glob").expect("write");
             fs::write(from.join("a1zz.txt"), "not selected").expect("write");
             fs::write(from.join("50% è \"q\" 🚀"), "odd").expect("write");
+            fs::write(from.join(" blanks "), "blanks").expect("write");
+            fs::write(from.join("blanks"), "not selected").expect("write");
             fs::create_dir_all(from.join("dir/sub/empty")).expect("dirs");
             fs::write(from.join("dir/sub/.hidden"), "deep").expect("write");
             fs::write(from.join("dir/none"), "").expect("write");
@@ -882,22 +884,28 @@ mod tests {
 
             let mut reports = Vec::new();
             let result = f
-                .run(direction, &["a[1]*.txt", "50% è \"q\" 🚀", "dir"], |p| {
-                    reports.push(p);
-                })
+                .run(
+                    direction,
+                    &["a[1]*.txt", "50% è \"q\" 🚀", " blanks ", "dir"],
+                    |p| reports.push(p),
+                )
                 .await
                 .expect("transfer");
 
-            assert_eq!((result.files_done, result.files_total), (4, 4));
+            assert_eq!((result.files_done, result.files_total), (5, 5));
             assert_eq!((result.skipped, result.cancelled), (1, false));
-            assert_eq!(names(to), ["50% è \"q\" 🚀", "a[1]*.txt", "dir"]);
+            assert_eq!(
+                names(to),
+                [" blanks ", "50% è \"q\" 🚀", "a[1]*.txt", "dir"]
+            );
+            assert_eq!(fs::read(to.join(" blanks ")).expect("read"), b"blanks");
             assert_eq!(fs::read(to.join("a[1]*.txt")).expect("read"), b"glob");
             assert_eq!(names(&to.join("dir")), ["none", "sub"]);
             assert_eq!(names(&to.join("dir/sub")), [".hidden", "empty"]);
             assert_eq!(mode(&to.join("dir/sub")), 0o700);
             let last = reports.last().expect("progress");
-            assert_eq!((last.files_done, last.bytes_done), (4, 11));
-            assert_eq!(last.bytes_total, 11);
+            assert_eq!((last.files_done, last.bytes_done), (5, 17));
+            assert_eq!(last.bytes_total, 17);
         }
     }
 
@@ -1120,7 +1128,9 @@ mod tests {
         fs::write(f.remote.join("kept/file"), "x").expect("write");
         std::os::unix::fs::symlink("../kept", f.remote.join("dir/link")).expect("link");
 
-        let items = ["dir", "a[1]"].map(|name| item(&f.remote.join(name)));
+        fs::write(f.remote.join("a1 "), "x").expect("write");
+
+        let items = ["dir", "a[1]", "a1 "].map(|name| item(&f.remote.join(name)));
         delete_remote(&f.session, &f.vault, &items)
             .await
             .expect("delete");

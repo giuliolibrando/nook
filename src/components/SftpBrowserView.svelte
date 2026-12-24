@@ -247,6 +247,12 @@
     return `${dir.replace(/\/+$/, "")}/${name}`;
   }
 
+  /** A path from a field: blanks around it are typing slips, unless a shown folder has that name. */
+  function typedPath(value: string): string {
+    const shown = [localListing?.path, remoteListing?.path];
+    return shown.includes(value) ? value : value.trim();
+  }
+
   async function refreshLocal(path: string | null = localListing?.path ?? null): Promise<void> {
     localLoading = true;
     localError = null;
@@ -443,7 +449,7 @@
       await startTransfer(
         p.side === "remote" ? "download" : "upload",
         p.entries,
-        p.value.trim(),
+        typedPath(p.value),
       );
       return;
     }
@@ -673,7 +679,7 @@
           class="path-form"
           onsubmit={(e) => {
             e.preventDefault();
-            void refreshLocal(localPathInput);
+            void refreshLocal(typedPath(localPathInput));
           }}
         >
           <button
@@ -854,7 +860,7 @@
           class="path-form"
           onsubmit={(e) => {
             e.preventDefault();
-            void refreshRemote(remotePathInput);
+            void refreshRemote(typedPath(remotePathInput));
           }}
         >
           <button
