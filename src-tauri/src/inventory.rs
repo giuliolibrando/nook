@@ -20,6 +20,7 @@ use rustconn_core::protocol::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::config_write::config_write_lock;
 use crate::vault::{parse_password_source, password_source_to_str};
 
 /// Lightweight group DTO sent to the frontend tree.
@@ -365,6 +366,7 @@ pub(crate) fn save_connection_with_cm(
         None => None,
     };
 
+    let _lock = config_write_lock();
     let mut connections = config_manager
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -502,6 +504,7 @@ pub(crate) fn create_group_with_cm(
         None => None,
     };
 
+    let _lock = config_write_lock();
     let mut groups = config_manager
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
@@ -524,6 +527,7 @@ pub(crate) fn create_group_with_cm(
 pub(crate) fn set_group_expanded(group_id: &str, expanded: bool) -> Result<(), String> {
     let target_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let _lock = config_write_lock();
     let mut groups = cm
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
@@ -728,6 +732,7 @@ pub(crate) fn toggle_connection_favorite_with_cm(
 ) -> Result<InventorySnapshot, String> {
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let _lock = config_write_lock();
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -788,6 +793,7 @@ pub(crate) fn duplicate_connection_with_cm(
 ) -> Result<InventorySnapshot, String> {
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let _lock = config_write_lock();
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -846,6 +852,7 @@ pub(crate) fn duplicate_connection_range_with_cm(
 
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let _lock = config_write_lock();
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;

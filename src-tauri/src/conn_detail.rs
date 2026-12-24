@@ -24,6 +24,7 @@ use rustconn_core::wol::{MacAddress, WolConfig};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::config_write::config_write_lock;
 use crate::extras::HighlightRuleDto;
 use crate::inventory::{InventorySnapshot, load_inventory_with_cm, refuse_option_as_destination};
 use crate::settings_ext::HostOnlineCheckDto;
@@ -1138,6 +1139,7 @@ pub(crate) fn save_connection_detail_with_cm(
         input.secret_backend_off,
     )?;
 
+    let _lock = config_write_lock();
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;

@@ -727,6 +727,61 @@ fn run_import_source_merges_deduplicates_and_rejects_bad_inputs() {
     assert!(run_import_source_with_cm(&tmp.cm, "csv_file", Some("/nonexistent/file.csv")).is_err());
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn refreshing_a_dynamic_folder_keeps_changes_made_meanwhile() {
+    let tmp = TempConfigDir::new("dyn-race");
+    let input = |script: &str| CreateDynamicGroupInput {
+        name: "Slow".to_string(),
+        parent_id: None,
+        description: None,
+        source_kind: "script".to_string(),
+        proxmox_host: None,
+        proxmox_port: None,
+        proxmox_username: None,
+        proxmox_ssh_through_host: true,
+        proxmox_serial_fallback: true,
+        script: Some(format!("sleep 1; {script}")),
+        working_directory: None,
+    };
+    let host = r#"echo '[{"name":"found","host":"192.0.2.1"}]'"#;
+    let mut created = Vec::new();
+    for script in [host, "exit 3"] {
+        created = create_dynamic_group_with_cm(&tmp.cm, input(script))
+            .expect("create")
+            .groups;
+    }
+    let vault = VaultState::new();
+    let new_ssh = |name: &str| {
+        rustconn_core::models::Connection::new_ssh(name.into(), "192.0.2.9".into(), 22)
+    };
+    tmp.cm
+        .save_connections(&[new_ssh("deleted")])
+        .expect("save");
+
+    for (index, group) in created.iter().enumerate() {
+        let name = format!("added-{index}");
+        let (refreshed, ()) = tokio::join!(
+            refresh_dynamic_folder_with_cm(&tmp.cm, &vault, &group.id),
+            async {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                let mut connections = tmp.cm.load_connections().expect("load");
+                connections.retain(|c| c.name != "deleted");
+                connections.push(new_ssh(&name));
+                tmp.cm.save_connections(&connections).expect("save");
+                create_group_with_cm(&tmp.cm, &name, None, None, None).expect("group");
+            }
+        );
+        assert_eq!(refreshed.is_ok(), index == 0);
+        let connections = tmp.cm.load_connections().expect("load");
+        assert!(connections.iter().any(|c| c.name == name));
+        assert!(connections.iter().any(|c| c.name == "found"));
+        assert!(!connections.iter().any(|c| c.name == "deleted"));
+        let groups = tmp.cm.load_groups().expect("load");
+        assert!(groups.iter().any(|g| g.name == name));
+    }
+}
+
 #[tokio::test]
 async fn dynamic_script_folder_full_lifecycle_refresh_prune_and_error_recording() {
     let tmp = TempConfigDir::new("dyn-script");

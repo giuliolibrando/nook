@@ -20,6 +20,7 @@ use rustconn_core::sync::SyncMode;
 use rustconn_core::terminal_themes::TerminalTheme;
 use serde::{Deserialize, Serialize};
 
+use crate::config_write::config_write_lock;
 use crate::extras::{SettingsDto, load_settings_with_cm};
 
 /// One detected external binary or CLI tool.
@@ -351,6 +352,7 @@ pub(crate) fn set_keybinding_override_with_cm(
     action: &str,
     accel: Option<String>,
 ) -> Result<Vec<KeybindingGroupDto>, String> {
+    let _lock = config_write_lock();
     let mut settings = cm
         .load_settings()
         .map_err(|e| format!("Settings could not be read: {e}"))?;
@@ -381,6 +383,7 @@ pub(crate) fn reset_all_keybindings() -> Result<Vec<KeybindingGroupDto>, String>
 pub(crate) fn reset_all_keybindings_with_cm(
     cm: &ConfigManager,
 ) -> Result<Vec<KeybindingGroupDto>, String> {
+    let _lock = config_write_lock();
     let mut settings = cm
         .load_settings()
         .map_err(|e| format!("Settings could not be read: {e}"))?;
@@ -397,6 +400,7 @@ pub(crate) fn reset_monitoring_overrides() -> Result<usize, String> {
 }
 
 pub(crate) fn reset_monitoring_overrides_with_cm(cm: &ConfigManager) -> Result<usize, String> {
+    let _lock = config_write_lock();
     let mut conns = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;

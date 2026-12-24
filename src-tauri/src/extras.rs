@@ -16,6 +16,7 @@ use rustconn_core::models::{HighlightRule, Snippet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::config_write::config_write_lock;
 use crate::inventory::InventorySnapshot;
 
 /// Serializable snippet DTO for the Snippets & Scripts sidebar panel.
@@ -916,6 +917,7 @@ pub(crate) fn save_settings_with_cm(
     cm: &ConfigManager,
     input: SettingsDto,
 ) -> Result<SettingsDto, String> {
+    let _lock = config_write_lock();
     let mut current = cm
         .load_settings()
         .map_err(|e| format!("Settings could not be read: {e}"))?;
