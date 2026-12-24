@@ -2076,6 +2076,16 @@ class NookStore {
     );
   }
 
+  async requestDeleteWorkspace(ws: WorkspaceDto): Promise<void> {
+    const confirmed = await dialogs.confirm({
+      title: `Delete workspace "${ws.name}"?`,
+      message: "Its connections are kept. This cannot be undone.",
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (confirmed) this.deleteWorkspace(ws.id);
+  }
+
   deleteWorkspace(id: string): void {
     const target = this.workspaces.find((w) => w.id === id);
     if (!this.commitWorkspaces(this.workspaces.filter((w) => w.id !== id))) return;

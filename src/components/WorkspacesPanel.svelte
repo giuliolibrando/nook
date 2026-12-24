@@ -315,7 +315,7 @@
       onclick={() => {
         const target = ctxMenu!.ws;
         ctxMenu = null;
-        store.deleteWorkspace(target.id);
+        void store.requestDeleteWorkspace(target);
       }}
     >
       <i class="fa-regular fa-trash-can wctx-ico" aria-hidden="true"></i>
