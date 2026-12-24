@@ -319,27 +319,17 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     expect(secondCallInput.height).toBe(900);
   });
 
-  it("ConnAutomationSection adds Expect Rules and evaluates live Pattern Tester regex", async () => {
+  it("ConnAutomationSection edits Pre-Connect and Post-Disconnect hooks", async () => {
     const draft: ConnectionDetailDto = createEmptyConnectionDetail("ssh", 22);
-    draft.expect_rules = [
-      {
-        id: "r-1",
-        pattern: "password:",
-        response: "secret\n",
-        priority: 1,
-        enabled: true,
-      },
-    ];
     render(ConnAutomationSection, { props: { draft } });
 
-    expect(screen.getByText("Expect Rules")).toBeTruthy();
-    expect(screen.getByText("password:")).toBeTruthy();
-
-    // Open Pattern Tester accordion & test a matching string
-    await fireEvent.click(screen.getByText("Pattern Tester"));
-    const testerInput = screen.getByPlaceholderText(/Paste sample terminal line/i);
-    await fireEvent.input(testerInput, { target: { value: "Enter password: " } });
-    expect(screen.getByText(/Matched/i)).toBeTruthy();
+    expect(screen.getByText("Connection Hooks")).toBeTruthy();
+    const preInput = screen.getByLabelText(/Pre-Connect Task/i) as HTMLInputElement;
+    const postInput = screen.getByLabelText(/Post-Disconnect Task/i) as HTMLInputElement;
+    await fireEvent.input(preInput, { target: { value: "touch /tmp/pre" } });
+    await fireEvent.input(postInput, { target: { value: "touch /tmp/post" } });
+    expect(draft.pre_connect_command).toBe("touch /tmp/pre");
+    expect(draft.post_disconnect_command).toBe("touch /tmp/post");
   });
 
   it("App full shell handles global shortcuts (Ctrl+P, Ctrl+N, Ctrl+,, Esc, F9, Split) and hides Sidebar in Settings", async () => {

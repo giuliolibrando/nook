@@ -7,6 +7,8 @@
     attachPty,
     copyTextNative,
     decodeBase64ToBytes,
+    getConnectionDetail,
+    isTauriRuntime,
     onPtyData,
     onPtyExit,
     readTextNative,
@@ -19,7 +21,7 @@
   } from "../lib/api";
   import { applyTerminalHighlights, compileHighlightRules } from "../lib/highlight";
   import { store } from "../lib/stores.svelte";
-  import type { AppTab, MonitoringEventDto } from "../lib/types";
+  import type { AppTab, ConnectionDetailDto, MonitoringEventDto } from "../lib/types";
 
   let {
     tab,
@@ -48,14 +50,16 @@
   let pendingPasteText = $state<string | null>(null);
   let ctxMenu = $state<{ x: number; y: number; hasSelection: boolean } | null>(null);
 
+  let connDetail = $state<ConnectionDetailDto | null>(null);
+
   const pendingPasteLines = $derived(
     pendingPasteText ? pendingPasteText.replace(/\r\n/g, "\n").split(/\r|\n/).length : 0,
   );
   const compiledHighlights = $derived(
-    compileHighlightRules(
-      store.settings.highlight_builtin_enabled,
-      store.settings.highlight_rules,
-    ),
+    compileHighlightRules(store.settings.highlight_builtin_enabled, [
+      ...store.settings.highlight_rules,
+      ...(connDetail?.highlight_rules ?? []),
+    ]),
   );
 
   // Remote host monitoring bar (SSH sessions only)
@@ -154,12 +158,15 @@
     if (!term) return;
     const palette = await resolveTerminalTheme(themeName, resolveSystemDark());
     if (!palette || !term) return;
-    terminalBg = palette.background;
+    const bg = connDetail?.theme_bg?.trim() || palette.background;
+    const fg = connDetail?.theme_fg?.trim() || palette.foreground;
+    const cursor = connDetail?.theme_cursor?.trim() || palette.cursor;
+    terminalBg = bg;
     term.options.theme = {
-      background: palette.background,
-      foreground: palette.foreground,
-      cursor: palette.cursor,
-      cursorAccent: palette.background,
+      background: bg,
+      foreground: fg,
+      cursor,
+      cursorAccent: bg,
       selectionBackground: "rgba(47, 109, 246, 0.35)",
       black: palette.black,
       red: palette.red,
@@ -501,7 +508,20 @@
       // Non-fatal if session already closed before mount completed.
     }
 
-    if (canMonitor && store.settings.monitoring_enabled) {
+    if (tab.connectionId && isTauriRuntime()) {
+      try {
+        connDetail = await getConnectionDetail(tab.connectionId);
+        void applyTerminalColorTheme(store.settings.terminal_color_theme);
+      } catch {
+        // Non-fatal if connection detail cannot be loaded.
+      }
+    }
+
+    const shouldAutoMonitor =
+      canMonitor &&
+      (connDetail?.monitoring_override === "enabled" ||
+        (connDetail?.monitoring_override !== "disabled" && store.settings.monitoring_enabled));
+    if (shouldAutoMonitor) {
       autoMonitorTimer = setTimeout(() => {
         if (tab.status === "connected" && !monitoringActive) {
           void toggleMonitoring();

@@ -1722,3 +1722,70 @@ fn pty_stream_state_never_drops_initial_output_or_exit_across_100_runs() {
         );
     }
 }
+
+#[test]
+fn pre_connect_post_disconnect_local_vars_and_per_connection_logging_work() {
+    let tmp = TempConfigDir::new("p0_06_advanced_options");
+    let marker = tmp.path.join("pre_marker.txt");
+
+    let mut detail = sample_full_ssh_detail("AppBox", "10.20.30.40", None);
+    detail.ssh_proxy_jump = None;
+    detail.pre_connect_command = Some(format!(
+        "printf '%s:%s' \"$NOOK_HOST\" \"$ENV\" > '{}'",
+        marker.display()
+    ));
+    detail.log_enabled = true;
+    detail.log_path_template = "custom_${connection_name}.log".to_string();
+    detail.log_timestamps = true;
+    detail.log_retention_days = 14;
+    let saved = save_connection_detail_with_cm(&tmp.cm, detail).expect("save detail");
+
+    let conns = tmp.cm.load_connections().expect("load conns");
+    let conn = conns
+        .iter()
+        .find(|c| c.id.to_string() == saved.connection_id)
+        .expect("saved conn");
+
+    // 1. Pre-connect hook receives NOOK_HOST + local_variables (ENV=production) and executes.
+    let env = crate::build_connection_task_env(conn);
+    assert_eq!(
+        env.get("NOOK_HOST").map(String::as_str),
+        Some("10.20.30.40")
+    );
+    assert_eq!(env.get("ENV").map(String::as_str), Some("production"));
+    let pre_cmd = conn
+        .pre_connect_task
+        .as_ref()
+        .expect("pre_connect_task")
+        .command
+        .as_str();
+    crate::pty::run_shell_hook(pre_cmd, &env).expect("pre-connect hook succeeds");
+    assert_eq!(
+        fs::read_to_string(&marker).expect("read marker"),
+        "10.20.30.40:production"
+    );
+
+    // 2. Failing pre-connect hook returns a clear error.
+    let err = crate::pty::run_shell_hook("echo boom >&2; exit 7", &env)
+        .expect_err("failing hook must return Err");
+    assert!(err.contains('7') && err.contains("boom"), "got: {err}");
+
+    // 3. Per-connection logging resolves even when global logging is disabled.
+    let mut settings = tmp.cm.load_settings().unwrap_or_default();
+    settings.logging.enabled = false;
+    tmp.cm.save_settings(&settings).expect("save settings");
+
+    let log_cfg = crate::build_session_log_config_for_connection(&tmp.cm, Some(conn), &conn.name)
+        .expect("per-connection log config must be active");
+    assert!(
+        log_cfg
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "custom_appbox.log"),
+        "unexpected log path: {:?}",
+        log_cfg.path
+    );
+    assert!(log_cfg.timestamps);
+    assert_eq!(log_cfg.retention_days, 14);
+}

@@ -55,7 +55,9 @@ use ops::{
     CreateDynamicGroupInput, DynamicRefreshSummaryDto, MonitoringEventDto, MonitoringManager,
     create_dynamic_group, refresh_dynamic_folder,
 };
-use pty::{PtyAttachSnapshot, PtyLogConfig, PtyManager, SpawnedSession};
+use pty::{
+    PostDisconnectHook, PtyAttachSnapshot, PtyLogConfig, PtyManager, SpawnedSession, run_shell_hook,
+};
 use rustconn_core::config::ConfigManager;
 use rustconn_core::ssh_askpass::{self, AskpassSlot};
 use secrecy::SecretString;
@@ -89,28 +91,82 @@ struct CopyPasswordResultDto {
     message: String,
 }
 
-fn build_session_log_config(connection_name: &str) -> Option<PtyLogConfig> {
-    let cm = ConfigManager::new().ok()?;
-    let settings = cm.load_settings().ok()?;
-    if !settings.logging.enabled {
-        return None;
+pub(crate) fn build_connection_task_env(
+    conn: &rustconn_core::models::Connection,
+) -> std::collections::HashMap<String, String> {
+    let mut env = std::collections::HashMap::new();
+    env.insert("NOOK_NAME".to_string(), conn.name.clone());
+    env.insert("NOOK_HOST".to_string(), conn.host.clone());
+    env.insert("NOOK_PORT".to_string(), conn.port.to_string());
+    if let Some(ref user) = conn.username {
+        env.insert("NOOK_USER".to_string(), user.clone());
     }
+    for var in conn.local_variables.values() {
+        let key = var.name.trim();
+        if !key.is_empty() {
+            env.insert(key.to_string(), var.value.clone());
+        }
+    }
+    env
+}
+
+pub(crate) fn build_session_log_config_for_connection(
+    cm: &ConfigManager,
+    conn: Option<&rustconn_core::models::Connection>,
+    fallback_name: &str,
+) -> Option<PtyLogConfig> {
+    let settings = cm.load_settings().ok()?;
     let log_dir = if settings.logging.log_directory.is_absolute() {
         settings.logging.log_directory
     } else {
         cm.config_dir().join(settings.logging.log_directory)
     };
-    let safe_name = connection_name
+    let safe_name = fallback_name
         .to_lowercase()
         .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
-    let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
-    let filename = format!("{safe_name}_{stamp}.log");
+    let date_stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+
+    if let Some(c) = conn
+        && let Some(ref lc) = c.log_config
+        && lc.enabled
+    {
+        let raw_tpl = lc.path_template.trim();
+        let expanded = if raw_tpl.is_empty() {
+            format!("{safe_name}_{date_stamp}.log")
+        } else {
+            raw_tpl
+                .replace("${connection_name}", &safe_name)
+                .replace("${date}", &date_stamp)
+        };
+        let candidate = std::path::PathBuf::from(&expanded);
+        let path = if candidate.is_absolute() {
+            candidate
+        } else {
+            log_dir.join(candidate)
+        };
+        return Some(PtyLogConfig {
+            path,
+            timestamps: lc.log_timestamps,
+            strip_ansi: true,
+            retention_days: lc.retention_days,
+        });
+    }
+
+    if !settings.logging.enabled {
+        return None;
+    }
+    let filename = format!("{safe_name}_{date_stamp}.log");
     Some(PtyLogConfig {
         path: log_dir.join(filename),
         timestamps: settings.terminal.log_timestamps,
         strip_ansi: true,
         retention_days: settings.logging.retention_days,
     })
+}
+
+fn build_session_log_config(connection_name: &str) -> Option<PtyLogConfig> {
+    let cm = ConfigManager::new().ok()?;
+    build_session_log_config_for_connection(&cm, None, connection_name)
 }
 
 /// Loads the user's RustConn groups and connections.
@@ -435,9 +491,37 @@ async fn spawn_connection(
         }
     }
 
+    let mut post_disconnect_hook: Option<PostDisconnectHook> = None;
+    let mut per_conn_log: Option<PtyLogConfig> = None;
+
+    if let Some((ref conn, _, _)) = launch.vault_context {
+        let task_env = build_connection_task_env(conn);
+        for (k, v) in &task_env {
+            launch.env.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        if let Some(ref pre) = conn.pre_connect_task
+            && !pre.command.trim().is_empty()
+        {
+            let cmd_str = pre.command.clone();
+            let env_clone = task_env.clone();
+            tokio::task::spawn_blocking(move || run_shell_hook(&cmd_str, &env_clone))
+                .await
+                .map_err(|e| format!("Pre-connect task panicked: {e}"))?
+                .map_err(|e| format!("Pre-connect task failed: {e}"))?;
+        }
+        if let Some(ref post) = conn.post_disconnect_task
+            && !post.command.trim().is_empty()
+        {
+            post_disconnect_hook = Some(PostDisconnectHook::new(post.command.clone(), task_env));
+        }
+        if let Ok(cm) = ConfigManager::new() {
+            per_conn_log = build_session_log_config_for_connection(&cm, Some(conn), &launch.title);
+        }
+    }
+
     let (secret_env, cleanup_paths) = prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
 
-    let log_config = build_session_log_config(&launch.title);
+    let log_config = per_conn_log.or_else(|| build_session_log_config(&launch.title));
     let spawned = pty.spawn_command_with_log(
         &app,
         launch.title,
@@ -447,6 +531,7 @@ async fn spawn_connection(
         &secret_env,
         cleanup_paths,
         log_config,
+        post_disconnect_hook,
         cols,
         rows,
     )?;
@@ -535,6 +620,7 @@ fn spawn_quick_connect(
         &secret_env,
         cleanup_paths,
         log_config,
+        None,
         cols,
         rows,
     )?;

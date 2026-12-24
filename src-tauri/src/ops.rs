@@ -115,6 +115,9 @@ impl MonitoringManager {
         if conn.protocol != ProtocolType::Ssh {
             return Err("Host monitoring is only available for SSH sessions".to_string());
         }
+        if conn.monitoring_config.as_ref().and_then(|mc| mc.enabled) == Some(false) {
+            return Err("Host monitoring is disabled for this connection".to_string());
+        }
 
         let vault_creds = vault
             .resolve_for_connection(&conn, &groups, &settings)

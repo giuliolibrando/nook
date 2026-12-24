@@ -227,11 +227,89 @@ struct SharedSessionMeta {
     writable: bool,
 }
 
+/// Optional shell hook executed once when a PTY session disconnects or closes.
+#[derive(Debug, Clone)]
+pub(crate) struct PostDisconnectHook {
+    pub(crate) command: String,
+    pub(crate) env: HashMap<String, String>,
+    ran: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl PostDisconnectHook {
+    pub(crate) fn new(command: String, env: HashMap<String, String>) -> Self {
+        Self {
+            command,
+            env,
+            ran: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    pub(crate) fn run_once(&self) {
+        if self
+            .ran
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_err()
+        {
+            return;
+        }
+        let cmd = self.command.clone();
+        let env = self.env.clone();
+        std::thread::spawn(move || {
+            let _ = run_shell_hook(&cmd, &env);
+        });
+    }
+}
+
+/// Executes a user-configured shell hook (`pre_connect` or `post_disconnect`) with connection env.
+pub(crate) fn run_shell_hook(command: &str, env: &HashMap<String, String>) -> Result<(), String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", trimmed]);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", trimmed]);
+        c
+    };
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to run task '{trimmed}': {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let code = output
+            .status
+            .code()
+            .map_or_else(|| "signal".to_string(), |c| c.to_string());
+        return Err(if stderr.is_empty() {
+            format!("Task exited with status {code}")
+        } else {
+            format!("Task exited with status {code}: {stderr}")
+        });
+    }
+    Ok(())
+}
+
 struct PtySession {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     cleanup_paths: Vec<PathBuf>,
+    post_disconnect: Option<PostDisconnectHook>,
     #[cfg_attr(
         not(unix),
         allow(dead_code, reason = "MCP shared output buffer is read on Unix only")
@@ -270,6 +348,7 @@ fn spawn_pty_reader_thread(
     mut reader: Box<dyn Read + Send>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     thread_cleanup: Vec<PathBuf>,
+    post_disconnect: Option<PostDisconnectHook>,
     log_config: Option<PtyLogConfig>,
     output_buffer: Arc<Mutex<String>>,
     stream_state: Arc<Mutex<PtyStreamState>>,
@@ -347,6 +426,9 @@ fn spawn_pty_reader_thread(
             if !secrets_cleaned {
                 cleanup_secret_files(&thread_cleanup);
             }
+            if let Some(ref hook) = post_disconnect {
+                hook.run_once();
+            }
             let exit_code = child
                 .lock()
                 .ok()
@@ -414,6 +496,7 @@ impl PtyManager {
             &[],
             Vec::new(),
             None,
+            None,
             cols,
             rows,
         )
@@ -448,6 +531,7 @@ impl PtyManager {
             secret_env,
             cleanup_paths,
             None,
+            None,
             cols,
             rows,
         )
@@ -457,6 +541,10 @@ impl PtyManager {
     #[allow(
         clippy::too_many_arguments,
         reason = "PTY spawn takes explicit command, args, env, askpass cleanup paths, log config, and geometry"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "PTY spawn wires locale env, secret env, reader/writer handles, and reader thread"
     )]
     pub(crate) fn spawn_command_with_log(
         &self,
@@ -468,6 +556,7 @@ impl PtyManager {
         secret_env: &[Zeroizing<String>],
         cleanup_paths: Vec<PathBuf>,
         log_config: Option<PtyLogConfig>,
+        post_disconnect: Option<PostDisconnectHook>,
         cols: u16,
         rows: u16,
     ) -> Result<SpawnedSession, String> {
@@ -560,6 +649,7 @@ impl PtyManager {
                     writer,
                     child: Arc::clone(&child_arc),
                     cleanup_paths,
+                    post_disconnect: post_disconnect.clone(),
                     output_buffer: Arc::clone(&output_buffer),
                     stream_state: Arc::clone(&stream_state),
                     share: None,
@@ -573,6 +663,7 @@ impl PtyManager {
             reader,
             child_arc,
             thread_cleanup,
+            post_disconnect,
             log_config,
             output_buffer,
             stream_state,
@@ -664,6 +755,9 @@ impl PtyManager {
                 let _ = child.kill();
             }
             cleanup_secret_files(&session.cleanup_paths);
+            if let Some(ref hook) = session.post_disconnect {
+                hook.run_once();
+            }
         }
         Ok(())
     }

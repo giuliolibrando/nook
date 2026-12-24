@@ -160,10 +160,10 @@ describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
 
     // Switch through Automation & Advanced sections
     await fireEvent.click(screen.getByRole("button", { name: /Automation/ }));
-    expect(screen.getByText("Expect Rules")).toBeTruthy();
+    expect(screen.getByText("Connection Hooks")).toBeTruthy();
 
     await fireEvent.click(screen.getByRole("button", { name: /Advanced/ }));
-    expect(screen.getByText("Wake-on-LAN")).toBeTruthy();
+    expect(screen.getByText("Highlight Rules")).toBeTruthy();
 
     // Run Test Connection
     await fireEvent.click(screen.getByRole("button", { name: /Test Connection/ }));
