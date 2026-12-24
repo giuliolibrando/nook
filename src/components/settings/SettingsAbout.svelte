@@ -8,15 +8,6 @@
 
   let { appVersion }: Props = $props();
 
-  const RELEASE_NOTES: string[] = [
-    "New About & Updates section in Settings with startup update checks, release notes, and credits",
-    "Sticky '+' button, auto-scroll, and All Tabs dropdown switcher when many tabs are open",
-    "Exposed Shortcuts editor in Settings and disabled Start Agent when SSH Agent is already running",
-    "Prevented accidental modal closes on backdrop click, added input autofocus and modal a11y inert",
-    "Snippet variable prompting (${name} / ${name:-default}) before sending commands to terminals",
-    "VNC automatic resolution fit on connect, clearer RDP/VNC placeholders, and UI copy polish",
-  ];
-
   const channelLabel = $derived(store.releaseChannel === "beta" ? "Beta" : "Stable");
 
   const formattedLastChecked = $derived.by(() => {
@@ -179,12 +170,14 @@
 <div class="s-card">
   <div class="s-card-title">Release Notes (v{appVersion})</div>
   <div class="about-block">
-    <div class="notes-heading">What's New in This Version</div>
-    <ul class="notes-list">
-      {#each RELEASE_NOTES as item (item)}
-        <li>{item}</li>
-      {/each}
-    </ul>
+    {#if store.updateCheck?.current_notes}
+      <pre class="notes-text">{store.updateCheck.current_notes}</pre>
+    {:else}
+      <p class="notes-hint">
+        The notes of this version are on its release page. They also appear here after a check for
+        updates.
+      </p>
+    {/if}
     <div>
       <button
         type="button"
@@ -396,22 +389,7 @@
     width: auto !important;
   }
 
-  .notes-heading {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
 
-  .notes-list {
-    margin: 0;
-    padding-left: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 12.5px;
-    color: var(--text-secondary);
-    line-height: 1.45;
-  }
 
   .credits-block {
     gap: 10px;
@@ -458,5 +436,23 @@
   .link-pill:hover {
     background: var(--bg-active-row);
     border-color: var(--accent-blue);
+  }
+
+  .notes-text {
+    margin: 0;
+    max-height: 320px;
+    overflow: auto;
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .notes-hint {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--text-secondary);
   }
 </style>

@@ -1,6 +1,7 @@
 //! Extended Settings backend commands: Clients & Tools detection, SSH Agent,
 //! Keybindings, Cloud Sync inspection, Monitoring override reset, and ZIP Backup/Restore.
 
+use crate::web_probe::describe_request_error;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -830,6 +831,8 @@ pub(crate) struct UpdateCheckDto {
     pub(crate) update_available: bool,
     pub(crate) release_url: String,
     pub(crate) release_name: Option<String>,
+    /// What the release page says about the version in use, once it is published.
+    pub(crate) current_notes: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -837,8 +840,29 @@ struct GithubReleaseResponse {
     tag_name: String,
     html_url: Option<String>,
     name: Option<String>,
+    body: Option<String>,
     #[serde(default)]
     draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+}
+
+/// Picks the highest published version of a channel. Only the beta channel has pre-releases.
+fn latest_release(
+    releases: &[GithubReleaseResponse],
+    include_prereleases: bool,
+) -> Option<&GithubReleaseResponse> {
+    releases
+        .iter()
+        .filter(|r| !r.draft && !r.tag_name.trim().is_empty())
+        .filter(|r| include_prereleases || !(r.prerelease || parse_version_parts(&r.tag_name).1))
+        .reduce(|best, r| {
+            if is_newer_version(&best.tag_name, &r.tag_name) {
+                r
+            } else {
+                best
+            }
+        })
 }
 
 fn parse_version_parts(raw: &str) -> (Vec<u64>, bool) {
@@ -874,9 +898,8 @@ pub(crate) fn is_newer_version(current: &str, candidate: &str) -> bool {
     cur_pre && !cand_pre
 }
 
-/// Queries GitHub Releases (including pre-releases, excluding drafts) for the
-/// highest published version of Nook.
-pub(crate) async fn check_for_updates() -> Result<UpdateCheckDto, String> {
+/// Queries GitHub Releases for the highest published version of Nook.
+pub(crate) async fn check_for_updates(include_prereleases: bool) -> Result<UpdateCheckDto, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
@@ -889,37 +912,40 @@ pub(crate) async fn check_for_updates() -> Result<UpdateCheckDto, String> {
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|e| format!("Could not reach GitHub Releases: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "Could not reach GitHub Releases: {}",
+                describe_request_error(&e)
+            )
+        })?;
 
     if !resp.status().is_success() {
         return Err(format!("GitHub API returned HTTP {}", resp.status()));
     }
 
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| format!("Failed to read GitHub response: {e}"))?;
+    let body = resp.text().await.map_err(|e| {
+        format!(
+            "Failed to read GitHub response: {}",
+            describe_request_error(&e)
+        )
+    })?;
     let releases: Vec<GithubReleaseResponse> =
         serde_json::from_str(&body).map_err(|e| format!("Invalid GitHub releases payload: {e}"))?;
 
-    let best = releases
-        .into_iter()
-        .filter(|r| !r.draft && !r.tag_name.trim().is_empty())
-        .reduce(|acc, item| {
-            if is_newer_version(&acc.tag_name, &item.tag_name) {
-                item
-            } else {
-                acc
-            }
-        });
+    let current_notes = releases
+        .iter()
+        .find(|r| r.tag_name.trim().trim_start_matches(['v', 'V']) == current)
+        .and_then(|r| r.body.clone())
+        .filter(|notes| !notes.trim().is_empty());
 
-    let Some(parsed) = best else {
+    let Some(parsed) = latest_release(&releases, include_prereleases) else {
         return Ok(UpdateCheckDto {
             current_version: current.clone(),
             latest_version: current,
             update_available: false,
             release_url: GITHUB_RELEASES_FALLBACK_URL.to_string(),
             release_name: None,
+            current_notes,
         });
     };
 
@@ -931,6 +957,7 @@ pub(crate) async fn check_for_updates() -> Result<UpdateCheckDto, String> {
     let update_available = is_newer_version(&current, &parsed.tag_name);
     let release_url = parsed
         .html_url
+        .clone()
         .filter(|u| u.starts_with("https://github.com/"))
         .unwrap_or_else(|| GITHUB_RELEASES_FALLBACK_URL.to_string());
 
@@ -939,13 +966,26 @@ pub(crate) async fn check_for_updates() -> Result<UpdateCheckDto, String> {
         latest_version: latest,
         update_available,
         release_url,
-        release_name: parsed.name.filter(|s| !s.trim().is_empty()),
+        release_name: parsed.name.clone().filter(|s| !s.trim().is_empty()),
+        current_notes,
     })
 }
 
 #[cfg(test)]
 mod update_version_tests {
-    use super::is_newer_version;
+    use super::{GithubReleaseResponse, is_newer_version, latest_release};
+
+    #[test]
+    fn only_the_beta_channel_offers_pre_releases() {
+        let releases: Vec<GithubReleaseResponse> = serde_json::from_str(
+            r#"[{"tag_name":"v0.5.0","prerelease":true},{"tag_name":"v0.4.1-rc.1"},
+                {"tag_name":"v0.4.0"},{"tag_name":"v0.9.0","draft":true}]"#,
+        )
+        .expect("releases");
+        let latest = |beta| latest_release(&releases, beta).map(|r| r.tag_name.as_str());
+        assert_eq!(latest(false), Some("v0.4.0"));
+        assert_eq!(latest(true), Some("v0.5.0"));
+    }
 
     #[test]
     fn compares_semver_and_leading_zero_tags() {

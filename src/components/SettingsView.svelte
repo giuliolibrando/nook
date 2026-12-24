@@ -38,7 +38,7 @@
       id: "general",
       label: "General & Appearance",
       keywords:
-        "general theme light dark system language sidebar width row spacing text size compact double click directional tab close auto hide startup welcome session restore tunnel browser workspace workspaces monitoring bar",
+        "general theme light dark system sidebar width row spacing text size compact double click directional tab close auto hide startup welcome session restore tunnel browser workspace workspaces monitoring bar",
     },
     {
       id: "terminal",
@@ -293,12 +293,12 @@
         <div class="sec-head">
           <div>
             <h3>General &amp; Appearance</h3>
-            <p class="sec-sub">Theme, language, sidebar layout, startup behavior, and tunnelled browser</p>
+            <p class="sec-sub">Theme, sidebar layout, startup behavior, and tunnelled browser</p>
           </div>
         </div>
 
         <div class="s-card theme-card">
-          <div class="s-card-title">Theme &amp; Language</div>
+          <div class="s-card-title">Theme</div>
 
           <div class="s-row theme-row">
             <div class="s-meta">
@@ -379,28 +379,6 @@
               bind:value={draft.ui_accent_color}
               onchange={() => void commitSettings()}
             />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Language</strong>
-              <span>Restart required to apply</span>
-            </div>
-            <select
-              class="s-select"
-              bind:value={draft.ui_language}
-              onchange={() => void commitSettings()}
-            >
-              <option value="system">System Default</option>
-              <option value="en">English</option>
-              <option value="it">Italiano</option>
-              <option value="de">Deutsch</option>
-              <option value="fr">Français</option>
-              <option value="es">Español</option>
-              <option value="uk">Українська</option>
-              <option value="pl">Polski</option>
-              <option value="pt">Português</option>
-            </select>
           </div>
 
           <div class="s-row">

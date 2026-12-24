@@ -1055,8 +1055,8 @@ export async function runImportSource(
   return invoke<ImportAppliedDto>("run_import_source_cmd", { sourceId, filePath });
 }
 
-export async function checkAppUpdate(): Promise<UpdateCheckDto> {
-  return invoke<UpdateCheckDto>("check_app_update_cmd");
+export async function checkAppUpdate(includePrereleases: boolean): Promise<UpdateCheckDto> {
+  return invoke<UpdateCheckDto>("check_app_update_cmd", { includePrereleases });
 }
 
 export async function saveTerminalScreenshot(

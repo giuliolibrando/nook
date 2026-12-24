@@ -868,4 +868,5 @@ export interface UpdateCheckDto {
   update_available: boolean;
   release_url: string;
   release_name: string | null;
+  current_notes: string | null;
 }

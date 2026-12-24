@@ -711,7 +711,7 @@ class NookStore {
     this.checkingUpdate = true;
     this.updateCheckError = null;
     try {
-      const result = await checkAppUpdate();
+      const result = await checkAppUpdate(this.releaseChannel === "beta");
       this.updateCheck = result;
       this.lastUpdateCheckAt = Date.now();
       if (!silent) {

@@ -1273,8 +1273,8 @@ async fn probe_web_page_cmd(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn check_app_update_cmd() -> Result<UpdateCheckDto, String> {
-    check_for_updates().await
+async fn check_app_update_cmd(include_prereleases: bool) -> Result<UpdateCheckDto, String> {
+    check_for_updates(include_prereleases).await
 }
 
 /// Saves a base64-encoded PNG terminal screenshot into the configured screenshot
