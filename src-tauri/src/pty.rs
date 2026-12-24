@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
 
 use chrono::Local;
@@ -336,9 +337,86 @@ pub(crate) fn close_terminal_with_child(master: &SharedMaster, child: SharedChil
     }
 }
 
+/// The most input a session keeps for a program that is not reading it.
+const MAX_QUEUED_INPUT: usize = 16 * 1024 * 1024;
+
+#[derive(Default)]
+struct InputState {
+    queued: AtomicUsize,
+    /// The session is over, or its terminal no longer takes input.
+    closed: AtomicBool,
+}
+
+/// The input of a session, written in order by a thread of its own: writing waits for as long as
+/// the program does not read. Dropping it discards what was not written yet.
+struct PtyInput {
+    queue: mpsc::Sender<Vec<u8>>,
+    state: Arc<InputState>,
+}
+
+impl PtyInput {
+    fn start(mut writer: Box<dyn Write + Send>) -> Result<Self, String> {
+        let (queue, pending) = mpsc::channel::<Vec<u8>>();
+        let state = Arc::new(InputState::default());
+        let shared = Arc::clone(&state);
+        std::thread::Builder::new()
+            .name("nook-pty-input".to_string())
+            .spawn(move || {
+                // Until the session drops its end, even after the last write: dropping the
+                // writer sends a line break, which would run what is on the command line of a
+                // program that is still there.
+                for data in pending {
+                    for piece in data.chunks(4096) {
+                        if shared.closed.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        if let Err(err) = writer.write_all(piece).and_then(|()| writer.flush()) {
+                            tracing::debug!(%err, "The terminal takes no more input");
+                            shared.closed.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                        shared.queued.fetch_sub(piece.len(), Ordering::SeqCst);
+                    }
+                }
+            })
+            .map_err(|e| format!("Failed to start PTY input thread: {e}"))?;
+        Ok(Self { queue, state })
+    }
+
+    /// Queues all of `data`, or nothing. Never waits.
+    fn send(&self, data: &str) -> Result<(), String> {
+        let ended = || "PTY write failed: the session has ended".to_string();
+        if self.state.closed.load(Ordering::SeqCst) {
+            return Err(ended());
+        }
+        let queued = self.state.queued.fetch_add(data.len(), Ordering::SeqCst);
+        if queued.saturating_add(data.len()) > MAX_QUEUED_INPUT {
+            self.state.queued.fetch_sub(data.len(), Ordering::SeqCst);
+            return Err(
+                "Input not sent: the program in this terminal is not reading what was already sent"
+                    .to_string(),
+            );
+        }
+        self.queue
+            .send(data.as_bytes().to_vec())
+            .map_err(|_| ended())
+    }
+
+    /// Discards what was not written yet. Called before the program is told to end.
+    fn stop(&self) {
+        self.state.closed.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for PtyInput {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 struct PtySession {
     master: SharedMaster,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    input: PtyInput,
     child: SharedChild,
     cleanup_paths: Vec<PathBuf>,
     record: SessionRecord,
@@ -665,6 +743,8 @@ impl PtyManager {
             cleanup_secret_files(&cleanup_paths);
             format!("Failed to open PTY writer: {e}")
         })?;
+        let input =
+            PtyInput::start(writer).inspect_err(|_| cleanup_secret_files(&cleanup_paths))?;
 
         let session_id = Uuid::new_v4().to_string();
         let command_preview = if args.is_empty() {
@@ -691,7 +771,7 @@ impl PtyManager {
                 session_id.clone(),
                 PtySession {
                     master,
-                    writer: Arc::new(Mutex::new(writer)),
+                    input,
                     child: Arc::clone(&child_arc),
                     cleanup_paths,
                     record: record.clone(),
@@ -807,26 +887,15 @@ impl PtyManager {
         None
     }
 
-    /// Sends raw UTF-8 terminal input bytes to the PTY without holding the global session map lock.
+    /// Sends raw UTF-8 terminal input bytes to the PTY, without waiting for the program to read.
     pub(crate) fn write(&self, session_id: &str, data: &str) -> Result<(), String> {
-        let writer = {
-            let guard = self
-                .sessions
-                .lock()
-                .map_err(|_| "PTY session lock poisoned".to_string())?;
-            let w = guard
-                .get(session_id)
-                .map(|s| Arc::clone(&s.writer))
-                .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
-            drop(guard);
-            w
-        };
-        let mut w = writer
+        self.sessions
             .lock()
-            .map_err(|_| "PTY writer lock poisoned".to_string())?;
-        w.write_all(data.as_bytes())
-            .and_then(|()| w.flush())
-            .map_err(|e| format!("PTY write failed: {e}"))
+            .map_err(|_| "PTY session lock poisoned".to_string())?
+            .get(session_id)
+            .ok_or_else(|| format!("PTY session not found: {session_id}"))?
+            .input
+            .send(data)
     }
 
     /// Updates the PTY window size (rows & columns).
@@ -895,6 +964,7 @@ impl PtyManager {
         if let Some(session) = removed {
             // First, so that the signal does not count as the session's own exit.
             session.record.finish(None, None);
+            session.input.stop();
             if let Ok(mut child) = session.child.lock() {
                 let _ = child.kill();
             }
@@ -913,6 +983,7 @@ impl PtyManager {
         };
         for session in drained {
             session.record.finish(None, None);
+            session.input.stop();
             if let Ok(mut child) = session.child.lock() {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -1048,7 +1119,7 @@ impl PtyManager {
         session_or_name: &str,
         text: &str,
     ) -> Result<(String, String, String, bool), String> {
-        let (id, meta, writer) = {
+        let (id, meta) = {
             let guard = self
                 .sessions
                 .lock()
@@ -1072,17 +1143,11 @@ impl PtyManager {
                     meta.name
                 ));
             }
-            let result = (id.clone(), meta, Arc::clone(&sess.writer));
+            sess.input.send(text)?;
+            let result = (id.clone(), meta);
             drop(guard);
             result
         };
-        let mut w = writer
-            .lock()
-            .map_err(|_| "PTY writer lock poisoned".to_string())?;
-        w.write_all(text.as_bytes())
-            .and_then(|()| w.flush())
-            .map_err(|e| format!("PTY write failed: {e}"))?;
-        drop(w);
         Ok((id, meta.name, meta.protocol, meta.writable))
     }
 }
@@ -1257,6 +1322,73 @@ mod secret_reaper_tests {
         std::thread::sleep(ms(900));
         assert!(!unread[0].exists(), "never removed when nothing reads it");
         let _ = std::fs::remove_file(&script);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod input_tests {
+    use super::*;
+
+    fn run(program: &str, args: &[&str]) -> (Box<dyn MasterPty + Send>, Box<dyn Child + Send>) {
+        let pair = native_pty_system()
+            .openpty(PtySize::default())
+            .expect("pty");
+        let mut command = CommandBuilder::new(program);
+        command.args(args);
+        let child = pair.slave.spawn_command(command).expect("spawn");
+        (pair.master, child)
+    }
+
+    #[test]
+    fn a_program_that_does_not_read_does_not_block_the_sender() {
+        let (master, mut child) = run("sleep", &["30"]);
+        let input = PtyInput::start(master.take_writer().expect("writer")).expect("start");
+        let started = std::time::Instant::now();
+        let line = format!("{}\n", "x".repeat(99));
+        let paste = line.repeat(MAX_QUEUED_INPUT / 200);
+        input.send(&paste).expect("queued");
+        input.send("y").expect("queued");
+        let refused = input.send(&paste.repeat(2)).expect_err("too much");
+        assert!(refused.contains("not reading"), "{refused}");
+        // Closing the tab.
+        input.stop();
+        assert!(input.send("z").is_err());
+        child.kill().expect("kill");
+        drop(input);
+        drop(master);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn input_arrives_whole_and_in_order() {
+        let (master, mut child) = run("sh", &["-c", "stty raw -echo; echo ready; cat"]);
+        let mut reader = master.try_clone_reader().expect("reader");
+        let mut seen = Vec::new();
+        let mut buffer = [0u8; 4096];
+        while !seen.ends_with(b"ready\n") && !seen.ends_with(b"ready\r\n") {
+            let n = reader.read(&mut buffer).expect("read");
+            seen.extend_from_slice(&buffer[..n]);
+        }
+        let input = PtyInput::start(master.take_writer().expect("writer")).expect("start");
+        let sent = (0..20_000)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(";");
+        let (first, rest) = sent.split_at(50_001);
+        input.send(first).expect("send");
+        for key in rest.as_bytes().chunks(7) {
+            input
+                .send(std::str::from_utf8(key).expect("ascii"))
+                .expect("send");
+        }
+        let mut echoed = Vec::new();
+        while echoed.len() < sent.len() {
+            let n = reader.read(&mut buffer).expect("read");
+            echoed.extend_from_slice(&buffer[..n]);
+        }
+        assert!(echoed == sent.as_bytes());
+        drop(input);
+        child.kill().expect("kill");
     }
 }
 
