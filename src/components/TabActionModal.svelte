@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { rich, tr } from "../lib/i18n.svelte";
+  import { tr } from "../lib/i18n.svelte";
   import { listTerminalThemes } from "../lib/api";
   import { store } from "../lib/stores.svelte";
+  import McpSetup from "./McpSetup.svelte";
 
   const GROUP_COLORS = [
     { get name() { return tr("Blue"); }, value: "#2f6df6" },
@@ -154,7 +155,7 @@
         </header>
         <div class="dlg-body">
           <p class="hint">
-            {#each rich("Allow an MCP-enabled AI assistant (via <1>rustconn-cli mcp --allow-terminals</1>) to inspect or interact with this terminal session.") as part}{#if part.tag === 1}<code>{part.text}</code>{:else}{part.text}{/if}{/each}
+            {tr("Let an AI assistant that supports MCP see this terminal, and type into it if you want.")}
           </p>
           <div class="share-choices">
             <button
@@ -174,16 +175,7 @@
               <span>{tr("Assistant can read output and send input to this terminal")}</span>
             </button>
           </div>
-          <div class="cmd-box">
-            <code>{tr("rustconn-cli mcp --allow-terminals")}</code>
-            <button
-              type="button"
-              class="btn-sec"
-              onclick={() => void store.copyText(tr("MCP command"), "rustconn-cli mcp --allow-terminals")}
-            >
-              {tr("Copy")}
-            </button>
-          </div>
+          <McpSetup />
           <footer class="dlg-foot">
             {#if shareMode !== "none"}
               <button
@@ -320,15 +312,6 @@
     line-height: 1.45;
   }
 
-  .hint code,
-  .cmd-box code {
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    background: var(--bg-app);
-    padding: 2px 6px;
-    border-radius: 4px;
-  }
-
   .fld {
     display: flex;
     flex-direction: column;
@@ -407,17 +390,6 @@
     font-size: 11.5px;
     color: var(--text-muted);
     margin-top: 2px;
-  }
-
-  .cmd-box {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: var(--bg-app);
-    border: 1px solid var(--border-subtle);
   }
 
   .access-row {

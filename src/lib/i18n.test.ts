@@ -93,6 +93,8 @@ const NOT_TRANSLATED = [
   /^\{\} sh -c|^-J /,
   /shared terminal|^Terminal (is not|')/,
   /prompt user for approval/,
+  // What `nook mcp` tells the assistant.
+  /^`\w+` is |^There is no tool named|to another question$|turned off in its settings$|^Could not talk to Nook/,
   /panicked|event bridge|command channel|PTY (input|reader) thread/,
 ];
 

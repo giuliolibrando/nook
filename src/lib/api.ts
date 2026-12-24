@@ -1,6 +1,7 @@
 import { Channel, invoke as invokeBackend } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  McpCommandDto,
   ClusterDto,
   ClusterProbeDto,
   ContainerDto,
@@ -1251,6 +1252,12 @@ export async function saveTerminalScreenshot(
   pngBase64: string,
 ): Promise<string> {
   return invoke<string>("save_terminal_screenshot_cmd", { filename, pngBase64 });
+}
+
+/** How an AI assistant starts Nook's MCP server. */
+export async function getMcpCommand(): Promise<McpCommandDto> {
+  if (!isTauriRuntime()) return { program: "nook", args: ["mcp"] };
+  return invoke<McpCommandDto>("mcp_command_cmd");
 }
 
 /** The ready-made automatic replies for a protocol. */

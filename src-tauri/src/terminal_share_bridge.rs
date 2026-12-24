@@ -1,4 +1,4 @@
-//! Local Unix socket bridge exposing Nook's shared PTY sessions to MCP clients
+//! Local bridge exposing Nook's shared PTY sessions to MCP clients ([`crate::mcp`])
 //! via `rustconn_core::terminal_share`, with interactive user approval
 //! (`Allow Once` / `Allow All` / `Deny`) before any agent writes to a terminal.
 
@@ -11,22 +11,16 @@ use tauri::AppHandle;
 
 use crate::pty::PtyManager;
 
-#[cfg(unix)]
 use rustconn_core::terminal_share::{
     ConfirmAction, DEFAULT_LINES, MAX_LINES, Peer, Request, Response, Server, SharedTerminal,
     last_lines, socket_path,
 };
-#[cfg(unix)]
 use std::time::Duration;
-#[cfg(unix)]
 use tauri::Emitter;
-#[cfg(unix)]
 use uuid::Uuid;
 
-#[cfg(unix)]
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[cfg(unix)]
 const TURNED_OFF: &str = "Sharing with AI assistants is turned off in Nook's settings";
 
 /// Decision returned by the user from the MCP approval popup.
@@ -40,10 +34,6 @@ enum ApprovalDecision {
 }
 
 /// Payload emitted on the `mcp:approval-request` event for the frontend approval dialog.
-#[cfg_attr(
-    not(unix),
-    allow(dead_code, reason = "MCP approval events are emitted on Unix only")
-)]
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct McpApprovalRequestEvent {
     pub(crate) request_id: String,
@@ -58,11 +48,9 @@ pub(crate) struct McpApprovalRequestEvent {
 /// Requests that wait for the user's decision, by request ID.
 type Pending = Arc<Mutex<HashMap<String, mpsc::Sender<ApprovalDecision>>>>;
 
-/// Holds the background `terminal_share` Unix socket server and interactive approval state.
+/// Holds the background `terminal_share` server and interactive approval state.
 pub(crate) struct TerminalShareBridge {
-    #[cfg(unix)]
     server: Mutex<Option<Server>>,
-    #[cfg(unix)]
     app: AppHandle,
     pty: PtyManager,
     enabled: Arc<AtomicBool>,
@@ -73,12 +61,8 @@ pub(crate) struct TerminalShareBridge {
 impl TerminalShareBridge {
     /// A bridge that is off until [`Self::set_enabled`].
     pub(crate) fn new(app: AppHandle, pty: PtyManager) -> Self {
-        #[cfg(not(unix))]
-        let _ = app;
         Self {
-            #[cfg(unix)]
             server: Mutex::new(None),
-            #[cfg(unix)]
             app,
             pty,
             enabled: Arc::new(AtomicBool::new(false)),
@@ -91,12 +75,10 @@ impl TerminalShareBridge {
         self.enabled.load(Ordering::SeqCst)
     }
 
-    /// Starts or stops the local MCP socket server (there is none on non-Unix
-    /// platforms). Stopping also ends every share and refuses what waits for
+    /// Starts or stops the local MCP socket server. Stopping also ends every share and refuses what waits for
     /// the user, so turning it on again shares nothing by itself.
     pub(crate) fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::SeqCst);
-        #[cfg(unix)]
         if let Ok(mut server) = self.server.lock() {
             if !enabled {
                 *server = None;
@@ -117,7 +99,6 @@ impl TerminalShareBridge {
         }
     }
 
-    #[cfg(unix)]
     fn serve(&self) -> Option<Server> {
         let path = match socket_path(None) {
             Ok(path) => path,
@@ -187,7 +168,6 @@ impl TerminalShareBridge {
     }
 }
 
-#[cfg(unix)]
 fn request_user_approval(
     app: &AppHandle,
     pending: &Pending,
@@ -240,7 +220,7 @@ fn request_user_approval(
     })
 }
 
-/// Walks up the parent process chain of the connected `rustconn-cli` MCP process
+/// Walks up the parent process chain of the connected MCP process
 /// to identify which AI client launched it (e.g. Antigravity, Claude, Gemini, Cursor).
 #[cfg(unix)]
 fn detect_ai_client_name(peer: &Peer) -> Option<String> {
@@ -294,12 +274,34 @@ fn detect_ai_client_name(peer: &Peer) -> Option<String> {
     None
 }
 
-#[cfg(unix)]
-fn format_agent_subject(peer: &Peer) -> String {
-    detect_ai_client_name(peer).map_or_else(|| "AI Agent".to_string(), |name| format!("\"{name}\""))
+/// The processes that led to the request are not looked up here.
+#[cfg(not(unix))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "same signature as the Unix version"
+)]
+const fn detect_ai_client_name(_peer: &Peer) -> Option<String> {
+    None
 }
 
-#[cfg(unix)]
+/// Who asks, for the user. `declared` is what the assistant calls itself.
+fn format_agent_subject(peer: &Peer, declared: Option<&str>) -> String {
+    detect_ai_client_name(peer)
+        .or_else(|| declared.and_then(plain_name))
+        .map_or_else(|| "AI Agent".to_string(), |name| format!("\"{name}\""))
+}
+
+/// A name given by a program, without what could make the question read as another.
+fn plain_name(name: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || " .-_".contains(*c))
+        .take(32)
+        .collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 fn handle_mcp_request(
     app: &AppHandle,
     pty: &PtyManager,
@@ -339,7 +341,11 @@ fn handle_mcp_request(
             }
             Err(message) => Response::Error { message },
         },
-        Request::Send { session, text } => {
+        Request::Send {
+            session,
+            text,
+            client,
+        } => {
             let (session_id, name, _protocol) = match pty.check_shared_writable(&session) {
                 Ok(info) => info,
                 Err(message) => return Response::Error { message },
@@ -350,7 +356,7 @@ fn handle_mcp_request(
                 .is_ok_and(|g| g.contains(&session_id));
 
             if !already_allowed {
-                let agent = format_agent_subject(peer);
+                let agent = format_agent_subject(peer, client.as_deref());
                 match request_user_approval(
                     app,
                     pending,
@@ -387,7 +393,7 @@ fn handle_mcp_request(
             }
         }
         Request::Confirm { action } => {
-            let agent = format_agent_subject(peer);
+            let agent = format_agent_subject(peer, None);
             let (kind, title, detail) = match action {
                 ConfirmAction::Open { name, detail } => {
                     ("open", format!("{agent} wants to open \"{name}\""), detail)
@@ -404,5 +410,20 @@ fn handle_mcp_request(
             );
             Response::Answer { allowed }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_name;
+
+    #[test]
+    fn a_declared_name_cannot_rewrite_the_question() {
+        assert_eq!(plain_name("Claude Code").as_deref(), Some("Claude Code"));
+        assert_eq!(
+            plain_name("x\" wants nothing.\n\u{202e}").as_deref(),
+            Some("x wants nothing.")
+        );
+        assert_eq!(plain_name("\"\n"), None);
     }
 }

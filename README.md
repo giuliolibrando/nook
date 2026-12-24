@@ -32,6 +32,9 @@
 - **Proxmox VE:** list the VMs and containers of a server over SSH, with a wizard that tests the connection before saving it.
 - **Dynamic scripts:** fill a folder with the hosts that your own script prints as JSON.
 - **SSH logins:** keys, agent or password, chains of jump hosts, and host key checks on every hop.
+- **Port forwarding:** local, remote and SOCKS forwards, saved with the connection.
+- **RDP:** the sound of the remote computer, and folders of yours as drives in the session.
+- **Several at once:** select connections with `Cmd/Ctrl` or `Shift` to open, move, edit or delete them together.
 - **Import:** SSH config, Ansible, PuTTY, MobaXterm, mRemoteNG, Remmina, Royal TS, Remote Desktop Manager, SecureCRT, Asbru-CM, libvirt, `.rdp`, `.vv`, CSV and RustConn `.rcn` files.
 
 ### Sessions
@@ -39,6 +42,8 @@
 - **Workspaces:** open several sessions together in a saved layout, with split panes and input broadcast to all of them.
 - **SFTP browser:** two panes, multi-select, and transfers with progress and a Cancel button.
 - **Monitoring:** CPU, memory, load and network of the host under its terminal, and a mark on background tabs with new output.
+- **Search:** find text in the output of a terminal (`Ctrl+Shift+F`).
+- **Automatic replies:** answer the prompts of a terminal, such as the password for `sudo`.
 - **Snippets and scripts:** reusable commands with variables, and an optional confirmation before they run.
 - **Recording and logs:** record a terminal session, or keep a log for each connection.
 - **Languages:** English and Italian, following the system or chosen in **Settings → General & Appearance**.
@@ -57,7 +62,7 @@ Share a terminal, or all the terminals of a workspace, with an AI assistant over
 - Nook asks before an assistant types into a terminal: allow once, allow all, or deny.
 - One switch in **Settings → General & Appearance** turns the whole feature off.
 
-The assistant connects through `rustconn-cli mcp --allow-terminals`. This program is not part of Nook: it comes with the [RustConn fork](https://github.com/giuliolibrando/RustConn/releases). Sharing works on macOS and Linux, not on Windows.
+The assistant connects through Nook itself, started as `nook mcp`: there is nothing else to install. **Settings → General & Appearance → AI Assistants** shows the exact command for Claude Code, and the configuration for other assistants. It works on macOS, Linux and Windows.
 
 ## Screenshots
 

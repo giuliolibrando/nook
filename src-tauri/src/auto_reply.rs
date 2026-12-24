@@ -32,6 +32,8 @@ pub(crate) struct AutoReplies {
     after_return: bool,
     /// Off while the program itself, such as `ssh`, is still logging in.
     armed: bool,
+    /// Leaves alone the password prompts of `ssh` itself, which may be those of a jump host.
+    skip_ssh_prompts: bool,
     started: Instant,
 }
 
@@ -67,8 +69,15 @@ impl AutoReplies {
             line: String::new(),
             after_return: false,
             armed,
+            skip_ssh_prompts: false,
             started: Instant::now(),
         })
+    }
+
+    /// For a session of `ssh` whose login cannot be told from the rest.
+    pub(crate) const fn skipping_ssh_prompts(mut self) -> Self {
+        self.skip_ssh_prompts = true;
+        self
     }
 
     /// Whether a rule of the connection types its password.
@@ -114,7 +123,11 @@ impl AutoReplies {
     }
 
     fn answer(&mut self) -> Option<Reply> {
-        if !self.armed || self.line.trim().is_empty() {
+        let line = self.line.trim();
+        if !self.armed
+            || line.is_empty()
+            || (self.skip_ssh_prompts && line.contains('@') && line.ends_with("'s password:"))
+        {
             return None;
         }
         self.engine.remove_expired(Instant::now(), self.started);
@@ -294,6 +307,14 @@ mod tests {
             session.arm().expect("still waiting").text.as_str(),
             "s3cret\r"
         );
+    }
+
+    #[test]
+    fn the_prompts_of_ssh_can_be_left_to_the_user() {
+        let rule = ExpectRule::new("(?i)password:", "${password}\n");
+        let mut session = replies(vec![rule], true).skipping_ssh_prompts();
+        assert!(session.feed("ada@bastion's password: ").is_empty());
+        assert_eq!(session.feed("\r\nEnable password: ").len(), 1);
     }
 
     #[test]

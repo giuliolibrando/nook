@@ -112,7 +112,6 @@ pub mod startup_gate;
 pub mod sync;
 pub mod tab_title;
 pub mod template;
-#[cfg(unix)]
 pub mod terminal_share;
 pub mod terminal_themes;
 pub mod testing;

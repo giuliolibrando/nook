@@ -34,6 +34,7 @@ mod kubernetes;
 #[cfg(all(test, unix))]
 mod kubernetes_tests;
 mod locale_env;
+mod mcp;
 mod ops;
 mod pty;
 mod session_record;
@@ -798,6 +799,14 @@ async fn auto_replies(
         password.as_ref().map(ExposeSecret::expose_secret),
         login != LoginCheck::RawMode,
     )
+    .map(|replies| {
+        // Windows cannot tell when the login of `ssh` is over.
+        if login == LoginCheck::None && launch.supports_ssh_askpass {
+            replies.skipping_ssh_prompts()
+        } else {
+            replies
+        }
+    })
 }
 
 /// The ready-made automatic replies for a protocol.
@@ -945,6 +954,12 @@ fn set_session_share_cmd(
         bridge.revoke_allow_all(&session_id);
     }
     pty.set_session_share(&session_id, &name, &protocol, &mode)
+}
+
+/// How an AI assistant starts Nook's MCP server.
+#[tauri::command]
+fn mcp_command_cmd() -> Result<mcp::McpCommand, String> {
+    mcp::command()
 }
 
 /// Resolves a pending MCP approval prompt (`allow_once`, `allow_all`, `deny`).
@@ -2270,6 +2285,10 @@ fn startup_problem_cmd(problem: State<'_, StartupProblem>) -> Option<String> {
 )]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "mcp") {
+        mcp::serve_stdio();
+        return;
+    }
     let startup_problem = init_nook_config_dir();
     let started_at = std::time::SystemTime::now();
     rustconn_core::stale_secrets::sweep_dead_owner_files();
@@ -2338,6 +2357,7 @@ pub fn run() {
             attach_pty,
             set_session_share_cmd,
             resolve_mcp_approval_cmd,
+            mcp_command_cmd,
             close_pty,
             start_desktop_session,
             desktop_mouse_move,

@@ -454,6 +454,11 @@ export interface ExpectRuleDto {
   one_shot: boolean;
 }
 
+export interface McpCommandDto {
+  program: string;
+  args: string[];
+}
+
 export interface ReplyTemplateDto {
   id: string;
   rules: ExpectRuleDto[];

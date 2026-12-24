@@ -421,10 +421,6 @@ impl PtyStreamState {
 
 const MAX_SHARED_BUFFER_BYTES: usize = 128 * 1024;
 
-#[cfg_attr(
-    not(unix),
-    allow(dead_code, reason = "MCP terminal sharing bridge is Unix-only")
-)]
 #[derive(Debug, Clone)]
 struct SharedSessionMeta {
     name: String,
@@ -599,10 +595,6 @@ struct PtySession {
     child: SharedChild,
     cleanup_paths: Vec<PathBuf>,
     record: SessionRecord,
-    #[cfg_attr(
-        not(unix),
-        allow(dead_code, reason = "MCP shared output buffer is read on Unix only")
-    )]
     output_buffer: Arc<Mutex<String>>,
     stream_state: Arc<Mutex<PtyStreamState>>,
     share: Option<SharedSessionMeta>,
@@ -1259,7 +1251,6 @@ impl PtyManager {
     }
 
     /// Lists all PTY sessions currently shared with MCP clients.
-    #[cfg(unix)]
     pub(crate) fn list_shared_sessions(&self) -> Vec<(String, String, String, bool)> {
         let Ok(guard) = self.sessions.lock() else {
             return Vec::new();
@@ -1275,7 +1266,6 @@ impl PtyManager {
     }
 
     /// Reads the buffered terminal output of a shared PTY session (by session ID or tab name).
-    #[cfg(unix)]
     pub(crate) fn read_shared_session(
         &self,
         session_or_name: &str,
@@ -1297,7 +1287,6 @@ impl PtyManager {
     }
 
     /// Checks whether a shared PTY session exists and is shared with Read & Write permissions.
-    #[cfg(unix)]
     pub(crate) fn check_shared_writable(
         &self,
         session_or_name: &str,
@@ -1321,7 +1310,6 @@ impl PtyManager {
     }
 
     /// Types text into a shared PTY session if it is shared with Read & Write permissions.
-    #[cfg(unix)]
     pub(crate) fn send_to_shared_session(
         &self,
         session_or_name: &str,
@@ -1353,7 +1341,6 @@ impl PtyManager {
 }
 
 /// The shared session the assistant means.
-#[cfg(unix)]
 fn find_shared<'a>(
     sessions: &'a HashMap<String, PtySession>,
     session_or_name: &str,
@@ -1368,7 +1355,6 @@ fn find_shared<'a>(
 }
 
 /// The ID, out of `(id, name)` pairs, that has this ID or, if only one has it, this name.
-#[cfg(unix)]
 fn pick_shared<'a>(
     shared: impl Iterator<Item = (&'a str, &'a str)>,
     session_or_name: &str,

@@ -13,6 +13,7 @@
   } from "../lib/settingsSearch";
   import { store } from "../lib/stores.svelte";
   import type { HighlightRuleDto, SettingsDto } from "../lib/types";
+  import McpSetup from "./McpSetup.svelte";
   import AccentColorPicker from "./settings/AccentColorPicker.svelte";
   import FontFamilySelect from "./settings/FontFamilySelect.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
@@ -576,6 +577,12 @@
               onchange={() => void commitSettings()}
             />
           </div>
+
+          {#if draft.ai_sharing_enabled}
+            <div class="s-row">
+              <McpSetup />
+            </div>
+          {/if}
         </div>
       {:else if activeSection === "terminal"}
         <div class="sec-head">
