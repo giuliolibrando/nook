@@ -790,20 +790,38 @@ class NookStore {
     }
   }
 
-  async runSnippetInActiveTerminal(snippet: SnippetDto, execute = true): Promise<void> {
+  private resolveActiveTerminalTarget(): AppTab | null {
     const focusedTabId =
       this.splitMode !== "none" && this.focusedPane === "secondary" && this.secondaryTabId
         ? this.secondaryTabId
         : this.activeTabId;
     const active = this.tabs.find((t) => t.id === focusedTabId);
-    const target =
-      active?.kind === "terminal" && active.sessionId && active.status === "connected"
-        ? active
-        : this.tabs.find((t) => t.kind === "terminal" && t.sessionId && t.status === "connected");
+    if (!active) return null;
+    if (active.kind === "terminal" && active.sessionId && active.status === "connected") {
+      return active;
+    }
+    if (active.kind === "workspace" && active.workspacePanes) {
+      const pane = active.workspacePanes.find(
+        (p) => p.tab.kind === "terminal" && p.tab.sessionId && p.tab.status === "connected",
+      );
+      return pane?.tab ?? null;
+    }
+    return null;
+  }
+
+  async runSnippetInActiveTerminal(snippet: SnippetDto, execute = true): Promise<void> {
+    const target = this.resolveActiveTerminalTarget();
 
     if (!target?.sessionId) {
-      this.showToast("Open a terminal or SSH session first to run snippets", "error");
+      this.showToast("Switch to an active terminal or SSH tab first to run snippets", "error");
       return;
+    }
+
+    if (execute && snippet.confirm_before_run && typeof window !== "undefined") {
+      const ok = window.confirm(
+        `Run snippet "${snippet.name}" on ${target.title}?\n\n${snippet.command}`,
+      );
+      if (!ok) return;
     }
 
     try {
@@ -823,10 +841,7 @@ class NookStore {
         ? this.secondaryTabId
         : this.activeTabId;
     const active = this.tabs.find((t) => t.id === focusedTabId);
-    let target =
-      active?.kind === "terminal" && active.sessionId && active.status === "connected"
-        ? active
-        : this.tabs.find((t) => t.kind === "terminal" && t.sessionId && t.status === "connected");
+    const target = this.resolveActiveTerminalTarget();
 
     // Ansible playbooks always execute locally via `ansible-playbook`.
     // When invoked while a remote connection tab is active, target that host automatically

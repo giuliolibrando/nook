@@ -340,4 +340,48 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     URL.createObjectURL = origCreate;
     URL.revokeObjectURL = origRevoke;
   });
+
+  it("never sends snippets or scripts to a background terminal when Welcome is active, and respects confirm_before_run", async () => {
+    const api = await import("./api");
+    vi.clearAllMocks();
+    store.activeTabId = "welcome";
+
+    const snippet = {
+      id: "sn-1",
+      name: "Reboot",
+      command: "sudo reboot",
+      description: null,
+      category: null,
+      tags: [],
+      confirm_before_run: true,
+    };
+
+    // From Welcome tab, nothing must be sent even though t-a/t-b/t-c are connected.
+    await store.runSnippetInActiveTerminal(snippet, true);
+    expect(api.writePty).not.toHaveBeenCalled();
+    expect(store.toast?.kind).toBe("error");
+
+    await store.runScriptInActiveTerminal({
+      id: "check.sh",
+      kind: "bash",
+      path: "/tmp/check.sh",
+      content: "echo hi",
+    });
+    expect(api.writePty).not.toHaveBeenCalled();
+
+    // Switch to active terminal t-a: confirm_before_run=true cancels when user declines.
+    store.activeTabId = "t-a";
+    const origConfirm = window.confirm;
+    window.confirm = vi.fn(() => false);
+    await store.runSnippetInActiveTerminal(snippet, true);
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(api.writePty).not.toHaveBeenCalled();
+
+    // When user confirms, command is sent strictly to t-a ("s-a").
+    window.confirm = vi.fn(() => true);
+    await store.runSnippetInActiveTerminal(snippet, true);
+    expect(api.writePty).toHaveBeenCalledTimes(1);
+    expect(api.writePty).toHaveBeenCalledWith("s-a", "sudo reboot\r");
+    window.confirm = origConfirm;
+  });
 });
