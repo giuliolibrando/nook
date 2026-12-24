@@ -120,6 +120,17 @@ enum DesktopSender {
     },
 }
 
+/// Sends a VNC command on the fast path via `try_send`, falling back to an async task
+/// when the bounded channel is momentarily full so keystrokes and clicks are never dropped.
+fn send_vnc_reliable(tx: &VncCommandSender, cmd: VncClientCommand) {
+    if let Err(tokio::sync::mpsc::error::TrySendError::Full(cmd)) = tx.try_send(cmd) {
+        let tx = tx.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = tx.send(cmd).await;
+        });
+    }
+}
+
 /// Manages active embedded RDP and VNC client sessions.
 pub(crate) struct DesktopManager {
     sessions: Arc<Mutex<HashMap<String, DesktopSender>>>,
@@ -331,11 +342,14 @@ impl DesktopManager {
             }
             DesktopSender::Vnc { tx, view_only } => {
                 if !view_only.load(Ordering::Relaxed) {
-                    let _ = tx.try_send(VncClientCommand::PointerEvent {
-                        x,
-                        y,
-                        buttons: vnc_buttons_mask,
-                    });
+                    send_vnc_reliable(
+                        tx,
+                        VncClientCommand::PointerEvent {
+                            x,
+                            y,
+                            buttons: vnc_buttons_mask,
+                        },
+                    );
                 }
             }
         })?;
@@ -425,10 +439,13 @@ impl DesktopManager {
                 if !view_only.load(Ordering::Relaxed)
                     && let Some(ks) = keysym
                 {
-                    let _ = tx.try_send(VncClientCommand::KeyEvent {
-                        keysym: ks,
-                        pressed,
-                    });
+                    send_vnc_reliable(
+                        tx,
+                        VncClientCommand::KeyEvent {
+                            keysym: ks,
+                            pressed,
+                        },
+                    );
                 }
             }
         })?;

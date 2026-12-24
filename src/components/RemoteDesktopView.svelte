@@ -75,6 +75,22 @@
   let toolbarHover = $state(false);
   let isFullscreen = $state(false);
   let hasFrames = $state(false);
+  let clipboardSyncEnabled = $state(true);
+
+  const MODIFIER_CODES = new Set([
+    "ControlLeft",
+    "ControlRight",
+    "ShiftLeft",
+    "ShiftRight",
+    "AltLeft",
+    "AltRight",
+    "MetaLeft",
+    "MetaRight",
+  ]);
+  const pressedModifiers = new Map<
+    string,
+    { scancode: number | null; extended: boolean; keysym: number | null }
+  >();
 
   let resizeObserver: ResizeObserver | null = null;
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -218,7 +234,7 @@
         break;
       }
       case "clipboard_text": {
-        if (ev.text && navigator.clipboard?.writeText) {
+        if (clipboardSyncEnabled && ev.text && navigator.clipboard?.writeText) {
           void navigator.clipboard.writeText(ev.text).catch(() => {});
         }
         break;
@@ -434,6 +450,24 @@
     void desktopWheel(sessionId, x, y, horizontal, vertical, vncMask);
   }
 
+  function releaseAllModifiers(): void {
+    if (!sessionId || phase !== "connected" || viewOnly || pressedModifiers.size === 0) {
+      pressedModifiers.clear();
+      return;
+    }
+    const sid = sessionId;
+    for (const info of pressedModifiers.values()) {
+      if (protocol === "rdp") {
+        if (info.scancode !== null) {
+          void desktopKey(sid, info.scancode, info.extended, null, null, false);
+        }
+      } else if (info.keysym !== null) {
+        void desktopKey(sid, null, false, null, info.keysym, false);
+      }
+    }
+    pressedModifiers.clear();
+  }
+
   function forwardKey(e: KeyboardEvent, pressed: boolean): void {
     if (!sessionId || phase !== "connected" || viewOnly) return;
     e.preventDefault();
@@ -441,6 +475,13 @@
 
     if (protocol === "rdp") {
       const mapped = domCodeToRdpScancode(e.code);
+      if (MODIFIER_CODES.has(e.code)) {
+        if (pressed && mapped) {
+          pressedModifiers.set(e.code, { scancode: mapped[0], extended: mapped[1], keysym: null });
+        } else {
+          pressedModifiers.delete(e.code);
+        }
+      }
       if (mapped) {
         void desktopKey(sessionId, mapped[0], mapped[1], null, null, pressed);
       } else if (e.key.length === 1) {
@@ -448,6 +489,13 @@
       }
     } else {
       const sym = domKeyToX11Keysym(e);
+      if (MODIFIER_CODES.has(e.code)) {
+        if (pressed && sym !== null) {
+          pressedModifiers.set(e.code, { scancode: null, extended: false, keysym: sym });
+        } else {
+          pressedModifiers.delete(e.code);
+        }
+      }
       if (sym !== null) {
         void desktopKey(sessionId, null, false, null, sym, pressed);
       }
@@ -526,6 +574,7 @@
     }
 
     document.addEventListener("fullscreenchange", handleFullscreenChange);
+    window.addEventListener("blur", releaseAllModifiers);
 
     if (viewportEl) {
       resizeObserver = new ResizeObserver(() => {
@@ -588,7 +637,9 @@
   });
 
   onDestroy(() => {
+    releaseAllModifiers();
     document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    window.removeEventListener("blur", releaseAllModifiers);
     resizeObserver?.disconnect();
     if (resizeTimer) clearTimeout(resizeTimer);
     if (firstFrameRefreshTimer) clearTimeout(firstFrameRefreshTimer);
@@ -660,6 +711,23 @@
       </button>
 
       <button
+        class={["tb-btn", clipboardSyncEnabled && "active"]}
+        title={clipboardSyncEnabled
+          ? "Remote-to-local clipboard sync is ON (click to disable)"
+          : "Remote-to-local clipboard sync is OFF (click to enable)"}
+        onclick={() => {
+          clipboardSyncEnabled = !clipboardSyncEnabled;
+          store.showToast(
+            clipboardSyncEnabled
+              ? "Remote clipboard sync enabled"
+              : "Remote clipboard sync disabled",
+          );
+        }}
+      >
+        {clipboardSyncEnabled ? "Clip Sync" : "Clip Off"}
+      </button>
+
+      <button
         class={["tb-btn", viewOnly && "warn"]}
         title="Toggle View-Only mode"
         onclick={() => void toggleViewOnly()}
@@ -716,6 +784,7 @@
       onwheel={handleWheel}
       oncontextmenu={(e) => e.preventDefault()}
       onkeydown={(e) => forwardKey(e, true)}
+      onblur={releaseAllModifiers}
       onkeyup={(e) => forwardKey(e, false)}
     ></canvas>
 
