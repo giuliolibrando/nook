@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AppTab,
@@ -541,5 +542,33 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     // Ctrl+Shift+S activates Split Right
     await fireEvent.keyDown(window, { key: "s", ctrlKey: true, shiftKey: true });
     expect(store.splitMode).toBe("right");
+  });
+
+  it("App keeps the shortcuts away from the page behind an open form", async () => {
+    render(App);
+    store.tabs = [
+      ...store.tabs,
+      { id: "t-1", kind: "terminal", title: "edge", protocol: "ssh", status: "exited" },
+    ];
+    store.activeTabId = "t-1";
+    const conn = { id: "c-9", name: "edge", host: "192.0.2.9", port: 22, protocol: "ssh", tags: [] };
+    store.openEditConnectionModal(conn as never);
+    await tick();
+
+    await fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+    expect(store.editingConnection?.id).toBe("c-9");
+    expect(store.newConnectionPickerOpen).toBe(false);
+    await fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+    expect(store.tabs.some((t) => t.id === "t-1")).toBe(true);
+    await fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    expect(store.settingsOpen).toBe(false);
+    store.connectionModalOpen = false;
+    store.editingConnection = null;
+    await tick();
+
+    // The palette still closes with its own shortcut.
+    await fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+    await fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+    expect(store.commandPaletteOpen).toBe(false);
   });
 });

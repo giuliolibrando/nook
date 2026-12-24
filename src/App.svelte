@@ -210,9 +210,14 @@
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
 
-    // A question is on screen: the shortcuts below must not act on the page behind it.
-    if (dialogs.current) {
-      if (mod && key === "w") e.preventDefault();
+    // A dialog or a form is on screen: the shortcuts below must not act on the page behind it.
+    if (hasOpenModal) {
+      if (store.commandPaletteOpen && mod && !e.shiftKey && key === "p") {
+        e.preventDefault();
+        store.commandPaletteOpen = false;
+      } else if (mod && key === "w") {
+        e.preventDefault();
+      }
       return;
     }
 
