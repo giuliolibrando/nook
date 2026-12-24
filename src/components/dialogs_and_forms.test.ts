@@ -15,11 +15,8 @@ vi.mock("../lib/api", async (importOriginal) => {
   };
 });
 
-import * as api from "../lib/api";
 import { store } from "../lib/stores.svelte";
 import WorkspaceModal from "./WorkspaceModal.svelte";
-
-const mockedApi = vi.mocked(api);
 
 function makeConn(id: string): ConnectionDto {
   return {
@@ -89,5 +86,18 @@ describe("Workspaces", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Next: Configure Hosts" }));
     await fireEvent.click(screen.getByRole("button", { name: "Save Workspace" }));
     expect(store.workspaces[0]).toMatchObject({ customLayout: layout, connectionIds: ["web", "db"] });
+  });
+
+  it("puts a new host in the place of a deleted one", async () => {
+    const ws = customWorkspace(["deleted", "db"]);
+    render(WorkspaceModal);
+    store.openEditWorkspaceModal(ws);
+    await fireEvent.click(await screen.findByRole("button", { name: "Next: Configure Hosts" }));
+    expect(screen.getByRole("alert").textContent).toContain("no longer exists");
+
+    await fireEvent.click(screen.getByRole("button", { name: /cache/ }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Save Workspace" }));
+    expect(store.workspaces[0].connectionIds).toEqual(["cache", "db"]);
   });
 });

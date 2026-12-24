@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { protocolLabel } from "../lib/protocol";
   import CustomLayoutEditor from "./CustomLayoutEditor.svelte";
   import { countCustomPanes, createDefaultCustomLayout } from "../lib/customLayout";
@@ -43,6 +44,7 @@
   let name = $state("");
   let layout = $state<WorkspaceLayout>("triple_horizontal");
   let customLayout = $state<CustomLayoutNode>(createDefaultCustomLayout());
+  /** The hosts by pane; an empty entry is the pane of a connection that has been deleted. */
   let selectedIds = $state<string[]>([]);
   let hostQuery = $state("");
   let groupFilter = $state<string>("all");
@@ -63,7 +65,8 @@
         customLayout = editing.customLayout
           ? $state.snapshot(editing.customLayout)
           : createDefaultCustomLayout();
-        selectedIds = [...editing.connectionIds];
+        const known = new Set(untrack(() => store.connections.map((c) => c.id)));
+        selectedIds = editing.connectionIds.map((id) => (known.has(id) ? id : ""));
       } else {
         name = "";
         layout = "triple_horizontal";
@@ -72,6 +75,9 @@
       }
     }
   });
+
+  const selectedCount = $derived(selectedIds.filter(Boolean).length);
+  const missingCount = $derived(selectedIds.length - selectedCount);
 
   const activeLayout = $derived(
     layout === "custom"
@@ -144,14 +150,16 @@
       selectedIds = selectedIds.filter((x) => x !== id);
       return;
     }
-    if (selectedIds.length >= activeLayout.maxHosts) {
+    if (selectedCount >= activeLayout.maxHosts) {
       store.showToast(
         `${activeLayout.title} supports up to ${activeLayout.maxHosts} hosts`,
         "error",
       );
       return;
     }
-    selectedIds = [...selectedIds, id];
+    const gap = selectedIds.indexOf("");
+    selectedIds =
+      gap === -1 ? [...selectedIds, id] : selectedIds.map((x, i) => (i === gap ? id : x));
   }
 
   function goToStep2(): void {
@@ -163,7 +171,7 @@
   }
 
   function finish(): void {
-    if (selectedIds.length !== activeLayout.maxHosts) return;
+    if (missingCount > 0 || selectedCount !== activeLayout.maxHosts) return;
     const saved = store.saveWorkspace({
       id: editing?.id ?? null,
       name: name.trim() || activeLayout.title,
@@ -304,6 +312,14 @@
         <div class="wm-body">
           <div class="wm-hosts-head">Configure Hosts</div>
 
+          {#if missingCount > 0}
+            <p class="wm-missing" role="alert">
+              {missingCount === 1
+                ? "A connection of this workspace no longer exists. Select another host for its pane."
+                : `${missingCount} connections of this workspace no longer exist. Select other hosts for their panes.`}
+            </p>
+          {/if}
+
           <div class="wm-filter-bar">
             <div class="wm-search">
               <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -381,7 +397,7 @@
           </div>
 
           <div class="wm-summary">
-            {selectedIds.length} of {activeLayout.maxHosts} host{selectedIds.length === 1 ? "" : "s"} selected for {activeLayout.title} workspace
+            {selectedCount} of {activeLayout.maxHosts} host{selectedCount === 1 ? "" : "s"} selected for {activeLayout.title} workspace
           </div>
         </div>
 
@@ -397,7 +413,7 @@
             <button
               type="button"
               class="wm-btn primary"
-              disabled={selectedIds.length !== activeLayout.maxHosts}
+              disabled={missingCount > 0 || selectedCount !== activeLayout.maxHosts}
               onclick={finish}
             >
               {editing ? "Save Workspace" : "Create Workspace"}
@@ -584,6 +600,16 @@
     font-size: 14px;
     font-weight: 600;
     color: var(--text-primary);
+  }
+
+  .wm-missing {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--text-primary);
+    padding: 8px 12px;
+    border-radius: 7px;
+    border: 1px solid rgba(241, 92, 92, 0.45);
+    background: rgba(241, 92, 92, 0.1);
   }
 
   .wm-filter-bar {

@@ -597,6 +597,26 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(store.tabs[0].workspaceCustomLayout).toEqual(layout.second);
   });
 
+  it("keeps the panes of a workspace in place when one of its connections was deleted", async () => {
+    const api = await import("./api");
+    vi.spyOn(api, "checkConnectionHostKeys").mockResolvedValue({ status: "known" } as never);
+    store.connections = ["w2", "w3"].map((id) => makeConn({ id, name: id, protocol: "ssh" }));
+    store.tabs = [];
+    const pane = (id: string) => ({ type: "pane", id }) as const;
+    const split = { type: "split", id: "s", direction: "vertical", ratio: 30 } as const;
+    await store.openWorkspace({
+      id: "ws",
+      name: "Lab",
+      layout: "custom",
+      customLayout: { ...split, first: pane("a"), second: { ...split, first: pane("b"), second: pane("c") } },
+      connectionIds: ["deleted", "w2", "w3"],
+      favorite: false,
+    });
+    expect(store.tabs[0].workspaceCustomLayout).toEqual({ ...split, first: pane("b"), second: pane("c") });
+    expect(store.tabs[0].workspacePanes!.map((p) => p.connectionId)).toEqual(["w2", "w3"]);
+    expect(store.toast?.message).toContain("no longer exists");
+  });
+
   it("starts the same quick connection again on Reconnect and Duplicate", async () => {
     const api = await import("./api");
     vi.spyOn(api, "checkQuickConnectHostKey").mockResolvedValue({ status: "known" } as never);

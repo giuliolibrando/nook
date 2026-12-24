@@ -2407,12 +2407,19 @@ class NookStore {
   }
 
   async openWorkspace(ws: WorkspaceDto): Promise<void> {
-    const conns = ws.connectionIds
-      .map((id) => this.connections.find((c) => c.id === id))
-      .filter((c): c is ConnectionDto => Boolean(c));
+    const byPosition = ws.connectionIds.map((id) => this.connections.find((c) => c.id === id));
+    const conns = byPosition.filter((c): c is ConnectionDto => Boolean(c));
     if (conns.length === 0) {
       this.showToast(`No valid connections found in "${ws.name}"`, "error");
       return;
+    }
+    // Without the panes of deleted connections, so that the others stay in theirs.
+    let customLayout = ws.customLayout;
+    if (customLayout && conns.length < byPosition.length) {
+      const paneIds = collectPaneIds(customLayout);
+      for (const [idx, conn] of byPosition.entries()) {
+        if (!conn && paneIds[idx]) customLayout = deletePaneNode(customLayout, paneIds[idx]);
+      }
     }
 
     for (const conn of conns) {
@@ -2478,11 +2485,18 @@ class NookStore {
       startedAt: new Date().toISOString(),
       workspaceId: ws.id,
       workspaceLayout: ws.layout,
-      workspaceCustomLayout: ws.customLayout,
+      workspaceCustomLayout: customLayout,
       workspacePanes: panes,
       activePaneId: panes[0].paneId,
     };
     this.activateNewTab(tab);
+    const missing = byPosition.length - conns.length;
+    if (missing > 0) {
+      this.showToast(
+        `${missing} connection${missing === 1 ? "" : "s"} of "${ws.name}" no longer exist${missing === 1 ? "s" : ""}; edit the workspace to replace ${missing === 1 ? "it" : "them"}`,
+        "error",
+      );
+    }
 
     if (this.settings.ui_auto_hide_sidebar_on_connect) {
       this.sidebarOpen = false;
