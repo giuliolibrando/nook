@@ -201,17 +201,18 @@ fn request_user_approval(
     }
 
     let decision = rx.recv_timeout(APPROVAL_TIMEOUT);
+    if let Ok(mut guard) = pending.lock() {
+        guard.remove(&request_id);
+    }
+    // Every window asks, so that the user sees it in the one in front. Without this the dialog
+    // would stay in the others, or after the time is over, and its answer would do nothing.
+    if let Err(err) = app.emit("mcp:approval-over", &request_id) {
+        tracing::warn!(%err, "Could not withdraw an approval request");
+    }
     if let Ok(decision) = decision
         && decision != ApprovalDecision::Withdrawn
     {
         return Ok(decision);
-    }
-    if let Ok(mut guard) = pending.lock() {
-        guard.remove(&request_id);
-    }
-    // Without this the dialog would stay, and its answer would do nothing.
-    if let Err(err) = app.emit("mcp:approval-expired", &request_id) {
-        tracing::warn!(%err, "Could not withdraw an expired approval request");
     }
     Err(if decision.is_ok() {
         TURNED_OFF.to_string()

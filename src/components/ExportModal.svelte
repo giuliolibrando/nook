@@ -147,7 +147,7 @@
             {/if}
           {/if}
         {:else}
-          <p class="note">{tr("Passwords are not in the file.")}</p>
+          <p class="note">{tr("Passwords and secret values are not in the file.")}</p>
         {/if}
 
         <footer>

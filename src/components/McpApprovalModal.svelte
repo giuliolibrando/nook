@@ -30,7 +30,7 @@
       onMcpApprovalRequest((ev) => {
         queue = [...queue, ev];
       }),
-      // Too late to answer: the assistant has been told so.
+      // Answered in another window, or too late to answer.
       onMcpApprovalExpired((id) => {
         queue = queue.filter((r) => r.request_id !== id);
       }),

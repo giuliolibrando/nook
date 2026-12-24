@@ -134,13 +134,17 @@
   const usualPort = $derived(
     draft.protocol === "winrm" && draft.winrm_use_ssl ? 5986 : currentProtoInfo.port,
   );
+  // Nothing on Windows opens a serial line yet; a connection from another computer stays as it is.
+  const offered = $derived(
+    PROTOCOLS.filter((p) => p.id !== "serial" || store.platform !== "windows" || draft.protocol === "serial"),
+  );
   const isSerial = $derived(draft.protocol.toLowerCase() === "serial");
-  const HOST_FIELDS: Record<string, [label: string, placeholder: string]> = {
-    serial: [tr("Device"), tr("/dev/ttyUSB0 or COM3")],
+  const HOST_FIELDS = $derived<Record<string, [label: string, placeholder: string]>>({
+    serial: [tr("Device"), store.platform === "macos" ? "/dev/cu.usbserial-0001" : "/dev/ttyUSB0"],
     kubernetes: [tr("Pod"), tr("pod name")],
     zerotrust: [tr("Command"), tr("command to run")],
     web: [tr("Host"), "https://host.local"],
-  };
+  });
   const hostField = $derived(HOST_FIELDS[draft.protocol.toLowerCase()] ?? [tr("Host"), tr("hostname or IP")]);
   // A Kubernetes connection that starts a temporary pod has none to name.
   const hostMissing = $derived(
@@ -1007,7 +1011,7 @@
               disabled={Boolean(cluster?.id)}
               onchange={(e) => onProtocolChange(e.currentTarget.value)}
             >
-              {#each PROTOCOLS as p (p.id)}
+              {#each offered as p (p.id)}
                 <option value={p.id}>{p.label}</option>
               {/each}
             </select>

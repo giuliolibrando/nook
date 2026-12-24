@@ -354,7 +354,7 @@ export async function onMcpApprovalRequest(
 /** A request nobody answered in time, by its id. */
 export async function onMcpApprovalExpired(cb: (requestId: string) => void): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
-  return listen<string>("mcp:approval-expired", (event) => cb(event.payload));
+  return listen<string>("mcp:approval-over", (event) => cb(event.payload));
 }
 
 export async function resolveMcpApproval(

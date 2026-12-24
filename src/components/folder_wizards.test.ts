@@ -168,3 +168,14 @@ describe("Dynamic script wizard", () => {
     ]);
   });
 });
+
+describe("Serial connections", () => {
+  it("are not offered on Windows, where nothing opens them", async () => {
+    render(NewConnectionPickerModal);
+    store.openNewConnectionModal();
+    expect(await screen.findByText("Console port")).toBeTruthy();
+    store.platform = "windows";
+    await waitFor(() => expect(screen.queryByText("Console port")).toBeNull());
+    store.platform = "macos";
+  });
+});

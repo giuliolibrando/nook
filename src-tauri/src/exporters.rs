@@ -1,10 +1,12 @@
 //! Writes connections to a file for another computer or another program.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use rustconn_core::config::ConfigManager;
-use rustconn_core::connection::ssh_inheritance::resolve_ssh_key_path;
+use rustconn_core::config::{ConfigManager, NetworkSettings};
+use rustconn_core::connection::ssh_inheritance::{
+    resolve_inherited_group_ssh, resolve_ssh_jump_host_candidates, resolve_ssh_key_path,
+};
 use rustconn_core::dynamic_folder::descendant_group_ids;
 use rustconn_core::export::{
     AnsibleExporter, AsbruExporter, CsvExporter, ExportFormat, ExportOptions, ExportResult,
@@ -12,7 +14,7 @@ use rustconn_core::export::{
     RoyalTsExporter, SecureCrtExporter, SshConfigExporter, write_encrypted_export,
 };
 use rustconn_core::models::{
-    Connection, ConnectionGroup, Credentials, PasswordSource, ProtocolConfig,
+    Connection, ConnectionGroup, Credentials, PasswordSource, PropertyType, ProtocolConfig,
 };
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -56,15 +58,77 @@ fn choose(
         keep_used_groups(&mut groups, &connections);
     } else if let Some(id) = request.group_id {
         let inside = descendant_group_ids(id, &groups);
-        groups.retain(|g| g.id == id || inside.contains(&g.id));
-        for group in &mut groups {
-            if group.id == id {
-                group.parent_id = None;
-            }
-        }
+        let top = groups
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| on_its_own(g, &groups));
+        groups.retain(|g| inside.contains(&g.id) && g.id != id);
+        groups.extend(top);
         connections.retain(|c| c.group_id.is_some_and(|g| groups.iter().any(|x| x.id == g)));
     }
     (connections, groups)
+}
+
+/// `group` without the groups it is in, and with the login it takes from them.
+fn on_its_own(group: &ConnectionGroup, groups: &[ConnectionGroup]) -> ConnectionGroup {
+    let mut probe = crate::conn_detail::blank_session();
+    probe.group_id = Some(group.id);
+    let ssh = resolve_inherited_group_ssh(group.id, groups);
+    let mut jump_hosts =
+        resolve_ssh_jump_host_candidates(&probe, groups, &NetworkSettings::default()).into_iter();
+
+    let mut own = group.clone();
+    own.parent_id = None;
+    own.username = resolve_username(&probe, groups);
+    own.domain = resolve_domain(&probe, groups);
+    own.password_source = nearest_password_source(group, groups);
+    own.ssh_auth_method = own.ssh_auth_method.or(ssh.auth_method);
+    own.ssh_key_path = own.ssh_key_path.or(ssh.key_path);
+    own.ssh_proxy_jump = own.ssh_proxy_jump.or(ssh.proxy_jump);
+    own.ssh_agent_socket = own.ssh_agent_socket.or(ssh.agent_socket);
+    own.ssh_jump_host_id = jump_hosts.next();
+    own.ssh_fallback_jump_host_ids = jump_hosts.collect();
+    own
+}
+
+fn nearest_password_source(
+    group: &ConnectionGroup,
+    groups: &[ConnectionGroup],
+) -> Option<PasswordSource> {
+    let mut seen = HashSet::new();
+    let mut current = Some(group);
+    while let Some(group) = current.filter(|g| seen.insert(g.id)) {
+        if group.password_source.is_some() {
+            return group.password_source.clone();
+        }
+        current = groups.iter().find(|g| Some(g.id) == group.parent_id);
+    }
+    None
+}
+
+/// Empties the values the user has marked as secret, and says of which connections.
+fn without_secrets(connections: &mut [Connection]) -> Vec<String> {
+    let mut issues = Vec::new();
+    for connection in connections {
+        let variables = connection.local_variables.values_mut();
+        let variables = variables.filter(|v| v.is_secret).map(|v| &mut v.value);
+        let properties = connection.custom_properties.iter_mut();
+        let properties = properties
+            .filter(|p| p.property_type == PropertyType::Protected)
+            .map(|p| &mut p.value);
+        let mut emptied = false;
+        for value in variables.chain(properties).filter(|v| !v.is_empty()) {
+            value.clear();
+            emptied = true;
+        }
+        if emptied {
+            issues.push(format!(
+                "The secret values of \"{}\" are not in the file",
+                connection.name
+            ));
+        }
+    }
+    issues
 }
 
 /// `connection` with the login it inherits, for the programs whose groups have none.
@@ -151,7 +215,7 @@ pub(crate) async fn export_to(
     path: PathBuf,
 ) -> Result<ExportedDto, String> {
     let (all_connections, all_groups, _) = load_config(cm)?;
-    let (connections, groups) = choose(request, all_connections, all_groups.clone());
+    let (mut connections, groups) = choose(request, all_connections, all_groups.clone());
     if connections.is_empty() && (request.format != ExportFormat::Native || groups.is_empty()) {
         return Err("There is nothing to export here".to_string());
     }
@@ -162,7 +226,7 @@ pub(crate) async fn export_to(
         let passphrase = passphrase.filter(|p| is_given(Some(p)));
         let (credentials, issues) = match passphrase {
             Some(_) => passwords(vault, cm, &connections, &groups).await?,
-            None => Default::default(),
+            None => (HashMap::new(), without_secrets(&mut connections)),
         };
         let file = NativeExport::with_data(
             connections,

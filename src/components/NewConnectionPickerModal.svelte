@@ -145,11 +145,13 @@
 
   const visibleSections = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return SECTIONS;
+    // Nothing on Windows opens a serial line yet.
+    const usable = (id: string): boolean => id !== "serial" || store.platform !== "windows";
     return SECTIONS.map((sec) => ({
       ...sec,
-      items: sec.items.filter(
+      items: sec.items.filter((item) => usable(item.id)).filter(
         (item) =>
+          !q ||
           item.label.toLowerCase().includes(q) ||
           item.subtitle.toLowerCase().includes(q) ||
           item.keywords.includes(q),

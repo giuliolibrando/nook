@@ -1607,9 +1607,16 @@ async fn pick_directory_cmd(title: String) -> Result<Option<String>, String> {
         .map_err(|e| format!("Folder dialog task failed: {e}"))?
 }
 
+/// Each window has a monitor of its own: when a terminal moves to another one, the window it
+/// leaves must not stop the monitor of the window it goes to.
+fn monitor_id(window: &tauri::WebviewWindow, session_id: &str) -> String {
+    format!("{}/{session_id}", window.label())
+}
+
 /// Starts agentless SSH remote host monitoring (CPU/RAM/Disk/Net/Load) for a terminal session.
 #[tauri::command]
 async fn start_monitoring_cmd(
+    window: tauri::WebviewWindow,
     monitoring: State<'_, MonitoringManager>,
     vault: State<'_, VaultState>,
     session_id: String,
@@ -1617,17 +1624,23 @@ async fn start_monitoring_cmd(
     on_event: Channel<MonitoringEventDto>,
 ) -> Result<(), String> {
     monitoring
-        .start(&vault, session_id, connection_id, on_event)
+        .start(
+            &vault,
+            monitor_id(&window, &session_id),
+            connection_id,
+            on_event,
+        )
         .await
 }
 
 /// Stops remote host monitoring for a terminal session.
 #[tauri::command]
 async fn stop_monitoring_cmd(
+    window: tauri::WebviewWindow,
     monitoring: State<'_, MonitoringManager>,
     session_id: String,
 ) -> Result<(), String> {
-    monitoring.stop(&session_id).await;
+    monitoring.stop(&monitor_id(&window, &session_id)).await;
     Ok(())
 }
 

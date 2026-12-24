@@ -27,7 +27,7 @@
 
 ### Connections
 
-- **Protocols:** SSH, SFTP, Mosh, RDP, VNC, Telnet, Serial, WinRM, web pages, and any command-line tool as a Custom Command.
+- **Protocols:** SSH, SFTP, Mosh, RDP, VNC, Telnet, Serial (macOS and Linux), WinRM, web pages, and any command-line tool as a Custom Command.
 - **Kubernetes:** browse the namespaces and pods of a cluster through `kubectl`, on this computer or on an SSH server, and open a shell in the container you choose.
 - **Proxmox VE:** list the VMs and containers of a server over SSH, with a wizard that tests the connection before saving it.
 - **Dynamic scripts:** fill a folder with the hosts that your own script prints as JSON.

@@ -766,3 +766,85 @@ async fn exports_for_other_programs_can_be_read_back() {
     assert!(nothing.is_err());
     assert!(!folder.exists(), "no empty folder is left");
 }
+
+/// A group taken out of another one keeps the login it had from it, and what is marked as secret
+/// is only in an encrypted file.
+#[tokio::test]
+async fn an_exported_subgroup_keeps_its_login_and_a_plain_file_has_no_secrets() {
+    use rustconn_core::export::ExportFormat;
+    use rustconn_core::models::CustomProperty;
+    use rustconn_core::variables::Variable;
+
+    use crate::exporters::{ExportRequest, export_to};
+    use crate::importers::import_source;
+
+    let mut top = ConnectionGroup::new("Top".to_string());
+    top.username = Some("deploy".to_string());
+    top.password_source = Some(PasswordSource::Vault);
+    top.ssh_key_path = Some("/keys/top".into());
+    let sub = ConnectionGroup::with_parent("Sub".to_string(), top.id);
+    let mut web = ssh("web", Some(&sub));
+    web.username = None;
+    web.password_source = PasswordSource::Inherit;
+    for variable in [
+        Variable::new_secret("TOKEN", "hidden-token"),
+        Variable::new("REGION", "eu-south"),
+    ] {
+        web.local_variables.insert(variable.name.clone(), variable);
+    }
+    web.custom_properties = vec![CustomProperty::new_protected("PIN", "hidden-pin")];
+    let old = Fixture::keyring(&[web], &[top.clone(), sub.clone()]);
+    let settings = old.cm.load_settings().expect("settings");
+    let groups = old.cm.load_groups().expect("groups");
+    let password = Some(SecretString::from("top-pw".to_string()));
+    crate::folder_source::store_password(&old.vault, &top, &groups, &settings, password)
+        .await
+        .expect("group password");
+
+    let request = ExportRequest {
+        format: ExportFormat::Native,
+        group_id: Some(sub.id),
+        connection_ids: None,
+    };
+    let plain = old.dir.join("plain.rcn");
+    let done = export_to(&old.vault, &old.cm, &request, None, plain.clone())
+        .await
+        .expect("plain export");
+    assert_eq!(
+        done.issues,
+        ["The secret values of \"web\" are not in the file"]
+    );
+    let text = std::fs::read_to_string(&plain).expect("file");
+    assert!(!text.contains("hidden-"));
+    for kept in ["TOKEN", "PIN", "eu-south", "deploy", "/keys/top"] {
+        assert!(text.contains(kept), "{kept} is missing");
+    }
+
+    let secret = || Some(SecretString::from("correct horse".to_string()));
+    let sealed = old.dir.join("sealed.rcn");
+    let done = export_to(&old.vault, &old.cm, &request, secret(), sealed.clone())
+        .await
+        .expect("encrypted export");
+    assert_eq!(done.issues, Vec::<String>::new());
+
+    let new = Fixture::keyring(&[], &[]);
+    let file = Some(sealed.display().to_string());
+    let source = "rustconn_native".to_string();
+    import_source(&new.vault, new.cm.clone(), source, file, secret())
+        .await
+        .expect("import");
+    let connections = new.cm.load_connections().expect("connections");
+    assert_eq!(
+        connections[0].local_variables["TOKEN"].value,
+        "hidden-token"
+    );
+    let groups = new.cm.load_groups().expect("groups");
+    assert_eq!((groups.len(), groups[0].parent_id), (1, None));
+    let login = new
+        .vault
+        .resolve_for_connection(&connections[0], &groups, &settings)
+        .await
+        .expect("resolve")
+        .expect("credentials");
+    assert_eq!(login.expose_password(), Some("top-pw"));
+}

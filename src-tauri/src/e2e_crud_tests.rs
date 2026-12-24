@@ -702,7 +702,12 @@ fn all_protocols_detail_roundtrip_group_username_inheritance_and_launch_matrix()
         ("mosh", "10.0.0.3", 2200, Some("mosh")),
         ("telnet", "10.0.0.4", 23, Some("telnet")),
         ("kubernetes", "web-pod-0", 0, Some("kubectl")),
-        ("serial", "/dev/ttyUSB0", 0, Some("picocom")),
+        (
+            "serial",
+            "/dev/ttyUSB0",
+            0,
+            (!cfg!(windows)).then_some("picocom"),
+        ),
         ("zerotrust", "echo hello-zt", 0, Some("sh")),
         ("winrm", "10.0.0.5", 5986, Some("evil-winrm")),
         ("rdp", "10.0.0.6", 3389, None),
@@ -741,7 +746,7 @@ fn all_protocols_detail_roundtrip_group_username_inheritance_and_launch_matrix()
             assert!(!reloaded.vnc_scaling);
         }
 
-        if proto == "serial" {
+        if proto == "serial" && expected_prog.is_some() {
             // Its device is edited like a host, and must reach the command.
             let mut edited = reloaded;
             edited.host = "/dev/ttyOther".to_string();

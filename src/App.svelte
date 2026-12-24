@@ -786,9 +786,7 @@
   <GroupContextMenu />
   <TabContextMenu />
   <TabActionModal />
-  {#if !store.tabWindow}
-    <McpApprovalModal />
-  {/if}
+  <McpApprovalModal />
   <VaultUnlockModal />
   <HostKeyModal />
   <ScriptEditorModal />

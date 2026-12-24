@@ -1558,10 +1558,13 @@ fn build_cli_protocol_launch(
             {
                 cfg.device = effective.host.trim().to_string();
             }
+            if cfg!(windows) {
+                return Err("Serial connections do not work on Windows yet".to_string());
+            }
             (
                 SerialProtocol::new()
                     .build_command(&effective)
-                    .ok_or_else(|| "Failed to build Serial console command".to_string())?,
+                    .ok_or_else(|| "Enter a serial device such as /dev/ttyUSB0".to_string())?,
                 "picocom",
             )
         }
