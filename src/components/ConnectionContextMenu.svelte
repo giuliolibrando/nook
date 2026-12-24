@@ -755,7 +755,7 @@
             <span class="lbl">{tr("Set Up Key Authentication…")}</span>
           </button>
 
-          {#if store.platform === "macos"}
+          {#if store.platform !== "windows"}
             <button
               type="button"
               class="ctx-item"

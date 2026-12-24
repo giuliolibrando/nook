@@ -11,7 +11,7 @@ export interface ServerBrowserState {
   failure: { kind: "timeout" | "certificate" | "unreachable" | "port"; host: string } | null;
   certificate: { host: string; fingerprint: string; previous: string | null } | null;
   login: { host: string; refused: boolean } | null;
-  download: { name: string; done: boolean; failed: boolean } | null;
+  download: { name: string; folder: string; done: boolean; failed: boolean } | null;
   tunnel_closed: boolean;
 }
 

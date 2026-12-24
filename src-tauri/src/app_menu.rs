@@ -186,7 +186,6 @@ pub(crate) fn handle_event(app: &AppHandle, event: &MenuEvent) {
     if event.id().as_ref() == QUIT_ID {
         request_quit(app);
     } else if let Some((action, ..)) = FILE_ITEMS.iter().find(|(id, ..)| event.id() == id) {
-        #[cfg(target_os = "macos")]
         if *action == "close-tab" && crate::server_browser::close_focused(app) {
             return;
         }

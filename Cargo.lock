@@ -3553,6 +3553,7 @@ dependencies = [
  "chrono",
  "data-encoding",
  "dirs 7.0.0",
+ "gtk",
  "nix 0.28.0",
  "objc2",
  "objc2-foundation",
@@ -3570,6 +3571,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "webkit2gtk",
  "windows-sys 0.61.2",
  "zeroize",
 ]

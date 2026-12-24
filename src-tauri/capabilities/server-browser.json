@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "server-browser",
   "description": "The bar over a page opened through a server. The page itself, which is remote, gets nothing.",
-  "platforms": ["macOS"],
+  "platforms": ["macOS", "linux"],
   "webviews": ["browse-bar-*"],
   "permissions": ["core:event:default"]
 }

@@ -184,6 +184,14 @@ describe("the bar over the page", () => {
     expect(browser.recentAddresses("c-1")).toEqual([]);
   });
 
+  it("tells where a download is", async () => {
+    await open();
+    bar.show!(state({ download: { name: "a.iso", folder: "/home/ops/Downloads", done: true, failed: false } }));
+    expect(await screen.findByText('"a.iso" is in /home/ops/Downloads')).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText(/a\.iso/)).toBeNull();
+  });
+
   it("asks before it trusts a certificate, and warns when it has changed", async () => {
     await open();
     bar.show!(state({ certificate: { host: "pve:8006", fingerprint: "AA:BB", previous: null } }));

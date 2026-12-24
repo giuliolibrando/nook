@@ -35,7 +35,7 @@
 - **New SSH keys:** create a key, with a passphrase if you want, in **Settings → Secrets & SSH Agent**.
 - **Group logins:** give a group a username, password, key and jump host, and its connections use them.
 - **Port forwarding:** local, remote and SOCKS forwards, saved with the connection.
-- **Browse through a server (macOS 14 or later):** a browser window whose pages go through an SSH server, for sites that only the server can reach, including the ones on its own `localhost`.
+- **Browse through a server (macOS 14 or later, and Linux):** a browser window whose pages go through an SSH server, for sites that only the server can reach, including the ones on its own `localhost`.
 - **RDP:** the sound of the remote computer, folders of yours as drives in the session, picture quality, one-way clipboard, and the admin session.
 - **Wake-on-LAN:** turn on the computer of a connection from its menu.
 - **Several at once:** select connections with `Cmd/Ctrl` or `Shift` to open, move, edit or delete them together.

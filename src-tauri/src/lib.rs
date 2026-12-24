@@ -40,7 +40,7 @@ mod locale_env;
 mod mcp;
 mod ops;
 mod pty;
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 mod server_browser;
 mod session_record;
 mod settings_ext;
@@ -2366,7 +2366,7 @@ pub fn run() {
         .menu(app_menu::build)
         .on_menu_event(|app, event| app_menu::handle_event(app, &event));
 
-    #[cfg(target_os = "macos")]
+    #[cfg(not(windows))]
     let builder = builder.manage(server_browser::ServerBrowsers::default());
 
     builder
@@ -2532,25 +2532,25 @@ pub fn run() {
             open_tab_window_cmd,
             take_moved_tab_cmd,
             focus_window_cmd,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             server_browser::open_server_browser_cmd,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             server_browser::server_browser_state_cmd,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             server_browser::server_browser_go_cmd,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             server_browser::server_browser_step_cmd,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             server_browser::server_browser_trust_cmd,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             server_browser::server_browser_login_cmd,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             server_browser::server_browser_bar_height_cmd,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             server_browser::server_browser_tunnel_cmd,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             server_browser::focus_server_browser_cmd,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             server_browser::close_server_browser_cmd,
         ])
         .build(tauri::generate_context!())

@@ -22,7 +22,9 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
 use objc2_foundation::{NSArray, NSData, NSString};
 
-use super::{Browser, FailureKind};
+use tauri::webview::PlatformWebview;
+
+use super::{Browser, FailureKind, Step};
 
 #[repr(C)]
 struct SecTrust([u8; 0]);
@@ -53,6 +55,9 @@ fn browser_of(webview: *mut AnyObject) -> Option<Arc<Browser>> {
     browsers.as_ref()?.get(&webview.addr()).cloned()
 }
 
+/// macOS never sends an address of the computer itself to a proxy.
+pub(super) const PROXIES_LOOPBACK: bool = false;
+
 /// Forgets a browser whose window is gone.
 pub(super) fn detach(id: &str) {
     let mut browsers = BROWSERS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -63,8 +68,8 @@ pub(super) fn detach(id: &str) {
 
 /// Makes `webview` go through the proxy and report to `browser`. To be called on the main thread,
 /// before any page is loaded.
-pub(super) fn attach(webview: *mut c_void, browser: Arc<Browser>) -> Result<(), String> {
-    let webview: *mut AnyObject = webview.cast();
+pub(super) fn attach(view: &PlatformWebview, browser: &Arc<Browser>) -> Result<(), String> {
+    let webview: *mut AnyObject = view.inner().cast();
     // SAFETY: Tauri has just given the pointer of a live `WKWebView`, on the main thread.
     unsafe {
         use_proxy(webview, browser.proxy.port)?;
@@ -72,7 +77,7 @@ pub(super) fn attach(webview: *mut c_void, browser: Arc<Browser>) -> Result<(), 
             let mut browsers = BROWSERS.lock().unwrap_or_else(PoisonError::into_inner);
             browsers
                 .get_or_insert_default()
-                .insert(webview.addr(), browser);
+                .insert(webview.addr(), Arc::clone(browser));
         }
         let delegate: *mut AnyObject = msg_send![webview, navigationDelegate];
         extend(delegate, c"NookNavigationDelegate", |class| {
@@ -331,8 +336,8 @@ unsafe fn url_of(webview: *mut AnyObject) -> Option<String> {
 }
 
 /// Where the page is, and whether there is one before and after it.
-pub(super) fn position(webview: *mut c_void) -> (Option<String>, bool, bool) {
-    let webview: *mut AnyObject = webview.cast();
+pub(super) fn position(view: &PlatformWebview) -> (Option<String>, bool, bool) {
+    let webview: *mut AnyObject = view.inner().cast();
     // SAFETY: Tauri has just given the pointer of a live `WKWebView`, on the main thread.
     unsafe {
         let back: Bool = msg_send![webview, canGoBack];
@@ -341,15 +346,8 @@ pub(super) fn position(webview: *mut c_void) -> (Option<String>, bool, bool) {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Step {
-    Back,
-    Forward,
-    Stop,
-}
-
-pub(super) fn step(webview: *mut c_void, step: Step) {
-    let webview: *mut AnyObject = webview.cast();
+pub(super) fn step(view: &PlatformWebview, step: Step) {
+    let webview: *mut AnyObject = view.inner().cast();
     // SAFETY: Tauri has just given the pointer of a live `WKWebView`, on the main thread.
     unsafe {
         match step {

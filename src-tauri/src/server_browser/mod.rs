@@ -7,16 +7,20 @@
 mod address;
 mod certificates;
 mod forward;
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "linux.rs")]
 mod native;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rustconn_core::config::ConfigManager;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
-use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
+#[cfg(target_os = "macos")]
+use tauri::webview::DownloadEvent;
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Url, Webview, WebviewUrl,
@@ -26,7 +30,6 @@ use uuid::Uuid;
 
 use crate::tab_windows::MAIN;
 use forward::{Failures, Forwards, Proxy};
-use native::Step;
 
 const WINDOW: &str = "browse-window-";
 /// The page of Nook and the capabilities know it too.
@@ -46,6 +49,13 @@ pub(crate) enum FailureKind {
     Unreachable,
     /// A port that WebKit keeps web pages away from.
     Port,
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    Back,
+    Forward,
+    Stop,
 }
 
 #[derive(Clone, Serialize)]
@@ -73,6 +83,7 @@ struct LoginQuestion {
 #[derive(Clone, Serialize)]
 struct Download {
     name: String,
+    folder: String,
     done: bool,
     failed: bool,
 }
@@ -134,6 +145,13 @@ pub(crate) struct Browser {
     connection_id: String,
     title: String,
     /// "Cancel" in the language of the interface.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(
+            dead_code,
+            reason = "elsewhere the system shows the messages of a page"
+        )
+    )]
     cancel_label: String,
     /// The one of `ssh`.
     socks_port: u16,
@@ -211,6 +229,7 @@ impl Browser {
     }
 
     /// The site of a message; WebKit gives no port when it is the default one.
+    #[cfg(target_os = "macos")]
     fn shown_site(&self, host: &str, port: u16) -> String {
         if port == 0 {
             host.to_string()
@@ -335,15 +354,15 @@ impl Browser {
         }
         self.failed(Some(FailureKind::Unreachable), None);
         if let Ok(page) = self.page() {
-            let _ = page.with_webview(|view| native::step(view.inner(), Step::Stop));
+            let _ = page.with_webview(|view| native::step(&view, Step::Stop));
         }
     }
 
     /// Loads an address. One that means the server itself first gets a forward.
     async fn go(self: Arc<Self>, url: Url) -> Result<(), String> {
         let target = match address::loopback_host(&url) {
-            Some(host) => self.forwarded(&url, host).await?,
-            None => url.clone(),
+            Some(host) if !native::PROXIES_LOOPBACK => self.forwarded(&url, host).await?,
+            _ => url.clone(),
         };
         self.update(|bar| {
             bar.url = url.into();
@@ -354,11 +373,21 @@ impl Browser {
             .map_err(|e| format!("Could not open the page: {e}"))
     }
 
+    /// Whether Tauri would take `url` for a page of Nook, which may call its commands: with
+    /// `tauri dev` they come from a port of `localhost`.
+    fn is_of_nook(&self, url: &Url) -> bool {
+        let own = self.app.config().build.dev_url.as_ref();
+        tauri::is_dev() && own.is_some_and(|own| own.origin() == url.origin())
+    }
+
     /// Whether the page may go to `url` as it is.
     fn allows(self: &Arc<Self>, url: &Url) -> bool {
         if !address::is_web(url) {
             // Above all not the pages of Nook, which may call its commands.
             return matches!(url.scheme(), "about" | "blob" | "data");
+        }
+        if native::PROXIES_LOOPBACK {
+            return !self.is_of_nook(url);
         }
         if address::loopback_host(url).is_none() || self.lock().forwards.is_local(url) {
             return true;
@@ -379,7 +408,7 @@ impl Browser {
         };
         let browser = Arc::clone(self);
         let _ = page.with_webview(move |view| {
-            let (url, back, forward) = native::position(view.inner());
+            let (url, back, forward) = native::position(&view);
             let url = url.and_then(|url| browser.shown_url(&url));
             browser.update(|bar| {
                 bar.can_go_back = back;
@@ -396,57 +425,77 @@ impl Browser {
         });
     }
 
-    fn downloading(&self, event: &DownloadEvent<'_>) {
-        self.update(|bar| match event {
-            DownloadEvent::Requested { destination, .. } => {
-                let name = destination.file_name().unwrap_or_default();
-                bar.loading = false;
-                bar.download = Some(Download {
-                    name: name.to_string_lossy().into_owned(),
-                    done: false,
-                    failed: false,
-                });
+    fn download_started(&self, destination: &Path) {
+        let name = destination.file_name().unwrap_or_default();
+        let folder = destination.parent().unwrap_or(destination);
+        self.update(|bar| {
+            bar.loading = false;
+            bar.download = Some(Download {
+                name: name.to_string_lossy().into_owned(),
+                folder: folder.display().to_string(),
+                done: false,
+                failed: false,
+            });
+        });
+    }
+
+    fn download_ended(&self, success: bool) {
+        self.update(|bar| {
+            if let Some(download) = &mut bar.download {
+                download.done = success;
+                download.failed = !success;
             }
-            DownloadEvent::Finished { success, .. } => {
-                if let Some(download) = &mut bar.download {
-                    download.done = *success;
-                    download.failed = !success;
-                }
-            }
-            _ => {}
         });
     }
 
     /// Puts the bar over the page.
-    fn lay_out(&self) {
+    #[cfg(target_os = "macos")]
+    fn lay_out(self: &Arc<Self>) {
         let Some(window) = self.window() else {
             return;
         };
-        let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
-            return;
-        };
-        let size = size.to_logical::<f64>(scale);
-        let height = self.lock().bar_height;
+        if let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) {
+            let size = size.to_logical::<f64>(scale);
+            self.place(size.width, size.height);
+        }
+    }
+
+    /// Puts the bar over the page.
+    #[cfg(not(target_os = "macos"))]
+    fn lay_out(self: &Arc<Self>) {
+        let browser = Arc::clone(self);
+        if let Ok(page) = self.page() {
+            let _ = page.with_webview(move |view| {
+                if let Some((width, height)) = native::room(&view) {
+                    browser.place(width, height);
+                }
+            });
+        }
+    }
+
+    fn place(&self, width: f64, height: f64) {
+        let bar = self.lock().bar_height;
         let place = |label: String, top: f64, height: f64| {
             if let Some(view) = self.app.get_webview(&label) {
                 let _ = view.set_bounds(tauri::Rect {
                     position: LogicalPosition::new(0.0, top).into(),
-                    size: LogicalSize::new(size.width, height.max(1.0)).into(),
+                    size: LogicalSize::new(width, height.max(1.0)).into(),
                 });
             }
         };
-        place(format!("{BAR}{}", self.id), 0.0, height);
-        place(format!("{PAGE}{}", self.id), height, size.height - height);
+        place(format!("{BAR}{}", self.id), 0.0, bar);
+        place(format!("{PAGE}{}", self.id), bar, height - bar);
     }
 
     fn build(self: &Arc<Self>) -> tauri::Result<Window> {
         let window = WindowBuilder::new(&self.app, format!("{WINDOW}{}", self.id))
             .title(&self.title)
             .inner_size(1100.0, 760.0)
-            .min_inner_size(480.0, 320.0)
-            // With the usual style the content starts under the title.
-            .title_bar_style(tauri::TitleBarStyle::Transparent)
-            .build()?;
+            .min_inner_size(480.0, 320.0);
+        // With the usual style the content starts under the title.
+        #[cfg(target_os = "macos")]
+        let window = window.title_bar_style(tauri::TitleBarStyle::Transparent);
+        let window = window.build()?;
         let bar = WebviewBuilder::new(
             format!("{BAR}{}", self.id),
             WebviewUrl::App("index.html".into()),
@@ -491,17 +540,34 @@ impl Browser {
                         }
                         NewWindowResponse::Deny
                     }
-                })
-                .on_download({
-                    let browser = Arc::clone(self);
-                    move |_, event| {
-                        browser.downloading(&event);
-                        true
-                    }
                 });
         // Cookies and proxy belong to the store, so each server needs its own.
         let store = Uuid::parse_str(&self.connection_id).unwrap_or_else(|_| Uuid::new_v4());
-        page = page.profile_identifier(*store.as_bytes());
+        #[cfg(target_os = "macos")]
+        {
+            page = page.profile_identifier(*store.as_bytes());
+            page = page.on_download({
+                let browser = Arc::clone(self);
+                move |_, event| {
+                    match event {
+                        DownloadEvent::Requested { destination, .. } => {
+                            browser.download_started(destination);
+                        }
+                        DownloadEvent::Finished { success, .. } => browser.download_ended(success),
+                        _ => {}
+                    }
+                    true
+                }
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let data = self.app.path().app_local_data_dir()?.join("browser");
+            std::fs::create_dir_all(&data)?;
+            // Only for this user: the cookies are in there.
+            std::fs::set_permissions(&data, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+            page = page.data_directory(data.join(store.to_string()));
+        }
         let start = LogicalPosition::new(0.0, 0.0);
         let size = LogicalSize::new(1100.0, BAR_HEIGHT);
         let views = window
@@ -520,7 +586,7 @@ impl Browser {
         let browser = Arc::clone(self);
         self.page()?
             .with_webview(move |view| {
-                let _ = done.send(native::attach(view.inner(), browser));
+                let _ = done.send(native::attach(&view, &browser));
             })
             .map_err(|e| format!("Could not open a new window: {e}"))?;
         attached
@@ -655,7 +721,7 @@ pub(crate) async fn server_browser_step_cmd(
     };
     browser
         .page()?
-        .with_webview(move |view| native::step(view.inner(), step))
+        .with_webview(move |view| native::step(&view, step))
         .map_err(|e| e.to_string())
 }
 
@@ -764,7 +830,8 @@ pub(crate) async fn close_server_browser_cmd(
     Ok(())
 }
 
-/// Closes the focused window, when it is one of these.
+/// Closes the focused window, for the menu shared by all windows, when it is one of these.
+#[cfg(target_os = "macos")]
 pub(crate) fn close_focused(app: &AppHandle) -> bool {
     let window = app
         .windows()

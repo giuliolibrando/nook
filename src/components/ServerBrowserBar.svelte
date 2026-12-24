@@ -195,7 +195,7 @@
         : page.failure.kind === "certificate"
           ? tr("The certificate of {host} is not valid", { host: page.failure.host })
           : page.failure.kind === "port"
-            ? tr("macOS does not open web pages on this port: {host}", { host: page.failure.host })
+            ? tr("Web pages cannot use this port: {host}", { host: page.failure.host })
           : tr("The server cannot reach {host}", { host: page.failure.host })}
     </p>
   {:else if page?.download && dismissed !== downloadKey}
@@ -204,7 +204,7 @@
         {page.download.failed
           ? tr("\"{name}\" was not downloaded", { name: page.download.name })
           : page.download.done
-            ? tr("\"{name}\" is in the Downloads folder", { name: page.download.name })
+            ? tr("\"{name}\" is in {folder}", { name: page.download.name, folder: page.download.folder })
             : tr("Downloading \"{name}\"…", { name: page.download.name })}
       </span>
       <button type="button" class="nav" aria-label={tr("Close")} onclick={() => (dismissed = downloadKey)}>

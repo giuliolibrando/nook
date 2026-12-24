@@ -47,6 +47,11 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = "0.3"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+tauri = { version = "2", features = ["unstable"] }
+gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_38"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
