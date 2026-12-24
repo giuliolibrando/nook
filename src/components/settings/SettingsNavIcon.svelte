@@ -29,6 +29,9 @@
     <path d="m7.7 8.1 5.8 5.8M11.3 11.7l1.5-1.5M9.7 10.1l1.5-1.5" />
   {:else if id === "monitoring"}
     <path d="M1.8 8.5h2.7l1.6-4.2 2.4 7.4 1.8-4.2h3.9" />
+  {:else if id === "about"}
+    <circle cx="8" cy="8" r="6" />
+    <path d="M8 7.3v3.5M8 5.2h.01" />
   {:else}
     <rect x="2" y="3" width="12" height="3" rx="1" />
     <path d="M3.2 6v6.2a1.3 1.3 0 0 0 1.3 1.3h7a1.3 1.3 0 0 0 1.3-1.3V6" />

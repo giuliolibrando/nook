@@ -171,7 +171,21 @@ class NookStore {
   history = $state<HistoryDto[]>([]);
   vaultStatus = $state<VaultStatusDto | null>(null);
   updateCheck = $state<UpdateCheckDto | null>(null);
+  lastUpdateCheckAt = $state<number | null>(null);
+  updateCheckError = $state<string | null>(null);
   checkingUpdate = $state(false);
+  checkUpdatesOnStartup = $state<boolean>(
+    typeof window !== "undefined" && typeof window.localStorage?.getItem === "function"
+      ? window.localStorage.getItem("nook.checkUpdatesOnStartup") === "true"
+      : false,
+  );
+  releaseChannel = $state<"stable" | "beta">(
+    typeof window !== "undefined" &&
+      typeof window.localStorage?.getItem === "function" &&
+      window.localStorage.getItem("nook.releaseChannel") === "beta"
+      ? "beta"
+      : "stable",
+  );
   vaultUnlockPrompt = $state<{
     connectionName: string;
     actionLabel: string;
@@ -443,6 +457,9 @@ class NookStore {
       this.loadWorkspacesFromDisk(),
     ]);
     void this.loadVaultStatus();
+    if (this.checkUpdatesOnStartup) {
+      void this.checkForUpdates(true);
+    }
     if (!this.startupCompleted) {
       this.startupCompleted = true;
       await this.applyStartupPreferences();
@@ -631,12 +648,36 @@ class NookStore {
     }
   }
 
+  setCheckUpdatesOnStartup(enabled: boolean): void {
+    this.checkUpdatesOnStartup = enabled;
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem("nook.checkUpdatesOnStartup", String(enabled));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+
+  setReleaseChannel(channel: "stable" | "beta"): void {
+    this.releaseChannel = channel;
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem("nook.releaseChannel", channel);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+
   async checkForUpdates(silent = false): Promise<UpdateCheckDto | null> {
     if (this.checkingUpdate) return this.updateCheck;
     this.checkingUpdate = true;
+    this.updateCheckError = null;
     try {
       const result = await checkAppUpdate();
       this.updateCheck = result;
+      this.lastUpdateCheckAt = Date.now();
       if (!silent) {
         if (result.update_available) {
           this.showToast(`New version v${result.latest_version} available`);
@@ -646,8 +687,10 @@ class NookStore {
       }
       return result;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.updateCheckError = msg;
       if (!silent) {
-        this.showToast(err instanceof Error ? err.message : String(err), "error");
+        this.showToast(msg, "error");
       }
       return null;
     } finally {

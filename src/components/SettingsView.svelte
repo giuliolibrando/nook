@@ -8,6 +8,7 @@
   import FontFamilySelect from "./settings/FontFamilySelect.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
   import SegmentedControl from "./settings/SegmentedControl.svelte";
+  import SettingsAbout from "./settings/SettingsAbout.svelte";
   import SettingsClientsTools from "./settings/SettingsClientsTools.svelte";
   import SettingsNavIcon from "./settings/SettingsNavIcon.svelte";
   import SettingsOps from "./settings/SettingsOps.svelte";
@@ -21,7 +22,8 @@
     | "network"
     | "secrets"
     | "monitoring"
-    | "backup";
+    | "backup"
+    | "about";
 
   interface NavItem {
     id: SectionId;
@@ -70,6 +72,12 @@
       id: "backup",
       label: "Backup & Restore",
       keywords: "backup restore archive zip export import danger zone factory reset defaults",
+    },
+    {
+      id: "about",
+      label: "About & Updates",
+      keywords:
+        "about updates version check release notes changelog channel stable beta credits license github documentation",
     },
   ];
 
@@ -268,54 +276,6 @@
           <div class="nav-empty">No matching settings</div>
         {/if}
       </nav>
-    </div>
-
-    <div class="sidebar-footer">
-      <div class="footer-ver">
-        <span class="ver-label">Version {appVersion}</span>
-        {#if store.updateCheck?.update_available}
-          <button
-            type="button"
-            class="update-link"
-            title={`Open release v${store.updateCheck.latest_version}`}
-            onclick={() => {
-              if (store.updateCheck) {
-                void store.openReleaseUrl(store.updateCheck.release_url);
-              }
-            }}
-          >
-            <span class="update-dot" aria-hidden="true"></span>
-            <span>New version available</span>
-          </button>
-        {:else if store.updateCheck}
-          <span class="update-uptodate">Up to date</span>
-        {/if}
-      </div>
-      <button
-        type="button"
-        class="check-update-btn"
-        disabled={store.checkingUpdate}
-        onclick={() => void store.checkForUpdates(false)}
-      >
-        <svg
-          class={["update-spin-ico", store.checkingUpdate && "spinning"]}
-          viewBox="0 0 24 24"
-          width="15"
-          height="15"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-          <path d="M3 3v5h5" />
-          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
-          <path d="M16 16h5v5" />
-        </svg>
-        <span class="check-update-text">Check for<br />Updates</span>
-      </button>
     </div>
   </aside>
 
@@ -1070,8 +1030,10 @@
         <SettingsSecretsAgent bind:draft oncommit={() => void commitSettings()} />
       {:else if activeSection === "monitoring"}
         <SettingsOps section="monitoring" bind:draft oncommit={() => void commitSettings()} />
-      {:else}
+      {:else if activeSection === "backup"}
         <SettingsOps section="backup" bind:draft oncommit={() => void commitSettings()} />
+      {:else}
+        <SettingsAbout {appVersion} />
       {/if}
     </div>
   </div>
@@ -1210,113 +1172,6 @@
     font-size: 12px;
     color: var(--text-muted);
     text-align: center;
-  }
-
-  .sidebar-footer {
-    padding: 12px 12px;
-    border-top: 1px solid var(--border-subtle);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-
-  .footer-ver {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 3px;
-    min-width: 0;
-  }
-
-  .ver-label {
-    font-size: 12px;
-    color: var(--text-muted);
-    line-height: 1.25;
-  }
-
-  .update-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--status-green);
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 1.25;
-    cursor: pointer;
-    text-align: left;
-  }
-
-  .update-link:hover {
-    text-decoration: underline;
-  }
-
-  .update-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 999px;
-    background: var(--status-green);
-    flex-shrink: 0;
-  }
-
-  .update-uptodate {
-    font-size: 11px;
-    color: var(--text-muted);
-    opacity: 0.78;
-    line-height: 1.25;
-  }
-
-  .check-update-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 6px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-elevated);
-    color: var(--text-primary);
-    font-size: 11.5px;
-    font-weight: 500;
-    line-height: 1.15;
-    text-align: left;
-    flex-shrink: 0;
-    cursor: pointer;
-    transition: background-color 120ms ease, border-color 120ms ease;
-  }
-
-  .check-update-btn:hover:not(:disabled) {
-    background: var(--bg-hover);
-    border-color: var(--accent-blue);
-  }
-
-  .check-update-btn:disabled {
-    opacity: 0.6;
-    cursor: default;
-  }
-
-  .check-update-text {
-    white-space: nowrap;
-  }
-
-  .update-spin-ico {
-    flex-shrink: 0;
-    color: var(--text-secondary);
-  }
-
-  .update-spin-ico.spinning {
-    animation: update-spin 0.9s linear infinite;
-  }
-
-  @keyframes update-spin {
-    from {
-      transform: rotate(0deg);
-    }
-    to {
-      transform: rotate(360deg);
-    }
   }
 
   .settings-main {
