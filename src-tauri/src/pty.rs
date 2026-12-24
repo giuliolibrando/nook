@@ -762,6 +762,10 @@ impl PtyManager {
     }
 
     #[cfg(not(unix))]
+    #[expect(
+        clippy::unused_self,
+        reason = "same signature as the Unix version, which reads the session"
+    )]
     fn login_state(&self, _session_id: &str) -> Option<(bool, String)> {
         None
     }

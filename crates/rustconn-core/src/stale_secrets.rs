@@ -99,10 +99,11 @@ pub fn process_exists(pid: u32) -> bool {
     }
 }
 
+/// Whether process `pid` is this one. Other processes are not looked up on this
+/// platform, so the stale-file sweeps treat them as ended.
 #[cfg(not(unix))]
 #[must_use]
 pub fn process_exists(pid: u32) -> bool {
-    // On Windows only treat the current process as alive during stale-file sweeps.
     pid == 0 || pid == std::process::id()
 }
 

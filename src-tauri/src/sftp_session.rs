@@ -164,7 +164,7 @@ enum Target {
         connection_id: String,
     },
     /// A local `sftp-server`, without `ssh`.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     LocalServer {
         program: PathBuf,
         /// Kilobits per second.
@@ -238,7 +238,7 @@ impl SftpSession {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn local(program: PathBuf, speed_limit: Option<u32>) -> Self {
         Self::with_target(Target::LocalServer {
             program,
@@ -261,7 +261,7 @@ impl SftpSession {
             Target::Connection { cm, connection_id } => {
                 crate::sftp_browser::connection_initial_remote_path_with_cm(cm, connection_id)
             }
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             Target::LocalServer { .. } => None,
         }
     }
@@ -461,7 +461,7 @@ impl SftpSession {
                     (cmd, Some(login.secrets))
                 }
             }
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             Target::LocalServer {
                 program,
                 speed_limit,
