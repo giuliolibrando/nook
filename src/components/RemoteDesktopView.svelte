@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import {
     checkConnectionSecret,
     closeDesktopSession,
@@ -138,10 +138,16 @@
     }
   }
 
+  let lastVisibleSize = { width: 1280, height: 720 };
+
   function desiredViewportResolution(): { width: number; height: number } {
     const rect = viewportEl?.getBoundingClientRect();
-    const rawW = rect && rect.width >= 320 ? Math.floor(rect.width) : 1280;
-    const rawH = rect && rect.height >= 240 ? Math.floor(rect.height) : 720;
+    // A hidden tab measures nothing: it keeps the size it had on screen.
+    if (rect && rect.width > 0 && rect.height > 0) {
+      lastVisibleSize = { width: rect.width, height: rect.height };
+    }
+    const rawW = Math.floor(lastVisibleSize.width);
+    const rawH = Math.floor(lastVisibleSize.height);
     const width = Math.max(640, Math.min(4096, rawW)) & ~1;
     const height = Math.max(480, Math.min(2160, rawH)) & ~1;
     return { width, height };
@@ -189,11 +195,19 @@
   let reconnectResizeTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectingForResize = false;
 
+  /** When the window last changed size, to tell that the user has finished dragging its edge. */
+  let lastViewportChange = 0;
+
   function scheduleResizeReconnect(width: number, height: number): void {
     if (reconnectResizeTimer) clearTimeout(reconnectResizeTimer);
     reconnectResizeTimer = setTimeout(() => {
       reconnectResizeTimer = null;
-      if (!sessionId || phase !== "connected") return;
+      if (!sessionId || phase !== "connected" || !visible) return;
+      if (Date.now() - lastViewportChange < 1000) {
+        const size = desiredViewportResolution();
+        scheduleResizeReconnect(size.width, size.height);
+        return;
+      }
       reconnectingForResize = true;
       const oldSid = sessionId;
       sessionId = null;
@@ -220,7 +234,8 @@
         if (firstFrameRefreshTimer) clearTimeout(firstFrameRefreshTimer);
         firstFrameRefreshTimer = setTimeout(() => {
           firstFrameRefreshTimer = null;
-          if (!hasFrames && sessionId && phase === "connected") {
+          // Also after a first frame: servers often send a black one before the desktop is drawn.
+          if (sessionId && phase === "connected") {
             void desktopRefresh(sessionId);
           }
         }, 600);
@@ -288,6 +303,7 @@
         displayControlReady = false;
         rttMs = null;
         store.updateTabState(tab.id, { sessionId: undefined, status: "exited" });
+        void store.loadHistory();
         phase = wasConnected ? "disconnected" : "auth";
         break;
       }
@@ -376,7 +392,7 @@
     if (protocol === "rdp" && !displayControlReady) return;
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      if (!sessionId || phase !== "connected" || !autoResize) return;
+      if (!sessionId || phase !== "connected" || !autoResize || !visible) return;
       const { width, height } = desiredViewportResolution();
       if (Math.abs(width - fbWidth) < 8 && Math.abs(height - fbHeight) < 8) return;
       void desktopResize(sessionId, width, height, null);
@@ -581,6 +597,8 @@
 
     if (viewportEl) {
       resizeObserver = new ResizeObserver(() => {
+        if (!visible) return;
+        lastViewportChange = Date.now();
         if (phase === "connected" && autoResize) {
           scheduleDynamicResize();
         }
@@ -626,6 +644,11 @@
       }
     });
   }
+
+  // The window may have changed size while this tab was hidden.
+  $effect(() => {
+    if (visible && phase === "connected") untrack(scheduleDynamicResize);
+  });
 
   $effect(() => {
     const req = store.focusRequest;
