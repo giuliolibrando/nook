@@ -1097,7 +1097,7 @@ mod tests {
         [dir, std::env::temp_dir()]
             .iter()
             .filter_map(|dir| std::fs::read_dir(dir).ok())
-            .flat_map(|entries| entries.flatten())
+            .flat_map(std::iter::Iterator::flatten)
             .filter(|e| {
                 let name = e.file_name();
                 let name = name.to_string_lossy();
