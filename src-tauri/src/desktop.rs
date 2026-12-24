@@ -548,6 +548,26 @@ impl DesktopManager {
         }
         Ok(())
     }
+
+    /// Gracefully disconnects every active RDP/VNC session on application exit.
+    pub(crate) fn close_all(&self) {
+        let handles: Vec<DesktopSender> = {
+            let Ok(mut guard) = self.sessions.lock() else {
+                return;
+            };
+            guard.drain().map(|(_, h)| h).collect()
+        };
+        for sender in handles {
+            match sender {
+                DesktopSender::Rdp { tx, .. } => {
+                    let _ = tx.send(RdpClientCommand::Disconnect);
+                }
+                DesktopSender::Vnc { tx, .. } => {
+                    let _ = tx.try_send(VncClientCommand::Disconnect);
+                }
+            }
+        }
+    }
 }
 
 fn non_empty_trimmed(value: Option<String>) -> Option<String> {

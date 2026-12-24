@@ -188,6 +188,19 @@ impl MonitoringManager {
             h.stop().await;
         }
     }
+
+    /// Stops every active host metrics collector (and its ControlMaster SSH process) on app exit.
+    pub(crate) async fn stop_all(&self) {
+        let handles: Vec<CollectorHandle> = {
+            let Ok(mut guard) = self.collectors.lock() else {
+                return;
+            };
+            guard.drain().map(|(_, h)| h).collect()
+        };
+        for h in handles {
+            h.stop().await;
+        }
+    }
 }
 
 fn metrics_event_to_dto(ev: MetricsEvent) -> MonitoringEventDto {

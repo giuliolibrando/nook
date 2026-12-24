@@ -1361,6 +1361,40 @@ async fn run_import_source_cmd(
         .map_err(|e| format!("Import task failed: {e}"))?
 }
 
+/// Removes any askpass or tunnel secret files owned by the current process PID.
+pub(crate) fn remove_own_secret_files_in(dir: &std::path::Path, pid: u32) {
+    let prefixes = [
+        format!("rustconn-askpass-secret-{pid}-"),
+        format!("rc-tun-secret-{pid}-"),
+    ];
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if prefixes.iter().any(|p| name_str.starts_with(p)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn cleanup_all_runtime_resources(app_handle: &AppHandle) {
+    if let Some(pty) = app_handle.try_state::<PtyManager>() {
+        pty.close_all();
+    }
+    if let Some(desktop) = app_handle.try_state::<DesktopManager>() {
+        desktop.close_all();
+    }
+    if let Some(monitoring) = app_handle.try_state::<MonitoringManager>() {
+        tauri::async_runtime::block_on(monitoring.stop_all());
+    }
+    if let Some(dir) = rustconn_core::secret_file_dir() {
+        remove_own_secret_files_in(&dir, std::process::id());
+    }
+    remove_own_secret_files_in(&std::env::temp_dir(), std::process::id());
+}
+
 /// Boots the Nook Tauri application.
 ///
 /// # Panics
@@ -1371,6 +1405,10 @@ async fn run_import_source_cmd(
 )]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let started_at = std::time::SystemTime::now();
+    rustconn_core::stale_secrets::sweep_dead_owner_files();
+    rustconn_core::stale_secrets::sweep_gui_owned_files(started_at);
+
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -1504,6 +1542,14 @@ pub fn run() {
             export_text_file_cmd,
             run_import_source_cmd,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Nook");
+        .build(tauri::generate_context!())
+        .expect("error while building Nook")
+        .run(|app_handle, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                cleanup_all_runtime_resources(app_handle);
+            }
+        });
 }

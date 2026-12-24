@@ -1406,3 +1406,34 @@ fn corrupted_config_files_are_never_overwritten() {
         bad_history_bytes
     );
 }
+
+#[test]
+fn own_secret_files_cleanup_removes_only_matching_pid_files() {
+    let tmp = TempConfigDir::new("p0_02_secret_cleanup");
+    let pid = 42424_u32;
+    let askpass_mine = tmp
+        .path
+        .join(format!("rustconn-askpass-secret-{pid}-{}", Uuid::new_v4()));
+    let tunnel_mine = tmp
+        .path
+        .join(format!("rc-tun-secret-{pid}-{}", Uuid::new_v4()));
+    let askpass_other = tmp
+        .path
+        .join(format!("rustconn-askpass-secret-99999-{}", Uuid::new_v4()));
+    let unrelated = tmp.path.join("notes.txt");
+
+    fs::write(&askpass_mine, b"secret1").expect("write askpass_mine");
+    fs::write(&tunnel_mine, b"secret2").expect("write tunnel_mine");
+    fs::write(&askpass_other, b"secret3").expect("write askpass_other");
+    fs::write(&unrelated, b"keep").expect("write unrelated");
+
+    crate::remove_own_secret_files_in(&tmp.path, pid);
+
+    assert!(!askpass_mine.exists(), "own askpass file must be removed");
+    assert!(!tunnel_mine.exists(), "own tunnel file must be removed");
+    assert!(
+        askpass_other.exists(),
+        "other-PID askpass file must not be touched by own-PID cleanup"
+    );
+    assert!(unrelated.exists(), "unrelated files must remain untouched");
+}

@@ -167,6 +167,10 @@ pub(crate) struct SpawnedSession {
 
 const MAX_SHARED_BUFFER_BYTES: usize = 128 * 1024;
 
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "MCP terminal sharing bridge is Unix-only")
+)]
 #[derive(Debug, Clone)]
 struct SharedSessionMeta {
     name: String,
@@ -179,6 +183,10 @@ struct PtySession {
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
     cleanup_paths: Vec<PathBuf>,
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "MCP shared output buffer is read on Unix only")
+    )]
     output_buffer: Arc<Mutex<String>>,
     share: Option<SharedSessionMeta>,
 }
@@ -218,6 +226,8 @@ fn spawn_pty_reader_thread(
         .spawn(move || {
             let mut buf = [0u8; 4096];
             let mut at_line_start = true;
+            let mut secrets_cleaned = thread_cleanup.is_empty();
+            let mut auth_settled_at: Option<std::time::Instant> = None;
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
@@ -232,6 +242,30 @@ fn spawn_pty_reader_thread(
                             );
                         }
                         append_shared_output(&output_buffer, &buf[..n]);
+                        if !secrets_cleaned {
+                            let stripped = strip_ansi_bytes(&buf[..n]);
+                            let text = String::from_utf8_lossy(&stripped);
+                            let trimmed = text.trim();
+                            let looks_pre_auth = trimmed.is_empty()
+                                || trimmed.starts_with("Warning:")
+                                || trimmed.starts_with("Trying ")
+                                || trimmed.starts_with("Connected to ")
+                                || rustconn_core::looks_like_password_prompt(trimmed);
+                            if !looks_pre_auth {
+                                let settled =
+                                    auth_settled_at.get_or_insert_with(std::time::Instant::now);
+                                if settled.elapsed() >= std::time::Duration::from_secs(2)
+                                    || trimmed.contains("Last login")
+                                    || trimmed.ends_with('$')
+                                    || trimmed.ends_with('#')
+                                    || trimmed.ends_with('%')
+                                    || trimmed.ends_with('>')
+                                {
+                                    cleanup_secret_files(&thread_cleanup);
+                                    secrets_cleaned = true;
+                                }
+                            }
+                        }
                         let encoded = BASE64.encode(&buf[..n]);
                         let _ = app.emit(
                             "pty:data",
@@ -248,7 +282,9 @@ fn spawn_pty_reader_thread(
                 let _ = writeln!(lw, "\n=== Session ended at {stamp} ===");
                 let _ = lw.flush();
             }
-            cleanup_secret_files(&thread_cleanup);
+            if !secrets_cleaned {
+                cleanup_secret_files(&thread_cleanup);
+            }
             let _ = app.emit(
                 "pty:exit",
                 PtyExitEvent {
@@ -511,6 +547,21 @@ impl PtyManager {
             cleanup_secret_files(&session.cleanup_paths);
         }
         Ok(())
+    }
+
+    /// Terminates all active PTY sessions and deletes every tracked askpass/tunnel secret file.
+    pub(crate) fn close_all(&self) {
+        let drained: Vec<PtySession> = {
+            let Ok(mut guard) = self.sessions.lock() else {
+                return;
+            };
+            guard.drain().map(|(_, s)| s).collect()
+        };
+        for mut session in drained {
+            let _ = session.child.kill();
+            let _ = session.child.wait();
+            cleanup_secret_files(&session.cleanup_paths);
+        }
     }
 
     /// Updates MCP sharing state (`none`, `read_only`, `read_write`) for a live PTY session.

@@ -34,6 +34,10 @@ enum ApprovalDecision {
 }
 
 /// Payload emitted on the `mcp:approval-request` event for the frontend approval dialog.
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "MCP approval events are emitted on Unix only")
+)]
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct McpApprovalRequestEvent {
     pub(crate) request_id: String,
