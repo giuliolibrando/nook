@@ -31,6 +31,8 @@ mod pty;
 mod session_record;
 mod settings_ext;
 mod sftp_browser;
+mod sftp_session;
+mod sftp_transfer;
 mod terminal_share_bridge;
 mod vault;
 mod web_probe;
@@ -84,10 +86,14 @@ use settings_ext::{
     restore_settings_archive, save_workspaces_json, set_keybinding_override, start_ssh_agent,
 };
 use sftp_browser::{
-    DirListingDto, chmod_local, chmod_remote, delete_local, delete_remote, download_from_remote,
-    list_local_dir, list_remote_dir, mkdir_local, mkdir_remote, open_external_url, open_local_path,
-    open_remote_file, read_local_file, read_remote_file, rename_local, rename_remote,
-    upload_to_remote, write_local_file, write_remote_file,
+    DirListingDto, chmod_local, chmod_remote, delete_local, list_local_dir, list_remote_dir,
+    mkdir_local, mkdir_remote, open_external_url, open_local_path, open_remote_file,
+    read_local_file, read_remote_file, rename_local, rename_remote, write_local_file,
+    write_remote_file,
+};
+use sftp_session::SftpSessions;
+use sftp_transfer::{
+    Direction, TransferItem, TransferProgressDto, TransferResultDto, delete_remote, transfer,
 };
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, State};
@@ -1131,67 +1137,103 @@ fn sftp_rename_local_cmd(old_path: String, new_path: String) -> Result<(), Strin
 /// Lists a remote directory over SFTP for the right pane.
 #[tauri::command]
 async fn sftp_list_remote_cmd(
+    sessions: State<'_, SftpSessions>,
     vault: State<'_, VaultState>,
+    browser_id: String,
     connection_id: String,
     path: Option<String>,
 ) -> Result<DirListingDto, String> {
-    list_remote_dir(&vault, &connection_id, path).await
+    let session = sessions.get(&browser_id, &connection_id)?;
+    list_remote_dir(&session, &vault, path).await
 }
 
-/// Uploads a local file or folder to the remote host over SFTP.
+/// Copies the selected files and folders to or from the server, reporting progress.
 #[tauri::command]
-async fn sftp_upload_cmd(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a field of the request the frontend sends"
+)]
+async fn sftp_transfer_cmd(
+    sessions: State<'_, SftpSessions>,
     vault: State<'_, VaultState>,
+    browser_id: String,
     connection_id: String,
-    local_path: String,
-    remote_dir: String,
-    is_dir: bool,
-) -> Result<String, String> {
-    upload_to_remote(&vault, &connection_id, &local_path, &remote_dir, is_dir).await
+    transfer_id: String,
+    direction: Direction,
+    items: Vec<TransferItem>,
+    dest_dir: String,
+    on_progress: Channel<TransferProgressDto>,
+) -> Result<TransferResultDto, String> {
+    let session = sessions.get(&browser_id, &connection_id)?;
+    let report = |progress| {
+        let _ = on_progress.send(progress);
+    };
+    transfer(
+        &session,
+        &vault,
+        &transfer_id,
+        direction,
+        items,
+        &dest_dir,
+        report,
+    )
+    .await
 }
 
-/// Downloads a remote file or folder into a local directory over SFTP.
+/// Stops a running transfer. Returns whether there was one.
 #[tauri::command]
-async fn sftp_download_cmd(
-    vault: State<'_, VaultState>,
-    connection_id: String,
-    remote_path: String,
-    local_dir: String,
-    is_dir: bool,
-) -> Result<String, String> {
-    download_from_remote(&vault, &connection_id, &remote_path, &local_dir, is_dir).await
+fn sftp_cancel_transfer_cmd(sessions: State<'_, SftpSessions>, transfer_id: String) -> bool {
+    sessions.cancel_transfer(&transfer_id)
+}
+
+/// Ends the connection of an SFTP browser that was closed.
+#[tauri::command]
+async fn sftp_close_cmd(
+    sessions: State<'_, SftpSessions>,
+    browser_id: String,
+) -> Result<(), String> {
+    sessions.close(&browser_id).await;
+    Ok(())
 }
 
 /// Creates a remote directory via SFTP.
 #[tauri::command]
 async fn sftp_mkdir_remote_cmd(
+    sessions: State<'_, SftpSessions>,
     vault: State<'_, VaultState>,
+    browser_id: String,
     connection_id: String,
     remote_path: String,
 ) -> Result<(), String> {
-    mkdir_remote(&vault, &connection_id, &remote_path).await
+    let session = sessions.get(&browser_id, &connection_id)?;
+    mkdir_remote(&session, &vault, &remote_path).await
 }
 
-/// Deletes a remote file or empty directory via SFTP.
+/// Deletes files and folders on the server.
 #[tauri::command]
 async fn sftp_delete_remote_cmd(
+    sessions: State<'_, SftpSessions>,
     vault: State<'_, VaultState>,
+    browser_id: String,
     connection_id: String,
-    remote_path: String,
-    is_dir: bool,
+    items: Vec<TransferItem>,
 ) -> Result<(), String> {
-    delete_remote(&vault, &connection_id, &remote_path, is_dir).await
+    let session = sessions.get(&browser_id, &connection_id)?;
+    delete_remote(&session, &vault, &items).await
 }
 
 /// Renames a remote file or directory via SFTP.
 #[tauri::command]
 async fn sftp_rename_remote_cmd(
+    sessions: State<'_, SftpSessions>,
     vault: State<'_, VaultState>,
+    browser_id: String,
     connection_id: String,
     old_path: String,
     new_path: String,
 ) -> Result<(), String> {
-    rename_remote(&vault, &connection_id, &old_path, &new_path).await
+    let session = sessions.get(&browser_id, &connection_id)?;
+    rename_remote(&session, &vault, &old_path, &new_path).await
 }
 
 /// Reads a local UTF-8 text file for inline View / Edit.
@@ -1221,43 +1263,55 @@ fn sftp_chmod_local_cmd(path: String, mode_octal: String) -> Result<(), String> 
 /// Reads a remote UTF-8 text file via SFTP for inline View / Edit.
 #[tauri::command]
 async fn sftp_read_remote_file_cmd(
+    sessions: State<'_, SftpSessions>,
     vault: State<'_, VaultState>,
+    browser_id: String,
     connection_id: String,
     remote_path: String,
 ) -> Result<String, String> {
-    read_remote_file(&vault, &connection_id, &remote_path).await
+    let session = sessions.get(&browser_id, &connection_id)?;
+    read_remote_file(&session, &vault, &remote_path).await
 }
 
 /// Writes UTF-8 text content back to a remote file via SFTP.
 #[tauri::command]
 async fn sftp_write_remote_file_cmd(
+    sessions: State<'_, SftpSessions>,
     vault: State<'_, VaultState>,
+    browser_id: String,
     connection_id: String,
     remote_path: String,
     content: String,
 ) -> Result<(), String> {
-    write_remote_file(&vault, &connection_id, &remote_path, &content).await
+    let session = sessions.get(&browser_id, &connection_id)?;
+    write_remote_file(&session, &vault, &remote_path, &content).await
 }
 
 /// Downloads a remote file to a temp folder and opens it with the OS default application.
 #[tauri::command]
 async fn sftp_open_remote_cmd(
+    sessions: State<'_, SftpSessions>,
     vault: State<'_, VaultState>,
+    browser_id: String,
     connection_id: String,
     remote_path: String,
 ) -> Result<String, String> {
-    open_remote_file(&vault, &connection_id, &remote_path).await
+    let session = sessions.get(&browser_id, &connection_id)?;
+    open_remote_file(&session, &vault, &remote_path).await
 }
 
 /// Updates POSIX permissions on a remote path via SFTP `chmod`.
 #[tauri::command]
 async fn sftp_chmod_remote_cmd(
+    sessions: State<'_, SftpSessions>,
     vault: State<'_, VaultState>,
+    browser_id: String,
     connection_id: String,
     remote_path: String,
     mode_octal: String,
 ) -> Result<(), String> {
-    chmod_remote(&vault, &connection_id, &remote_path, &mode_octal).await
+    let session = sessions.get(&browser_id, &connection_id)?;
+    chmod_remote(&session, &vault, &remote_path, &mode_octal).await
 }
 
 /// Opens a validated `http://` or `https://` URL in the system default browser.
@@ -1743,6 +1797,41 @@ fn quit_app_cmd(app: AppHandle) {
     app.exit(0);
 }
 
+/// Puts the exit off until the SFTP browsers are closed. Their transfers hand results to the page
+/// through the main thread, so it cannot wait for them itself.
+fn close_sftp_sessions_then_exit(
+    app_handle: &AppHandle,
+    api: &tauri::ExitRequestApi,
+    code: Option<i32>,
+) -> bool {
+    // An exit that restarts Nook cannot be put off.
+    if code == Some(tauri::RESTART_EXIT_CODE) || !app_handle.state::<SftpSessions>().any_open() {
+        return false;
+    }
+    api.prevent_exit();
+    let app = app_handle.clone();
+    tauri::async_runtime::spawn(async move {
+        app.state::<SftpSessions>().close_all().await;
+        app.exit(code.unwrap_or(0));
+    });
+    true
+}
+
+/// Closes the SFTP browsers that are still open when the exit cannot be put off.
+fn close_sftp_sessions_blocking(app_handle: &AppHandle) {
+    if !app_handle.state::<SftpSessions>().any_open() {
+        return;
+    }
+    let (done, closed) = std::sync::mpsc::channel();
+    let app = app_handle.clone();
+    tauri::async_runtime::spawn(async move {
+        app.state::<SftpSessions>().close_all().await;
+        let _ = done.send(());
+    });
+    // Not `block_on` with a timeout: a task that waits for the main thread can hold up the timers.
+    let _ = closed.recv_timeout(sftp_session::CLOSE_TIMEOUT);
+}
+
 fn cleanup_all_runtime_resources(app_handle: &AppHandle) {
     if let Some(pty) = app_handle.try_state::<PtyManager>() {
         pty.close_all();
@@ -1750,6 +1839,7 @@ fn cleanup_all_runtime_resources(app_handle: &AppHandle) {
     if let Some(desktop) = app_handle.try_state::<DesktopManager>() {
         desktop.close_all();
     }
+    close_sftp_sessions_blocking(app_handle);
     if let Some(monitoring) = app_handle.try_state::<MonitoringManager>() {
         tauri::async_runtime::block_on(monitoring.stop_all());
     }
@@ -1842,6 +1932,7 @@ pub fn run() {
         })
         .manage(DesktopManager::new())
         .manage(VaultState::new())
+        .manage(SftpSessions::default())
         .manage(MonitoringManager::new())
         .invoke_handler(tauri::generate_handler![
             get_inventory,
@@ -1906,8 +1997,9 @@ pub fn run() {
             sftp_delete_local_cmd,
             sftp_rename_local_cmd,
             sftp_list_remote_cmd,
-            sftp_upload_cmd,
-            sftp_download_cmd,
+            sftp_transfer_cmd,
+            sftp_cancel_transfer_cmd,
+            sftp_close_cmd,
             sftp_mkdir_remote_cmd,
             sftp_delete_remote_cmd,
             sftp_rename_remote_cmd,
@@ -1969,13 +2061,14 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nook")
-        .run(|app_handle, event| {
-            if matches!(
-                event,
-                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-            ) {
-                cleanup_all_runtime_resources(app_handle);
+        .run(|app_handle, event| match event {
+            tauri::RunEvent::ExitRequested { api, code, .. } => {
+                if !close_sftp_sessions_then_exit(app_handle, &api, code) {
+                    cleanup_all_runtime_resources(app_handle);
+                }
             }
+            tauri::RunEvent::Exit => cleanup_all_runtime_resources(app_handle),
+            _ => {}
         });
 }
 

@@ -425,8 +425,8 @@ async fn live_docker_sftp_crud_with_askpass() {
 
     let batch = format!(
         "mkdir nook_e2e_dir\nput {} nook_e2e_dir/hello.txt\nrename nook_e2e_dir/hello.txt nook_e2e_dir/renamed.txt\ncd nook_e2e_dir\npwd\nls -la\ncd ..\nget nook_e2e_dir/renamed.txt {}\nrm nook_e2e_dir/renamed.txt\nrmdir nook_e2e_dir\n",
-        quote_sftp_arg(&upload_src.display().to_string()),
-        quote_sftp_arg(&download_dest.display().to_string()),
+        quote_sftp_arg(&upload_src.display().to_string()).unwrap(),
+        quote_sftp_arg(&download_dest.display().to_string()).unwrap(),
     );
 
     let mut cmd = Command::new("sftp");

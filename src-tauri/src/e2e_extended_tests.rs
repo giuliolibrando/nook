@@ -34,6 +34,15 @@ use tokio::process::Command;
 
 use crate::importers::execute_importer;
 use crate::sftp_browser::{parse_sftp_ls_output, quote_sftp_arg};
+use crate::sftp_transfer::TransferItem;
+
+fn selected(path: &str, is_dir: bool) -> TransferItem {
+    TransferItem {
+        path: path.to_string(),
+        is_dir,
+        size: 0,
+    }
+}
 
 fn unique_temp_dir(prefix: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
@@ -721,8 +730,8 @@ async fn live_docker_proxyjump_ssh_sftp_and_monitoring() {
 
     let batch = format!(
         "mkdir jump_dir\nput {} jump_dir/jump.txt\ncd jump_dir\npwd\nls -la\ncd ..\nget jump_dir/jump.txt {}\nrm jump_dir/jump.txt\nrmdir jump_dir\n",
-        quote_sftp_arg(&src.display().to_string()),
-        quote_sftp_arg(&dst.display().to_string()),
+        quote_sftp_arg(&src.display().to_string()).unwrap(),
+        quote_sftp_arg(&dst.display().to_string()).unwrap(),
     );
 
     let mut sftp = Command::new("sftp")
@@ -864,10 +873,9 @@ async fn live_docker_sftp_browser_module_and_ssh_tools_end_to_end() {
     use tokio::process::Command;
 
     use crate::inventory::resolve_connection_tool_launch_with_cm;
-    use crate::sftp_browser::{
-        delete_remote_with_cm, download_from_remote_with_cm, list_remote_dir_with_cm,
-        mkdir_remote_with_cm, rename_remote_with_cm, upload_to_remote_with_cm,
-    };
+    use crate::sftp_browser::{list_remote_dir, mkdir_remote, rename_remote};
+    use crate::sftp_session::SftpSession;
+    use crate::sftp_transfer::{Direction, delete_remote, transfer};
     use crate::vault::VaultState;
 
     let tmp_dir = unique_temp_dir("live-sftp-tools");
@@ -903,33 +911,36 @@ async fn live_docker_sftp_browser_module_and_ssh_tools_end_to_end() {
 
     let vault = VaultState::new();
 
+    let session = SftpSession::new(cm.clone(), &conn_id);
+
     // 1. Live `sftp_browser`: list home -> mkdir with spaces -> upload file with spaces -> list -> rename -> download -> delete
-    let home = list_remote_dir_with_cm(&cm, &vault, &conn_id, None)
+    let home = list_remote_dir(&session, &vault, None)
         .await
         .expect("list_remote_dir home");
     assert!(!home.path.is_empty());
 
     let remote_dir = format!("/tmp/nook sftp {}", &uuid::Uuid::new_v4().to_string()[..6]);
-    mkdir_remote_with_cm(&cm, &vault, &conn_id, &remote_dir)
+    mkdir_remote(&session, &vault, &remote_dir)
         .await
         .expect("mkdir_remote with spaces");
 
     let local_src = tmp_dir.join("hello world.txt");
     std::fs::write(&local_src, "NOOK_SFTP_SPACES_PAYLOAD_2026\n").expect("write local src");
 
-    let uploaded = upload_to_remote_with_cm(
-        &cm,
+    let uploaded = format!("{remote_dir}/hello world.txt");
+    transfer(
+        &session,
         &vault,
-        &conn_id,
-        &local_src.display().to_string(),
+        "test",
+        Direction::Upload,
+        vec![selected(&local_src.display().to_string(), false)],
         &remote_dir,
-        false,
+        |_| {},
     )
     .await
     .expect("upload_to_remote");
-    assert!(uploaded.ends_with("hello world.txt"));
 
-    let listed = list_remote_dir_with_cm(&cm, &vault, &conn_id, Some(remote_dir.clone()))
+    let listed = list_remote_dir(&session, &vault, Some(remote_dir.clone()))
         .await
         .expect("list_remote_dir subdir");
     assert!(
@@ -939,19 +950,21 @@ async fn live_docker_sftp_browser_module_and_ssh_tools_end_to_end() {
     );
 
     let renamed_remote = format!("{remote_dir}/renamed file.txt");
-    rename_remote_with_cm(&cm, &vault, &conn_id, &uploaded, &renamed_remote)
+    rename_remote(&session, &vault, &uploaded, &renamed_remote)
         .await
         .expect("rename_remote");
 
     let dl_dir = tmp_dir.join("downloads");
     std::fs::create_dir_all(&dl_dir).expect("create dl_dir");
-    let dl_path = download_from_remote_with_cm(
-        &cm,
+    let dl_path = dl_dir.join("renamed file.txt");
+    transfer(
+        &session,
         &vault,
-        &conn_id,
-        &renamed_remote,
+        "test",
+        Direction::Download,
+        vec![selected(&renamed_remote, false)],
         &dl_dir.display().to_string(),
-        false,
+        |_| {},
     )
     .await
     .expect("download_from_remote");
@@ -960,10 +973,10 @@ async fn live_docker_sftp_browser_module_and_ssh_tools_end_to_end() {
         "NOOK_SFTP_SPACES_PAYLOAD_2026\n"
     );
 
-    delete_remote_with_cm(&cm, &vault, &conn_id, &renamed_remote, false)
+    delete_remote(&session, &vault, &[selected(&renamed_remote, false)])
         .await
         .expect("delete remote file");
-    delete_remote_with_cm(&cm, &vault, &conn_id, &remote_dir, true)
+    delete_remote(&session, &vault, &[selected(&remote_dir, true)])
         .await
         .expect("delete remote dir");
 
@@ -1129,7 +1142,8 @@ async fn live_docker_vault_askpass_sftp_and_ssh_key_deploy() {
 
     use crate::conn_detail::test_host_port;
     use crate::inventory::resolve_connection_tool_launch_with_cm;
-    use crate::sftp_browser::list_remote_dir_with_cm;
+    use crate::sftp_browser::list_remote_dir;
+    use crate::sftp_session::SftpSession;
     use crate::vault::VaultState;
 
     let tmp_dir = unique_temp_dir("live-vault-sftp");
@@ -1200,8 +1214,10 @@ async fn live_docker_vault_askpass_sftp_and_ssh_key_deploy() {
         .await
         .expect("store host password in vault");
 
+    let session = SftpSession::new(cm.clone(), &conn_id);
+
     // 4. Live `sftp_browser` MUST pull password from VaultState -> SSH_ASKPASS -> sftp -o BatchMode=no
-    let listing = list_remote_dir_with_cm(&cm, &vault, &conn_id, None)
+    let listing = list_remote_dir(&session, &vault, None)
         .await
         .expect("vault-backed SSH_ASKPASS SFTP listing must succeed");
     assert!(!listing.path.is_empty());
@@ -1337,10 +1353,9 @@ async fn live_docker_sftp_recursive_dir_transfer_and_remote_edit() {
     };
 
     use crate::inventory::resolve_connection_tool_launch_with_cm;
-    use crate::sftp_browser::{
-        download_from_remote_with_cm, list_remote_dir_with_cm, mkdir_remote_with_cm,
-        upload_to_remote_with_cm,
-    };
+    use crate::sftp_browser::{list_remote_dir, mkdir_remote};
+    use crate::sftp_session::SftpSession;
+    use crate::sftp_transfer::{Direction, transfer};
     use crate::vault::VaultState;
 
     let tmp_dir = unique_temp_dir("live-sftp-rec");
@@ -1376,6 +1391,8 @@ async fn live_docker_sftp_recursive_dir_transfer_and_remote_edit() {
 
     let vault = VaultState::new();
 
+    let session = SftpSession::new(cm.clone(), &conn_id);
+
     // 1. Prepare a local nested directory with spaces in filenames
     let local_tree = tmp_dir.join("bundle dir");
     std::fs::create_dir_all(local_tree.join("sub")).expect("create local tree");
@@ -1383,23 +1400,25 @@ async fn live_docker_sftp_recursive_dir_transfer_and_remote_edit() {
     std::fs::write(local_tree.join("sub/nested.txt"), "NESTED_CONTENT_99\n").expect("write nested");
 
     let remote_base = format!("/tmp/nook-rec-{}", &uuid::Uuid::new_v4().to_string()[..6]);
-    mkdir_remote_with_cm(&cm, &vault, &conn_id, &remote_base)
+    mkdir_remote(&session, &vault, &remote_base)
         .await
         .expect("mkdir remote base");
 
     // 2. Recursive directory upload (`is_dir = true`)
-    let uploaded_dir = upload_to_remote_with_cm(
-        &cm,
+    let uploaded_dir = format!("{remote_base}/bundle dir");
+    transfer(
+        &session,
         &vault,
-        &conn_id,
-        &local_tree.display().to_string(),
+        "test",
+        Direction::Upload,
+        vec![selected(&local_tree.display().to_string(), true)],
         &remote_base,
-        true,
+        |_| {},
     )
     .await
     .expect("recursive upload_to_remote (is_dir = true)");
 
-    let remote_entries = list_remote_dir_with_cm(&cm, &vault, &conn_id, Some(uploaded_dir.clone()))
+    let remote_entries = list_remote_dir(&session, &vault, Some(uploaded_dir.clone()))
         .await
         .expect("list uploaded remote dir");
     assert!(
@@ -1422,18 +1441,19 @@ async fn live_docker_sftp_recursive_dir_transfer_and_remote_edit() {
     // 3. Recursive directory download (`is_dir = true`)
     let dl_root = tmp_dir.join("dl");
     std::fs::create_dir_all(&dl_root).expect("create dl root");
-    let dl_dir = download_from_remote_with_cm(
-        &cm,
+    let dl_path = dl_root.join("bundle dir");
+    transfer(
+        &session,
         &vault,
-        &conn_id,
-        &uploaded_dir,
+        "test",
+        Direction::Download,
+        vec![selected(&uploaded_dir, true)],
         &dl_root.display().to_string(),
-        true,
+        |_| {},
     )
     .await
     .expect("recursive download_from_remote (is_dir = true)");
 
-    let dl_path = PathBuf::from(&dl_dir);
     assert_eq!(
         std::fs::read_to_string(dl_path.join("root note.txt")).expect("read dl root note"),
         "ROOT_CONTENT_42\n"

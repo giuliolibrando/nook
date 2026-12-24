@@ -5,8 +5,8 @@ import type {
   ClientsToolsDto,
   CloudSyncStatusDto,
   ConnectionDetailDto,
-  ConnectionToolKind,
   ConnectionSecretInfoDto,
+  ConnectionToolKind,
   CopyPasswordResultDto,
   CreateDynamicGroupInput,
   DesktopEvent,
@@ -22,9 +22,9 @@ import type {
   KeybindingGroupDto,
   McpApprovalRequestEvent,
   MonitoringEventDto,
-  RevealedSecretDto,
   PtyDataEvent,
   PtyExitEvent,
+  RevealedSecretDto,
   SaveConnectionDetailResult,
   SaveConnectionInput,
   SaveScriptInput,
@@ -34,10 +34,15 @@ import type {
   ScriptDto,
   SessionLogsDto,
   SettingsDto,
-  SshHostKeyCheckDto,
+  SftpBrowserRef,
+  SftpDirection,
+  SftpItem,
+  SftpTransferProgressDto,
+  SftpTransferResultDto,
   SnippetDto,
   SpawnedSession,
   SshAgentInfoDto,
+  SshHostKeyCheckDto,
   StartedDesktopSession,
   TerminalThemePaletteDto,
   UpdateCheckDto,
@@ -582,48 +587,58 @@ export async function sftpRenameLocal(oldPath: string, newPath: string): Promise
 }
 
 export async function sftpListRemote(
-  connectionId: string,
+  browser: SftpBrowserRef,
   path: string | null = null,
 ): Promise<DirListingDto> {
-  return invoke<DirListingDto>("sftp_list_remote_cmd", { connectionId, path });
+  return invoke<DirListingDto>("sftp_list_remote_cmd", { ...browser, path });
 }
 
-export async function sftpUpload(
-  connectionId: string,
-  localPath: string,
-  remoteDir: string,
-  isDir: boolean,
-): Promise<string> {
-  return invoke<string>("sftp_upload_cmd", { connectionId, localPath, remoteDir, isDir });
+/** Copies files and folders into `destDir` on the other side, reporting progress. */
+export async function sftpTransfer(
+  browser: SftpBrowserRef,
+  transferId: string,
+  direction: SftpDirection,
+  items: SftpItem[],
+  destDir: string,
+  onProgress: (progress: SftpTransferProgressDto) => void,
+): Promise<SftpTransferResultDto> {
+  return invoke<SftpTransferResultDto>("sftp_transfer_cmd", {
+    ...browser,
+    transferId,
+    direction,
+    items,
+    destDir,
+    onProgress: new Channel<SftpTransferProgressDto>(onProgress),
+  });
 }
 
-export async function sftpDownload(
-  connectionId: string,
-  remotePath: string,
-  localDir: string,
-  isDir: boolean,
-): Promise<string> {
-  return invoke<string>("sftp_download_cmd", { connectionId, remotePath, localDir, isDir });
+/** Stops a running transfer. The files copied until then stay. */
+export async function sftpCancelTransfer(transferId: string): Promise<boolean> {
+  return invoke<boolean>("sftp_cancel_transfer_cmd", { transferId });
 }
 
-export async function sftpMkdirRemote(connectionId: string, remotePath: string): Promise<void> {
-  return invoke<void>("sftp_mkdir_remote_cmd", { connectionId, remotePath });
+/** Ends the connection of an SFTP browser. It cannot be used again. */
+export async function sftpClose(browserId: string): Promise<void> {
+  return invoke<void>("sftp_close_cmd", { browserId });
+}
+
+export async function sftpMkdirRemote(browser: SftpBrowserRef, remotePath: string): Promise<void> {
+  return invoke<void>("sftp_mkdir_remote_cmd", { ...browser, remotePath });
 }
 
 export async function sftpDeleteRemote(
-  connectionId: string,
-  remotePath: string,
-  isDir: boolean,
+  browser: SftpBrowserRef,
+  items: SftpItem[],
 ): Promise<void> {
-  return invoke<void>("sftp_delete_remote_cmd", { connectionId, remotePath, isDir });
+  return invoke<void>("sftp_delete_remote_cmd", { ...browser, items });
 }
 
 export async function sftpRenameRemote(
-  connectionId: string,
+  browser: SftpBrowserRef,
   oldPath: string,
   newPath: string,
 ): Promise<void> {
-  return invoke<void>("sftp_rename_remote_cmd", { connectionId, oldPath, newPath });
+  return invoke<void>("sftp_rename_remote_cmd", { ...browser, oldPath, newPath });
 }
 
 export async function sftpReadLocalFile(path: string): Promise<string> {
@@ -643,33 +658,33 @@ export async function sftpChmodLocal(path: string, modeOctal: string): Promise<v
 }
 
 export async function sftpReadRemoteFile(
-  connectionId: string,
+  browser: SftpBrowserRef,
   remotePath: string,
 ): Promise<string> {
-  return invoke<string>("sftp_read_remote_file_cmd", { connectionId, remotePath });
+  return invoke<string>("sftp_read_remote_file_cmd", { ...browser, remotePath });
 }
 
 export async function sftpWriteRemoteFile(
-  connectionId: string,
+  browser: SftpBrowserRef,
   remotePath: string,
   content: string,
 ): Promise<void> {
-  return invoke<void>("sftp_write_remote_file_cmd", { connectionId, remotePath, content });
+  return invoke<void>("sftp_write_remote_file_cmd", { ...browser, remotePath, content });
 }
 
 export async function sftpOpenRemote(
-  connectionId: string,
+  browser: SftpBrowserRef,
   remotePath: string,
 ): Promise<string> {
-  return invoke<string>("sftp_open_remote_cmd", { connectionId, remotePath });
+  return invoke<string>("sftp_open_remote_cmd", { ...browser, remotePath });
 }
 
 export async function sftpChmodRemote(
-  connectionId: string,
+  browser: SftpBrowserRef,
   remotePath: string,
   modeOctal: string,
 ): Promise<void> {
-  return invoke<void>("sftp_chmod_remote_cmd", { connectionId, remotePath, modeOctal });
+  return invoke<void>("sftp_chmod_remote_cmd", { ...browser, remotePath, modeOctal });
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

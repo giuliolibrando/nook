@@ -2890,11 +2890,15 @@ class NookStore {
     return true;
   }
 
+  /** Tabs of the SFTP browsers that are copying files. */
+  sftpTransferTabs = $state<string[]>([]);
+
   private liveSessionCount(tabs: AppTab[]): number {
     const isLive = (t: AppTab): boolean =>
-      (t.kind === "terminal" || t.kind === "desktop") &&
-      t.status !== "exited" &&
-      Boolean(t.sessionId);
+      ((t.kind === "terminal" || t.kind === "desktop") &&
+        t.status !== "exited" &&
+        Boolean(t.sessionId)) ||
+      this.sftpTransferTabs.includes(t.id);
     return tabs
       .flatMap((t) => (t.kind === "workspace" ? (t.workspacePanes ?? []).map((p) => p.tab) : [t]))
       .filter(isLive).length;

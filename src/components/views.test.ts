@@ -1,6 +1,12 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppTab, ConnectionDetailDto, DesktopEvent } from "../lib/types";
+import type {
+  AppTab,
+  ConnectionDetailDto,
+  DesktopEvent,
+  SftpTransferProgressDto,
+  SftpTransferResultDto,
+} from "../lib/types";
 
 const mockedApi = vi.hoisted(() => ({
   openExternalUrl: vi.fn().mockResolvedValue(undefined),
@@ -43,8 +49,10 @@ const mockedApi = vi.hoisted(() => ({
       },
     ],
   }),
-  sftpUpload: vi.fn().mockResolvedValue("/home/ops/report.txt"),
-  sftpDownload: vi.fn().mockResolvedValue("/tmp/local/deploy.sh"),
+  sftpTransfer: vi.fn(),
+  sftpCancelTransfer: vi.fn().mockResolvedValue(true),
+  sftpClose: vi.fn().mockResolvedValue(undefined),
+  sftpDeleteRemote: vi.fn().mockResolvedValue(undefined),
   sftpMkdirRemote: vi.fn().mockResolvedValue(undefined),
   sftpReadRemoteFile: vi.fn().mockResolvedValue("#!/bin/sh\necho hi\n"),
   sftpChmodRemote: vi.fn().mockResolvedValue(undefined),
@@ -136,8 +144,10 @@ vi.mock("../lib/api", async (importOriginal) => {
     openExternalUrl: mockedApi.openExternalUrl,
     sftpListLocal: mockedApi.sftpListLocal,
     sftpListRemote: mockedApi.sftpListRemote,
-    sftpUpload: mockedApi.sftpUpload,
-    sftpDownload: mockedApi.sftpDownload,
+    sftpTransfer: mockedApi.sftpTransfer,
+    sftpCancelTransfer: mockedApi.sftpCancelTransfer,
+    sftpClose: mockedApi.sftpClose,
+    sftpDeleteRemote: mockedApi.sftpDeleteRemote,
     sftpMkdirRemote: mockedApi.sftpMkdirRemote,
     sftpReadRemoteFile: mockedApi.sftpReadRemoteFile,
     sftpChmodRemote: mockedApi.sftpChmodRemote,
@@ -180,6 +190,12 @@ function resetAll(): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockedApi.sftpTransfer.mockResolvedValue({
+    files_done: 1,
+    files_total: 1,
+    skipped: 0,
+    cancelled: false,
+  });
   resetAll();
   if (typeof globalThis.ResizeObserver === "undefined") {
     globalThis.ResizeObserver = class {
@@ -215,11 +231,13 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     await fireEvent.contextMenu(screen.getByText("report.txt"));
     await fireEvent.click(screen.getByRole("menuitem", { name: /^Upload$/i }));
     await vi.waitFor(() => {
-      expect(mockedApi.sftpUpload).toHaveBeenCalledWith(
-        "conn-1",
-        "/tmp/local/report.txt",
+      expect(mockedApi.sftpTransfer).toHaveBeenCalledWith(
+        { browserId: expect.any(String), connectionId: "conn-1" },
+        expect.any(String),
+        "upload",
+        [{ path: "/tmp/local/report.txt", is_dir: false, size: 512 }],
         "/home/ops",
-        false,
+        expect.any(Function),
       );
     });
 
@@ -232,6 +250,123 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     expect(screen.getByRole("menuitem", { name: /Permissions \(chmod\)/i })).toBeTruthy();
     await fireEvent.click(screen.getByRole("menuitem", { name: /^Properties$/i }));
     expect(await screen.findByText("/home/ops/deploy.sh")).toBeTruthy();
+  });
+
+  describe("SftpBrowserView with several files", () => {
+    const entry = (name: string, is_dir = false) => ({
+      name,
+      path: `/home/ops/${name}`,
+      is_dir,
+      is_symlink: false,
+      size: is_dir ? 4096 : 1000,
+      modified: "2026-12-21",
+      permissions: is_dir ? "drwxr-xr-x" : "-rw-r--r--",
+    });
+    const item = ({ path, is_dir, size }: ReturnType<typeof entry>) => ({ path, is_dir, size });
+    const [logs, a, b, c] = [entry("logs", true), entry("a.txt"), entry("b.txt"), entry("c.txt")];
+
+    async function openBrowser() {
+      mockedApi.sftpListRemote.mockResolvedValueOnce({
+        path: "/home/ops",
+        parent: "/home",
+        entries: [logs, a, b, c],
+      });
+      const view = render(SftpBrowserView, {
+        props: {
+          tab: {
+            id: "sftp-many",
+            kind: "sftp",
+            title: "SFTP: Edge",
+            connectionId: "conn-1",
+            protocol: "sftp",
+            status: "connected",
+          },
+          visible: true,
+        },
+      });
+      await screen.findByText("a.txt");
+      return view;
+    }
+
+    it("downloads a selection, shows its progress and cancels it", async () => {
+      let report: (p: SftpTransferProgressDto) => void = () => {};
+      let finish: (r: SftpTransferResultDto) => void = () => {};
+      mockedApi.sftpTransfer.mockImplementation((_browser, _id, _direction, _items, _dir, onProgress) => {
+        report = onProgress;
+        return new Promise((resolve) => (finish = resolve));
+      });
+      await openBrowser();
+
+      await fireEvent.click(screen.getByText("a.txt"));
+      await fireEvent.click(screen.getByText("c.txt"), { shiftKey: true });
+      await fireEvent.click(screen.getByText("b.txt"), { metaKey: true });
+      await fireEvent.click(screen.getByText("logs"), { metaKey: true });
+      expect(screen.getByText("3 selected")).toBeTruthy();
+
+      await fireEvent.contextMenu(screen.getByText("c.txt"));
+      expect(screen.getByRole("menuitem", { name: "Rename" })).toHaveProperty("disabled", true);
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Download 3 Items" }));
+      await vi.waitFor(() => expect(mockedApi.sftpTransfer).toHaveBeenCalledOnce());
+      const [browser, transferId, direction, items, destDir] = mockedApi.sftpTransfer.mock.calls[0];
+      expect(browser.connectionId).toBe("conn-1");
+      expect(direction).toBe("download");
+      expect(items).toEqual([logs, a, c].map(item));
+      expect(destDir).toBe("/tmp/local");
+      expect(screen.getByText("Preparing…")).toBeTruthy();
+      expect(store.activeSessionCount()).toBe(0);
+      expect(store.sftpTransferTabs).toEqual(["sftp-many"]);
+
+      report({
+        files_done: 1,
+        files_total: 4,
+        bytes_done: 512,
+        bytes_total: 2048,
+        current: "c.txt",
+        rate: "1.5MB/s",
+      });
+      expect(await screen.findByText("File 2 of 4 · 512 B of 2.0 KB · 1.5MB/s")).toBeTruthy();
+      expect(screen.getByText("25%")).toBeTruthy();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(mockedApi.sftpCancelTransfer).toHaveBeenCalledWith(transferId);
+      expect(screen.getByText("Cancelling…")).toBeTruthy();
+      finish({ files_done: 1, files_total: 4, skipped: 0, cancelled: true });
+      await vi.waitFor(() => expect(screen.queryByText("Cancelling…")).toBeNull());
+      expect(store.sftpTransferTabs).toEqual([]);
+    });
+
+    it("asks once before deleting a selection", async () => {
+      await openBrowser();
+      await fireEvent.click(screen.getByText("logs"));
+      await fireEvent.click(screen.getByText("b.txt"), { shiftKey: true });
+      await fireEvent.contextMenu(screen.getByText("a.txt"));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Delete 3 Items" }));
+
+      expect(screen.getByText("/home/ops/logs/")).toBeTruthy();
+      expect(screen.getByText("/home/ops/b.txt")).toBeTruthy();
+      expect(mockedApi.sftpDeleteRemote).not.toHaveBeenCalled();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      await vi.waitFor(() => expect(mockedApi.sftpDeleteRemote).toHaveBeenCalledOnce());
+      expect(mockedApi.sftpDeleteRemote.mock.calls[0][1]).toEqual([logs, a, b].map(item));
+    });
+
+    it("leaves out selected files that the filter hides", async () => {
+      await openBrowser();
+      await fireEvent.click(screen.getByText("a.txt"));
+      await fireEvent.click(screen.getByText("c.txt"), { shiftKey: true });
+      await fireEvent.input(screen.getByPlaceholderText("Filter remote files..."), {
+        target: { value: "b" },
+      });
+      await fireEvent.contextMenu(screen.getByText("b.txt"));
+      expect(screen.getByRole("menuitem", { name: "Delete" })).toBeTruthy();
+    });
+
+    it("closes its connection with the view", async () => {
+      const view = await openBrowser();
+      const { browserId } = mockedApi.sftpListRemote.mock.calls[0][0];
+      view.unmount();
+      expect(mockedApi.sftpClose).toHaveBeenCalledWith(browserId);
+    });
   });
 
   it("WebBookmarkView normalizes typed URLs and launches external system browser", async () => {

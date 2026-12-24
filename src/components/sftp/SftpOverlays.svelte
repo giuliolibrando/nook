@@ -4,8 +4,8 @@
   export type SftpPromptState =
     | { kind: "mkdir"; side: "local" | "remote"; value: string }
     | { kind: "rename"; side: "local" | "remote"; entry: FileEntryDto; value: string }
-    | { kind: "transfer_to"; side: "local" | "remote"; entry: FileEntryDto; value: string }
-    | { kind: "delete"; side: "local" | "remote"; entry: FileEntryDto };
+    | { kind: "transfer_to"; side: "local" | "remote"; entries: FileEntryDto[]; value: string }
+    | { kind: "delete"; side: "local" | "remote"; entries: FileEntryDto[] };
 
   export interface SftpEditorState {
     side: "local" | "remote";
@@ -25,6 +25,11 @@
   export interface SftpPropertiesState {
     side: "local" | "remote";
     entry: FileEntryDto;
+  }
+
+  /** `"name"` for one entry, a count for more. */
+  export function describeEntries(entries: FileEntryDto[]): string {
+    return entries.length === 1 ? `"${entries[0].name}"` : `${entries.length} items`;
   }
 
   export function symbolicToOctal(perms: string): string {
@@ -61,6 +66,8 @@
     onApplyChmod: (ch: SftpChmodState) => Promise<void>;
     onCopyPath: (path: string) => void;
   } = $props();
+
+  const MAX_LISTED = 8;
 
   let promptInputEl = $state<HTMLInputElement | null>(null);
 
@@ -141,17 +148,38 @@
     <div class="modal-card" role="dialog" aria-modal="true">
       {#if prompt.kind === "delete"}
         <header class="modal-head">
-          <h3>Delete {prompt.entry.is_dir ? "Folder" : "File"}</h3>
+          <h3>
+            Delete {prompt.entries.length > 1
+              ? `${prompt.entries.length} Items`
+              : prompt.entries[0].is_dir
+                ? "Folder"
+                : "File"}
+          </h3>
           <button type="button" class="x-btn" aria-label="Close" onclick={() => (prompt = null)}>
             ×
           </button>
         </header>
         <div class="modal-body">
           <p class="confirm-text">
-            Permanently delete <strong>{prompt.entry.name}</strong> from the
-            {prompt.side === "local" ? "local filesystem" : "remote server"}?
+            Permanently delete
+            <strong>
+              {prompt.entries.length > 1
+                ? `these ${prompt.entries.length} items`
+                : prompt.entries[0].name}
+            </strong>
+            from the {prompt.side === "local" ? "local filesystem" : "remote server"}?
+            {#if prompt.entries.some((e) => e.is_dir)}
+              Folders are deleted with everything inside them.
+            {/if}
           </p>
-          <div class="path-box">{prompt.entry.path}</div>
+          <div class="path-box">
+            {#each prompt.entries.slice(0, MAX_LISTED) as entry (entry.path)}
+              <div>{entry.path}{entry.is_dir ? "/" : ""}</div>
+            {/each}
+            {#if prompt.entries.length > MAX_LISTED}
+              <div>and {prompt.entries.length - MAX_LISTED} more</div>
+            {/if}
+          </div>
         </div>
         <footer class="modal-foot">
           <button type="button" class="m-btn" disabled={busy} onclick={() => (prompt = null)}>
@@ -198,9 +226,9 @@
               {:else if prompt.kind === "rename"}
                 New name for <strong>{prompt.entry.name}</strong>
               {:else if prompt.side === "remote"}
-                Local destination directory for <strong>{prompt.entry.name}</strong>
+                Local destination directory for <strong>{describeEntries(prompt.entries)}</strong>
               {:else}
-                Remote destination directory for <strong>{prompt.entry.name}</strong>
+                Remote destination directory for <strong>{describeEntries(prompt.entries)}</strong>
               {/if}
             </label>
             <input

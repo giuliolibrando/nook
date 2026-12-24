@@ -5,23 +5,15 @@
 //! works uniformly on macOS, Linux, and Windows without extra native C libraries.
 
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
-use rustconn_core::config::{AppSettings, ConfigManager};
-use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
+use rustconn_core::config::ConfigManager;
 use rustconn_core::models::{Connection, ConnectionGroup, ProtocolConfig};
-use rustconn_core::sftp::apply_agent_env_async;
-use rustconn_core::ssh_askpass::{self, AskpassSlot};
 use serde::Serialize;
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::JumpHops;
-use crate::inventory::build_jump_launch_context;
-use crate::jump_proxy::nested_proxy_command;
+use crate::sftp_session::SftpSession;
 use crate::vault::VaultState;
 
 /// Single file or directory row rendered in the dual-pane SFTP browser.
@@ -50,7 +42,7 @@ pub(crate) struct DirListingDto {
 }
 
 /// RAII guard that removes temporary `SSH_ASKPASS` secret files on drop.
-struct SecretFileGuard(Vec<PathBuf>);
+pub(crate) struct SecretFileGuard(pub(crate) Vec<PathBuf>);
 
 impl Drop for SecretFileGuard {
     fn drop(&mut self) {
@@ -240,272 +232,85 @@ fn open_path_in_os(target: &std::path::Path) -> Result<(), String> {
 
 /// Lists a remote directory over SFTP for the right pane of the dual-pane browser.
 pub(crate) async fn list_remote_dir(
+    session: &SftpSession,
     vault: &VaultState,
-    connection_id: &str,
     path: Option<String>,
 ) -> Result<DirListingDto, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    list_remote_dir_with_cm(&cm, vault, connection_id, path).await
-}
-
-pub(crate) async fn list_remote_dir_with_cm(
-    cm: &ConfigManager,
-    vault: &VaultState,
-    connection_id: &str,
-    path: Option<String>,
-) -> Result<DirListingDto, String> {
-    let requested = path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-
-    let (resolved_path, listing_output) = if let Some(dir) = requested {
-        let normalized = normalize_posix_path(&dir);
-        let batch = format!("cd {}\npwd\nls -la\n", quote_sftp_arg(&normalized));
-        let out = run_sftp_batch_with_cm(cm, vault, connection_id, &batch).await?;
-        let actual = extract_pwd_from_output(&out).unwrap_or(normalized);
-        (actual, out)
-    } else {
-        let initial_remote = connection_initial_remote_path_with_cm(cm, connection_id);
-        let batch = initial_remote.as_ref().map_or_else(
-            || "pwd\nls -la\n".to_string(),
-            |p| format!("cd {}\npwd\nls -la\n", quote_sftp_arg(p)),
-        );
-        let out = run_sftp_batch_with_cm(cm, vault, connection_id, &batch).await?;
-        let actual = extract_pwd_from_output(&out).unwrap_or_else(|| "/".to_string());
-        (actual, out)
+    let dir = path
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .map(|p| normalize_posix_path(&p))
+        .or_else(|| session.initial_path());
+    let batch = match &dir {
+        Some(dir) => format!("cd {}\npwd\nls -la\n", quote_sftp_arg(dir)?),
+        None => "pwd\nls -la\n".to_string(),
     };
+    let output = session.run_batch(vault, &batch).await?;
+    let resolved_path = extract_pwd_from_output(&output)
+        .or(dir)
+        .unwrap_or_else(|| "/".to_string());
 
-    let mut entries = parse_sftp_ls_output(&listing_output, &resolved_path);
+    let mut entries = parse_sftp_ls_output(&output, &resolved_path);
     sort_entries(&mut entries);
 
-    let parent = posix_parent(&resolved_path);
-
     Ok(DirListingDto {
+        parent: posix_parent(&resolved_path),
         path: resolved_path,
-        parent,
         entries,
     })
 }
 
-/// Uploads a local file or directory to a remote directory via SFTP.
-pub(crate) async fn upload_to_remote(
-    vault: &VaultState,
-    connection_id: &str,
-    local_path: &str,
-    remote_dir: &str,
-    is_dir: bool,
-) -> Result<String, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    upload_to_remote_with_cm(&cm, vault, connection_id, local_path, remote_dir, is_dir).await
-}
-
-pub(crate) async fn upload_to_remote_with_cm(
-    cm: &ConfigManager,
-    vault: &VaultState,
-    connection_id: &str,
-    local_path: &str,
-    remote_dir: &str,
-    is_dir: bool,
-) -> Result<String, String> {
-    let local = expand_tilde_local(local_path.trim());
-    let file_name = local
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| "Invalid local file name".to_string())?;
-
-    let dest = join_posix_path(remote_dir, file_name);
-    let flag = if is_dir { "-r " } else { "" };
-    let batch = format!(
-        "put {flag}{} {}\n",
-        quote_sftp_arg(&local.display().to_string()),
-        quote_sftp_arg(&dest)
-    );
-    let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &batch).await?;
-    Ok(dest)
-}
-
-/// Downloads a remote file or directory into a local directory via SFTP.
-pub(crate) async fn download_from_remote(
-    vault: &VaultState,
-    connection_id: &str,
-    remote_path: &str,
-    local_dir: &str,
-    is_dir: bool,
-) -> Result<String, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    download_from_remote_with_cm(&cm, vault, connection_id, remote_path, local_dir, is_dir).await
-}
-
-pub(crate) async fn download_from_remote_with_cm(
-    cm: &ConfigManager,
-    vault: &VaultState,
-    connection_id: &str,
-    remote_path: &str,
-    local_dir: &str,
-    is_dir: bool,
-) -> Result<String, String> {
-    let clean_remote = normalize_posix_path(remote_path);
-    let file_name = clean_remote
-        .rsplit('/')
-        .find(|s| !s.is_empty())
-        .ok_or_else(|| "Invalid remote file path".to_string())?;
-
-    let dest = expand_tilde_local(local_dir.trim()).join(file_name);
-    let flag = if is_dir { "-r " } else { "" };
-    let batch = format!(
-        "get {flag}{} {}\n",
-        quote_sftp_arg(&clean_remote),
-        quote_sftp_arg(&dest.display().to_string())
-    );
-    let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &batch).await?;
-    Ok(dest.display().to_string())
-}
-
 /// Creates a directory on the remote host via SFTP.
 pub(crate) async fn mkdir_remote(
+    session: &SftpSession,
     vault: &VaultState,
-    connection_id: &str,
     remote_path: &str,
 ) -> Result<(), String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    mkdir_remote_with_cm(&cm, vault, connection_id, remote_path).await
-}
-
-pub(crate) async fn mkdir_remote_with_cm(
-    cm: &ConfigManager,
-    vault: &VaultState,
-    connection_id: &str,
-    remote_path: &str,
-) -> Result<(), String> {
-    let clean = normalize_posix_path(remote_path);
-    let batch = format!("mkdir {}\n", quote_sftp_arg(&clean));
-    let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &batch).await?;
+    let path = quote_sftp_arg(&normalize_posix_path(remote_path))?;
+    session.run_batch(vault, &format!("mkdir {path}\n")).await?;
     Ok(())
-}
-
-/// Removes a remote file or empty directory via SFTP.
-pub(crate) async fn delete_remote(
-    vault: &VaultState,
-    connection_id: &str,
-    remote_path: &str,
-    is_dir: bool,
-) -> Result<(), String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    delete_remote_with_cm(&cm, vault, connection_id, remote_path, is_dir).await
-}
-
-pub(crate) async fn delete_remote_with_cm(
-    cm: &ConfigManager,
-    vault: &VaultState,
-    connection_id: &str,
-    remote_path: &str,
-    is_dir: bool,
-) -> Result<(), String> {
-    let clean = normalize_posix_path(remote_path);
-    if !is_dir {
-        let batch = format!("rm {}\n", quote_sftp_arg(&clean));
-        let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &batch).await?;
-        return Ok(());
-    }
-    let batch = format!("rmdir {}\n", quote_sftp_arg(&clean));
-    if run_sftp_batch_with_cm(cm, vault, connection_id, &batch)
-        .await
-        .is_ok()
-    {
-        return Ok(());
-    }
-    delete_remote_dir_recursive(cm, vault, connection_id, &clean, 0).await
-}
-
-const MAX_REMOTE_DELETE_DEPTH: usize = 16;
-
-fn delete_remote_dir_recursive<'a>(
-    cm: &'a ConfigManager,
-    vault: &'a VaultState,
-    connection_id: &'a str,
-    dir_path: &'a str,
-    depth: usize,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
-    Box::pin(async move {
-        if depth >= MAX_REMOTE_DELETE_DEPTH {
-            return Err(format!(
-                "Directory nesting exceeds limit ({MAX_REMOTE_DELETE_DEPTH}) at '{dir_path}'"
-            ));
-        }
-        let listing =
-            list_remote_dir_with_cm(cm, vault, connection_id, Some(dir_path.to_string())).await?;
-        let mut file_rm_batch = String::new();
-        let mut subdirs = Vec::new();
-        for entry in listing.entries {
-            if entry.is_dir && !entry.is_symlink {
-                subdirs.push(entry.path);
-            } else {
-                use std::fmt::Write as _;
-                let _ = writeln!(file_rm_batch, "rm {}", quote_sftp_arg(&entry.path));
-            }
-        }
-        if !file_rm_batch.is_empty() {
-            let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &file_rm_batch).await?;
-        }
-        for sub in subdirs {
-            delete_remote_dir_recursive(cm, vault, connection_id, &sub, depth + 1).await?;
-        }
-        let rmdir_batch = format!("rmdir {}\n", quote_sftp_arg(dir_path));
-        let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &rmdir_batch).await?;
-        Ok(())
-    })
 }
 
 /// Renames a remote file or directory via SFTP.
 pub(crate) async fn rename_remote(
+    session: &SftpSession,
     vault: &VaultState,
-    connection_id: &str,
     old_path: &str,
     new_path: &str,
 ) -> Result<(), String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    rename_remote_with_cm(&cm, vault, connection_id, old_path, new_path).await
-}
-
-pub(crate) async fn rename_remote_with_cm(
-    cm: &ConfigManager,
-    vault: &VaultState,
-    connection_id: &str,
-    old_path: &str,
-    new_path: &str,
-) -> Result<(), String> {
-    let from = normalize_posix_path(old_path);
-    let to = normalize_posix_path(new_path);
-    let batch = format!("rename {} {}\n", quote_sftp_arg(&from), quote_sftp_arg(&to));
-    let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &batch).await?;
+    let from = quote_sftp_arg(&normalize_posix_path(old_path))?;
+    let to = quote_sftp_arg(&normalize_posix_path(new_path))?;
+    session
+        .run_batch(vault, &format!("rename {from} {to}\n"))
+        .await?;
     Ok(())
 }
 
 /// Reads a remote UTF-8 text file (up to 2 MiB) via SFTP into memory for inline View / Edit.
 pub(crate) async fn read_remote_file(
+    session: &SftpSession,
     vault: &VaultState,
-    connection_id: &str,
     remote_path: &str,
 ) -> Result<String, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     let clean = normalize_posix_path(remote_path);
     let tmp_path = std::env::temp_dir().join(format!("nook-sftp-view-{}", Uuid::new_v4()));
     let _guard = SecretFileGuard(vec![tmp_path.clone()]);
     let batch = format!(
         "get {} {}\n",
-        quote_sftp_arg(&clean),
-        quote_sftp_arg(&tmp_path.display().to_string())
+        quote_sftp_arg(&clean)?,
+        quote_sftp_arg(&tmp_path.display().to_string())?
     );
-    let _ = run_sftp_batch_with_cm(&cm, vault, connection_id, &batch).await?;
+    session.run_batch(vault, &batch).await?;
     read_local_file(&tmp_path.display().to_string())
 }
 
 /// Writes UTF-8 text content back to a remote file via SFTP.
 pub(crate) async fn write_remote_file(
+    session: &SftpSession,
     vault: &VaultState,
-    connection_id: &str,
     remote_path: &str,
     content: &str,
 ) -> Result<(), String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     let clean = normalize_posix_path(remote_path);
     let tmp_path = std::env::temp_dir().join(format!("nook-sftp-edit-{}", Uuid::new_v4()));
     let _guard = SecretFileGuard(vec![tmp_path.clone()]);
@@ -513,20 +318,19 @@ pub(crate) async fn write_remote_file(
         .map_err(|e| format!("Failed to stage edited file: {e}"))?;
     let batch = format!(
         "put {} {}\n",
-        quote_sftp_arg(&tmp_path.display().to_string()),
-        quote_sftp_arg(&clean)
+        quote_sftp_arg(&tmp_path.display().to_string())?,
+        quote_sftp_arg(&clean)?
     );
-    let _ = run_sftp_batch_with_cm(&cm, vault, connection_id, &batch).await?;
+    session.run_batch(vault, &batch).await?;
     Ok(())
 }
 
 /// Downloads a remote file to a temporary preview directory and opens it with the OS default app.
 pub(crate) async fn open_remote_file(
+    session: &SftpSession,
     vault: &VaultState,
-    connection_id: &str,
     remote_path: &str,
 ) -> Result<String, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     let clean = normalize_posix_path(remote_path);
     let file_name = clean
         .rsplit('/')
@@ -542,26 +346,25 @@ pub(crate) async fn open_remote_file(
     let dest = preview_dir.join(file_name);
     let batch = format!(
         "get {} {}\n",
-        quote_sftp_arg(&clean),
-        quote_sftp_arg(&dest.display().to_string())
+        quote_sftp_arg(&clean)?,
+        quote_sftp_arg(&dest.display().to_string())?
     );
-    let _ = run_sftp_batch_with_cm(&cm, vault, connection_id, &batch).await?;
+    session.run_batch(vault, &batch).await?;
     open_path_in_os(&dest)?;
     Ok(dest.display().to_string())
 }
 
 /// Updates POSIX permissions on a remote path via SFTP `chmod`.
 pub(crate) async fn chmod_remote(
+    session: &SftpSession,
     vault: &VaultState,
-    connection_id: &str,
     remote_path: &str,
     mode_octal: &str,
 ) -> Result<(), String> {
     let (_val, norm) = parse_octal_mode(mode_octal)?;
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     let clean = normalize_posix_path(remote_path);
-    let batch = format!("chmod {norm} {}\n", quote_sftp_arg(&clean));
-    let _ = run_sftp_batch_with_cm(&cm, vault, connection_id, &batch).await?;
+    let batch = format!("chmod {norm} {}\n", quote_sftp_arg(&clean)?);
+    session.run_batch(vault, &batch).await?;
     Ok(())
 }
 
@@ -642,7 +445,7 @@ pub(crate) fn normalize_web_url(raw: &str) -> Result<String, String> {
     Ok(format!("https://{trimmed}"))
 }
 
-fn connection_initial_remote_path_with_cm(
+pub(crate) fn connection_initial_remote_path_with_cm(
     cm: &ConfigManager,
     connection_id: &str,
 ) -> Option<String> {
@@ -658,7 +461,7 @@ fn connection_initial_remote_path_with_cm(
     }
 }
 
-fn resolve_effective_username(
+pub(crate) fn resolve_effective_username(
     connection: &Connection,
     groups: &[ConnectionGroup],
 ) -> Option<String> {
@@ -709,146 +512,7 @@ pub(crate) fn sftp_ssh_options(conn: &Connection) -> Vec<String> {
         .collect()
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "SFTP batch runner configures SSH options, UTF-8 locale, askpass, proxy jump, and I/O"
-)]
-async fn run_sftp_batch_with_cm(
-    cm: &ConfigManager,
-    vault: &VaultState,
-    connection_id: &str,
-    batch: &str,
-) -> Result<String, String> {
-    let target_id =
-        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
-    let connections = cm
-        .load_connections()
-        .map_err(|e| format!("Failed to load connections: {e}"))?;
-    let groups = cm.load_groups().unwrap_or_default();
-    let settings = cm
-        .load_settings()
-        .unwrap_or_else(|_| AppSettings::default());
-
-    let conn = connections
-        .iter()
-        .find(|c| c.id == target_id)
-        .ok_or_else(|| format!("Connection not found: {connection_id}"))?
-        .clone();
-
-    let vault_creds = vault
-        .resolve_for_connection(&conn, &groups, &settings)
-        .await
-        .ok()
-        .flatten();
-
-    let username = resolve_effective_username(&conn, &groups)
-        .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
-
-    let mut cmd = Command::new("sftp");
-    // Ensure a UTF-8 locale even when launched from macOS Finder (which omits LANG/LC_CTYPE),
-    // preventing OpenSSH `sftp` from octal-escaping non-ASCII filenames.
-    ensure_utf8_locale_async(&mut cmd);
-    // Forward per-connection SSH custom options & IdentitiesOnly first (OpenSSH is first-option-wins).
-    cmd.args(sftp_ssh_options(&conn));
-    cmd.arg("-o")
-        .arg("ConnectTimeout=12")
-        .arg("-o")
-        .arg("ServerAliveInterval=5")
-        .arg("-o")
-        .arg("ServerAliveCountMax=2")
-        .arg("-o")
-        .arg("StrictHostKeyChecking=yes");
-
-    let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network);
-    let JumpHops { hops, passwords } =
-        crate::resolve_jump_hops(jump.as_ref(), &groups, &settings, vault).await?;
-    if !hops.is_empty() {
-        // Not `-J`: its `ssh` would inherit the askpass helper of the target.
-        let proxy = nested_proxy_command(&hops, 0, hops.len(), false);
-        cmd.arg("-o").arg(format!("ProxyCommand={proxy}"));
-    }
-
-    let password = vault_creds.and_then(|c| c.password);
-    if password.is_some() {
-        // OpenSSH `sftp -b -` implicitly enables BatchMode=yes, which disables
-        // SSH_ASKPASS. Setting BatchMode=no first (first-wins in OpenSSH) lets
-        // SSH_ASKPASS supply the vault password non-interactively.
-        cmd.arg("-o").arg("BatchMode=no");
-    } else {
-        cmd.arg("-o").arg("BatchMode=yes");
-    }
-    let script = password
-        .as_ref()
-        .and_then(|_| ssh_askpass::helper_script(AskpassSlot::Target).ok());
-    let target = password.as_ref().zip(script.as_deref());
-    let (secret_env, cleanup_paths) = ssh_askpass::child_env(&passwords, target);
-    for entry in secret_env {
-        if let Some((k, v)) = entry.split_once('=') {
-            cmd.env(k, v);
-        }
-    }
-
-    let _guard = SecretFileGuard(cleanup_paths);
-
-    if conn.port != 22 {
-        cmd.arg("-P").arg(conn.port.to_string());
-    }
-
-    if let Some(key_path) = resolve_ssh_key_path(&conn, &groups) {
-        cmd.arg("-i").arg(key_path);
-    }
-
-    let agent_socket = resolve_ssh_agent_socket(&conn, &groups);
-    apply_agent_env_async(&mut cmd, agent_socket.as_deref());
-
-    let dest = match username {
-        Some(ref u) => format!("{u}@{}", conn.host),
-        None => conn.host.clone(),
-    };
-    cmd.arg("-b").arg("-").arg(dest);
-
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to start OpenSSH sftp client: {e}"))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(batch.as_bytes())
-            .await
-            .map_err(|e| format!("Failed to write SFTP batch commands: {e}"))?;
-        let _ = stdin.shutdown().await;
-    }
-
-    let output = child
-        .wait_with_output()
-        .await
-        .map_err(|e| format!("SFTP execution failed: {e}"))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-
-    if !output.status.success() {
-        let msg = stderr
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect::<Vec<_>>()
-            .join(" — ");
-        return Err(if msg.is_empty() {
-            format!("SFTP command exited with status {}", output.status)
-        } else {
-            msg
-        });
-    }
-
-    Ok(stdout)
-}
-
-fn expand_tilde_local(raw: &str) -> PathBuf {
+pub(crate) fn expand_tilde_local(raw: &str) -> PathBuf {
     if raw == "~" {
         return dirs::home_dir().unwrap_or_else(|| PathBuf::from(raw));
     }
@@ -860,7 +524,7 @@ fn expand_tilde_local(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
-fn normalize_posix_path(raw: &str) -> String {
+pub(crate) fn normalize_posix_path(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "/" {
         return "/".to_string();
@@ -873,7 +537,7 @@ fn normalize_posix_path(raw: &str) -> String {
     }
 }
 
-fn join_posix_path(dir: &str, name: &str) -> String {
+pub(crate) fn join_posix_path(dir: &str, name: &str) -> String {
     let clean_dir = normalize_posix_path(dir);
     if clean_dir == "/" {
         format!("/{name}")
@@ -894,7 +558,15 @@ fn posix_parent(path: &str) -> Option<String> {
 }
 
 /// Quotes a path argument for OpenSSH `sftp` batch commands.
-pub(crate) fn quote_sftp_arg(arg: &str) -> String {
+///
+/// A control character cannot be quoted: a line break would end the command, and the rest of the
+/// name would run as the next one (`!` runs a local shell).
+pub(crate) fn quote_sftp_arg(arg: &str) -> Result<String, String> {
+    if arg.chars().any(char::is_control) {
+        return Err(format!(
+            "{arg:?} has a control character in its name, which SFTP commands do not support"
+        ));
+    }
     let mut out = String::with_capacity(arg.len() + 2);
     out.push('"');
     for ch in arg.chars() {
@@ -904,7 +576,7 @@ pub(crate) fn quote_sftp_arg(arg: &str) -> String {
         out.push(ch);
     }
     out.push('"');
-    out
+    Ok(out)
 }
 
 fn extract_pwd_from_output(output: &str) -> Option<String> {
@@ -974,11 +646,11 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
         rest.trim()
     };
 
-    if raw_name.is_empty() || raw_name == "." || raw_name == ".." {
+    let decoded_name = unescape_sftp_octal(raw_name);
+    // A name with a slash is not a name: it would lead out of the folder it is copied to.
+    if matches!(decoded_name.as_str(), "" | "." | "..") || decoded_name.contains('/') {
         return None;
     }
-
-    let decoded_name = unescape_sftp_octal(raw_name);
     let full_path = join_posix_path(base_dir, &decoded_name);
 
     Some(FileEntryDto {
@@ -995,16 +667,9 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
     })
 }
 
-/// Ensures the spawned `sftp` child has a UTF-8 `LANG`/`LC_CTYPE` so OpenSSH does not
-/// octal-escape accented or emoji filenames when Nook is launched from a GUI session.
-fn ensure_utf8_locale_async(cmd: &mut Command) {
-    for (key, value) in crate::locale_env::utf8_locale_overrides() {
-        cmd.env(key, value);
-    }
-}
-
 /// Decodes OpenSSH `vis`-style `\NNN` 3-digit octal byte escapes (e.g. `\303\250` → `è`)
 /// back into UTF-8 filenames while preserving literal backslashes that are not octal escapes.
+/// Only bytes above ASCII are decoded: `\012` stays as it is, not a line break.
 pub(crate) fn unescape_sftp_octal(input: &str) -> String {
     if !input.contains('\\') {
         return input.to_string();
@@ -1015,7 +680,7 @@ pub(crate) fn unescape_sftp_octal(input: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'\\'
             && i + 3 < bytes.len()
-            && matches!(bytes[i + 1], b'0'..=b'3')
+            && matches!(bytes[i + 1], b'2'..=b'3')
             && matches!(bytes[i + 2], b'0'..=b'7')
             && matches!(bytes[i + 3], b'0'..=b'7')
         {
@@ -1186,10 +851,10 @@ lrwxrwxrwx    1 root     root           11 Dec 20 12:00 current -> /srv/v2
 
     #[test]
     fn quote_sftp_arg_escapes_quotes_and_backslashes() {
-        assert_eq!(quote_sftp_arg("/tmp/a b"), "\"/tmp/a b\"");
-        assert_eq!(quote_sftp_arg("a\"b\\c"), "\"a\\\"b\\\\c\"");
+        assert_eq!(quote_sftp_arg("/tmp/a b").expect("ok"), "\"/tmp/a b\"");
+        assert_eq!(quote_sftp_arg("a\"b\\c").expect("ok"), "\"a\\\"b\\\\c\"");
         assert_eq!(
-            quote_sftp_arg("/tmp/con spazi è 'apici' \"virgolette\" 🚀.txt"),
+            quote_sftp_arg("/tmp/con spazi è 'apici' \"virgolette\" 🚀.txt").expect("ok"),
             "\"/tmp/con spazi è 'apici' \\\"virgolette\\\" 🚀.txt\""
         );
     }
@@ -1206,6 +871,22 @@ lrwxrwxrwx    1 root     root           11 Dec 20 12:00 current -> /srv/v2
         assert_eq!(entries[0].path, "/home/ops/con spazi è.txt");
         assert_eq!(entries[1].name, "rocket 🚀.txt");
         assert_eq!(entries[2].name, "già utf8 'apici' \"q\" 🚀.txt");
+    }
+
+    #[test]
+    fn a_file_name_cannot_add_a_command_to_a_batch() {
+        assert!(quote_sftp_arg("/srv/a\n!touch pwned").is_err());
+        assert!(quote_sftp_arg("/srv/a\r").is_err());
+        // The name as `sftp` prints it when it holds a backslash and digits.
+        let line = "-rw-r--r-- 1 ops ops 1 Dec 24 01:00 a\\012!touch pwned";
+        let entries = parse_sftp_ls_output(line, "/srv");
+        assert_eq!(entries[0].name, "a\\012!touch pwned");
+    }
+
+    #[test]
+    fn a_listed_name_cannot_lead_out_of_its_folder() {
+        let line = "-rw-r--r-- 1 ops ops 1 Dec 24 01:00 ../../.profile";
+        assert!(parse_sftp_ls_output(line, "/srv").is_empty());
     }
 
     #[test]

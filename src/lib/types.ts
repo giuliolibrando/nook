@@ -575,6 +575,36 @@ export interface DirListingDto {
   entries: FileEntryDto[];
 }
 
+/** An open SFTP browser, which has one connection of its own. */
+export interface SftpBrowserRef {
+  browserId: string;
+  connectionId: string;
+}
+
+export type SftpDirection = "upload" | "download";
+
+export interface SftpItem {
+  path: string;
+  is_dir: boolean;
+  size: number;
+}
+
+export interface SftpTransferProgressDto {
+  files_done: number;
+  files_total: number;
+  bytes_done: number;
+  bytes_total: number;
+  current: string;
+  rate: string;
+}
+
+export interface SftpTransferResultDto {
+  files_done: number;
+  files_total: number;
+  skipped: number;
+  cancelled: boolean;
+}
+
 export interface WebTabConfig {
   url: string;
   connectionId: string | null;

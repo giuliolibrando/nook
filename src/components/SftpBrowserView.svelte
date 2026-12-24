@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import {
+    sftpCancelTransfer,
     sftpChmodLocal,
     sftpChmodRemote,
+    sftpClose,
     sftpDeleteLocal,
     sftpDeleteRemote,
-    sftpDownload,
     sftpListLocal,
     sftpListRemote,
     sftpMkdirLocal,
@@ -16,14 +17,22 @@
     sftpReadRemoteFile,
     sftpRenameLocal,
     sftpRenameRemote,
-    sftpUpload,
+    sftpTransfer,
     sftpWriteLocalFile,
     sftpWriteRemoteFile,
   } from "../lib/api";
   import { dialogs } from "../lib/dialogs.svelte";
+  import { NO_SELECTION, selectionAfterClick, type PaneSelection } from "../lib/sftpSelection";
   import { store } from "../lib/stores.svelte";
-  import type { AppTab, DirListingDto, FileEntryDto } from "../lib/types";
+  import type {
+    AppTab,
+    DirListingDto,
+    FileEntryDto,
+    SftpDirection,
+    SftpTransferProgressDto,
+  } from "../lib/types";
   import SftpOverlays, {
+    describeEntries,
     symbolicToOctal,
     type SftpChmodState,
     type SftpEditorState,
@@ -39,6 +48,15 @@
     y: number;
     side: PaneSide;
     entry: FileEntryDto | null;
+  }
+
+  interface RunningTransfer {
+    id: string;
+    direction: SftpDirection;
+    label: string;
+    /** Missing until the files to copy are known. */
+    progress: SftpTransferProgressDto | null;
+    cancelling: boolean;
   }
 
   let {
@@ -66,6 +84,17 @@
     conn !== null && ["ssh", "sftp", "mosh"].includes(conn.protocol.toLowerCase()),
   );
 
+  /** Names this browser to the backend, which keeps one connection for it. */
+  const browserId = crypto.randomUUID();
+  const remote = $derived(
+    tab.connectionId ? { browserId, connectionId: tab.connectionId } : null,
+  );
+
+  let rootEl = $state<HTMLDivElement | null>(null);
+  /** Whether the last click was in this browser: more than one can be on screen. */
+  let hasFocus = false;
+  let transfer = $state<RunningTransfer | null>(null);
+
   let showHidden = $state(false);
   let transferBusy = $state(false);
   let transferNote = $state<string | null>(null);
@@ -76,7 +105,6 @@
   let localFilter = $state("");
   let localLoading = $state(false);
   let localError = $state<string | null>(null);
-  let selectedLocal = $state<FileEntryDto | null>(null);
   let localSort = $state<{ col: SortCol; asc: boolean }>({ col: "name", asc: true });
 
   // Remote pane state
@@ -85,11 +113,14 @@
   let remoteFilter = $state("");
   let remoteLoading = $state(false);
   let remoteError = $state<string | null>(null);
-  let selectedRemote = $state<FileEntryDto | null>(null);
   let remoteSort = $state<{ col: SortCol; asc: boolean }>({ col: "name", asc: true });
 
+  // Only one pane has a selection at a time
+  let selectedSide = $state<PaneSide>("local");
+  let selection = $state<PaneSelection>(NO_SELECTION);
+
   // Drag & drop between panes
-  let dragSource = $state<{ side: PaneSide; entry: FileEntryDto } | null>(null);
+  let dragSource = $state<{ side: PaneSide; entries: FileEntryDto[] } | null>(null);
   let dragOverSide = $state<PaneSide | null>(null);
 
   // Floating context menu
@@ -135,6 +166,49 @@
     filterAndSort(remoteListing?.entries ?? [], remoteFilter, remoteSort),
   );
 
+  /** What is selected and on screen: a row hidden by the filter is not acted on. */
+  const selectedEntries = $derived(
+    (selectedSide === "local" ? visibleLocalEntries : visibleRemoteEntries).filter((e) =>
+      selection.paths.includes(e.path),
+    ),
+  );
+  const singleSelected = $derived(selectedEntries.length === 1);
+  /** Follows the verb of the actions that take the whole selection. */
+  const ctxCount = $derived(
+    selectedEntries.length > 1 ? ` ${selectedEntries.length} Items` : "",
+  );
+
+  function isSelected(side: PaneSide, entry: FileEntryDto): boolean {
+    return selectedSide === side && selection.paths.includes(entry.path);
+  }
+
+  function selectOnly(side: PaneSide, entry: FileEntryDto): void {
+    selectedSide = side;
+    selection = { paths: [entry.path], anchor: entry.path };
+  }
+
+  function handleRowClick(e: MouseEvent, side: PaneSide, entry: FileEntryDto): void {
+    const shown = side === "local" ? visibleLocalEntries : visibleRemoteEntries;
+    selection = selectionAfterClick(
+      selectedSide === side ? selection : NO_SELECTION,
+      shown.map((row) => row.path),
+      entry.path,
+      { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey },
+    );
+    selectedSide = side;
+  }
+
+  function forgetMissing(side: PaneSide, listing: DirListingDto): void {
+    if (selectedSide !== side) return;
+    const paths = selection.paths.filter((p) => listing.entries.some((e) => e.path === p));
+    selection = { ...selection, paths };
+  }
+
+  function startRowDrag(side: PaneSide, entry: FileEntryDto): void {
+    if (!isSelected(side, entry)) selectOnly(side, entry);
+    dragSource = { side, entries: selectedEntries };
+  }
+
   const clampedCtxPos = $derived.by(() => {
     if (!ctxMenu) return { left: 0, top: 0 };
     const menuW = 216;
@@ -177,9 +251,7 @@
       const res = await sftpListLocal(path);
       localListing = res;
       localPathInput = res.path;
-      if (selectedLocal) {
-        selectedLocal = res.entries.find((e) => e.path === selectedLocal?.path) ?? null;
-      }
+      forgetMissing("local", res);
     } catch (err) {
       localError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -188,16 +260,14 @@
   }
 
   async function refreshRemote(path: string | null = remoteListing?.path ?? null): Promise<void> {
-    if (!tab.connectionId) return;
+    if (!remote) return;
     remoteLoading = true;
     remoteError = null;
     try {
-      const res = await sftpListRemote(tab.connectionId, path);
+      const res = await sftpListRemote(remote, path);
       remoteListing = res;
       remotePathInput = res.path;
-      if (selectedRemote) {
-        selectedRemote = res.entries.find((e) => e.path === selectedRemote?.path) ?? null;
-      }
+      forgetMissing("remote", res);
     } catch (err) {
       remoteError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -205,69 +275,95 @@
     }
   }
 
-  async function uploadEntry(entry: FileEntryDto, targetDir?: string): Promise<void> {
-    const destDir = targetDir ?? remoteListing?.path;
-    if (!tab.connectionId || !destDir || transferBusy) return;
+  async function startTransfer(
+    direction: SftpDirection,
+    entries: FileEntryDto[],
+    targetDir?: string,
+  ): Promise<void> {
+    const upload = direction === "upload";
+    const shown = upload ? remoteListing : localListing;
+    const destDir = targetDir ?? shown?.path;
+    if (!remote || !destDir || entries.length === 0) return;
+    if (transferBusy) {
+      store.showToast("Wait for the current operation to finish", "error");
+      return;
+    }
+    const existing =
+      shown && destDir === shown.path
+        ? entries.filter((entry) => shown.entries.some((e) => e.name === entry.name))
+        : [];
     if (
-      remoteListing &&
-      destDir === remoteListing.path &&
-      remoteListing.entries.some((e) => e.name === entry.name) &&
+      existing.length > 0 &&
       !(await dialogs.confirm({
-        title: `Overwrite "${entry.name}"?`,
-        message: "A file with this name already exists on the remote server.",
+        title: `Overwrite ${describeEntries(existing)}?`,
+        message: `${existing.length === 1 ? "An item with this name already exists" : "Items with these names already exist"} ${upload ? "on the remote server" : "in the local folder"}.`,
+        detail: existing.length > 1 ? existing.map((e) => e.name).join("\n") : undefined,
         confirmLabel: "Overwrite",
         danger: true,
       }))
     ) {
       return;
     }
+    const id = crypto.randomUUID();
     transferBusy = true;
-    transferNote = `Uploading ${entry.name}…`;
+    transfer = { id, direction, label: describeEntries(entries), progress: null, cancelling: false };
+    store.sftpTransferTabs = [...store.sftpTransferTabs, tab.id];
     try {
-      const dest = await sftpUpload(tab.connectionId, entry.path, destDir, entry.is_dir);
-      store.showToast(`Uploaded to ${dest}`);
-      if (remoteListing && destDir === remoteListing.path) {
-        await refreshRemote(remoteListing.path);
+      const items = entries.map(({ path, is_dir, size }) => ({ path, is_dir, size }));
+      const result = await sftpTransfer(remote, id, direction, items, destDir, (progress) => {
+        if (transfer?.id === id) transfer.progress = progress;
+      });
+      const skipped = result.skipped
+        ? ` Skipped ${result.skipped === 1 ? "1 link or special file" : `${result.skipped} links or special files`}.`
+        : "";
+      if (result.cancelled) {
+        store.showToast(
+          `${upload ? "Upload" : "Download"} cancelled. ${result.files_done} of ${result.files_total} files copied.`,
+        );
+      } else {
+        store.showToast(
+          `${upload ? "Uploaded" : "Downloaded"} ${describeEntries(entries)} to ${destDir}.${skipped}`,
+        );
       }
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
       transferBusy = false;
-      transferNote = null;
+      transfer = null;
+      store.sftpTransferTabs = store.sftpTransferTabs.filter((t) => t !== tab.id);
+      // Also after a failure: some of the files may be there.
+      if (upload && destDir === remoteListing?.path) await refreshRemote();
+      if (!upload && destDir === localListing?.path) await refreshLocal();
     }
   }
 
-  async function downloadEntry(entry: FileEntryDto, targetDir?: string): Promise<void> {
-    const destDir = targetDir ?? localListing?.path;
-    if (!tab.connectionId || !destDir || transferBusy) return;
-    if (
-      localListing &&
-      destDir === localListing.path &&
-      localListing.entries.some((e) => e.name === entry.name) &&
-      !(await dialogs.confirm({
-        title: `Overwrite "${entry.name}"?`,
-        message: "A file with this name already exists in the local folder.",
-        confirmLabel: "Overwrite",
-        danger: true,
-      }))
-    ) {
-      return;
-    }
-    transferBusy = true;
-    transferNote = `Downloading ${entry.name}…`;
-    try {
-      const dest = await sftpDownload(tab.connectionId, entry.path, destDir, entry.is_dir);
-      store.showToast(`Downloaded to ${dest}`);
-      if (localListing && destDir === localListing.path) {
-        await refreshLocal(localListing.path);
-      }
-    } catch (err) {
-      store.showToast(err instanceof Error ? err.message : String(err), "error");
-    } finally {
-      transferBusy = false;
-      transferNote = null;
-    }
+  function cancelTransfer(): void {
+    if (!transfer) return;
+    transfer.cancelling = true;
+    void sftpCancelTransfer(transfer.id);
   }
+
+  const transferPercent = $derived.by(() => {
+    const p = transfer?.progress;
+    if (!p) return 0;
+    if (p.bytes_total > 0) return Math.min(100, Math.floor((p.bytes_done / p.bytes_total) * 100));
+    return p.files_total > 0 ? Math.floor((p.files_done / p.files_total) * 100) : 100;
+  });
+
+  const transferStatus = $derived.by(() => {
+    if (!transfer) return "";
+    if (transfer.cancelling) return "Cancelling…";
+    const p = transfer.progress;
+    if (!p) return "Preparing…";
+    const parts = [
+      `${formatSize(Math.min(p.bytes_done, p.bytes_total), false)} of ${formatSize(p.bytes_total, false)}`,
+    ];
+    if (p.files_total > 1) {
+      parts.unshift(`File ${Math.min(p.files_done + 1, p.files_total)} of ${p.files_total}`);
+    }
+    if (p.rate) parts.push(p.rate);
+    return parts.join(" · ");
+  });
 
   async function openViewEdit(side: PaneSide, entry: FileEntryDto): Promise<void> {
     if (entry.is_dir || transferBusy) return;
@@ -277,8 +373,8 @@
       let content = "";
       if (side === "local") {
         content = await sftpReadLocalFile(entry.path);
-      } else if (tab.connectionId) {
-        content = await sftpReadRemoteFile(tab.connectionId, entry.path);
+      } else if (remote) {
+        content = await sftpReadRemoteFile(remote, entry.path);
       }
       editorState = { side, entry, content, original: content, saving: false };
     } catch (err) {
@@ -296,8 +392,8 @@
       if (ed.side === "local") {
         await sftpWriteLocalFile(ed.entry.path, ed.content);
         await refreshLocal();
-      } else if (tab.connectionId) {
-        await sftpWriteRemoteFile(tab.connectionId, ed.entry.path, ed.content);
+      } else if (remote) {
+        await sftpWriteRemoteFile(remote, ed.entry.path, ed.content);
         await refreshRemote();
       }
       store.showToast(`Saved "${ed.entry.name}"`);
@@ -315,8 +411,8 @@
     try {
       if (side === "local") {
         await sftpOpenLocal(entry.path);
-      } else if (tab.connectionId && !entry.is_dir) {
-        await sftpOpenRemote(tab.connectionId, entry.path);
+      } else if (remote && !entry.is_dir) {
+        await sftpOpenRemote(remote, entry.path);
       }
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -331,26 +427,30 @@
     promptState = null;
 
     if (p.kind === "transfer_to") {
-      if (p.side === "remote") {
-        await downloadEntry(p.entry, p.value.trim());
-      } else {
-        await uploadEntry(p.entry, p.value.trim());
-      }
+      await startTransfer(
+        p.side === "remote" ? "download" : "upload",
+        p.entries,
+        p.value.trim(),
+      );
       return;
     }
 
     transferBusy = true;
     try {
       if (p.kind === "delete") {
-        transferNote = `Deleting ${p.entry.name}…`;
-        if (p.side === "local") {
-          await sftpDeleteLocal(p.entry.path);
-          store.showToast(`Deleted "${p.entry.name}"`);
-          await refreshLocal();
-        } else if (tab.connectionId) {
-          await sftpDeleteRemote(tab.connectionId, p.entry.path, p.entry.is_dir);
-          store.showToast(`Deleted remote "${p.entry.name}"`);
-          await refreshRemote();
+        const what = describeEntries(p.entries);
+        transferNote = `Deleting ${what}…`;
+        try {
+          if (p.side === "local") {
+            for (const entry of p.entries) await sftpDeleteLocal(entry.path);
+          } else if (remote) {
+            const items = p.entries.map(({ path, is_dir, size }) => ({ path, is_dir, size }));
+            await sftpDeleteRemote(remote, items);
+          }
+          store.showToast(`Deleted ${p.side === "remote" ? "remote " : ""}${what}`);
+        } finally {
+          // Also after a failure: some of the items may be gone.
+          await (p.side === "local" ? refreshLocal() : refreshRemote());
         }
       } else if (p.kind === "mkdir") {
         const name = p.value.trim();
@@ -358,8 +458,8 @@
           await sftpMkdirLocal(joinPath(localListing.path, name));
           store.showToast(`Created folder "${name}"`);
           await refreshLocal();
-        } else if (p.side === "remote" && remoteListing && tab.connectionId) {
-          await sftpMkdirRemote(tab.connectionId, joinPath(remoteListing.path, name));
+        } else if (p.side === "remote" && remoteListing && remote) {
+          await sftpMkdirRemote(remote, joinPath(remoteListing.path, name));
           store.showToast(`Created remote folder "${name}"`);
           await refreshRemote();
         }
@@ -369,9 +469,9 @@
           await sftpRenameLocal(p.entry.path, joinPath(localListing.path, name));
           store.showToast(`Renamed to "${name}"`);
           await refreshLocal();
-        } else if (p.side === "remote" && remoteListing && tab.connectionId) {
+        } else if (p.side === "remote" && remoteListing && remote) {
           await sftpRenameRemote(
-            tab.connectionId,
+            remote,
             p.entry.path,
             joinPath(remoteListing.path, name),
           );
@@ -394,8 +494,8 @@
       if (ch.side === "local") {
         await sftpChmodLocal(ch.entry.path, ch.octal.trim());
         await refreshLocal();
-      } else if (tab.connectionId) {
-        await sftpChmodRemote(tab.connectionId, ch.entry.path, ch.octal.trim());
+      } else if (remote) {
+        await sftpChmodRemote(remote, ch.entry.path, ch.octal.trim());
         await refreshRemote();
       }
       store.showToast(`Updated permissions on "${ch.entry.name}" to ${ch.octal.trim()}`);
@@ -413,13 +513,7 @@
   function openRowContextMenu(e: MouseEvent, side: PaneSide, entry: FileEntryDto): void {
     e.preventDefault();
     e.stopPropagation();
-    if (side === "local") {
-      selectedLocal = entry;
-      selectedRemote = null;
-    } else {
-      selectedRemote = entry;
-      selectedLocal = null;
-    }
+    if (!isSelected(side, entry)) selectOnly(side, entry);
     ctxMenu = { x: e.clientX, y: e.clientY, side, entry };
   }
 
@@ -438,11 +532,7 @@
     dragSource = null;
     dragOverSide = null;
     if (!src || src.side === targetSide) return;
-    if (src.side === "local" && targetSide === "remote") {
-      void uploadEntry(src.entry);
-    } else if (src.side === "remote" && targetSide === "local") {
-      void downloadEntry(src.entry);
-    }
+    void startTransfer(targetSide === "remote" ? "upload" : "download", src.entries);
   }
 
   function handleWindowKeydown(e: KeyboardEvent): void {
@@ -460,30 +550,43 @@
       showHidden = !showHidden;
       return;
     }
-    if (e.key === "F2") {
-      if (selectedRemote) {
-        e.preventDefault();
-        promptState = { kind: "rename", side: "remote", entry: selectedRemote, value: selectedRemote.name };
-      } else if (selectedLocal) {
-        e.preventDefault();
-        promptState = { kind: "rename", side: "local", entry: selectedLocal, value: selectedLocal.name };
-      }
+    if (!hasFocus || dialogs.current) return;
+    if (e.key === "F2" && singleSelected) {
+      e.preventDefault();
+      const entry = selectedEntries[0];
+      promptState = { kind: "rename", side: selectedSide, entry, value: entry.name };
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      const shown = selectedSide === "local" ? visibleLocalEntries : visibleRemoteEntries;
+      selection = { paths: shown.map((entry) => entry.path), anchor: shown[0]?.path ?? null };
+      return;
+    }
+    const deletes = e.key === "Delete" || (e.metaKey && e.key === "Backspace");
+    if (deletes && selectedEntries.length > 0 && !transferBusy) {
+      e.preventDefault();
+      promptState = { kind: "delete", side: selectedSide, entries: selectedEntries };
     }
   }
 
   onMount(() => {
     void Promise.all([refreshLocal(null), refreshRemote(null)]);
   });
+
+  // Also stops a transfer that is still running.
+  onDestroy(() => void sftpClose(browserId));
 </script>
 
 <svelte:window
   onkeydown={handleWindowKeydown}
+  onpointerdown={(e) => (hasFocus = rootEl?.contains(e.target as Node) ?? false)}
   onclick={() => {
     if (ctxMenu) ctxMenu = null;
   }}
 />
 
-<div class={["sftp-root", !visible && "hidden"]}>
+<div bind:this={rootEl} class={["sftp-root", !visible && "hidden"]}>
   <header class="sftp-topbar">
     <div class="host-info">
       <span class="proto-pill">SFTP</span>
@@ -604,6 +707,9 @@
           placeholder="Filter local files..."
           bind:value={localFilter}
         />
+        {#if selectedSide === "local" && selectedEntries.length > 1}
+          <span class="sel-count">{selectedEntries.length} selected</span>
+        {/if}
       </div>
 
       <div
@@ -657,17 +763,15 @@
             <tbody>
               {#each visibleLocalEntries as entry (entry.path)}
                 <tr
-                  class={[selectedLocal?.path === entry.path && "selected"]}
+                  class={[isSelected("local", entry) && "selected"]}
+                  aria-selected={isSelected("local", entry)}
                   draggable="true"
-                  ondragstart={() => (dragSource = { side: "local", entry })}
+                  ondragstart={() => startRowDrag("local", entry)}
                   ondragend={() => {
                     dragSource = null;
                     dragOverSide = null;
                   }}
-                  onclick={() => {
-                    selectedLocal = entry;
-                    selectedRemote = null;
-                  }}
+                  onclick={(e) => handleRowClick(e, "local", entry)}
                   ondblclick={() => {
                     if (entry.is_dir) {
                       void refreshLocal(entry.path);
@@ -785,6 +889,9 @@
           placeholder="Filter remote files..."
           bind:value={remoteFilter}
         />
+        {#if selectedSide === "remote" && selectedEntries.length > 1}
+          <span class="sel-count">{selectedEntries.length} selected</span>
+        {/if}
       </div>
 
       <div
@@ -848,26 +955,24 @@
             <tbody>
               {#each visibleRemoteEntries as entry (entry.path)}
                 <tr
-                  class={[selectedRemote?.path === entry.path && "selected"]}
+                  class={[isSelected("remote", entry) && "selected"]}
+                  aria-selected={isSelected("remote", entry)}
                   draggable="true"
-                  ondragstart={() => (dragSource = { side: "remote", entry })}
+                  ondragstart={() => startRowDrag("remote", entry)}
                   ondragend={() => {
                     dragSource = null;
                     dragOverSide = null;
                   }}
-                  onclick={() => {
-                    selectedRemote = entry;
-                    selectedLocal = null;
-                  }}
+                  onclick={(e) => handleRowClick(e, "remote", entry)}
                   ondblclick={() => {
                     if (entry.is_dir) {
                       void refreshRemote(entry.path);
-                    } else if (entry.is_symlink && tab.connectionId) {
-                      void sftpListRemote(tab.connectionId, entry.path)
+                    } else if (entry.is_symlink && remote) {
+                      void sftpListRemote(remote, entry.path)
                         .then((res) => {
                           remoteListing = res;
                           remotePathInput = res.path;
-                          selectedRemote = null;
+                          selection = NO_SELECTION;
                         })
                         .catch(() => openViewEdit("remote", entry));
                     } else {
@@ -909,6 +1014,24 @@
     </section>
   </div>
 
+  {#if transfer}
+    <div class="transfer-bar" role="status" aria-label="File transfer">
+      <div class="transfer-text">
+        <span class="transfer-name">
+          {transfer.direction === "upload" ? "Uploading" : "Downloading"}
+          {transfer.progress?.current || transfer.label}
+        </span>
+        <span class="transfer-status">{transferStatus}</span>
+      </div>
+      <progress class="transfer-meter" max="100" value={transferPercent} aria-label="Progress"
+      ></progress>
+      <span class="transfer-percent">{transferPercent}%</span>
+      <button type="button" class="tb-btn" disabled={transfer.cancelling} onclick={cancelTransfer}>
+        Cancel
+      </button>
+    </div>
+  {/if}
+
   <!-- Right-click Context Menu (Mockup 2 exact layout) -->
   {#if ctxMenu}
     <div
@@ -929,15 +1052,15 @@
             role="menuitem"
             disabled={!localListing || transferBusy}
             onclick={() => {
-              const target = ctxEntry;
+              const targets = selectedEntries;
               closeContextMenu();
-              void downloadEntry(target);
+              void startTransfer("download", targets);
             }}
           >
             <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M8 2.5v7.2M5.2 7.2 8 10l2.8-2.8M2.8 11.2v1.6a.8.8 0 0 0 .8.8h8.8a.8.8 0 0 0 .8-.8v-1.6" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span>Download</span>
+            <span>Download{ctxCount}</span>
           </button>
 
           <button
@@ -946,12 +1069,12 @@
             role="menuitem"
             disabled={transferBusy}
             onclick={() => {
-              const target = ctxEntry;
+              const targets = selectedEntries;
               closeContextMenu();
               promptState = {
                 kind: "transfer_to",
                 side: "remote",
-                entry: target,
+                entries: targets,
                 value: localListing?.path ?? "~",
               };
             }}
@@ -959,7 +1082,7 @@
             <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M8 2.5v7.2M5.2 7.2 8 10l2.8-2.8M3 13.2h10" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span>Download to...</span>
+            <span>Download{ctxCount} to...</span>
           </button>
         {:else}
           <button
@@ -968,15 +1091,15 @@
             role="menuitem"
             disabled={!remoteListing || transferBusy}
             onclick={() => {
-              const target = ctxEntry;
+              const targets = selectedEntries;
               closeContextMenu();
-              void uploadEntry(target);
+              void startTransfer("upload", targets);
             }}
           >
             <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M8 9.8V2.6M5.2 5.4 8 2.6l2.8 2.8M2.8 11.2v1.6a.8.8 0 0 0 .8.8h8.8a.8.8 0 0 0 .8-.8v-1.6" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span>Upload</span>
+            <span>Upload{ctxCount}</span>
           </button>
 
           <button
@@ -985,12 +1108,12 @@
             role="menuitem"
             disabled={transferBusy}
             onclick={() => {
-              const target = ctxEntry;
+              const targets = selectedEntries;
               closeContextMenu();
               promptState = {
                 kind: "transfer_to",
                 side: "local",
-                entry: target,
+                entries: targets,
                 value: remoteListing?.path ?? "/",
               };
             }}
@@ -998,7 +1121,7 @@
             <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M8 9.8V2.6M5.2 5.4 8 2.6l2.8 2.8M3 13.2h10" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span>Upload to...</span>
+            <span>Upload{ctxCount} to...</span>
           </button>
         {/if}
 
@@ -1006,7 +1129,7 @@
           type="button"
           class="ctx-item"
           role="menuitem"
-          disabled={ctxEntry.is_dir || transferBusy}
+          disabled={!singleSelected || ctxEntry.is_dir || transferBusy}
           onclick={() => {
             const target = ctxEntry;
             const side = ctxSide;
@@ -1024,7 +1147,7 @@
           type="button"
           class="ctx-item"
           role="menuitem"
-          disabled={(ctxSide === "remote" && ctxEntry.is_dir) || transferBusy}
+          disabled={!singleSelected || (ctxSide === "remote" && ctxEntry.is_dir) || transferBusy}
           onclick={() => {
             const target = ctxEntry;
             const side = ctxSide;
@@ -1044,7 +1167,7 @@
           type="button"
           class="ctx-item"
           role="menuitem"
-          disabled={transferBusy}
+          disabled={!singleSelected || transferBusy}
           onclick={() => {
             const target = ctxEntry;
             const side = ctxSide;
@@ -1065,16 +1188,16 @@
           role="menuitem"
           disabled={transferBusy}
           onclick={() => {
-            const target = ctxEntry;
+            const targets = selectedEntries;
             const side = ctxSide;
             closeContextMenu();
-            promptState = { kind: "delete", side, entry: target };
+            promptState = { kind: "delete", side, entries: targets };
           }}
         >
           <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
             <path d="M2.8 4.4h10.4M6 4.4V3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.4l.6 8.3a1 1 0 0 0 1 .9h4.2a1 1 0 0 0 1-.9l.6-8.3M6.8 7v4M9.2 7v4" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <span>Delete</span>
+          <span>Delete{ctxCount}</span>
         </button>
 
         <button
@@ -1082,7 +1205,7 @@
           class="ctx-item"
           role="menuitem"
           onclick={() => {
-            const path = ctxEntry.path;
+            const path = selectedEntries.map((e) => e.path).join("\n");
             closeContextMenu();
             handleCopyPath(path);
           }}
@@ -1091,7 +1214,7 @@
             <rect x="5.4" y="5.4" width="7.8" height="7.8" rx="1.3" />
             <path d="M10.6 5.4V3.8a1.2 1.2 0 0 0-1.2-1.2H3.8a1.2 1.2 0 0 0-1.2 1.2v5.6a1.2 1.2 0 0 0 1.2 1.2h1.6" />
           </svg>
-          <span>Copy Path</span>
+          <span>{ctxCount ? "Copy Paths" : "Copy Path"}</span>
         </button>
 
         <div class="ctx-sep"></div>
@@ -1100,7 +1223,7 @@
           type="button"
           class="ctx-item"
           role="menuitem"
-          disabled={transferBusy}
+          disabled={!singleSelected || transferBusy}
           onclick={() => {
             const target = ctxEntry;
             const side = ctxSide;
@@ -1124,6 +1247,7 @@
           type="button"
           class="ctx-item"
           role="menuitem"
+          disabled={!singleSelected}
           onclick={() => {
             const target = ctxEntry;
             const side = ctxSide;
@@ -1447,6 +1571,9 @@
   }
 
   .pane-filter {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     padding: 0 10px 9px;
     background: var(--bg-chrome);
     border-bottom: 1px solid var(--border-subtle);
@@ -1463,6 +1590,12 @@
     font-size: 12px;
     outline: none;
     user-select: text;
+  }
+
+  .sel-count {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    white-space: nowrap;
   }
 
   .filter-input::placeholder {
@@ -1633,6 +1766,69 @@
 
   .pane-msg.error {
     color: var(--status-red);
+  }
+
+  /* ── Transfer in progress ── */
+  .transfer-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    background: var(--bg-chrome);
+    border-top: 1px solid var(--border-subtle);
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  .transfer-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .transfer-name {
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .transfer-status,
+  .transfer-percent {
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .transfer-percent {
+    min-width: 34px;
+    text-align: right;
+  }
+
+  .transfer-meter {
+    width: 180px;
+    height: 6px;
+    flex-shrink: 0;
+    appearance: none;
+    border: none;
+    border-radius: 99px;
+    overflow: hidden;
+    background: var(--bg-elevated);
+  }
+
+  .transfer-meter::-webkit-progress-bar {
+    background: var(--bg-elevated);
+  }
+
+  .transfer-meter::-webkit-progress-value {
+    background: var(--accent-blue);
+  }
+
+  .tb-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   /* ── Floating Context Menu (Mockup 2) ── */
