@@ -1071,8 +1071,8 @@
     min-width: 192px;
     padding: 5px;
     border-radius: 10px;
-    background: #1b1c22;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.62);
     display: flex;
     flex-direction: column;
@@ -1115,7 +1115,7 @@
   .tctx-sep {
     height: 1px;
     margin: 4px 6px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--border-subtle);
   }
 
   .paste-backdrop {
@@ -1281,13 +1281,13 @@
   }
 
   .bar-btn:hover {
-    background: #2f2f37;
+    background: var(--bg-hover);
   }
 
   .monitor-bar {
     height: 30px;
     padding: 0 12px;
-    background: #141418;
+    background: var(--bg-chrome);
     border-top: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;
