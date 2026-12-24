@@ -9,12 +9,12 @@
   let { appVersion }: Props = $props();
 
   const RELEASE_NOTES: string[] = [
-    "In-place terminal Reconnect preserving scrollback and collapsible disconnect details",
-    "Dedicated Nook configuration directory with automatic one-time RustConn migration",
-    "Full Light & Dark theme token overhaul across SFTP, Settings, Secrets, and modals",
-    "SFTP recursive directory deletion, symlink navigation, overwrite confirmation & local timestamps",
-    "Portable encrypted vault path selection and isolated per-profile unlock secrets",
-    "Workspaces persisted to workspaces.json and included in Backup & Restore archives",
+    "New About & Updates section in Settings with startup update checks, release notes, and credits",
+    "Sticky '+' button, auto-scroll, and All Tabs dropdown switcher when many tabs are open",
+    "Exposed Shortcuts editor in Settings and disabled Start Agent when SSH Agent is already running",
+    "Prevented accidental modal closes on backdrop click, added input autofocus and modal a11y inert",
+    "Snippet variable prompting (${name} / ${name:-default}) before sending commands to terminals",
+    "VNC automatic resolution fit on connect, clearer RDP/VNC placeholders, and UI copy polish",
   ];
 
   const channelLabel = $derived(store.releaseChannel === "beta" ? "Beta" : "Stable");

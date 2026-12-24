@@ -3547,7 +3547,7 @@ dependencies = [
 
 [[package]]
 name = "nook-app"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "chrono",
  "data-encoding",
@@ -5058,7 +5058,7 @@ dependencies = [
 
 [[package]]
 name = "rustconn-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "aes 0.9.4",
  "ar",
