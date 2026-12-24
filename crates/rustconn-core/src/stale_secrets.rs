@@ -81,7 +81,8 @@ pub(crate) const MTIME_SLACK: Duration = Duration::from_secs(2);
 /// Whether process `pid` exists. A pid that cannot be a process id counts as
 /// alive, so a malformed name never gets a file removed.
 #[cfg(unix)]
-fn process_exists(pid: u32) -> bool {
+#[must_use]
+pub fn process_exists(pid: u32) -> bool {
     use nix::errno::Errno;
     use nix::sys::signal::kill;
     use nix::unistd::Pid;
@@ -99,7 +100,8 @@ fn process_exists(pid: u32) -> bool {
 }
 
 #[cfg(not(unix))]
-fn process_exists(pid: u32) -> bool {
+#[must_use]
+pub fn process_exists(pid: u32) -> bool {
     // On Windows only treat the current process as alive during stale-file sweeps.
     pid == 0 || pid == std::process::id()
 }

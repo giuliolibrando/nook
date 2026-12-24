@@ -583,6 +583,31 @@ fn cleanup_sftp_preview_dirs_in(dir: &std::path::Path, prefix: &str) {
     }
 }
 
+/// Removes the preview directories of Nook processes that ended without cleaning up.
+pub(crate) fn sweep_dead_sftp_previews() {
+    sweep_dead_sftp_previews_in(
+        &std::env::temp_dir(),
+        rustconn_core::stale_secrets::process_exists,
+    );
+}
+
+fn sweep_dead_sftp_previews_in(dir: &std::path::Path, alive: impl Fn(u32) -> bool) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let owner = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("nook-sftp-open-"))
+            .and_then(|rest| rest.split_once('-'))
+            .and_then(|(pid, _)| pid.parse::<u32>().ok());
+        if owner.is_some_and(|pid| !alive(pid)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// Opens an `http://` or `https://` URL in the user's default system browser.
 pub(crate) fn open_external_url(raw_url: &str) -> Result<(), String> {
     let url = normalize_web_url(raw_url)?;
@@ -1241,6 +1266,27 @@ lrwxrwxrwx    1 root     root           11 Dec 20 12:00 current -> /srv/v2
         cleanup_sftp_preview_dirs_in(&base, "nook-sftp-open-99999-");
         assert!(!own.exists());
         assert!(other.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn previews_of_a_process_that_was_killed_go_at_the_next_start() {
+        let base = std::env::temp_dir().join(format!("nook-sftp-sweep-{}", Uuid::new_v4()));
+        let make = |name: &str| {
+            let path = base.join(name);
+            std::fs::create_dir_all(&path).expect("create");
+            path
+        };
+        let dead = make("nook-sftp-open-11111-abc");
+        let alive = make("nook-sftp-open-22222-def");
+        let unknown = make("nook-sftp-open-notes");
+        std::fs::write(dead.join("file.txt"), b"x").expect("write");
+
+        sweep_dead_sftp_previews_in(&base, |pid| pid == 22222);
+        assert!(!dead.exists());
+        assert!(alive.exists());
+        assert!(unknown.exists());
 
         let _ = std::fs::remove_dir_all(&base);
     }

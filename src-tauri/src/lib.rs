@@ -1811,6 +1811,7 @@ pub fn run() {
     let started_at = std::time::SystemTime::now();
     rustconn_core::stale_secrets::sweep_dead_owner_files();
     rustconn_core::stale_secrets::sweep_gui_owned_files(started_at);
+    sftp_browser::sweep_dead_sftp_previews();
 
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
