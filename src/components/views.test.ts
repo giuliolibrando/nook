@@ -603,6 +603,41 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     await vi.waitFor(() => expect(mockedApi.desktopResize).toHaveBeenCalledTimes(2));
   });
 
+  it("closes a desktop session that starts after its tab was closed", async () => {
+    const api = await import("../lib/api");
+    const tab: AppTab = {
+      id: "desk-late",
+      kind: "desktop",
+      title: "PC",
+      protocol: "vnc",
+      status: "connecting",
+      desktopConfig: {
+        connectionId: null,
+        protocol: "vnc",
+        host: "10.0.1.51",
+        port: 5900,
+        username: null,
+        domain: null,
+        ignoreCertificate: true,
+        nlaEnabled: true,
+        viewOnly: false,
+        scaleToFit: true,
+      },
+    };
+    let started: (value: { session_id: string; protocol: string }) => void = () => {};
+    mockedApi.startDesktopSession.mockClear();
+    mockedApi.startDesktopSession.mockImplementationOnce(
+      () => new Promise((resolve) => (started = resolve)),
+    );
+    const view = render(RemoteDesktopView, { props: { tab, visible: true, focused: true } });
+    await fireEvent.click(screen.getByRole("button", { name: /Connect/i }));
+    await vi.waitFor(() => expect(mockedApi.startDesktopSession).toHaveBeenCalledTimes(1));
+    view.unmount();
+    vi.mocked(api.closeDesktopSession).mockClear();
+    started({ session_id: "desk-late-1", protocol: "vnc" });
+    await vi.waitFor(() => expect(api.closeDesktopSession).toHaveBeenCalledWith("desk-late-1"));
+  });
+
   it("ConnAutomationSection edits Pre-Connect and Post-Disconnect hooks", async () => {
     const draft: ConnectionDetailDto = createEmptyConnectionDetail("ssh", 22);
     render(ConnAutomationSection, { props: { draft } });
