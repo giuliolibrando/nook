@@ -520,11 +520,11 @@
     width: 100%;
     max-width: 720px;
     border-radius: 12px;
-    background: #17181c;
+    background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     box-shadow:
-      0 24px 64px rgba(0, 0, 0, 0.6),
-      0 4px 16px rgba(0, 0, 0, 0.4);
+      0 24px 64px rgba(0, 0, 0, 0.45),
+      0 4px 16px rgba(0, 0, 0, 0.25);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -567,7 +567,7 @@
     gap: 10px;
     padding: 12px 22px;
     border-bottom: 1px solid var(--border-subtle);
-    background: #141519;
+    background: var(--bg-chrome);
   }
 
   .step-item {
@@ -581,7 +581,7 @@
   }
 
   .step-item.active {
-    color: #5ea0ff;
+    color: var(--accent-blue);
   }
 
   .step-item.done {
@@ -601,15 +601,15 @@
   }
 
   .step-item.active .step-dot {
-    border-color: #3b82f6;
-    background: #3b82f6;
+    border-color: var(--accent-blue);
+    background: var(--accent-blue);
     color: #ffffff;
   }
 
   .step-item.done .step-dot {
-    border-color: #3b82f6;
-    background: rgba(59, 130, 246, 0.22);
-    color: #93c5fd;
+    border-color: var(--accent-blue);
+    background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
+    color: var(--accent-blue);
   }
 
   .step-arrow {
@@ -640,7 +640,7 @@
     height: 36px;
     padding: 0 12px;
     border-radius: 7px;
-    background: #111216;
+    background: var(--bg-app);
     border: 1px solid var(--border-subtle);
     color: var(--text-muted);
   }
@@ -677,27 +677,27 @@
     gap: 11px;
     padding: 13px;
     border-radius: 8px;
-    background: #1b1d22;
+    background: var(--bg-card);
     border: 1px solid var(--border-subtle);
     text-align: left;
   }
 
   .provider-card:hover {
     border-color: var(--border-strong);
-    background: #1f2229;
+    background: var(--bg-hover);
   }
 
   .provider-card.selected {
-    background: rgba(47, 109, 246, 0.14);
+    background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-card));
     border-color: var(--accent-blue);
-    box-shadow: inset 0 0 0 1px rgba(47, 109, 246, 0.45);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-blue) 45%, transparent);
   }
 
   .provider-icon {
     width: 26px;
     height: 26px;
     border-radius: 6px;
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--bg-elevated);
     color: var(--ico-color, var(--text-primary));
     display: inline-flex;
     align-items: center;
@@ -733,7 +733,7 @@
     gap: 12px;
     padding: 12px 14px;
     border-radius: 8px;
-    background: #1b1d22;
+    background: var(--bg-card);
     border: 1px solid var(--border-subtle);
   }
 
@@ -741,7 +741,7 @@
     width: 34px;
     height: 34px;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--bg-elevated);
     color: var(--ico-color);
     display: inline-flex;
     align-items: center;
@@ -779,7 +779,7 @@
     height: 36px;
     padding: 0 11px;
     border-radius: 7px;
-    background: #111216;
+    background: var(--bg-app);
     border: 1px solid var(--border-strong);
     color: var(--text-primary);
     font-size: 13px;
@@ -798,7 +798,7 @@
   .info-box {
     padding: 12px 14px;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--bg-app);
     border: 1px solid var(--border-subtle);
     font-size: 12.5px;
     color: var(--text-secondary);
@@ -806,7 +806,7 @@
 
   .summary-card {
     border-radius: 8px;
-    background: #1b1d22;
+    background: var(--bg-card);
     border: 1px solid var(--border-subtle);
     overflow: hidden;
   }
@@ -817,7 +817,7 @@
     justify-content: space-between;
     gap: 12px;
     padding: 11px 14px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid var(--border-subtle);
     font-size: 12.8px;
   }
 
@@ -842,9 +842,9 @@
   .error-banner {
     padding: 10px 12px;
     border-radius: 7px;
-    background: rgba(241, 92, 92, 0.14);
-    border: 1px solid rgba(241, 92, 92, 0.35);
-    color: #fca5a5;
+    background: color-mix(in srgb, var(--status-red) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--status-red) 40%, transparent);
+    color: var(--status-red);
     font-size: 12.5px;
   }
 

@@ -913,10 +913,10 @@
     gap: 4px;
     padding: 4px 8px;
     border-radius: 10px;
-    background: rgba(24, 24, 29, 0.9);
+    background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
     backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
     max-width: calc(100% - 20px);
     overflow-x: auto;
     scrollbar-width: none;
@@ -966,7 +966,7 @@
   .tb-sep {
     width: 1px;
     height: 16px;
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--border-strong);
     margin: 0 2px;
     flex-shrink: 0;
   }
@@ -984,27 +984,27 @@
   }
 
   .tb-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--bg-hover);
     color: var(--text-primary);
   }
 
   .tb-btn.active {
-    background: rgba(47, 109, 246, 0.24);
+    background: var(--accent-blue);
     color: #fff;
   }
 
   .tb-btn.warn {
-    background: rgba(245, 185, 66, 0.2);
-    color: #fcd34d;
+    background: color-mix(in srgb, var(--status-amber) 18%, transparent);
+    color: var(--status-amber);
   }
 
   .tb-btn.danger {
-    color: #fca5a5;
+    color: var(--status-red);
   }
 
   .tb-btn.danger:hover {
-    background: rgba(241, 92, 92, 0.22);
-    color: #fff;
+    background: color-mix(in srgb, var(--status-red) 20%, transparent);
+    color: var(--status-red);
   }
 
   .viewport {
@@ -1071,11 +1071,11 @@
 
   .connect-card {
     width: min(460px, 100%);
-    background: #18181d;
+    background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     border-radius: 12px;
     padding: 18px 20px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
     display: flex;
     flex-direction: column;
     gap: 13px;
@@ -1109,9 +1109,9 @@
   .error-banner {
     padding: 9px 11px;
     border-radius: 8px;
-    background: rgba(241, 92, 92, 0.14);
-    border: 1px solid rgba(241, 92, 92, 0.35);
-    color: #fca5a5;
+    background: color-mix(in srgb, var(--status-red) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--status-red) 40%, transparent);
+    color: var(--status-red);
     font-size: 12px;
     line-height: 1.45;
     word-break: break-word;
@@ -1120,9 +1120,9 @@
   .cert-alert {
     padding: 10px 12px;
     border-radius: 8px;
-    background: rgba(245, 185, 66, 0.12);
-    border: 1px solid rgba(245, 185, 66, 0.4);
-    color: #fde68a;
+    background: color-mix(in srgb, var(--status-amber) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--status-amber) 45%, transparent);
+    color: var(--status-amber);
     font-size: 12px;
     display: flex;
     flex-direction: column;

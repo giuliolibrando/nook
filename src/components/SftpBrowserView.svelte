@@ -1160,7 +1160,7 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    background: #121215;
+    background: var(--bg-app);
     user-select: none;
   }
 
@@ -1172,8 +1172,8 @@
   .sftp-topbar {
     height: 44px;
     padding: 0 14px;
-    background: #141518;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    background: var(--bg-chrome);
+    border-bottom: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1193,9 +1193,9 @@
     font-weight: 600;
     padding: 2px 7px;
     border-radius: 5px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #9ca3b0;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
     letter-spacing: 0.04em;
     flex-shrink: 0;
   }
@@ -1203,7 +1203,7 @@
   .host-info strong {
     font-size: 13px;
     font-weight: 600;
-    color: #eef1f7;
+    color: var(--text-primary);
     white-space: nowrap;
   }
 
@@ -1214,7 +1214,7 @@
 
   .host-sub {
     font-size: 12px;
-    color: #7d8594;
+    color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1229,9 +1229,9 @@
 
   .transfer-pill {
     font-size: 11.5px;
-    color: #93c5fd;
-    background: rgba(47, 109, 246, 0.16);
-    border: 1px solid rgba(47, 109, 246, 0.3);
+    color: var(--accent-blue);
+    background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-blue) 35%, transparent);
     padding: 3px 9px;
     border-radius: 99px;
   }
@@ -1240,9 +1240,9 @@
     height: 28px;
     padding: 0 11px;
     border-radius: 6px;
-    background: #1b1c22;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    color: #d6dbe5;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
     font-size: 12px;
     font-weight: 500;
     display: inline-flex;
@@ -1253,15 +1253,15 @@
   }
 
   .tb-btn:hover {
-    background: #23252d;
-    border-color: rgba(255, 255, 255, 0.15);
-    color: #fff;
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
   }
 
   .btn-ico {
     width: 13px;
     height: 13px;
-    color: #9ca3b0;
+    color: var(--text-secondary);
   }
 
   /* ── Dual Panes ── */
@@ -1277,8 +1277,8 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    border-right: 1px solid rgba(255, 255, 255, 0.07);
-    background: #121316;
+    border-right: 1px solid var(--border-subtle);
+    background: var(--bg-app);
     transition: box-shadow 0.12s ease;
   }
 
@@ -1288,7 +1288,7 @@
 
   .pane.drop-target {
     box-shadow: inset 0 0 0 2px var(--accent-blue);
-    background: rgba(47, 109, 246, 0.04);
+    background: color-mix(in srgb, var(--accent-blue) 6%, var(--bg-app));
   }
 
   .pane-header {
@@ -1296,7 +1296,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    background: #141519;
+    background: var(--bg-chrome);
   }
 
   .pane-label {
@@ -1305,9 +1305,9 @@
     letter-spacing: 0.04em;
     padding: 5px 8px;
     border-radius: 5px;
-    background: #1c1d23;
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    color: #9097a5;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
     flex-shrink: 0;
     line-height: 1;
   }
@@ -1325,9 +1325,9 @@
     height: 28px;
     padding: 0;
     border-radius: 6px;
-    background: #1b1c22;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #a1a8b5;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1341,9 +1341,9 @@
   }
 
   .icon-btn:hover:not(:disabled) {
-    background: #23252d;
-    border-color: rgba(255, 255, 255, 0.15);
-    color: #fff;
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
   }
 
   .icon-btn:disabled {
@@ -1370,9 +1370,9 @@
     height: 28px;
     padding: 0 10px;
     border-radius: 6px;
-    background: #0e0f12;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #dde2ec;
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
     font-size: 12px;
     outline: none;
     user-select: text;
@@ -1386,9 +1386,9 @@
     height: 28px;
     padding: 0 10px;
     border-radius: 6px;
-    background: #1b1c22;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #cfd5e1;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
     font-size: 11.5px;
     font-weight: 500;
     flex-shrink: 0;
@@ -1397,9 +1397,9 @@
   }
 
   .folder-btn:hover:not(:disabled) {
-    background: #23252d;
-    border-color: rgba(255, 255, 255, 0.15);
-    color: #fff;
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
   }
 
   .folder-btn:disabled {
@@ -1409,8 +1409,8 @@
 
   .pane-filter {
     padding: 0 10px 9px;
-    background: #141519;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    background: var(--bg-chrome);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .filter-input {
@@ -1418,8 +1418,8 @@
     height: 29px;
     padding: 0 10px;
     border-radius: 6px;
-    background: #0e0f12;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     font-size: 12px;
     outline: none;
@@ -1427,7 +1427,7 @@
   }
 
   .filter-input::placeholder {
-    color: #676f7e;
+    color: var(--text-muted);
   }
 
   .filter-input:focus {
@@ -1439,7 +1439,7 @@
     flex: 1;
     overflow: auto;
     min-height: 0;
-    background: #111215;
+    background: var(--bg-app);
   }
 
   table {
@@ -1469,13 +1469,13 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    background: #141519;
-    color: #848c9a;
+    background: var(--bg-chrome);
+    color: var(--text-muted);
     font-weight: 500;
     font-size: 11.5px;
     text-align: left;
     padding: 7px 10px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    border-bottom: 1px solid var(--border-subtle);
     white-space: nowrap;
   }
 
@@ -1504,23 +1504,23 @@
 
   tbody tr {
     cursor: default;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+    border-bottom: 1px solid var(--border-subtle);
     transition: background-color 0.08s ease;
   }
 
   tbody tr:hover {
-    background: rgba(255, 255, 255, 0.035);
+    background: var(--bg-hover);
   }
 
   tbody tr.selected {
-    background: rgba(47, 109, 246, 0.22);
+    background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
     box-shadow:
-      inset 0 1px 0 rgba(59, 130, 246, 0.45),
-      inset 0 -1px 0 rgba(59, 130, 246, 0.45);
+      inset 0 1px 0 color-mix(in srgb, var(--accent-blue) 45%, transparent),
+      inset 0 -1px 0 color-mix(in srgb, var(--accent-blue) 45%, transparent);
   }
 
   tbody tr.selected:hover {
-    background: rgba(47, 109, 246, 0.27);
+    background: color-mix(in srgb, var(--accent-blue) 24%, transparent);
   }
 
   td {
@@ -1528,7 +1528,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: #dfe4ee;
+    color: var(--text-primary);
   }
 
   .name-cell {
@@ -1544,7 +1544,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: #8d95a4;
+    color: var(--text-secondary);
     flex-shrink: 0;
   }
 
@@ -1556,7 +1556,7 @@
   .entry-name {
     overflow: hidden;
     text-overflow: ellipsis;
-    color: #e4e8f0;
+    color: var(--text-primary);
   }
 
   .num {
@@ -1565,7 +1565,7 @@
   }
 
   .meta-cell {
-    color: #9ca3b2;
+    color: var(--text-secondary);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
   }
@@ -1573,7 +1573,7 @@
   tbody tr.selected .meta-cell,
   tbody tr.selected .entry-name,
   tbody tr.selected .entry-ico {
-    color: #f3f6fc;
+    color: var(--text-primary);
   }
 
   .mono {
@@ -1593,7 +1593,7 @@
   }
 
   .pane-msg.error {
-    color: #fca5a5;
+    color: var(--status-red);
   }
 
   /* ── Floating Context Menu (Mockup 2) ── */
@@ -1603,11 +1603,11 @@
     min-width: 210px;
     padding: 5px;
     border-radius: 9px;
-    background: #1c1e26;
-    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     box-shadow:
-      0 16px 40px rgba(0, 0, 0, 0.62),
-      0 2px 8px rgba(0, 0, 0, 0.35);
+      0 16px 40px rgba(0, 0, 0, 0.35),
+      0 2px 8px rgba(0, 0, 0, 0.2);
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -1620,7 +1620,7 @@
     border-radius: 6px;
     border: none;
     background: transparent;
-    color: #e2e6f0;
+    color: var(--text-primary);
     font-size: 12.5px;
     font-weight: 450;
     display: flex;
@@ -1632,8 +1632,8 @@
   }
 
   .ctx-item:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
-    color: #ffffff;
+    background: var(--bg-hover);
+    color: var(--text-primary);
   }
 
   .ctx-item:disabled {
@@ -1642,28 +1642,28 @@
   }
 
   .ctx-item.danger {
-    color: #f26b6b;
+    color: var(--status-red);
   }
 
   .ctx-item.danger .ctx-ico {
-    color: #f26b6b;
+    color: var(--status-red);
   }
 
   .ctx-item.danger:hover:not(:disabled) {
-    background: rgba(239, 68, 68, 0.14);
-    color: #fca5a5;
+    background: color-mix(in srgb, var(--status-red) 14%, transparent);
+    color: var(--status-red);
   }
 
   .ctx-ico {
     width: 14px;
     height: 14px;
-    color: #9ba3b3;
+    color: var(--text-secondary);
     flex-shrink: 0;
   }
 
   .ctx-sep {
     height: 1px;
     margin: 4px 6px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--border-subtle);
   }
 </style>

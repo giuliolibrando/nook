@@ -675,7 +675,7 @@
     max-width: 340px;
     height: 36px;
     border-radius: 7px;
-    background: #141519;
+    background: var(--bg-app);
     border: 1px solid var(--border-strong);
   }
 
@@ -759,7 +759,7 @@
 
   .profiles-table {
     border-radius: 9px;
-    background: #141519;
+    background: var(--bg-app);
     border: 1px solid var(--border-subtle);
     overflow: hidden;
   }
@@ -781,7 +781,7 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--text-muted);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .pt-actions-col {
@@ -789,7 +789,7 @@
   }
 
   .pt-row-group {
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid var(--border-subtle);
   }
 
   .pt-row-group:first-of-type {
@@ -807,9 +807,9 @@
     width: 30px;
     height: 30px;
     border-radius: 7px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #e4e5ea;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -876,8 +876,8 @@
   }
 
   .pt-btn.danger:hover:not(:disabled) {
-    border-color: rgba(241, 92, 92, 0.45);
-    color: #fca5a5;
+    border-color: color-mix(in srgb, var(--status-red) 45%, transparent);
+    color: var(--status-red);
   }
 
   .pt-btn:disabled {
@@ -893,7 +893,7 @@
   }
 
   .detected-section {
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid var(--border-subtle);
     padding: 12px 16px 14px;
     display: flex;
     flex-direction: column;
@@ -933,7 +933,7 @@
     font-size: 11.5px;
     padding: 3px 9px;
     border-radius: 6px;
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--bg-elevated);
     border: 1px solid var(--border-subtle);
     color: var(--text-secondary);
     white-space: nowrap;

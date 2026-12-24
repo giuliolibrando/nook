@@ -125,12 +125,12 @@
     max-width: 560px;
     border-radius: 14px;
     background:
-      radial-gradient(ellipse at top, rgba(47, 109, 246, 0.14) 0%, rgba(22, 23, 28, 0) 62%),
-      #16171c;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+      radial-gradient(ellipse at top, color-mix(in srgb, var(--accent-blue) 12%, transparent) 0%, transparent 62%),
+      var(--bg-surface);
+    border: 1px solid var(--border-strong);
     box-shadow:
-      0 26px 64px rgba(0, 0, 0, 0.7),
-      0 4px 16px rgba(0, 0, 0, 0.45);
+      0 26px 64px rgba(0, 0, 0, 0.45),
+      0 4px 16px rgba(0, 0, 0, 0.25);
     padding: 22px 24px 20px;
     display: flex;
     flex-direction: column;
@@ -147,7 +147,7 @@
     margin: 0;
     font-size: 16px;
     font-weight: 600;
-    color: #f4f4f6;
+    color: var(--text-primary);
     line-height: 1.3;
   }
 
@@ -156,18 +156,18 @@
     align-items: center;
     gap: 6px;
     font-size: 12.5px;
-    color: #9ca3af;
+    color: var(--text-secondary);
   }
 
   .mcp-shield {
-    color: #9ca3af;
+    color: var(--text-secondary);
     flex-shrink: 0;
   }
 
   .cmd-card {
     border-radius: 9px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: #121317;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-app);
     overflow: hidden;
   }
 
@@ -176,12 +176,12 @@
     align-items: center;
     gap: 7px;
     padding: 8px 12px;
-    background: #1a1c22;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    background: var(--bg-chrome);
+    border-bottom: 1px solid var(--border-subtle);
     font-size: 10.5px;
     font-weight: 600;
     letter-spacing: 0.06em;
-    color: #9ca3af;
+    color: var(--text-secondary);
   }
 
   .cmd-badge {
@@ -190,8 +190,8 @@
     justify-content: center;
     padding: 1px 4px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.14);
-    color: #d4d4d8;
+    background: var(--bg-elevated);
+    color: var(--text-primary);
     font-family: var(--font-mono);
     font-size: 9.5px;
     line-height: 1.2;
@@ -205,13 +205,13 @@
     font-family: var(--font-mono);
     font-size: 13px;
     line-height: 1.45;
-    color: #f1f5f9;
+    color: var(--text-primary);
     white-space: pre-wrap;
     word-break: break-all;
   }
 
   .cmd-prompt {
-    color: #4ade80;
+    color: var(--status-green);
     user-select: none;
   }
 
@@ -239,32 +239,32 @@
   }
 
   .mcp-btn.deny {
-    background: rgba(239, 68, 68, 0.14);
-    border-color: rgba(239, 68, 68, 0.35);
-    color: #f87171;
+    background: color-mix(in srgb, var(--status-red) 14%, transparent);
+    border-color: color-mix(in srgb, var(--status-red) 40%, transparent);
+    color: var(--status-red);
   }
 
   .mcp-btn.deny:hover:not(:disabled) {
-    background: rgba(239, 68, 68, 0.24);
+    background: color-mix(in srgb, var(--status-red) 24%, transparent);
   }
 
   .mcp-btn.secondary {
-    background: #23252d;
-    border-color: rgba(255, 255, 255, 0.12);
-    color: #e4e4e7;
+    background: var(--bg-elevated);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
   }
 
   .mcp-btn.secondary:hover:not(:disabled) {
-    background: #2c2f3a;
+    background: var(--bg-hover);
   }
 
   .mcp-btn.primary {
-    background: #2f6df6;
-    border-color: #2f6df6;
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
     color: #ffffff;
   }
 
   .mcp-btn.primary:hover:not(:disabled) {
-    background: #3b78ff;
+    background: var(--accent-blue-hover);
   }
 </style>

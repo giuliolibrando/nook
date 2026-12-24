@@ -425,9 +425,9 @@
     width: 100%;
     max-width: 680px;
     border-radius: 14px;
-    background: #17181d;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 28px 68px rgba(0, 0, 0, 0.72);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 28px 68px rgba(0, 0, 0, 0.45);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -435,7 +435,7 @@
 
   .wm-header {
     padding: 16px 20px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -460,7 +460,7 @@
   }
 
   .wm-close:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--bg-hover);
     color: var(--text-primary);
   }
 
@@ -488,7 +488,7 @@
     height: 34px;
     padding: 0 11px;
     border-radius: 7px;
-    background: #111216;
+    background: var(--bg-app);
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     font-size: 13px;
@@ -511,8 +511,8 @@
     position: relative;
     padding: 14px 13px 13px;
     border-radius: 10px;
-    background: #1c1d23;
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -524,13 +524,13 @@
   }
 
   .wm-card:hover {
-    border-color: rgba(255, 255, 255, 0.2);
-    background: #20222a;
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
   }
 
   .wm-card.selected {
     border-color: var(--accent-blue);
-    background: color-mix(in srgb, var(--accent-blue) 12%, #1c1d23);
+    background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-card));
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 40%, transparent);
   }
 
@@ -539,12 +539,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #9ca3af;
+    color: var(--text-secondary);
     margin-bottom: 4px;
   }
 
   .wm-card.selected .wm-wireframe {
-    color: color-mix(in srgb, var(--accent-blue) 70%, #ffffff);
+    color: var(--accent-blue);
   }
 
   .wm-card-title {
@@ -561,8 +561,8 @@
 
   .wm-card.custom-btn {
     border-style: dashed;
-    border-color: rgba(255, 255, 255, 0.18);
-    background: rgba(255, 255, 255, 0.02);
+    border-color: var(--border-strong);
+    background: var(--bg-app);
     align-items: center;
     justify-content: center;
     text-align: center;
@@ -570,7 +570,7 @@
 
   .wm-card.custom-btn:hover {
     border-color: var(--accent-blue);
-    background: color-mix(in srgb, var(--accent-blue) 10%, #1c1d23);
+    background: color-mix(in srgb, var(--accent-blue) 10%, var(--bg-card));
   }
 
   .custom-plus {
@@ -611,7 +611,7 @@
     height: 32px;
     padding: 0 10px 0 30px;
     border-radius: 7px;
-    background: #111216;
+    background: var(--bg-app);
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
     font-size: 12.5px;
@@ -628,7 +628,7 @@
     height: 32px;
     padding: 0 10px;
     border-radius: 7px;
-    background: #111216;
+    background: var(--bg-app);
     border: 1px solid var(--border-subtle);
     color: var(--text-secondary);
     font-size: 12px;
@@ -638,7 +638,7 @@
   .wm-table-wrap {
     border-radius: 9px;
     border: 1px solid var(--border-subtle);
-    background: #131418;
+    background: var(--bg-app);
     overflow: hidden;
   }
 
@@ -655,8 +655,8 @@
     font-size: 11px;
     font-weight: 600;
     color: var(--text-muted);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-    background: rgba(255, 255, 255, 0.02);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-chrome);
   }
 
   .wm-table-body {
@@ -667,7 +667,7 @@
   .wm-table-row {
     width: 100%;
     border: none;
-    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    border-top: 1px solid var(--border-subtle);
     background: transparent;
     color: var(--text-primary);
     font-size: 12.5px;
@@ -681,7 +681,7 @@
   }
 
   .wm-table-row:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--bg-hover);
   }
 
   .wm-table-row.checked {
@@ -698,8 +698,8 @@
     width: 16px;
     height: 16px;
     border-radius: 4px;
-    border: 1.5px solid rgba(255, 255, 255, 0.24);
-    background: #1a1b20;
+    border: 1.5px solid var(--border-strong);
+    background: var(--bg-surface);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -745,7 +745,7 @@
   .wm-tag-pill {
     padding: 2px 8px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--bg-elevated);
     color: var(--text-secondary);
     font-size: 10.5px;
     white-space: nowrap;
@@ -768,7 +768,7 @@
 
   .wm-footer {
     padding: 13px 20px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-top: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -789,8 +789,8 @@
     height: 32px;
     padding: 0 14px;
     border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
     color: var(--text-primary);
     font-size: 12.5px;
     font-weight: 500;

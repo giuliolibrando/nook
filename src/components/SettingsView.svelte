@@ -1242,7 +1242,7 @@
     padding: 0;
     border: none;
     background: transparent;
-    color: #4ade80;
+    color: var(--status-green);
     font-size: 11px;
     font-weight: 500;
     line-height: 1.25;
@@ -1251,7 +1251,6 @@
   }
 
   .update-link:hover {
-    color: #86efac;
     text-decoration: underline;
   }
 
@@ -1259,7 +1258,7 @@
     width: 6px;
     height: 6px;
     border-radius: 999px;
-    background: #22c55e;
+    background: var(--status-green);
     flex-shrink: 0;
   }
 
@@ -1276,8 +1275,8 @@
     gap: 7px;
     padding: 6px 10px;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
     color: var(--text-primary);
     font-size: 11.5px;
     font-weight: 500;
@@ -1289,8 +1288,8 @@
   }
 
   .check-update-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.11);
-    border-color: rgba(255, 255, 255, 0.22);
+    background: var(--bg-hover);
+    border-color: var(--accent-blue);
   }
 
   .check-update-btn:disabled {
@@ -1405,7 +1404,7 @@
     justify-content: space-between;
     gap: 18px;
     padding: 12px 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid var(--border-subtle);
     text-align: left;
   }
 

@@ -220,8 +220,8 @@
     min-width: 0;
     min-height: 0;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: #1a1b22;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -234,13 +234,13 @@
   }
 
   .cl-pane:hover {
-    border-color: rgba(255, 255, 255, 0.22);
-    background: #1e2028;
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
   }
 
   .cl-pane.selected {
     border-color: var(--accent-blue);
-    background: color-mix(in srgb, var(--accent-blue) 12%, #181a22);
+    background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-surface));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-blue) 45%, transparent);
   }
 
@@ -257,8 +257,8 @@
     width: 22px;
     height: 22px;
     border-radius: 5px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(20, 22, 30, 0.85);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
     color: var(--text-secondary);
     display: inline-flex;
     align-items: center;
@@ -267,19 +267,19 @@
   }
 
   .cl-mini:hover {
-    color: #ffffff;
+    color: var(--text-primary);
     border-color: var(--accent-blue);
   }
 
   .cl-mini.danger {
-    color: #f87171;
-    border-color: rgba(239, 68, 68, 0.35);
-    background: rgba(239, 68, 68, 0.14);
+    color: var(--status-red);
+    border-color: color-mix(in srgb, var(--status-red) 40%, transparent);
+    background: color-mix(in srgb, var(--status-red) 14%, transparent);
   }
 
   .cl-mini.danger:hover {
-    background: rgba(239, 68, 68, 0.28);
-    color: #fecaca;
+    background: color-mix(in srgb, var(--status-red) 24%, transparent);
+    color: var(--status-red);
   }
 
   .cl-pane-title {
@@ -318,7 +318,7 @@
     top: 4px;
     bottom: 4px;
     left: 50%;
-    border-left: 1px dashed rgba(255, 255, 255, 0.18);
+    border-left: 1px dashed var(--border-strong);
   }
 
   .cl-divider.div-horizontal {
@@ -332,7 +332,7 @@
     left: 4px;
     right: 4px;
     top: 50%;
-    border-top: 1px dashed rgba(255, 255, 255, 0.18);
+    border-top: 1px dashed var(--border-strong);
   }
 
   .cl-divider:hover::before,
@@ -345,8 +345,8 @@
     z-index: 2;
     padding: 1px 5px;
     border-radius: 4px;
-    background: #23252e;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
     color: var(--text-secondary);
     font-size: 9.5px;
     font-family: var(--font-mono);
@@ -358,6 +358,6 @@
   .cl-divider.dragging .cl-ratio-pill {
     border-color: var(--accent-blue);
     color: #ffffff;
-    background: color-mix(in srgb, var(--accent-blue) 28%, #1d2028);
+    background: var(--accent-blue);
   }
 </style>

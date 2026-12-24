@@ -513,10 +513,10 @@
   .modal-card {
     width: 440px;
     max-width: 94vw;
-    background: #17181e;
-    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 11px;
-    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65);
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -534,8 +534,8 @@
     justify-content: space-between;
     gap: 12px;
     padding: 13px 16px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-    background: #1a1b22;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-chrome);
   }
 
   .modal-head h3 {
@@ -561,7 +561,7 @@
   }
 
   .x-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--bg-hover);
     color: var(--text-primary);
   }
 
@@ -586,8 +586,8 @@
   .path-box {
     padding: 8px 10px;
     border-radius: 6px;
-    background: #101116;
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
     font-family: var(--font-mono);
     font-size: 11.5px;
     color: var(--text-secondary);
@@ -609,8 +609,8 @@
     height: 32px;
     padding: 0 10px;
     border-radius: 6px;
-    background: #101116;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--bg-app);
+    border: 1px solid var(--border-strong);
     color: var(--text-primary);
     font-family: var(--font-mono);
     font-size: 12.5px;
@@ -629,8 +629,8 @@
     align-items: center;
     padding: 10px 12px;
     border-radius: 7px;
-    background: #121319;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
   }
 
   .cg-head {
@@ -682,8 +682,8 @@
     font-family: var(--font-mono);
     font-size: 12px;
     color: var(--text-secondary);
-    background: #101116;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
     padding: 5px 10px;
     border-radius: 6px;
   }
@@ -728,7 +728,7 @@
     font-weight: 600;
     padding: 2px 6px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--bg-elevated);
     color: var(--text-secondary);
     letter-spacing: 0.04em;
     flex-shrink: 0;
@@ -755,7 +755,7 @@
     flex: 1;
     min-height: 0;
     display: flex;
-    background: #0f1014;
+    background: var(--bg-app);
   }
 
   .code-editor {
@@ -765,8 +765,8 @@
     border: none;
     resize: none;
     padding: 14px 16px;
-    background: #0f1014;
-    color: #e6eaf2;
+    background: var(--bg-app);
+    color: var(--text-primary);
     font-family: var(--font-mono);
     font-size: 12.5px;
     line-height: 1.55;
@@ -781,8 +781,8 @@
     justify-content: flex-end;
     gap: 8px;
     padding: 11px 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.07);
-    background: #15161c;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-chrome);
   }
 
   .editor-card .modal-foot {
@@ -804,8 +804,8 @@
     height: 29px;
     padding: 0 12px;
     border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: #21232b;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
     color: var(--text-primary);
     font-size: 12px;
     font-weight: 500;
@@ -813,7 +813,7 @@
   }
 
   .m-btn:hover:not(:disabled) {
-    background: #2a2d37;
+    background: var(--bg-hover);
   }
 
   .m-btn.primary {
@@ -827,14 +827,14 @@
   }
 
   .m-btn.danger {
-    background: rgba(239, 68, 68, 0.16);
-    border-color: rgba(239, 68, 68, 0.45);
-    color: #fca5a5;
+    background: color-mix(in srgb, var(--status-red) 14%, transparent);
+    border-color: color-mix(in srgb, var(--status-red) 45%, transparent);
+    color: var(--status-red);
   }
 
   .m-btn.danger:hover:not(:disabled) {
-    background: rgba(239, 68, 68, 0.28);
-    color: #fff;
+    background: color-mix(in srgb, var(--status-red) 24%, transparent);
+    color: var(--status-red);
   }
 
   .m-btn:disabled {

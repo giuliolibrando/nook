@@ -138,12 +138,12 @@
     max-width: 460px;
     border-radius: 14px;
     background:
-      radial-gradient(ellipse at top, rgba(47, 109, 246, 0.14) 0%, rgba(22, 23, 28, 0) 62%),
-      #16171c;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+      radial-gradient(ellipse at top, color-mix(in srgb, var(--accent-blue) 12%, transparent) 0%, transparent 62%),
+      var(--bg-surface);
+    border: 1px solid var(--border-strong);
     box-shadow:
-      0 26px 64px rgba(0, 0, 0, 0.7),
-      0 4px 16px rgba(0, 0, 0, 0.45);
+      0 26px 64px rgba(0, 0, 0, 0.45),
+      0 4px 16px rgba(0, 0, 0, 0.25);
     padding: 22px 24px 20px;
   }
 
@@ -163,7 +163,7 @@
     margin: 0;
     font-size: 16px;
     font-weight: 600;
-    color: #f4f4f6;
+    color: var(--text-primary);
   }
 
   .vu-sub {
@@ -171,11 +171,11 @@
     align-items: center;
     gap: 6px;
     font-size: 12.5px;
-    color: #9ca3af;
+    color: var(--text-secondary);
   }
 
   .vu-lock {
-    color: #9ca3af;
+    color: var(--text-secondary);
     flex-shrink: 0;
   }
 
@@ -193,8 +193,8 @@
     height: 38px;
     padding: 0 6px 0 12px;
     border-radius: 8px;
-    background: #121317;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: var(--bg-app);
+    border: 1px solid var(--border-strong);
   }
 
   .vu-field:focus-within {
@@ -207,7 +207,7 @@
     background: transparent;
     border: none;
     outline: none;
-    color: #f4f4f6;
+    color: var(--text-primary);
     font-size: 13px;
   }
 
@@ -223,7 +223,7 @@
 
   .vu-eye:hover {
     color: var(--text-primary);
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--bg-hover);
   }
 
   .vu-remember {
@@ -231,7 +231,7 @@
     align-items: center;
     gap: 8px;
     font-size: 12.5px;
-    color: rgba(255, 255, 255, 0.72);
+    color: var(--text-secondary);
     cursor: pointer;
     user-select: none;
     width: fit-content;
@@ -241,16 +241,16 @@
     width: 14px;
     height: 14px;
     margin: 0;
-    accent-color: #2f6df6;
+    accent-color: var(--accent-blue);
     cursor: pointer;
   }
 
   .vu-err {
     padding: 8px 10px;
     border-radius: 7px;
-    background: rgba(239, 68, 68, 0.14);
-    border: 1px solid rgba(239, 68, 68, 0.35);
-    color: #fca5a5;
+    background: color-mix(in srgb, var(--status-red) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--status-red) 40%, transparent);
+    color: var(--status-red);
     font-size: 12px;
   }
 
@@ -277,22 +277,22 @@
   }
 
   .vu-btn.secondary {
-    background: #23252d;
-    border-color: rgba(255, 255, 255, 0.12);
-    color: #e4e4e7;
+    background: var(--bg-elevated);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
   }
 
   .vu-btn.secondary:hover:not(:disabled) {
-    background: #2c2f3a;
+    background: var(--bg-hover);
   }
 
   .vu-btn.primary {
-    background: #2f6df6;
-    border-color: #2f6df6;
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
     color: #ffffff;
   }
 
   .vu-btn.primary:hover:not(:disabled) {
-    background: #3b78ff;
+    background: var(--accent-blue-hover);
   }
 </style>

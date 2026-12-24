@@ -491,7 +491,7 @@
   }
 
   .swatch-dot.selected {
-    box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 3.5px rgba(255, 255, 255, 0.55);
+    box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 3.5px var(--text-secondary);
   }
 
   .wheel-btn {
@@ -526,9 +526,9 @@
     width: 224px;
     padding: 10px;
     border-radius: 12px;
-    background: #1b1c22;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.35);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -609,8 +609,8 @@
     width: 28px;
     height: 28px;
     border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: #14151a;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-app);
     color: var(--text-secondary);
     font-size: 13px;
     display: inline-flex;
@@ -621,7 +621,7 @@
   }
 
   .cp-icon-btn:hover {
-    background: #23252e;
+    background: var(--bg-hover);
     color: var(--text-primary);
   }
 
@@ -633,8 +633,8 @@
     height: 28px;
     padding: 0 6px 0 8px;
     border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: #14151a;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-app);
     min-width: 0;
   }
 
@@ -671,8 +671,8 @@
     height: 26px;
     padding: 0 6px;
     border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: #14151a;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-app);
     font-size: 10.5px;
     color: var(--text-muted);
   }
@@ -709,7 +709,7 @@
     width: 100%;
     aspect-ratio: 1;
     border-radius: 4px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid var(--border-subtle);
     padding: 0;
     cursor: pointer;
     transition: transform 100ms ease;
@@ -720,6 +720,6 @@
   }
 
   .cp-mini-swatch.active {
-    box-shadow: 0 0 0 1.5px #ffffff;
+    box-shadow: 0 0 0 1.5px var(--text-primary);
   }
 </style>

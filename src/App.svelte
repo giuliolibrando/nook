@@ -865,7 +865,7 @@
   }
 
   .pane-close:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--bg-hover);
     color: var(--text-primary);
   }
 
@@ -906,8 +906,8 @@
     margin-top: 10px;
     padding: 14px 18px;
     border-radius: 10px;
-    border: 1px dashed rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.015);
+    border: 1px dashed var(--border-strong);
+    background: var(--bg-surface);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -947,7 +947,7 @@
 
   .split-btn:hover {
     background: var(--bg-elevated);
-    border-color: rgba(255, 255, 255, 0.22);
+    border-color: var(--accent-blue);
   }
 
   .toast {
@@ -957,12 +957,12 @@
     transform: translateX(-50%);
     padding: 8px 14px;
     border-radius: 8px;
-    background: #202026;
+    background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     border-left: 3px solid var(--accent-blue);
     color: var(--text-primary);
     font-size: 12.5px;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
     z-index: 200;
     max-width: min(520px, calc(100vw - 32px));
   }
@@ -980,9 +980,9 @@
     gap: 8px;
     padding: 7px 11px;
     border-radius: 8px;
-    background: #1f2128;
+    background: var(--bg-surface);
     border: 1px solid var(--accent-blue);
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
     color: var(--text-primary);
     font-size: 12.5px;
     font-weight: 500;
@@ -1001,6 +1001,6 @@
     color: var(--text-muted);
     padding: 1px 5px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--bg-elevated);
   }
 </style>
