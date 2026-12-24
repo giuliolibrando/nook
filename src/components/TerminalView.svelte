@@ -60,6 +60,13 @@
 
   const connection = $derived(store.connections.find((c) => c.id === tab.connectionId));
 
+  /** Local address of the SOCKS proxy that this tab runs. */
+  const proxyAddress = $derived(
+    tab.launch?.kind === "tool" && tab.launch.toolKind === "browser_tunnel"
+      ? `127.0.0.1:${tab.launch.arg ?? "1080"}`
+      : null,
+  );
+
   const pendingPasteLines = $derived(
     pendingPasteText ? pendingPasteText.replace(/\r\n/g, "\n").split(/\r|\n/).length : 0,
   );
@@ -680,6 +687,23 @@
   class={["terminal-pane", !visible && "hidden"]}
   style={terminalBg ? `background: ${terminalBg}` : undefined}
 >
+  {#if proxyAddress && tab.status === "connected"}
+    <div class="proxy-bar" role="status">
+      <span>SOCKS5 proxy ready on <code>{proxyAddress}</code></span>
+      <button
+        type="button"
+        class="bar-btn"
+        onclick={() => void store.copyText("proxy address", proxyAddress)}
+      >
+        Copy Address
+      </button>
+      <span class="proxy-hint">
+        Set it as the SOCKS5 proxy in your browser or app. Only traffic sent to this proxy goes
+        through the server.
+      </span>
+    </div>
+  {/if}
+
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="terminal-host"
@@ -943,6 +967,29 @@
     min-height: 0;
     min-width: 0;
     background: var(--bg-app);
+  }
+
+  .proxy-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 6px 12px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .proxy-bar code {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .proxy-hint {
+    color: var(--text-muted);
   }
 
   .term-ctx-menu {

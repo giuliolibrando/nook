@@ -1,0 +1,153 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppTab, ConnectionDto } from "../lib/types";
+
+const xterm = vi.hoisted(() => ({
+  linkHandlers: [] as ((e: MouseEvent, uri: string) => void)[],
+  linkOptions: [] as {
+    hover?: (e: MouseEvent, uri: string) => void;
+    leave?: (e: MouseEvent, uri: string) => void;
+  }[],
+}));
+
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class {
+    cols = 80;
+    rows = 24;
+    options: Record<string, unknown> = {};
+    buffer = { active: { length: 0, getLine: () => null } };
+    loadAddon(): void {}
+    open(): void {}
+    focus(): void {}
+    dispose(): void {}
+    write(): void {}
+    writeln(): void {}
+    onData(): void {}
+    onSelectionChange(): void {}
+    getSelection(): string {
+      return "";
+    }
+  },
+}));
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class {
+    fit(): void {}
+  },
+}));
+vi.mock("@xterm/addon-web-links", () => ({
+  WebLinksAddon: class {
+    constructor(
+      handler: (e: MouseEvent, uri: string) => void,
+      options: (typeof xterm.linkOptions)[number],
+    ) {
+      xterm.linkHandlers.push(handler);
+      xterm.linkOptions.push(options);
+    }
+  },
+}));
+
+vi.mock("../lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/api")>();
+  return {
+    ...actual,
+    closePty: vi.fn().mockResolvedValue(undefined),
+    stopMonitoring: vi.fn().mockResolvedValue(undefined),
+    openExternalUrl: vi.fn().mockResolvedValue(undefined),
+    resizePty: vi.fn().mockResolvedValue(undefined),
+    writePty: vi.fn().mockResolvedValue(undefined),
+    spawnConnectionTool: vi.fn(),
+    testHostPort: vi.fn(),
+  };
+});
+
+import * as api from "../lib/api";
+import { store } from "../lib/stores.svelte";
+import TerminalView from "./TerminalView.svelte";
+
+const mockedApi = vi.mocked(api);
+
+const conn: ConnectionDto = {
+  id: "c-1",
+  name: "edge",
+  host: "192.0.2.10",
+  port: 22,
+  username: "ops",
+  domain: null,
+  protocol: "ssh",
+  group_id: null,
+  tags: [],
+  is_pinned: false,
+  sort_order: 0,
+  icon: null,
+  description: null,
+  is_dynamic: false,
+  ssh_key_path: null,
+  ssh_proxy_jump: null,
+  ssh_startup_command: null,
+  rdp_ignore_cert: false,
+  rdp_disable_nla: false,
+  view_only: false,
+  vnc_scaling: true,
+  password_source: "prompt",
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  xterm.linkHandlers.length = 0;
+  xterm.linkOptions.length = 0;
+  store.platform = "linux";
+  store.toast = null;
+  store.connections = [conn];
+  store.tabs = [{ id: "welcome", kind: "welcome", title: "Welcome", status: "connected" }];
+  store.activeTabId = "welcome";
+  store.closeSplit();
+  globalThis.ResizeObserver ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  } as unknown as typeof ResizeObserver;
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("SOCKS proxy", () => {
+  it("shows the proxy address once the session is ready, and opens no browser", async () => {
+    // Another proxy already listens on the first port.
+    mockedApi.testHostPort.mockImplementation(async (host, port) => ({
+      online: port === 1080,
+      latency_ms: 1,
+      host,
+      port,
+      message: "",
+    }));
+    mockedApi.spawnConnectionTool.mockResolvedValue({
+      session_id: "s-1",
+      title: "Tunnel :1081 (edge)",
+      command_preview: "ssh -D 127.0.0.1:1081 edge",
+      connecting: true,
+    });
+
+    expect(await store.openConnectionTool(conn, "browser_tunnel")).toBe(true);
+    expect(mockedApi.spawnConnectionTool.mock.calls[0].slice(0, 3)).toEqual([
+      "c-1",
+      "browser_tunnel",
+      "1081",
+    ]);
+    expect(store.tabs.some((t) => t.kind === "web")).toBe(false);
+    expect(mockedApi.openExternalUrl).not.toHaveBeenCalled();
+
+    const tab = (): AppTab => store.tabs.find((t) => t.kind === "terminal")!;
+    const view = render(TerminalView, { props: { tab: tab(), visible: true } });
+    expect(screen.queryByText(/proxy ready/)).toBeNull();
+
+    store.markSessionReady("s-1");
+    await view.rerender({ tab: tab(), visible: true });
+    expect(screen.getByText("127.0.0.1:1081")).toBeTruthy();
+    const copyText = vi.spyOn(store, "copyText").mockResolvedValue();
+    await fireEvent.click(screen.getByRole("button", { name: "Copy Address" }));
+    expect(copyText).toHaveBeenCalledWith("proxy address", "127.0.0.1:1081");
+    copyText.mockRestore();
+  });
+});

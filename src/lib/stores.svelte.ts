@@ -58,6 +58,7 @@ import {
   spawnQuickConnect,
   stopMonitoring,
   storeConnectionSecret,
+  testHostPort,
   toggleConnectionFavorite,
   unlockVaultBackend,
   unlockVaultProfile,
@@ -1509,43 +1510,21 @@ class NookStore {
     arg: string | null = null,
   ): Promise<boolean> {
     if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return false;
-    const { tabId, started } = await this.openTerminalTab(
-      { kind: "tool", connectionId: conn.id, toolKind, arg },
+    const toolArg = toolKind === "browser_tunnel" ? await this.freeSocksPort() : arg;
+    const { started } = await this.openTerminalTab(
+      { kind: "tool", connectionId: conn.id, toolKind, arg: toolArg },
       { title: conn.name, protocol: conn.protocol },
     );
-    if (!started) return false;
+    return started;
+  }
 
-    if (toolKind === "browser_tunnel") {
-      const port = (arg ?? "1080").trim() || "1080";
-      const startUrl =
-        this.settings.ui_tunnel_browser_start_url.trim() || "https://ifconfig.me";
-      if (this.settings.ui_open_tunnelled_browser_in_embedded) {
-        this.activateNewTab({
-          id: `web-tunnel-${conn.id}-${Date.now()}`,
-          kind: "web",
-          title: `Browser (${conn.name})`,
-          connectionId: conn.id,
-          protocol: "web",
-          commandPreview: startUrl,
-          status: "connected",
-          startedAt: new Date().toISOString(),
-          webConfig: {
-            url: startUrl,
-            connectionId: conn.id,
-            socksPort: port,
-            tunnelTabId: tabId,
-          },
-        });
-      } else {
-        try {
-          await openExternalUrl(startUrl);
-          this.showToast(`SOCKS5 tunnel active on 127.0.0.1:${port} — opened ${startUrl}`);
-        } catch {
-          this.showToast(`SOCKS5 tunnel active on 127.0.0.1:${port}`);
-        }
-      }
+  /** The first local port from 1080 on which nothing listens, so that every proxy has its own. */
+  private async freeSocksPort(): Promise<string> {
+    for (let port = 1080; port < 1090; port += 1) {
+      const taken = await testHostPort("127.0.0.1", port).catch(() => null);
+      if (!taken?.online) return String(port);
     }
-    return true;
+    return "1080";
   }
 
   async executeSnippetOnConnection(conn: ConnectionDto, snippet: SnippetDto): Promise<void> {
@@ -3305,6 +3284,12 @@ class NookStore {
   async duplicateTab(tab: AppTab): Promise<void> {
     if (tab.kind === "terminal") {
       const launch = this.launchOf(tab);
+      if (launch.kind === "tool" && launch.toolKind === "browser_tunnel") {
+        // A second proxy needs a port of its own.
+        const conn = this.connections.find((c) => c.id === launch.connectionId);
+        if (conn) await this.openConnectionTool(conn, launch.toolKind);
+        return;
+      }
       const prepared = await this.prepareLaunch(launch, "connect");
       if (!prepared) return;
       await this.openTerminalTab(

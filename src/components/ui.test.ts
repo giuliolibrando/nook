@@ -332,7 +332,7 @@ describe("Svelte 5 Component UI Tests", () => {
     await fireEvent.mouseEnter(toolsBtn.parentElement ?? toolsBtn);
     expect(screen.getByText("Open SFTP")).toBeTruthy();
     expect(screen.getByText("Edit Remote File…")).toBeTruthy();
-    expect(screen.getByText("Open Browser via Tunnel")).toBeTruthy();
+    expect(screen.getByText("Start SOCKS Proxy")).toBeTruthy();
 
     await fireEvent.keyDown(window, { key: "Escape" });
     expect(store.contextMenu).toBeNull();

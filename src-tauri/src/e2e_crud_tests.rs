@@ -460,7 +460,16 @@ fn ssh_tool_launches_and_command_preview_resolve_cleanly() {
     let tunnel =
         resolve_connection_tool_launch_with_cm(&tmp.cm, &conn, "browser_tunnel", Some("8123"))
             .expect("browser_tunnel");
-    assert_eq!(&tunnel.args[0..3], &["-v", "-D", "127.0.0.1:8123"]);
+    assert_eq!(
+        &tunnel.args[0..5],
+        &[
+            "-v",
+            "-D",
+            "127.0.0.1:8123",
+            "-o",
+            "ExitOnForwardFailure=yes"
+        ]
+    );
 
     let script_path = tmp.path.join("hello.sh");
     std::fs::write(&script_path, "echo hello-from-script\n").expect("write script");

@@ -1059,9 +1059,23 @@ pub(crate) fn resolve_connection_tool_launch_with_cm(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("1080");
-            launch.args.insert(0, format!("127.0.0.1:{local_port}"));
-            launch.args.insert(0, "-D".to_string());
-            launch.args.insert(0, "-v".to_string());
+            // The forwards of the connection may already be in use by its open terminal, and would
+            // then stop the proxy: a taken port must end the session, not leave it without proxy.
+            while let Some(at) = launch
+                .args
+                .iter()
+                .position(|a| matches!(a.as_str(), "-L" | "-R" | "-D"))
+            {
+                launch.args.drain(at..(at + 2).min(launch.args.len()));
+            }
+            let proxy_args = [
+                "-v".to_string(),
+                "-D".to_string(),
+                format!("127.0.0.1:{local_port}"),
+                "-o".to_string(),
+                "ExitOnForwardFailure=yes".to_string(),
+            ];
+            launch.args.splice(0..0, proxy_args);
             launch.title = format!("Tunnel :{local_port} ({})", launch.title);
             Ok(launch)
         }

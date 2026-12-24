@@ -666,7 +666,7 @@
               <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
                 <rect x="4" y="4" width="8" height="8" rx="1.4" />
               </svg>
-              <span class="lbl">Stop Browser Tunnel</span>
+              <span class="lbl">Stop SOCKS Proxy</span>
             </button>
           {:else}
             <button
@@ -676,14 +676,14 @@
               onclick={() => {
                 const target = conn;
                 close();
-                void store.openConnectionTool(target, "browser_tunnel", "1080");
+                void store.openConnectionTool(target, "browser_tunnel");
               }}
             >
               <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
                 <circle cx="8" cy="8" r="5.8" />
                 <path d="M2.3 8h11.4M8 2.2a8.5 8.5 0 0 1 0 11.6M8 2.2a8.5 8.5 0 0 0 0 11.6" />
               </svg>
-              <span class="lbl">Open Browser via Tunnel</span>
+              <span class="lbl">Start SOCKS Proxy</span>
             </button>
           {/if}
 

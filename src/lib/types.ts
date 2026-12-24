@@ -608,8 +608,6 @@ export interface SftpTransferResultDto {
 export interface WebTabConfig {
   url: string;
   connectionId: string | null;
-  socksPort?: string;
-  tunnelTabId?: string;
 }
 
 export type MonitoringEventDto =
