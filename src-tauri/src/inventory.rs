@@ -359,9 +359,6 @@ pub(crate) fn save_connection_with_cm(
     if name.is_empty() {
         return Err("Connection name cannot be empty".to_string());
     }
-    if host.is_empty() {
-        return Err("Host cannot be empty".to_string());
-    }
 
     let group_uuid = match non_empty(input.group_id.clone()) {
         Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid group ID: {e}"))?),
@@ -388,7 +385,6 @@ pub(crate) fn save_connection_with_cm(
             .ok_or_else(|| format!("Connection not found: {raw_id}"))?;
 
         existing.name = name;
-        existing.host = host;
         existing.port = input.port;
         existing.username = non_empty(input.username.clone());
         existing.domain = non_empty(input.domain.clone());
@@ -405,14 +401,7 @@ pub(crate) fn save_connection_with_cm(
         if existing.protocol == new_proto {
             match &mut existing.protocol_config {
                 ProtocolConfig::Ssh(ssh_cfg) | ProtocolConfig::Sftp(ssh_cfg) => {
-                    if let Some(key) = non_empty(input.ssh_key_path.clone()) {
-                        let path = PathBuf::from(key);
-                        ssh_cfg.key_path = Some(path.clone());
-                        ssh_cfg.key_source = SshKeySource::File { path };
-                    } else {
-                        ssh_cfg.key_path = None;
-                        ssh_cfg.key_source = SshKeySource::Default;
-                    }
+                    crate::conn_detail::apply_key_path(ssh_cfg, input.ssh_key_path.clone());
                     ssh_cfg.proxy_jump = non_empty(input.ssh_proxy_jump);
                     ssh_cfg.startup_command = non_empty(input.ssh_startup_command);
                 }
@@ -431,9 +420,11 @@ pub(crate) fn save_connection_with_cm(
             existing.protocol = new_proto;
             existing.protocol_config = new_proto_cfg;
         }
+        crate::conn_detail::apply_host(existing, &host)?;
     } else {
         let proto_cfg = build_protocol_config(&input);
-        let mut conn = Connection::new(name, host, input.port, proto_cfg);
+        let mut conn = Connection::new(name, host.clone(), input.port, proto_cfg);
+        crate::conn_detail::apply_host(&mut conn, &host)?;
         conn.username = non_empty(input.username);
         conn.domain = non_empty(input.domain);
         conn.group_id = group_uuid;

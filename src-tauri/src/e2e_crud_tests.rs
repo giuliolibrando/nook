@@ -39,13 +39,13 @@ use crate::settings_ext::{
 };
 use crate::vault::VaultState;
 
-struct TempConfigDir {
+pub(crate) struct TempConfigDir {
     path: PathBuf,
-    cm: ConfigManager,
+    pub(crate) cm: ConfigManager,
 }
 
 impl TempConfigDir {
-    fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
             "nook-crud-{label}-{}",
             &Uuid::new_v4().to_string()[..8]

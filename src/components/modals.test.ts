@@ -22,6 +22,7 @@ vi.mock("../lib/api", async (importOriginal) => {
         confirm_before_run: input.confirm_before_run,
       },
     ]),
+    getConnectionDetail: vi.fn().mockRejectedValue(new Error("file is damaged")),
     saveConnectionDetail: vi.fn().mockResolvedValue({
       connection_id: "c-created",
       inventory: {
@@ -174,6 +175,14 @@ describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
     await vi.waitFor(() => {
       expect(store.connectionModalOpen).toBe(false);
     });
+  });
+
+  it("ConnectionModal closes instead of offering an empty form when a connection cannot be loaded", async () => {
+    store.editingConnection = makeConn("c-1", "Web-01", "192.0.2.1");
+    store.connectionModalOpen = true;
+    render(ConnectionModal);
+    await vi.waitFor(() => expect(store.connectionModalOpen).toBe(false));
+    expect(store.toast?.message).toContain("file is damaged");
   });
 
   it("CommandPalette filters connections & actions and triggers Open Settings without adding a tab", async () => {
