@@ -20,7 +20,7 @@
 **Nook** is a desktop connection manager built with **Tauri 2**, **Svelte 5**, and **Rust**. It runs on the [`rustconn-core`](crates/rustconn-core/) engine from [RustConn](https://github.com/totoshko88/RustConn) (full TOML config compatibility) and adds a unified UI for macOS, Linux, and Windows.
 
 <p align="center">
-  <img src="assets/screenshots/welcome.jpg" alt="Nook workspace" width="880">
+  <img src="assets/screenshots/welcome.webp" alt="Nook welcome page" width="880">
 </p>
 
 ## What it does
@@ -60,17 +60,21 @@ The assistant connects through `rustconn-cli mcp --allow-terminals`. This progra
 
 ## Screenshots
 
-| Terminal & Monitoring | Dynamic Tree |
+| Workspace | Workspace Editor |
 | :---: | :---: |
-| ![Terminal](assets/screenshots/terminal-activities.jpg) | ![Tree](assets/screenshots/tree-context-menu.jpg) |
+| ![Workspace](assets/screenshots/workspace-split.webp) | ![Workspace Editor](assets/screenshots/workspace-editor.webp) |
 
-| Connection Editor | Settings |
+| New Connection | Workspaces |
 | :---: | :---: |
-| ![Editor](assets/screenshots/connection-editor.jpg) | ![Settings](assets/screenshots/settings.jpg) |
+| ![New Connection](assets/screenshots/new-connection.webp) | ![Workspaces](assets/screenshots/workspaces.webp) |
 
-| Snippets & Scripts |
+| Snippets & Scripts | Activities |
+| :---: | :---: |
+| ![Snippets & Scripts](assets/screenshots/snippets-scripts.webp) | ![Activities](assets/screenshots/activities.webp) |
+
+| Settings |
 | :---: |
-| ![Snippets & Scripts](assets/screenshots/snippets-scripts.jpeg) |
+| ![Settings](assets/screenshots/settings.webp) |
 
 ## Installation
 
