@@ -2977,15 +2977,19 @@ class NookStore {
 
   /** Asks before quitting with live sessions; repeated requests share the same question. */
   confirmQuit(): Promise<boolean> {
+    if (this.quitConfirmation) return this.quitConfirmation;
     const live = this.activeSessionCount();
-    if (live === 0 || !this.settings.ui_confirm_close_connected_tab) return Promise.resolve(true);
-    this.quitConfirmation ??= dialogs
-      .confirm({
-        title: "Quit Nook?",
-        message: `${live} active session${live === 1 ? "" : "s"} will be disconnected.`,
-        confirmLabel: "Quit",
-        danger: true,
-      })
+    const question =
+      live === 0 || !this.settings.ui_confirm_close_connected_tab
+        ? Promise.resolve(true)
+        : dialogs.confirm({
+            title: "Quit Nook?",
+            message: `${live} active session${live === 1 ? "" : "s"} will be disconnected.`,
+            confirmLabel: "Quit",
+            danger: true,
+          });
+    this.quitConfirmation = question
+      .then((quit) => quit && this.settleRecordings(this.tabs))
       .finally(() => {
         this.quitConfirmation = null;
       });
@@ -3047,6 +3051,7 @@ class NookStore {
       await this.closeWorkspacePane(workspace.id, tab);
       return;
     }
+    if (!(await this.settleRecordings([tab]))) return;
     await this.endSession(tab);
     for (const pane of tab.workspacePanes ?? []) await this.endSession(pane.tab);
     void this.loadHistory();
@@ -3107,23 +3112,69 @@ class NookStore {
     }
   }
 
+  /** Offers to save a recording; false when the user neither saved nor discarded it. */
+  private async settleRecording(tab: AppTab): Promise<boolean> {
+    const chunks = this.recordingBuffers.get(tab.id) ?? [];
+    if (chunks.length > 0) {
+      const safeName = tab.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const saved = await this.saveText(
+        "Save Recording",
+        `${safeName}-recording-${stamp}.log`,
+        chunks.join(""),
+        `recording for "${tab.title}"`,
+      );
+      if (
+        !saved &&
+        !(await dialogs.confirm({
+          title: "Discard the recording?",
+          message: `The recording for "${tab.title}" was not saved.`,
+          confirmLabel: "Discard",
+          cancelLabel: "Keep Recording",
+          danger: true,
+        }))
+      ) {
+        return false;
+      }
+    }
+    this.recordingBuffers.delete(tab.id);
+    this.patchTab(tab.id, { recording: false });
+    return true;
+  }
+
+  private recordingsBeingSettled: Promise<boolean> = Promise.resolve(true);
+
+  /** Offers to save the recordings of tabs that are about to close, one after the other. */
+  private settleRecordings(tabs: AppTab[]): Promise<boolean> {
+    this.recordingsBeingSettled = this.recordingsBeingSettled.then(async () => {
+      for (const { id } of tabs) {
+        const tab = this.findTab(id);
+        if (tab?.recording && !(await this.settleRecording(tab))) return false;
+      }
+      return true;
+    });
+    return this.recordingsBeingSettled;
+  }
+
   /** Saves text where the user chooses; the WebView of macOS ignores plain downloads. */
   private async saveText(
     dialogTitle: string,
     filename: string,
     content: string,
     what: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (!isTauriRuntime()) {
       this.triggerTextDownload(filename, content);
       this.showToast(`Saved ${what}`);
-      return;
+      return true;
     }
     try {
       const path = await exportTextFile(dialogTitle, filename, content);
       this.showToast(path ? `Saved ${what} to ${path}` : `The ${what} was not saved`);
+      return Boolean(path);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
     }
   }
 
@@ -3292,17 +3343,10 @@ class NookStore {
     const target = this.tabs.find((t) => t.id === tabId);
     if (!target) return;
     if (target.recording) {
-      const chunks = this.recordingBuffers.get(tabId) ?? [];
-      this.recordingBuffers.delete(tabId);
-      this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, recording: false } : t));
-      const safeName = target.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      void this.saveText(
-        "Save Recording",
-        `${safeName}-recording-${stamp}.log`,
-        chunks.join(""),
-        `recording for "${target.title}"`,
-      );
+      this.patchTab(tabId, { recording: false });
+      void this.settleRecording(target).then((settled) => {
+        if (!settled) this.patchTab(tabId, { recording: true });
+      });
     } else {
       this.recordingBuffers.set(tabId, []);
       this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, recording: true } : t));

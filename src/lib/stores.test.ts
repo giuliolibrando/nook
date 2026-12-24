@@ -365,6 +365,38 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(api.writePty).toHaveBeenCalledWith("s-2", "uptime\n");
   });
 
+  it("offers to save a running recording before its tab closes or the app quits", async () => {
+    const saveText = vi
+      .spyOn(store as unknown as { saveText: () => Promise<boolean> }, "saveText")
+      .mockResolvedValue(false);
+    store.toggleTabRecording("t-a");
+    store.appendRecordingChunk("t-a", "hello\n");
+
+    // Neither saved nor discarded: the tab stays and still records.
+    const closing = store.closeTab("t-a", true);
+    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
+    dialogs.cancel();
+    await closing;
+    expect(store.tabs.find((t) => t.id === "t-a")?.recording).toBe(true);
+
+    store.settings = { ...store.settings, ui_confirm_close_connected_tab: false };
+    const quitting = store.confirmQuit();
+    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
+    dialogs.cancel();
+    expect(await quitting).toBe(false);
+
+    saveText.mockResolvedValue(true);
+    await store.closeTab("t-a", true);
+    expect(saveText).toHaveBeenLastCalledWith(
+      "Save Recording",
+      expect.stringContaining("-recording-"),
+      "hello\n",
+      expect.any(String),
+    );
+    expect(store.tabs.some((t) => t.id === "t-a")).toBe(false);
+    saveText.mockRestore();
+  });
+
   it("records terminal chunks and exports recording log on stop", () => {
     const origCreate = URL.createObjectURL;
     const origRevoke = URL.revokeObjectURL;
