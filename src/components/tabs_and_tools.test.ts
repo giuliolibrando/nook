@@ -68,6 +68,7 @@ import * as api from "../lib/api";
 import { store } from "../lib/stores.svelte";
 import TabActionModal from "./TabActionModal.svelte";
 import TerminalView from "./TerminalView.svelte";
+import WebBookmarkView from "./WebBookmarkView.svelte";
 
 const mockedApi = vi.mocked(api);
 
@@ -258,5 +259,21 @@ describe("Activity monitor", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("Web bookmarks", () => {
+  it("run in a frame that cannot navigate the app window", () => {
+    const tab: AppTab = {
+      id: "w-1",
+      kind: "web",
+      title: "wiki",
+      status: "connected",
+      webConfig: { connectionId: null, url: "https://wiki.example.com", openInBrowser: false } as never,
+    };
+    const { container } = render(WebBookmarkView, { props: { tab, visible: true } });
+    const allowed = container.querySelector("iframe")!.getAttribute("sandbox")!.split(" ");
+    expect(allowed).toEqual(expect.arrayContaining(["allow-scripts", "allow-same-origin", "allow-forms"]));
+    expect(allowed.some((a) => a.startsWith("allow-top-navigation"))).toBe(false);
   });
 });

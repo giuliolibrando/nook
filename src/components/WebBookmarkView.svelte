@@ -124,7 +124,9 @@
 
   <div class="frame-host">
     {#key frameKey}
+      <!-- Login pages keep working, but the page cannot replace the app window. -->
       <iframe
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
         title={tab.title}
         src={activeUrl || initialUrl}
         class="web-frame"
