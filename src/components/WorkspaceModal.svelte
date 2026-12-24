@@ -61,7 +61,7 @@
         name = editing.name;
         layout = editing.layout;
         customLayout = editing.customLayout
-          ? structuredClone(editing.customLayout)
+          ? $state.snapshot(editing.customLayout)
           : createDefaultCustomLayout();
         selectedIds = [...editing.connectionIds];
       } else {

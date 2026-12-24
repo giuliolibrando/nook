@@ -2184,7 +2184,7 @@ class NookStore {
       id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name: `${ws.name} (Copy)`,
       layout: ws.layout,
-      customLayout: ws.customLayout ? structuredClone(ws.customLayout) : undefined,
+      customLayout: ws.customLayout ? $state.snapshot(ws.customLayout) : undefined,
       connectionIds: [...ws.connectionIds],
       favorite: false,
     };
