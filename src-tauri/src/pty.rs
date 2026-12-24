@@ -644,7 +644,7 @@ impl PtyManager {
 
         let child = pair.slave.spawn_command(cmd).map_err(|e| {
             cleanup_secret_files(&cleanup_paths);
-            format!("Failed to spawn '{program}': {e}")
+            format_spawn_error(program, &e.to_string())
         })?;
 
         // Close our handle to the slave side so EOF propagates when the child exits.
@@ -981,6 +981,91 @@ impl PtyManager {
     }
 }
 
+/// Formats a concise, user-friendly spawn error instead of dumping the full `PATH`.
+fn format_spawn_error(program: &str, raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let missing = lower.contains("not found")
+        || lower.contains("no such file")
+        || lower.contains("unable to spawn")
+        || lower.contains("cannot find");
+    if missing && program == "picocom" {
+        #[cfg(target_os = "macos")]
+        return "picocom is not installed. Install it with: brew install picocom".to_string();
+        #[cfg(target_os = "linux")]
+        return "picocom is not installed. Install it with: sudo apt install picocom".to_string();
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        return "picocom is not installed or not available on PATH.".to_string();
+    }
+    if missing {
+        return format!("'{program}' is not installed or not found on PATH.");
+    }
+    format!("Failed to spawn '{program}': {raw}")
+}
+
+/// Splits a command string into argv tokens respecting single quotes, double quotes,
+/// and backslash escapes so paths with spaces work reliably.
+pub(crate) fn split_shell_words(input: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escape = false;
+    let mut has_token = false;
+
+    for ch in input.chars() {
+        if escape {
+            current.push(ch);
+            escape = false;
+            has_token = true;
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        if in_double {
+            match ch {
+                '"' => in_double = false,
+                '\\' => escape = true,
+                _ => current.push(ch),
+            }
+            continue;
+        }
+        match ch {
+            '\\' => {
+                escape = true;
+                has_token = true;
+            }
+            '\'' => {
+                in_single = true;
+                has_token = true;
+            }
+            '"' => {
+                in_double = true;
+                has_token = true;
+            }
+            c if c.is_whitespace() => {
+                if has_token {
+                    words.push(std::mem::take(&mut current));
+                    has_token = false;
+                }
+            }
+            _ => {
+                current.push(ch);
+                has_token = true;
+            }
+        }
+    }
+    if has_token {
+        words.push(current);
+    }
+    words
+}
+
 /// Resolves the default interactive shell for the current operating system,
 /// respecting the user's `terminal.local_shell_command` override in `config.toml` when set.
 fn default_shell_command() -> (String, Vec<String>, String) {
@@ -989,7 +1074,7 @@ fn default_shell_command() -> (String, Vec<String>, String) {
     {
         let trimmed = settings.terminal.local_shell_command.trim();
         if !trimmed.is_empty() {
-            let parts: Vec<String> = trimmed.split_whitespace().map(str::to_string).collect();
+            let parts = split_shell_words(trimmed);
             if let Some((prog, rest)) = parts.split_first() {
                 let label = std::path::Path::new(prog)
                     .file_name()
@@ -1052,5 +1137,18 @@ mod pty_utf8_tests {
         combined.push_str(&decode_utf8_streaming(&mut carry, part3));
         assert_eq!(combined, "cafè 🚀!");
         assert!(carry.is_empty());
+    }
+
+    #[test]
+    fn split_shell_words_preserves_quoted_paths_and_escapes() {
+        use super::split_shell_words;
+        assert_eq!(
+            split_shell_words(r#""/Applications/My Shell/bin/zsh" -l --rc 'my config'"#),
+            vec!["/Applications/My Shell/bin/zsh", "-l", "--rc", "my config",]
+        );
+        assert_eq!(
+            split_shell_words(r"/usr/local/bin/my\ shell -i"),
+            vec!["/usr/local/bin/my shell", "-i"]
+        );
     }
 }

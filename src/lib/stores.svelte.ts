@@ -326,15 +326,22 @@ class NookStore {
 
     if (this.settings.ui_session_restore_enabled) {
       const savedIds = this.loadSessionRestoreIds().slice(0, 10);
-      if (savedIds.length > 0) {
+      const matchingConns = savedIds
+        .map((id) => this.connections.find((c) => c.id === id))
+        .filter((c): c is ConnectionDto => Boolean(c));
+      const shouldRestore =
+        matchingConns.length > 0 &&
+        (!this.settings.ui_session_restore_prompt ||
+          typeof window === "undefined" ||
+          window.confirm(
+            `Restore ${matchingConns.length} session${matchingConns.length === 1 ? "" : "s"} from your previous Nook session?`,
+          ));
+      if (shouldRestore) {
         this.restoringSessions = true;
         try {
-          for (const id of savedIds) {
-            const conn = this.connections.find((c) => c.id === id);
-            if (conn) {
-              await this.openConnection(conn);
-              openedAny = true;
-            }
+          for (const conn of matchingConns) {
+            await this.openConnection(conn);
+            openedAny = true;
           }
         } finally {
           this.restoringSessions = false;

@@ -743,9 +743,9 @@ fn apply_automation(conn: &mut Connection, input: &ConnectionDetailDto) {
     conn.post_disconnect_task =
         non_empty(input.post_disconnect_command.clone()).map(ConnectionTask::new_post_disconnect);
     conn.postpend = non_empty(input.output_filter_command.clone()).map(|raw| {
-        let mut parts = raw.split_whitespace();
-        let command = parts.next().unwrap_or_default().to_string();
-        let args = parts.map(str::to_string).collect();
+        let mut parts = crate::pty::split_shell_words(&raw).into_iter();
+        let command = parts.next().unwrap_or_default();
+        let args = parts.collect();
         PostpendCommand {
             command,
             args,

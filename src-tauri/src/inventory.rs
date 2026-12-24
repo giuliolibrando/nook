@@ -891,6 +891,31 @@ pub(crate) fn connection_command_preview_with_cm(
     ))
 }
 
+/// Copies `-J <jump>` / `-o ProxyJump=...` / `-o ProxyCommand=...` flags from an SSH
+/// argument list into `target` (used to forward bastion settings to `ssh-copy-id`).
+fn append_proxy_jump_args(ssh_args: &[String], target: &mut Vec<String>) {
+    let mut idx = 0;
+    while idx < ssh_args.len() {
+        if ssh_args[idx] == "-J" && idx + 1 < ssh_args.len() {
+            target.push("-o".to_string());
+            target.push(format!("ProxyJump={}", ssh_args[idx + 1]));
+            idx += 2;
+            continue;
+        }
+        if ssh_args[idx] == "-o"
+            && idx + 1 < ssh_args.len()
+            && (ssh_args[idx + 1].starts_with("ProxyJump=")
+                || ssh_args[idx + 1].starts_with("ProxyCommand="))
+        {
+            target.push("-o".to_string());
+            target.push(ssh_args[idx + 1].clone());
+            idx += 2;
+            continue;
+        }
+        idx += 1;
+    }
+}
+
 /// Builds a specialized SSH tool launch command (edit remote file, ssh-copy-id, run script, tunnel).
 pub(crate) fn resolve_connection_tool_launch(
     connection_id: &str,
@@ -941,13 +966,15 @@ pub(crate) fn resolve_connection_tool_launch_with_cm(
                 .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
             let dest = resolve_username(conn, &groups)
                 .map_or_else(|| conn.host.clone(), |u| format!("{u}@{}", conn.host));
-            let args = vec![
+            let mut args = vec![
                 "-i".to_string(),
                 key_path.display().to_string(),
                 "-p".to_string(),
                 conn.port.to_string(),
-                dest,
             ];
+            // Forward jump host / ProxyJump if the connection uses a bastion.
+            append_proxy_jump_args(&launch.args, &mut args);
+            args.push(dest);
             Ok(LaunchCommand {
                 program: "ssh-copy-id".to_string(),
                 args,
@@ -1187,8 +1214,8 @@ fn build_cli_protocol_launch(
     history_entry: ConnectionHistoryEntry,
 ) -> Result<LaunchCommand, String> {
     let (tokens, fallback) = match connection.protocol {
-        ProtocolType::Telnet => (
-            TelnetProtocol::new()
+        ProtocolType::Telnet => {
+            let mut cmd = TelnetProtocol::new()
                 .build_command(connection)
                 .unwrap_or_else(|| {
                     vec![
@@ -1196,9 +1223,17 @@ fn build_cli_protocol_launch(
                         connection.host.clone(),
                         connection.port.to_string(),
                     ]
-                }),
-            "telnet",
-        ),
+                });
+            if let Some(ref user) = effective_user
+                && !user.trim().is_empty()
+                && !cmd.iter().any(|a| a == "-l")
+                && !cmd.is_empty()
+            {
+                cmd.insert(1, "-l".to_string());
+                cmd.insert(2, user.trim().to_string());
+            }
+            (cmd, "telnet")
+        }
         ProtocolType::Kubernetes => {
             let mut effective = connection.clone();
             if let ProtocolConfig::Kubernetes(ref mut cfg) = effective.protocol_config
