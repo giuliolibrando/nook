@@ -66,9 +66,9 @@ use settings_ext::{
     KeybindingGroupDto, SessionLogsDto, SshAgentInfoDto, TerminalThemePaletteDto, UpdateCheckDto,
     add_ssh_agent_key, backup_settings_archive, check_connection_online, check_for_updates,
     detect_clients_and_tools, get_cloud_sync_status, get_ssh_agent_info, list_keybindings,
-    list_terminal_themes, read_connection_session_logs, remove_ssh_agent_key,
+    list_terminal_themes, load_workspaces_json, read_connection_session_logs, remove_ssh_agent_key,
     reset_all_keybindings, reset_all_settings, reset_monitoring_overrides, resolve_terminal_theme,
-    restore_settings_archive, set_keybinding_override, start_ssh_agent,
+    restore_settings_archive, save_workspaces_json, set_keybinding_override, start_ssh_agent,
 };
 use sftp_browser::{
     DirListingDto, chmod_local, chmod_remote, delete_local, delete_remote, download_from_remote,
@@ -1388,6 +1388,18 @@ fn reset_all_settings_cmd() -> Result<SettingsDto, String> {
     reset_all_settings()
 }
 
+/// Loads persisted workspaces JSON from `workspaces.json` in the config directory.
+#[tauri::command]
+fn get_workspaces_cmd() -> Result<Option<String>, String> {
+    load_workspaces_json()
+}
+
+/// Persists workspaces JSON to `workspaces.json` in the config directory.
+#[tauri::command]
+fn save_workspaces_cmd(json: String) -> Result<(), String> {
+    save_workspaces_json(&json)
+}
+
 /// Returns available terminal theme names (including `Follow System`).
 #[tauri::command]
 fn list_terminal_themes_cmd() -> Vec<String> {
@@ -1733,6 +1745,8 @@ pub fn run() {
             backup_settings_archive_cmd,
             restore_settings_archive_cmd,
             reset_all_settings_cmd,
+            get_workspaces_cmd,
+            save_workspaces_cmd,
             list_terminal_themes_cmd,
             resolve_terminal_theme_cmd,
             toggle_connection_favorite_cmd,

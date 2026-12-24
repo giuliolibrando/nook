@@ -1782,6 +1782,7 @@ impl ConfigManager {
         HISTORY_FILE,
         CONFIG_FILE,
         PROFILES_FILE,
+        "workspaces.json",
     ];
 
     /// Creates a ZIP backup of all configuration files.

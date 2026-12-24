@@ -160,24 +160,6 @@
       {/if}
     </button>
 
-    <button
-      type="button"
-      class="ctx-item"
-      onmouseenter={() => openSub(null)}
-      onclick={() => {
-        const target = tab;
-        close();
-        store.splitWithTab(target.id, "right");
-        store.showToast("Detached pane into Split View (multi-window detach coming soon)");
-      }}
-    >
-      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-        <path d="M6.8 3H3.5A1.3 1.3 0 0 0 2.2 4.3v8.2a1.3 1.3 0 0 0 1.3 1.3h8.2a1.3 1.3 0 0 0 1.3-1.3V9.2" stroke-linecap="round" />
-        <path d="M9.5 2.5h4v4M13.5 2.5 7.8 8.2" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
-      <span class="lbl">Move to New Window</span>
-    </button>
-
     <!-- Split Pane > -->
     <div
       class="sub-anchor"

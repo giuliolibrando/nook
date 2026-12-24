@@ -115,6 +115,18 @@
         <path d="M2.5 4h11M4.5 8h7M6.5 12h3" />
       </svg>
     </button>
+
+    <button
+      type="button"
+      class="tool-btn add-ws-btn"
+      title="New Workspace"
+      aria-label="New Workspace"
+      onclick={() => store.openNewWorkspaceModal()}
+    >
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+        <path d="M8 3.2v9.6M3.2 8h9.6" />
+      </svg>
+    </button>
   </div>
 
   <div class="ws-list">
@@ -123,7 +135,14 @@
         {#if query || favoritesOnly}
           No matching workspaces.
         {:else}
-          No workspaces yet.
+          <span>No workspaces yet.</span>
+          <button
+            type="button"
+            class="ws-empty-cta"
+            onclick={() => store.openNewWorkspaceModal()}
+          >
+            + New Workspace
+          </button>
         {/if}
       </div>
     {:else}
@@ -402,6 +421,24 @@
     font-size: 12px;
     color: var(--text-muted);
     line-height: 1.5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .ws-empty-cta {
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 6px;
+    background: var(--accent-blue);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .ws-empty-cta:hover {
+    background: var(--accent-blue-hover);
   }
 
   .ws-row {

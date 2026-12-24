@@ -802,6 +802,16 @@ export async function resetAllSettings(): Promise<SettingsDto> {
   return invoke<SettingsDto>("reset_all_settings_cmd");
 }
 
+export async function getWorkspacesJson(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("get_workspaces_cmd");
+}
+
+export async function saveWorkspacesJson(json: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("save_workspaces_cmd", { json });
+}
+
 export async function listTerminalThemes(): Promise<string[]> {
   if (!isTauriRuntime()) return ["Follow System", "Dark", "Light"];
   return invoke<string[]>("list_terminal_themes_cmd");

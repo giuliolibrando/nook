@@ -515,6 +515,45 @@ pub(crate) fn restore_settings_archive(src_path: &str) -> Result<u32, String> {
     restore_settings_archive_with_cm(&cm, src_path)
 }
 
+const WORKSPACES_FILE: &str = "workspaces.json";
+
+/// Loads persisted workspaces JSON from `workspaces.json` in the config directory.
+/// Returns `None` if the file has not been created yet.
+pub(crate) fn load_workspaces_json() -> Result<Option<String>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    load_workspaces_json_with_cm(&cm)
+}
+
+pub(crate) fn load_workspaces_json_with_cm(cm: &ConfigManager) -> Result<Option<String>, String> {
+    let path = cm.config_dir().join(WORKSPACES_FILE);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    Ok(Some(content))
+}
+
+/// Atomically persists workspaces JSON to `workspaces.json` in the config directory
+/// so it survives webview storage resets and is included in Backup & Restore archives.
+pub(crate) fn save_workspaces_json(json: &str) -> Result<(), String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    save_workspaces_json_with_cm(&cm, json)
+}
+
+pub(crate) fn save_workspaces_json_with_cm(cm: &ConfigManager, json: &str) -> Result<(), String> {
+    let dir = cm.config_dir();
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("Failed to create config dir {}: {e}", dir.display()))?;
+    let target = dir.join(WORKSPACES_FILE);
+    let tmp = dir.join(format!("{WORKSPACES_FILE}.tmp"));
+    std::fs::write(&tmp, json.as_bytes())
+        .map_err(|e| format!("Failed to write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &target)
+        .map_err(|e| format!("Failed to commit {}: {e}", target.display()))?;
+    Ok(())
+}
+
 pub(crate) fn restore_settings_archive_with_cm(
     cm: &ConfigManager,
     src_path: &str,
@@ -905,5 +944,52 @@ mod update_version_tests {
         assert!(!is_newer_version("0.1.4", "v0.1.3"));
         assert!(is_newer_version("0.2.0-rc.1", "v0.2.0"));
         assert!(!is_newer_version("0.2.0", "v0.2.0-rc.1"));
+    }
+
+    #[test]
+    fn workspaces_json_persists_and_survives_backup_restore() {
+        use super::{
+            backup_settings_archive_with_cm, load_workspaces_json_with_cm,
+            restore_settings_archive_with_cm, save_workspaces_json_with_cm,
+        };
+        use rustconn_core::config::ConfigManager;
+        use uuid::Uuid;
+
+        let dir_a = std::env::temp_dir().join(format!("nook-ws-src-{}", Uuid::new_v4()));
+        let dir_b = std::env::temp_dir().join(format!("nook-ws-dst-{}", Uuid::new_v4()));
+        let archive = std::env::temp_dir().join(format!("nook-ws-bak-{}.zip", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir_a).expect("dir_a");
+        std::fs::create_dir_all(&dir_b).expect("dir_b");
+
+        let cm_a = ConfigManager::with_config_dir(dir_a.clone());
+        let cm_b = ConfigManager::with_config_dir(dir_b.clone());
+
+        assert_eq!(load_workspaces_json_with_cm(&cm_a).expect("empty"), None);
+        let sample = r#"[{"id":"w1","name":"Cluster","layout":"dual_horizontal","connectionIds":["c1","c2"]}]"#;
+        save_workspaces_json_with_cm(&cm_a, sample).expect("save");
+        assert_eq!(
+            load_workspaces_json_with_cm(&cm_a)
+                .expect("load")
+                .as_deref(),
+            Some(sample)
+        );
+
+        let bak = backup_settings_archive_with_cm(&cm_a, Some(archive.display().to_string()))
+            .expect("backup");
+        assert!(bak.files_count >= 1);
+
+        let restored = restore_settings_archive_with_cm(&cm_b, &archive.display().to_string())
+            .expect("restore");
+        assert!(restored >= 1);
+        assert_eq!(
+            load_workspaces_json_with_cm(&cm_b)
+                .expect("restored")
+                .as_deref(),
+            Some(sample)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
+        let _ = std::fs::remove_file(&archive);
     }
 }

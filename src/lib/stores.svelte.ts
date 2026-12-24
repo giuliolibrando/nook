@@ -28,6 +28,7 @@ import {
   getSettings,
   getSnippets,
   getVaultStatus,
+  getWorkspacesJson,
   isTauriRuntime,
   lockVaultBackend,
   lockVaultProfile,
@@ -44,6 +45,7 @@ import {
   saveSnippet,
   saveVaultProfile,
   saveVaultSettings,
+  saveWorkspacesJson,
   setGroupExpanded,
   setSessionShare,
   spawnConnection,
@@ -94,11 +96,9 @@ import { isValidCustomLayout } from "./customLayout";
 
 const WORKSPACES_STORAGE_KEY = "nook.workspaces.v1";
 
-function loadStoredWorkspaces(): WorkspaceDto[] {
-  if (typeof window === "undefined") return [];
+function parseStoredWorkspaces(raw: string | null): WorkspaceDto[] {
+  if (!raw) return [];
   try {
-    const raw = window.localStorage.getItem(WORKSPACES_STORAGE_KEY);
-    if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
@@ -131,13 +131,27 @@ function loadStoredWorkspaces(): WorkspaceDto[] {
   }
 }
 
-function persistStoredWorkspaces(list: WorkspaceDto[]): void {
-  if (typeof window === "undefined") return;
+function loadStoredWorkspaces(): WorkspaceDto[] {
+  if (typeof window === "undefined") return [];
   try {
-    window.localStorage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(list));
+    return parseStoredWorkspaces(window.localStorage.getItem(WORKSPACES_STORAGE_KEY));
   } catch {
-    // Ignore storage failures.
+    return [];
   }
+}
+
+function persistStoredWorkspaces(list: WorkspaceDto[]): void {
+  const serialized = JSON.stringify(list);
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(WORKSPACES_STORAGE_KEY, serialized);
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+  void saveWorkspacesJson(serialized).catch(() => {
+    // Ignore when running outside Tauri (e.g. unit tests).
+  });
 }
 
 class NookStore {
@@ -390,6 +404,28 @@ class NookStore {
     this.expandedGroups = expanded;
   }
 
+  async loadWorkspacesFromDisk(): Promise<void> {
+    try {
+      const diskJson = await getWorkspacesJson();
+      if (diskJson !== null) {
+        const parsed = parseStoredWorkspaces(diskJson);
+        this.workspaces = parsed;
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(parsed));
+          } catch {
+            // ignore
+          }
+        }
+      } else if (this.workspaces.length > 0) {
+        // Migrate legacy localStorage workspaces to workspaces.json on first run.
+        void saveWorkspacesJson(JSON.stringify(this.workspaces)).catch(() => {});
+      }
+    } catch {
+      // Fall back to localStorage cache when backend is unavailable.
+    }
+  }
+
   async bootstrap(): Promise<void> {
     await Promise.all([
       this.loadInventory(),
@@ -397,6 +433,7 @@ class NookStore {
       this.loadScripts(),
       this.loadHistory(),
       this.loadSettings(),
+      this.loadWorkspacesFromDisk(),
     ]);
     void this.loadVaultStatus();
     if (!this.startupCompleted) {
