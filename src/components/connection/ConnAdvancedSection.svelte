@@ -29,6 +29,7 @@
 <script lang="ts">
   import { tr } from "../../lib/i18n.svelte";
   import type { ConnectionDetailDto } from "../../lib/types";
+  import NumberStepper from "../settings/NumberStepper.svelte";
   import ToggleSwitch from "../settings/ToggleSwitch.svelte";
 
   interface Props {
@@ -127,6 +128,40 @@
     </div>
     <ToggleSwitch bind:checked={draft.skip_port_check} ariaLabel={tr("Skip port check before connecting")} />
   </div>
+
+  <div class="cm-row">
+    <div class="cm-meta">
+      <strong>{tr("Wake-on-LAN")}</strong>
+      <span>{tr("MAC address of the computer, to turn it on with Wake Up in the menu of the connection")}</span>
+    </div>
+    <input
+      type="text"
+      class="cm-input"
+      placeholder="AA:BB:CC:DD:EE:FF"
+      aria-label={tr("MAC address")}
+      value={draft.wol_mac_address ?? ""}
+      oninput={(e) => (draft.wol_mac_address = e.currentTarget.value.trim() || null)}
+    />
+  </div>
+  {#if draft.wol_mac_address}
+    <div class="cm-row">
+      <div class="cm-meta">
+        <strong>{tr("Broadcast Address")}</strong>
+        <span>{tr("Where the wake-up packet goes. Change it for a computer in another network.")}</span>
+      </div>
+      <input
+        type="text"
+        class="cm-input"
+        placeholder="255.255.255.255"
+        aria-label={tr("Broadcast Address")}
+        bind:value={draft.wol_broadcast_address}
+      />
+    </div>
+    <div class="cm-row">
+      <div class="cm-meta"><strong>{tr("Wake-up Port")}</strong></div>
+      <NumberStepper bind:value={draft.wol_port} min={1} max={65535} ariaLabel={tr("Wake-up Port")} />
+    </div>
+  {/if}
 
   <button
     type="button"

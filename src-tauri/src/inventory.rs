@@ -86,6 +86,8 @@ pub(crate) struct ConnectionDto {
     pub(crate) view_only: bool,
     pub(crate) vnc_scaling: bool,
     pub(crate) password_source: String,
+    /// Whether its computer can be woken up over the network.
+    pub(crate) can_wake: bool,
 }
 
 /// Snapshot of the user's RustConn inventory for the Nook UI.
@@ -258,6 +260,7 @@ fn connection_to_dto(c: Connection) -> ConnectionDto {
         view_only,
         vnc_scaling,
         password_source: password_source_to_str(&c.password_source).to_string(),
+        can_wake: c.wol_config.is_some(),
     }
 }
 

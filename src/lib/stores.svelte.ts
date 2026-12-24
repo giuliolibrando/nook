@@ -5,6 +5,7 @@ import {
   cancelLaunch,
   checkAppUpdate,
   checkConnectionOnline,
+  wakeConnection,
   checkConnectionSecret,
   checkConnectionHostKeys,
   checkQuickConnectHostKey,
@@ -1916,6 +1917,15 @@ class NookStore {
       }
     }, 15_000);
     this.onlineCheckTimers.set(conn.id, timer);
+  }
+
+  async wake(conn: ConnectionDto): Promise<void> {
+    try {
+      await wakeConnection(conn.id);
+      this.showToast(tr("Wake-up packet sent to {name}. It may take a minute to start.", { name: conn.name }), "info");
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
   }
 
   async ensureConnectionVaultUnlocked(

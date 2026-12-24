@@ -124,6 +124,8 @@ export interface ConnectionDto {
   view_only: boolean;
   vnc_scaling: boolean;
   password_source: string;
+  /** Whether its computer can be woken up over the network. */
+  can_wake?: boolean;
 }
 
 export interface SaveConnectionInput {
@@ -471,6 +473,15 @@ export interface PortForwardDto {
   remote_port: number;
 }
 
+export interface SerialLineDto {
+  /** `b` and the speed, such as `b9600`. */
+  baud_rate: string;
+  data_bits: "five" | "six" | "seven" | "eight";
+  stop_bits: "one" | "two";
+  parity: "none" | "odd" | "even";
+  flow_control: "none" | "hardware" | "software";
+}
+
 export interface SharedFolderDto {
   path: string;
   /** The name of the drive in the session. */
@@ -520,6 +531,12 @@ export interface ConnectionDetailDto {
   ssh_port_forwards: PortForwardDto[];
   rdp_audio: boolean;
   rdp_shared_folders: SharedFolderDto[];
+  rdp_performance: "quality" | "balanced" | "speed";
+  rdp_clipboard: "off" | "remote_to_local" | "local_to_remote" | "both";
+  /** Asks for the console session, as `mstsc /admin` does. */
+  rdp_admin_session: boolean;
+  serial_line: SerialLineDto;
+  winrm_use_ssl: boolean;
   rdp_ignore_cert: boolean;
   rdp_disable_nla: boolean;
   /** Windows keyboard layout id; `null` means US English. */

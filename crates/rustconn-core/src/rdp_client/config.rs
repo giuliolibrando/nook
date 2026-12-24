@@ -103,6 +103,11 @@ pub struct RdpClientConfig {
     #[serde(default = "default_scale_factor")]
     pub scale_factor: u32,
 
+    /// Asks for the console (administrative) session, as `/admin` does for
+    /// `mstsc` and FreeRDP
+    #[serde(default)]
+    pub admin_session: bool,
+
     /// Performance mode (Quality/Balanced/Speed)
     #[serde(default)]
     pub performance_mode: RdpPerformanceMode,
@@ -286,6 +291,7 @@ impl Default for RdpClientConfig {
             kerberos_enabled: false,
             kdc_proxy_url: None,
             load_balance_info: None,
+            admin_session: false,
         }
     }
 }
@@ -567,6 +573,7 @@ impl PartialEq for RdpClientConfig {
             && self.keyboard_layout == other.keyboard_layout
             && self.kerberos_enabled == other.kerberos_enabled
             && self.kdc_proxy_url == other.kdc_proxy_url
+            && self.admin_session == other.admin_session
     }
 }
 

@@ -692,6 +692,7 @@ async fn build_rdp_config(
             }
             cfg.keyboard_layout = rdp_cfg.keyboard_layout;
             cfg.mptcp = rdp_cfg.mptcp;
+            cfg.admin_session = rdp_cfg.admin_session;
             cfg.clipboard_direction = rdp_cfg.effective_clipboard_direction();
             cfg.audio_enabled = rdp_cfg.effective_audio_mode() == RdpAudioMode::Local;
             cfg.shared_folders = rdp_cfg

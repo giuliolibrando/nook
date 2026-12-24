@@ -218,6 +218,23 @@
         </svg>
         <span class="lbl">{tr("Check if Online")}</span>
       </button>
+      {#if conn.can_wake}
+        <button
+          type="button"
+          class="ctx-item"
+          onmouseenter={() => openSub(null)}
+          onclick={() => {
+            const target = conn;
+            close();
+            void store.wake(target);
+          }}
+        >
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+            <path d="M8 2v5.5M4.9 4.3a5 5 0 1 0 6.2 0" stroke-linecap="round" />
+          </svg>
+          <span class="lbl">{tr("Wake Up")}</span>
+        </button>
+      {/if}
     {/if}
 
     <div class="ctx-sep"></div>

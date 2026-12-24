@@ -33,7 +33,8 @@
 - **Dynamic scripts:** fill a folder with the hosts that your own script prints as JSON.
 - **SSH logins:** keys, agent or password, chains of jump hosts, and host key checks on every hop.
 - **Port forwarding:** local, remote and SOCKS forwards, saved with the connection.
-- **RDP:** the sound of the remote computer, and folders of yours as drives in the session.
+- **RDP:** the sound of the remote computer, folders of yours as drives in the session, picture quality, one-way clipboard, and the admin session.
+- **Wake-on-LAN:** turn on the computer of a connection from its menu.
 - **Several at once:** select connections with `Cmd/Ctrl` or `Shift` to open, move, edit or delete them together.
 - **Import:** SSH config, Ansible, PuTTY, MobaXterm, mRemoteNG, Remmina, Royal TS, Remote Desktop Manager, SecureCRT, Asbru-CM, libvirt, `.rdp`, `.vv`, CSV and RustConn `.rcn` files.
 

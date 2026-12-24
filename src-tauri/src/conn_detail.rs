@@ -14,9 +14,11 @@ use rustconn_core::connection::knock::KnockSequence;
 use rustconn_core::models::{
     CommandMacro, Connection, ConnectionThemeOverride, CustomProperty, HighlightRule,
     KubernetesConfig, MoshConfig, NetworkMode, PortForward, PortForwardDirection, PostpendCommand,
-    PropertyType, ProtocolConfig, RdpAudioMode, RdpConfig, SerialConfig, SharedFolder, SpiceConfig,
-    SshAuthMethod, SshConfig, SshKeySource, TelnetConfig, VncConfig, WebConfig, WinRmConfig,
-    ZeroTrustConfig, ZeroTrustProviderConfig,
+    PropertyType, ProtocolConfig, RdpAudioMode, RdpClipboardDirection, RdpConfig,
+    RdpPerformanceMode, SerialBaudRate, SerialConfig, SerialDataBits, SerialFlowControl,
+    SerialParity, SerialStopBits, SharedFolder, SpiceConfig, SshAuthMethod, SshConfig,
+    SshKeySource, TelnetConfig, VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig,
+    ZeroTrustProviderConfig,
 };
 use rustconn_core::monitoring::MonitoringConfig;
 use rustconn_core::session::LogConfig;
@@ -171,8 +173,46 @@ fn apply_rdp_fields(rdp: &mut RdpConfig, input: &ConnectionDetailDto) -> Result<
             RdpAudioMode::None
         });
     }
+    rdp.performance_mode = input.rdp_performance;
+    rdp.admin_session = input.rdp_admin_session;
+    if input.rdp_clipboard != rdp.effective_clipboard_direction() {
+        rdp.set_clipboard_direction(input.rdp_clipboard);
+    }
     rdp.shared_folders = shared_folders(&input.rdp_shared_folders)?;
     Ok(())
+}
+
+/// How the line of a serial console is set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SerialLineDto {
+    pub(crate) baud_rate: SerialBaudRate,
+    pub(crate) data_bits: SerialDataBits,
+    pub(crate) stop_bits: SerialStopBits,
+    pub(crate) parity: SerialParity,
+    pub(crate) flow_control: SerialFlowControl,
+}
+
+impl From<&SerialConfig> for SerialLineDto {
+    fn from(serial: &SerialConfig) -> Self {
+        Self {
+            baud_rate: serial.baud_rate,
+            data_bits: serial.data_bits,
+            stop_bits: serial.stop_bits,
+            parity: serial.parity,
+            flow_control: serial.flow_control,
+        }
+    }
+}
+
+impl SerialLineDto {
+    const fn apply(self, serial: &mut SerialConfig) {
+        serial.baud_rate = self.baud_rate;
+        serial.data_bits = self.data_bits;
+        serial.stop_bits = self.stop_bits;
+        serial.parity = self.parity;
+        serial.flow_control = self.flow_control;
+    }
 }
 
 /// Checks the forwarded ports of the form. An unchanged one is kept even if it is odd.
@@ -308,6 +348,16 @@ pub(crate) struct ConnectionDetailDto {
     pub(crate) rdp_audio: bool,
     #[serde(default)]
     pub(crate) rdp_shared_folders: Vec<SharedFolderDto>,
+    #[serde(default)]
+    pub(crate) rdp_performance: RdpPerformanceMode,
+    #[serde(default)]
+    pub(crate) rdp_clipboard: RdpClipboardDirection,
+    #[serde(default)]
+    pub(crate) rdp_admin_session: bool,
+    #[serde(default)]
+    pub(crate) serial_line: SerialLineDto,
+    #[serde(default)]
+    pub(crate) winrm_use_ssl: bool,
     #[serde(default)]
     pub(crate) rdp_ignore_cert: bool,
     #[serde(default)]
@@ -622,6 +672,11 @@ pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
         })
         .collect();
 
+    let rdp = match &conn.protocol_config {
+        ProtocolConfig::Rdp(rdp) => Some(rdp),
+        _ => None,
+    };
+
     ConnectionDetailDto {
         id: Some(conn.id.to_string()),
         name: conn.name.clone(),
@@ -669,6 +724,17 @@ pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
             ProtocolConfig::Rdp(rdp) => rdp.keyboard_layout,
             _ => None,
         },
+        rdp_performance: rdp.map_or_else(Default::default, |r| r.performance_mode),
+        rdp_clipboard: rdp.map_or_else(Default::default, RdpConfig::effective_clipboard_direction),
+        rdp_admin_session: rdp.is_some_and(|r| r.admin_session),
+        serial_line: match &conn.protocol_config {
+            ProtocolConfig::Serial(serial) => SerialLineDto::from(serial),
+            _ => SerialLineDto::default(),
+        },
+        winrm_use_ssl: matches!(
+            &conn.protocol_config,
+            ProtocolConfig::WinRm(winrm) if winrm.use_ssl
+        ),
         rdp_audio: matches!(
             &conn.protocol_config,
             ProtocolConfig::Rdp(rdp) if rdp.effective_audio_mode() == RdpAudioMode::Local
@@ -898,11 +964,18 @@ fn build_detail_protocol_config(input: &ConnectionDetailDto) -> Result<ProtocolC
             Ok(ProtocolConfig::Sftp(cfg))
         }
         "mosh" => Ok(ProtocolConfig::Mosh(MoshConfig::default())),
-        "serial" => Ok(ProtocolConfig::Serial(SerialConfig {
-            device: input.host.trim().to_string(),
-            ..SerialConfig::default()
+        "serial" => {
+            let mut serial = SerialConfig {
+                device: input.host.trim().to_string(),
+                ..SerialConfig::default()
+            };
+            input.serial_line.apply(&mut serial);
+            Ok(ProtocolConfig::Serial(serial))
+        }
+        "winrm" => Ok(ProtocolConfig::WinRm(WinRmConfig {
+            use_ssl: input.winrm_use_ssl,
+            ..WinRmConfig::default()
         })),
-        "winrm" => Ok(ProtocolConfig::WinRm(WinRmConfig::default())),
         "kubernetes" => Ok(ProtocolConfig::Kubernetes(KubernetesConfig {
             pod: (!input.host.trim().is_empty()).then(|| input.host.trim().to_string()),
             ..KubernetesConfig::default()
@@ -1263,6 +1336,8 @@ fn update_existing_protocol_config(
             vnc.view_only = input.view_only;
             vnc.scaling = input.vnc_scaling;
         }
+        ProtocolConfig::Serial(serial) => input.serial_line.apply(serial),
+        ProtocolConfig::WinRm(winrm) => winrm.use_ssl = input.winrm_use_ssl,
         _ => {}
     }
     Ok(())
@@ -1527,9 +1602,10 @@ mod tests {
         AwsSsmConfig, CommandMacro, Connection, ConnectionThemeOverride, CustomProperty,
         ElevatedCredentials, GenericZeroTrustConfig, HighlightRule, KubernetesConfig, MoshConfig,
         NetworkMode, PasswordSource, PostpendCommand, PropertyType, ProtocolConfig, RdpConfig,
-        SerialConfig, SpiceConfig, SshAuthMethod, SshConfig, SshKeySource, TelnetConfig,
-        VaultEntryRef, VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig, ZeroTrustProvider,
-        ZeroTrustProviderConfig,
+        RdpPerformanceMode, SerialBaudRate, SerialConfig, SerialDataBits, SerialFlowControl,
+        SerialParity, SerialStopBits, SpiceConfig, SshAuthMethod, SshConfig, SshKeySource,
+        TelnetConfig, VaultEntryRef, VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig,
+        ZeroTrustProvider, ZeroTrustProviderConfig,
     };
     use rustconn_core::monitoring::MonitoringConfig;
     use rustconn_core::session::LogConfig;
@@ -1591,6 +1667,10 @@ mod tests {
             ProtocolConfig::Ssh(ssh_with_key(file)),
             ProtocolConfig::Sftp(ssh_with_key(SshKeySource::Inherit)),
             ProtocolConfig::Rdp(RdpConfig {
+                performance_mode: RdpPerformanceMode::Speed,
+                clipboard_enabled: false,
+                admin_session: true,
+                color_depth: Some(16),
                 gateway: None,
                 ..RdpConfig::default()
             }),
@@ -1603,6 +1683,11 @@ mod tests {
             ProtocolConfig::Mosh(MoshConfig::default()),
             ProtocolConfig::Serial(SerialConfig {
                 device: "/dev/ttyUSB7".into(),
+                baud_rate: SerialBaudRate::B9600,
+                data_bits: SerialDataBits::Seven,
+                stop_bits: SerialStopBits::Two,
+                parity: SerialParity::Even,
+                flow_control: SerialFlowControl::Software,
                 ..SerialConfig::default()
             }),
             ProtocolConfig::Kubernetes(KubernetesConfig {
@@ -1625,7 +1710,11 @@ mod tests {
                 }),
                 custom_args: Vec::new(),
             }),
-            ProtocolConfig::WinRm(WinRmConfig::default()),
+            ProtocolConfig::WinRm(WinRmConfig {
+                use_ssl: true,
+                accept_invalid_certs: true,
+                ..WinRmConfig::default()
+            }),
             ProtocolConfig::Web(WebConfig::default()),
         ]
     }

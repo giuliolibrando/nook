@@ -105,6 +105,11 @@ fn sample_full_ssh_detail(name: &str, host: &str, group_id: Option<String>) -> C
         ssh_startup_command: Some("tmux attach || tmux".to_string()),
         rdp_audio: false,
         rdp_shared_folders: Vec::new(),
+        rdp_performance: rustconn_core::models::RdpPerformanceMode::Speed,
+        rdp_clipboard: rustconn_core::models::RdpClipboardDirection::Off,
+        rdp_admin_session: false,
+        serial_line: crate::conn_detail::SerialLineDto::default(),
+        winrm_use_ssl: false,
         ssh_port_forwards: vec![
             PortForwardDto {
                 direction: PortForwardDirection::Local,
@@ -2043,4 +2048,42 @@ fn output_is_logged_until_the_user_turns_log_output_off() {
     );
     let detail = get_connection_detail_with_cm(&tmp.cm, &id).expect("detail");
     assert!(!detail.log_output);
+}
+
+#[test]
+fn wake_up_sends_the_packet_of_the_connection() {
+    let tmp = TempConfigDir::new("wake");
+    let listener = std::net::UdpSocket::bind("127.0.0.1:0").expect("listener");
+    listener
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .expect("timeout");
+    let mut conn = rustconn_core::models::Connection::new(
+        "Workstation".into(),
+        "10.0.0.5".into(),
+        3389,
+        rustconn_core::models::ProtocolConfig::Rdp(rustconn_core::models::RdpConfig::default()),
+    );
+    let id = conn.id.to_string();
+    tmp.cm
+        .save_connections(std::slice::from_ref(&conn))
+        .expect("save");
+    assert!(crate::settings_ext::wake_connection(&tmp.cm, &id).is_err());
+
+    conn.wol_config = Some(rustconn_core::wol::WolConfig {
+        port: listener.local_addr().expect("address").port(),
+        ..rustconn_core::wol::WolConfig::new("AA:BB:CC:DD:EE:FF".parse().expect("mac"))
+            .with_broadcast_address("127.0.0.1")
+    });
+    tmp.cm
+        .save_connections(std::slice::from_ref(&conn))
+        .expect("save");
+    crate::settings_ext::wake_connection(&tmp.cm, &id).expect("wake");
+
+    let mut packet = [0; 200];
+    let size = listener.recv(&mut packet).expect("packet");
+    let mac = [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF];
+    assert_eq!(
+        packet[..size],
+        [[0xFF; 6].as_slice(), &mac.repeat(16)].concat()
+    );
 }

@@ -1059,6 +1059,10 @@ export async function checkConnectionOnline(connectionId: string): Promise<HostO
   return invoke<HostOnlineCheckDto>("check_connection_online_cmd", { connectionId });
 }
 
+export async function wakeConnection(connectionId: string): Promise<void> {
+  await invoke("wake_connection_cmd", { connectionId });
+}
+
 export async function readConnectionSessionLogs(connectionId: string): Promise<SessionLogsDto> {
   return invoke<SessionLogsDto>("read_connection_session_logs_cmd", { connectionId });
 }
@@ -1119,6 +1123,17 @@ export function createEmptyConnectionDetail(
     ssh_port_forwards: [],
     rdp_audio: false,
     rdp_shared_folders: [],
+    rdp_performance: "quality",
+    rdp_clipboard: "both",
+    rdp_admin_session: false,
+    serial_line: {
+      baud_rate: "b115200",
+      data_bits: "eight",
+      stop_bits: "one",
+      parity: "none",
+      flow_control: "none",
+    },
+    winrm_use_ssl: false,
     rdp_ignore_cert: false,
     rdp_disable_nla: false,
     rdp_keyboard_layout: null,

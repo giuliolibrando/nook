@@ -16,6 +16,7 @@
   import ClusterSection from "./connection/ClusterSection.svelte";
   import IconField from "./connection/IconField.svelte";
   import PortForwards from "./connection/PortForwards.svelte";
+  import SerialLine from "./connection/SerialLine.svelte";
   import SharedFolders from "./connection/SharedFolders.svelte";
   import WizardShell, { type TestResult } from "./connection/WizardShell.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
@@ -28,7 +29,7 @@
     { id: "rdp", label: "RDP", port: 3389, get hint() { return tr("RDP, Well-Known"); } },
     { id: "vnc", label: "VNC", port: 5900, hint: "RFB / VNC" },
     { id: "telnet", label: "Telnet", port: 23, get hint() { return tr("Telnet, Unencrypted"); } },
-    { id: "winrm", label: "WinRM", port: 5985, get hint() { return tr("WinRM HTTP"); } },
+    { id: "winrm", label: "WinRM", port: 5985, hint: "WinRM" },
     { id: "serial", get label() { return tr("Serial"); }, port: 0, get hint() { return tr("Console Port"); } },
     // The id under which the backend stores a custom command.
     { id: "zerotrust", get label() { return tr("Custom Command"); }, port: 22, get hint() { return tr("CLI Tool"); } },
@@ -128,6 +129,9 @@
 
   const currentProtoInfo = $derived(
     PROTOCOLS.find((p) => p.id === draft.protocol.toLowerCase()) ?? PROTOCOLS[0],
+  );
+  const usualPort = $derived(
+    draft.protocol === "winrm" && draft.winrm_use_ssl ? 5986 : currentProtoInfo.port,
   );
   const isSerial = $derived(draft.protocol.toLowerCase() === "serial");
   const HOST_FIELDS: Record<string, [label: string, placeholder: string]> = {
@@ -617,7 +621,7 @@
   }
 
   function onProtocolChange(nextProto: string): void {
-    const prevDefault = currentProtoInfo.port;
+    const prevDefault = usualPort;
     const nextInfo = PROTOCOLS.find((p) => p.id === nextProto);
     draft.protocol = nextProto;
     if (!store.editingConnection) {
@@ -627,6 +631,12 @@
     if (nextInfo && (!draft.id || draft.port === prevDefault)) {
       draft.port = nextInfo.port;
     }
+  }
+
+  /** Goes over to the usual port of HTTPS or HTTP, unless the port is one of the user's own. */
+  function setWinrmSsl(on: boolean): void {
+    draft.winrm_use_ssl = on;
+    if (Number(draft.port) === (on ? 5985 : 5986)) draft.port = on ? 5986 : 5985;
   }
 
   function swapProxyFields(): void {
@@ -1004,7 +1014,7 @@
               <div class="port-row">
                 <NumberStepper bind:value={draft.port} min={0} max={65535} />
                 <span class="port-hint">
-                  {currentProtoInfo.port > 0 && Number(draft.port) !== currentProtoInfo.port
+                  {usualPort > 0 && Number(draft.port) !== usualPort
                     ? tr("Custom Port")
                     : currentProtoInfo.hint}
                 </span>
@@ -1546,6 +1556,36 @@
             {#if draft.protocol === "rdp"}
               <div class="cm-row">
                 <div class="cm-meta">
+                  <strong>{tr("Picture Quality")}</strong>
+                  <span>{tr("Choose Speed on a slow network")}</span>
+                </div>
+                <select class="cm-select" aria-label={tr("Picture Quality")} bind:value={draft.rdp_performance}>
+                  <option value="quality">{tr("Quality")}</option>
+                  <option value="balanced">{tr("Balanced")}</option>
+                  <option value="speed">{tr("Speed")}</option>
+                </select>
+              </div>
+              <div class="cm-row">
+                <div class="cm-meta">
+                  <strong>{tr("Clipboard")}</strong>
+                  <span>{tr("Which way copied text and files can go")}</span>
+                </div>
+                <select class="cm-select" aria-label={tr("Clipboard")} bind:value={draft.rdp_clipboard}>
+                  <option value="both">{tr("Both ways")}</option>
+                  <option value="remote_to_local">{tr("Only from the remote computer")}</option>
+                  <option value="local_to_remote">{tr("Only to the remote computer")}</option>
+                  <option value="off">{tr("Off")}</option>
+                </select>
+              </div>
+              <div class="cm-row">
+                <div class="cm-meta">
+                  <strong>{tr("Admin Session")}</strong>
+                  <span>{tr("Manage a Remote Desktop server without using one of its licenses, like mstsc /admin")}</span>
+                </div>
+                <ToggleSwitch bind:checked={draft.rdp_admin_session} ariaLabel={tr("Admin Session")} />
+              </div>
+              <div class="cm-row">
+                <div class="cm-meta">
                   <strong>{tr("Play Sound")}</strong>
                   <span>{tr("Hear the remote computer on this one")}</span>
                 </div>
@@ -1557,6 +1597,23 @@
           {#if draft.protocol === "rdp"}
             <SharedFolders bind:draft />
           {/if}
+        {:else if isSerial}
+          <SerialLine bind:draft />
+        {:else if draft.protocol === "winrm"}
+          <div class="cm-card">
+            <div class="cm-card-title">{tr("{label} Options", { label: currentProtoInfo.label })}</div>
+            <div class="cm-row">
+              <div class="cm-meta">
+                <strong>{tr("Use HTTPS")}</strong>
+                <span>{tr("Encrypts the connection, usually on port 5986. The certificate of the server is not checked.")}</span>
+              </div>
+              <ToggleSwitch
+                checked={draft.winrm_use_ssl}
+                onchange={setWinrmSsl}
+                ariaLabel={tr("Use HTTPS")}
+              />
+            </div>
+          </div>
         {:else}
           <div class="cm-card">
             <div class="cm-card-title">{tr("{label} Options", { label: currentProtoInfo.label })}</div>

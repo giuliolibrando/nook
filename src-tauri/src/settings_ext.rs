@@ -662,6 +662,26 @@ pub(crate) struct HostOnlineCheckDto {
     pub(crate) message: String,
 }
 
+/// Sends the Wake-on-LAN packet that turns on the computer of a connection.
+pub(crate) fn wake_connection(cm: &ConfigManager, connection_id: &str) -> Result<(), String> {
+    let id =
+        uuid::Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    let conn = connections
+        .iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+    let wol = conn
+        .wol_config
+        .as_ref()
+        .ok_or("Enter the MAC address of the computer in the connection first")?;
+    // Sent more than once: nothing says whether it arrived.
+    rustconn_core::wol::send_wol_with_retry(wol, 3, 200)
+        .map_err(|e| format!("Could not send the wake-up packet: {e}"))
+}
+
 /// Probes whether a saved connection's host:port accepts TCP connections.
 pub(crate) async fn check_connection_online(
     connection_id: &str,

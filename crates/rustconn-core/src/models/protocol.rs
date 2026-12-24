@@ -2724,13 +2724,12 @@ pub struct RdpConfig {
     pub disable_nla: bool,
     /// Connect to the console/admin session (`/admin`).
     ///
-    /// Passes `/admin` to the external FreeRDP hand-off, which requests the
-    /// server's console/administrative session instead of a normal RDS session.
+    /// Requests the server's console/administrative session instead of a normal
+    /// RDS session, as `/admin` does for the external FreeRDP hand-off.
     /// This bypasses RDS CAL licensing — useful when a licensing server is
-    /// unavailable or over its limit (issue #366). External FreeRDP only; the
-    /// embedded IronRDP path cannot request the admin session yet (IronRDP
-    /// #1629). Off by default, and stored with a serde default so profiles
-    /// written before this option load unchanged.
+    /// unavailable or over its limit (issue #366). Off by default, and stored
+    /// with a serde default so profiles written before this option load
+    /// unchanged.
     #[serde(default)]
     pub admin_session: bool,
     /// Start the session observing only: the viewer gates keyboard and mouse

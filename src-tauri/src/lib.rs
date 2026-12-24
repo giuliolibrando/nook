@@ -1839,6 +1839,17 @@ fn connection_command_preview_cmd(connection_id: String) -> Result<String, Strin
     connection_command_preview(&connection_id)
 }
 
+/// Turns on the computer of a connection over the network.
+#[tauri::command]
+async fn wake_connection_cmd(connection_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+        settings_ext::wake_connection(&cm, &connection_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Performs an async TCP reachability check ("Check if Online") for a saved connection.
 #[tauri::command]
 async fn check_connection_online_cmd(connection_id: String) -> Result<HostOnlineCheckDto, String> {
@@ -2447,6 +2458,7 @@ pub fn run() {
             duplicate_connection_range_cmd,
             connection_command_preview_cmd,
             check_connection_online_cmd,
+            wake_connection_cmd,
             read_connection_session_logs_cmd,
             spawn_connection_tool_cmd,
             get_connection_detail_cmd,

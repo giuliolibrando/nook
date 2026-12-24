@@ -542,8 +542,12 @@ fn printable_routing_token(token: &str) -> Option<String> {
 /// Sent on every connection: `REDIRECTION_SUPPORTED` is how the client tells a
 /// broker it can receive a Server Redirection PDU, and without it a Windows
 /// redirector logs the user on locally instead of redirecting. Only a
-/// redirected hop also names the session the broker chose.
-fn cluster_data(redirect: Option<&Redirect>) -> ironrdp_pdu::gcc::ClientClusterData {
+/// redirected hop also names the session the broker chose. The administrative
+/// session is asked for by naming session 0.
+fn cluster_data(
+    redirect: Option<&Redirect>,
+    admin_session: bool,
+) -> ironrdp_pdu::gcc::ClientClusterData {
     use ironrdp_pdu::gcc::{ClientClusterData, RedirectionFlags, RedirectionVersion};
 
     let (flags, redirected_session_id) = match redirect {
@@ -551,6 +555,11 @@ fn cluster_data(redirect: Option<&Redirect>) -> ironrdp_pdu::gcc::ClientClusterD
             RedirectionFlags::REDIRECTION_SUPPORTED
                 | RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID,
             redirect.session_id,
+        ),
+        None if admin_session => (
+            RedirectionFlags::REDIRECTION_SUPPORTED
+                | RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID,
+            0,
         ),
         None => (RedirectionFlags::REDIRECTION_SUPPORTED, 0),
     };
@@ -588,7 +597,7 @@ fn with_broker_routing(
     if let Some(token) = routing_token {
         connector = connector.with_load_balance_info(token);
     }
-    connector = connector.with_cluster_data(cluster_data(redirect));
+    connector = connector.with_cluster_data(cluster_data(redirect, config.admin_session));
     if let Some(redirect) = redirect
         && let Some(cookie) = redirect.password_cookie.as_ref()
     {
@@ -1620,6 +1629,14 @@ mod tests {
             "first hop must send ClientClusterData with REDIRECTION_SUPPORTED: {debug}"
         );
         assert!(!debug.contains("REDIRECTED_SESSION_FIELD_VALID"));
+
+        let admin = cluster_data(None, true);
+        assert!(
+            admin
+                .flags
+                .contains(ironrdp_pdu::gcc::RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID)
+        );
+        assert_eq!(admin.redirected_session_id, 0);
     }
 
     /// GNOME Remote Desktop's Remote Login redirects with no target address,
