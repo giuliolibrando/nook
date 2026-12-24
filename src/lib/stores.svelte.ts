@@ -76,6 +76,7 @@ import type {
   GroupTreeNode,
   HistoryDto,
   InventorySnapshot,
+  VaultWarning,
   SessionLaunch,
   SpawnedSession,
   ProtocolFilter,
@@ -102,6 +103,8 @@ import type {
 import { collectPaneIds, deletePaneNode, isValidCustomLayout } from "./customLayout";
 import { dialogs } from "./dialogs.svelte";
 
+/** Starts the error of an edit that can be repeated with `force` (`BLOCKED` in vault_move.rs). */
+const VAULT_MOVE_BLOCKED = "vault-move-blocked: ";
 const WORKSPACES_STORAGE_KEY = "nook.workspaces.v1";
 
 function parseStoredWorkspaces(raw: string | null): WorkspaceDto[] {
@@ -415,6 +418,39 @@ class NookStore {
     this.toastTimer = setTimeout(() => {
       this.toast = null;
     }, 3800);
+  }
+
+  /** Toasts `done`, or an error with it when a stored password was left behind. */
+  private showEdited(done: string, edited: VaultWarning): void {
+    if (edited.vault_warning) {
+      this.showToast(`${done}. ${edited.vault_warning}`, "error");
+    } else {
+      this.showToast(done);
+    }
+  }
+
+  /**
+   * Runs an edit that renames vault entries. When a stored password cannot follow, nothing was
+   * changed yet and the user decides; `null` means they cancelled.
+   */
+  private async editWithPasswords<T>(run: (...force: [] | [true]) => Promise<T>): Promise<T | null> {
+    try {
+      return await run();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!message.startsWith(VAULT_MOVE_BLOCKED)) throw err;
+      const ok = await dialogs.confirm({
+        title: "Stored password cannot be moved",
+        message:
+          "Vault entries are named after the connection and its groups. If you continue, the " +
+          "password stays under the old name and has to be entered again. To keep it, cancel, " +
+          "unlock the vault and repeat the change.",
+        detail: message.slice(VAULT_MOVE_BLOCKED.length),
+        confirmLabel: "Continue without password",
+        danger: true,
+      });
+      return ok ? run(true) : null;
+    }
   }
 
   private applyInventory(snap: InventorySnapshot): void {
@@ -804,7 +840,8 @@ class NookStore {
     vaultPassword?: string,
   ): Promise<boolean> {
     try {
-      const res = await saveConnectionDetail(input);
+      const res = await this.editWithPasswords((...force) => saveConnectionDetail(input, ...force));
+      if (!res) return false;
       this.applyInventory(res.inventory);
 
       const trimmedPw = vaultPassword ?? "";
@@ -816,8 +853,9 @@ class NookStore {
             trimmedPw,
             input.domain,
           );
-          this.showToast(
+          this.showEdited(
             `${input.id ? "Updated" : "Saved"} "${input.name}" · password stored in ${backendLabel}`,
+            res,
           );
         } catch (vaultErr) {
           this.showToast(
@@ -826,7 +864,7 @@ class NookStore {
           );
         }
       } else {
-        this.showToast(input.id ? `Updated "${input.name}"` : `Added "${input.name}"`);
+        this.showEdited(input.id ? `Updated "${input.name}"` : `Added "${input.name}"`, res);
       }
 
       this.connectionModalOpen = false;
@@ -854,7 +892,7 @@ class NookStore {
       if (this.selectedConnectionId === conn.id) {
         this.selectedConnectionId = null;
       }
-      this.showToast(`Deleted "${conn.name}"`);
+      this.showEdited(`Deleted "${conn.name}"`, snap);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1226,11 +1264,14 @@ class NookStore {
     icon: string | null = null,
   ): Promise<boolean> {
     try {
-      const snap = await updateGroup(groupId, name, parentId, description, icon);
+      const snap = await this.editWithPasswords((...force) =>
+        updateGroup(groupId, name, parentId, description, icon, ...force),
+      );
+      if (!snap) return false;
       this.applyInventory(snap);
       this.groupModalOpen = false;
       this.editingGroup = null;
-      this.showToast(`Group "${name.trim()}" updated`);
+      this.showEdited(`Group "${name.trim()}" updated`, snap);
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1249,9 +1290,10 @@ class NookStore {
       if (!ok) return;
     }
     try {
-      const snap = await deleteGroup(group.id);
+      const snap = await this.editWithPasswords((...force) => deleteGroup(group.id, ...force));
+      if (!snap) return;
       this.applyInventory(snap);
-      this.showToast(`Deleted group "${group.name}"`);
+      this.showEdited(`Deleted group "${group.name}"`, snap);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1297,9 +1339,12 @@ class NookStore {
 
   async renameConnectionById(connectionId: string, newName: string): Promise<boolean> {
     try {
-      const snap = await renameConnection(connectionId, newName);
+      const snap = await this.editWithPasswords((...force) =>
+        renameConnection(connectionId, newName, ...force),
+      );
+      if (!snap) return false;
       this.applyInventory(snap);
-      this.showToast(`Renamed to "${newName.trim()}"`);
+      this.showEdited(`Renamed to "${newName.trim()}"`, snap);
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1313,12 +1358,15 @@ class NookStore {
     beforeConnectionId: string | null = null,
   ): Promise<boolean> {
     try {
-      const snap = await moveConnection(connectionId, targetGroupId, beforeConnectionId);
+      const snap = await this.editWithPasswords((...force) =>
+        moveConnection(connectionId, targetGroupId, beforeConnectionId, ...force),
+      );
+      if (!snap) return false;
       this.applyInventory(snap);
       if (targetGroupId) {
         this.expandedGroups = { ...this.expandedGroups, [targetGroupId]: true };
       }
-      this.showToast(beforeConnectionId ? "Connection reordered" : "Connection moved");
+      this.showEdited(beforeConnectionId ? "Connection reordered" : "Connection moved", snap);
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");

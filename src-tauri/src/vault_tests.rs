@@ -15,7 +15,12 @@ use rustconn_core::secret::SecretBackend;
 use secrecy::{ExposeSecret, SecretString};
 use uuid::Uuid;
 
+use crate::conn_detail::get_connection_detail_with_cm;
 use crate::vault::VaultState;
+use crate::vault_move::{
+    BLOCKED, GroupEdit, delete_connection, delete_group, move_connection, rename_connection,
+    save_connection_detail, update_group,
+};
 use crate::vault_remember;
 
 type Reply<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -96,6 +101,7 @@ struct Fixture {
     dir: PathBuf,
     cm: ConfigManager,
     vault: VaultState,
+    keyring: Arc<TestKeyring>,
 }
 
 impl Drop for Fixture {
@@ -116,8 +122,14 @@ impl Fixture {
         cm.save_settings(&settings).expect("settings");
         cm.save_connections(conns).expect("connections");
         cm.save_groups(groups).expect("groups");
-        let vault = VaultState::with_test_keyring(Arc::new(TestKeyring::default()));
-        Self { dir, cm, vault }
+        let keyring = Arc::new(TestKeyring::default());
+        let vault = VaultState::with_test_keyring(Arc::clone(&keyring) as Arc<dyn SecretBackend>);
+        Self {
+            dir,
+            cm,
+            vault,
+            keyring,
+        }
     }
 
     fn keyring(conns: &[Connection], groups: &[ConnectionGroup]) -> Self {
@@ -186,6 +198,10 @@ impl Fixture {
             .and_then(|c| c.expose_password().map(str::to_string))
     }
 
+    async fn entry(&self, key: &str) -> bool {
+        self.keyring.retrieve(key).await.expect("read").is_some()
+    }
+
     fn names(&self) -> Vec<String> {
         let connections = self.cm.load_connections().expect("connections");
         connections.into_iter().map(|c| c.name).collect()
@@ -216,6 +232,199 @@ async fn a_changed_password_is_the_one_used() {
         f.store(&conn, value).await.expect("store");
         assert_eq!(f.password(&conn).await.as_deref(), Some(value));
     }
+}
+
+/// Every edit that renames the entry of a connection: the password stays with it and no
+/// copy is left behind.
+#[tokio::test]
+async fn the_password_follows_renames_and_moves() {
+    let prod = ConnectionGroup::new("Prod".to_string());
+    let mut inner = ConnectionGroup::new("Inner".to_string());
+    inner.parent_id = Some(prod.id);
+    let conn = ssh("web", Some(&inner));
+    let f = Fixture::keyring(std::slice::from_ref(&conn), &[prod.clone(), inner.clone()]);
+    let id = conn.id.to_string();
+    f.store(&conn, "pw").await.expect("store");
+    let mut old_key = "RustConn/Prod/Inner/web (ssh)";
+    assert!(f.entry(old_key).await);
+
+    for step in 0..5 {
+        let (warning, new_key) = match step {
+            0 => (
+                rename_connection(&f.vault, &f.cm, &id, " db ", false)
+                    .await
+                    .expect("rename")
+                    .vault_warning,
+                "RustConn/Prod/Inner/db (ssh)",
+            ),
+            1 => {
+                let input = GroupEdit {
+                    name: "Live".to_string(),
+                    parent_id: None,
+                    description: None,
+                    icon: None,
+                };
+                (
+                    update_group(&f.vault, &f.cm, &prod.id.to_string(), input, false)
+                        .await
+                        .expect("rename group")
+                        .vault_warning,
+                    "RustConn/Live/Inner/db (ssh)",
+                )
+            }
+            2 => (
+                delete_group(&f.vault, &f.cm, &inner.id.to_string(), false)
+                    .await
+                    .expect("delete group")
+                    .vault_warning,
+                "RustConn/Live/db (ssh)",
+            ),
+            3 => (
+                move_connection(&f.vault, &f.cm, &id, None, None, false)
+                    .await
+                    .expect("move")
+                    .vault_warning,
+                "RustConn/db (ssh)",
+            ),
+            _ => {
+                let mut detail = get_connection_detail_with_cm(&f.cm, &id).expect("detail");
+                detail.name = "cache".to_string();
+                detail.group_id = Some(prod.id.to_string());
+                (
+                    save_connection_detail(&f.vault, &f.cm, detail, false)
+                        .await
+                        .expect("save")
+                        .vault_warning,
+                    "RustConn/Live/cache (ssh)",
+                )
+            }
+        };
+        assert_eq!(warning, None, "step {step}");
+        assert_eq!(
+            f.password(&conn).await.as_deref(),
+            Some("pw"),
+            "step {step}"
+        );
+        assert!(f.entry(new_key).await, "step {step}");
+        assert!(!f.entry(old_key).await, "step {step}");
+        old_key = new_key;
+    }
+
+    let deleted = delete_connection(&f.vault, &f.cm, &id)
+        .await
+        .expect("delete");
+    assert_eq!(deleted.vault_warning, None);
+    assert!(!f.entry(old_key).await);
+}
+
+/// `web (ssh)`, as older releases wrote it, is read by every connection of that name.
+#[tokio::test]
+async fn an_entry_another_connection_reads_is_not_removed() {
+    let group = ConnectionGroup::new("Prod".to_string());
+    let (a, b, c) = (ssh("web", None), ssh("web", Some(&group)), ssh("web", None));
+    let shared = Credentials::with_password("u", "shared");
+
+    let f = Fixture::keyring(&[a.clone(), b.clone()], &[group]);
+    f.keyring.store("web (ssh)", &shared).await.expect("seed");
+    rename_connection(&f.vault, &f.cm, &a.id.to_string(), "renamed", false)
+        .await
+        .expect("rename");
+    assert_eq!(f.password(&a).await.as_deref(), Some("shared"));
+    assert_eq!(f.password(&b).await.as_deref(), Some("shared"));
+
+    let f = Fixture::keyring(&[a.clone(), c.clone()], &[]);
+    f.keyring.store("web (ssh)", &shared).await.expect("seed");
+    delete_connection(&f.vault, &f.cm, &a.id.to_string())
+        .await
+        .expect("delete");
+    assert_eq!(f.password(&c).await.as_deref(), Some("shared"));
+}
+
+#[tokio::test]
+async fn a_locked_vault_blocks_a_rename_until_the_user_insists() {
+    let conn = ssh("web", None);
+    let f = Fixture::portable(std::slice::from_ref(&conn)).await;
+    let id = conn.id.to_string();
+    f.store(&conn, "pw").await.expect("store");
+    f.lock().await;
+
+    let err = rename_connection(&f.vault, &f.cm, &id, "db", false)
+        .await
+        .expect_err("blocked");
+    assert!(err.starts_with(BLOCKED) && err.contains("locked"), "{err}");
+    assert_eq!(f.names(), ["web"]);
+
+    // An edit that keeps the name of the entry needs no vault.
+    move_connection(&f.vault, &f.cm, &id, None, None, false)
+        .await
+        .expect("move");
+
+    let forced = rename_connection(&f.vault, &f.cm, &id, "db", true)
+        .await
+        .expect("forced");
+    assert!(forced.vault_warning.is_some());
+    assert_eq!(f.names(), ["db"]);
+
+    // The password was left alone: it is there again under the old name.
+    f.unlock(false).await;
+    assert_eq!(f.password(&conn).await, None);
+    rename_connection(&f.vault, &f.cm, &id, "web", false)
+        .await
+        .expect("rename back");
+    assert_eq!(f.password(&conn).await.as_deref(), Some("pw"));
+}
+
+#[tokio::test]
+async fn a_rename_never_replaces_a_different_password() {
+    let (a, b) = (ssh("a", None), ssh("b", None));
+    let f = Fixture::keyring(&[a.clone(), b.clone()], &[]);
+    f.store(&a, "pw-a").await.expect("store");
+    f.store(&b, "pw-b").await.expect("store");
+    let err = rename_connection(&f.vault, &f.cm, &a.id.to_string(), "b", false)
+        .await
+        .expect_err("blocked");
+    assert!(err.starts_with(BLOCKED), "{err}");
+    assert_eq!(f.password(&a).await.as_deref(), Some("pw-a"));
+    assert_eq!(f.password(&b).await.as_deref(), Some("pw-b"));
+}
+
+/// When the edit itself fails, the copy made for it is removed and the original stays.
+#[tokio::test]
+async fn a_failed_edit_leaves_the_vault_as_it_was() {
+    let conn = ssh("web", None);
+    let f = Fixture::keyring(std::slice::from_ref(&conn), &[]);
+    f.store(&conn, "pw").await.expect("store");
+    let file = f.cm.config_dir().join("connections.toml");
+    let saved = std::fs::read(&file).expect("read");
+    let err = crate::vault_move::edit(
+        &f.vault,
+        &f.cm,
+        false,
+        |connections, _| {
+            connections[0].name = "db".to_string();
+            Ok(())
+        },
+        || Err::<(), _>("disk full".to_string()),
+    )
+    .await
+    .expect_err("fails");
+    assert_eq!(err, "disk full");
+    assert_eq!(std::fs::read(&file).expect("read"), saved);
+    assert!(!f.entry("RustConn/db (ssh)").await);
+    assert_eq!(f.password(&conn).await.as_deref(), Some("pw"));
+}
+
+#[tokio::test]
+async fn deleting_with_a_locked_vault_says_the_password_is_still_there() {
+    let conn = ssh("web", None);
+    let f = Fixture::portable(std::slice::from_ref(&conn)).await;
+    f.store(&conn, "pw").await.expect("store");
+    f.lock().await;
+    let deleted = delete_connection(&f.vault, &f.cm, &conn.id.to_string())
+        .await
+        .expect("delete");
+    assert!(f.names().is_empty());
+    assert!(deleted.vault_warning.is_some_and(|w| w.contains("locked")));
 }
 
 /// Locking used to be undone by the next lookup, which read the remembered secret again.

@@ -436,7 +436,12 @@ export interface ConnectionDetailDto {
   highlight_rules: HighlightRuleDto[];
 }
 
-export interface SaveConnectionDetailResult {
+/** What an edit could not do with the stored passwords it affects. */
+export interface VaultWarning {
+  vault_warning?: string | null;
+}
+
+export interface SaveConnectionDetailResult extends VaultWarning {
   connection_id: string;
   inventory: InventorySnapshot;
 }

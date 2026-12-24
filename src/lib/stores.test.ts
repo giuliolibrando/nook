@@ -448,6 +448,33 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(api.deleteGroup).toHaveBeenCalledWith("g-del");
   });
 
+  it("asks before an edit leaves a stored password behind, and repeats it only when confirmed", async () => {
+    const api = await import("./api");
+    vi.clearAllMocks();
+    const blocked = "vault-move-blocked: \"web\": Bitwarden is locked. Unlock it first.";
+    const grp = makeGroup({ id: "g-del", name: "Prod" });
+    const remove = () => store.deleteGroupById(grp, true);
+
+    vi.mocked(api.deleteGroup).mockRejectedValueOnce(blocked);
+    await answering(remove, false);
+    expect(vi.mocked(api.deleteGroup).mock.calls).toEqual([["g-del"]]);
+
+    vi.mocked(api.deleteGroup)
+      .mockRejectedValueOnce(blocked)
+      .mockResolvedValueOnce({
+        config_dir: "/tmp",
+        platform: "macos",
+        groups: [],
+        connections: [],
+        warnings: [],
+        vault_warning: "Password not moved",
+      });
+    await answering(remove, true);
+    expect(vi.mocked(api.deleteGroup).mock.calls.slice(1)).toEqual([["g-del"], ["g-del", true]]);
+    expect(store.toast?.kind).toBe("error");
+    expect(store.toast?.message).toContain("Password not moved");
+  });
+
   it("confirms before closing a connected tab when ui_confirm_close_connected_tab is enabled", async () => {
     store.settings = { ...store.settings, ui_confirm_close_connected_tab: true };
 

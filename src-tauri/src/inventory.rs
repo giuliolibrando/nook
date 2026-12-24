@@ -453,11 +453,6 @@ pub(crate) fn save_connection_with_cm(
 }
 
 /// Deletes a connection by ID and persists `connections.toml`.
-pub(crate) fn delete_connection(connection_id: &str) -> Result<InventorySnapshot, String> {
-    let config_manager = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    delete_connection_with_cm(&config_manager, connection_id)
-}
-
 pub(crate) fn delete_connection_with_cm(
     config_manager: &ConfigManager,
     connection_id: &str,
@@ -545,17 +540,6 @@ pub(crate) fn set_group_expanded(group_id: &str, expanded: bool) -> Result<(), S
 }
 
 /// Updates an existing group's name, parent (cycle-checked), description, and icon.
-pub(crate) fn update_group(
-    group_id: &str,
-    name: &str,
-    parent_id: Option<String>,
-    description: Option<String>,
-    icon: Option<String>,
-) -> Result<InventorySnapshot, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    update_group_with_cm(&cm, group_id, name, parent_id, description, icon)
-}
-
 pub(crate) fn update_group_with_cm(
     cm: &ConfigManager,
     group_id: &str,
@@ -613,11 +597,6 @@ pub(crate) fn update_group_with_cm(
 }
 
 /// Deletes a group while promoting any direct child groups and connections to its parent.
-pub(crate) fn delete_group(group_id: &str) -> Result<InventorySnapshot, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    delete_group_with_cm(&cm, group_id)
-}
-
 pub(crate) fn delete_group_with_cm(
     cm: &ConfigManager,
     group_id: &str,
@@ -658,15 +637,6 @@ pub(crate) fn delete_group_with_cm(
 
 /// Moves a connection to a target group (or root when `None`) and optionally reorders it
 /// right before `before_connection_id`.
-pub(crate) fn move_connection(
-    connection_id: &str,
-    target_group_id: Option<String>,
-    before_connection_id: Option<String>,
-) -> Result<InventorySnapshot, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    move_connection_with_cm(&cm, connection_id, target_group_id, before_connection_id)
-}
-
 pub(crate) fn move_connection_with_cm(
     cm: &ConfigManager,
     connection_id: &str,
@@ -750,14 +720,6 @@ pub(crate) fn toggle_connection_favorite_with_cm(
 }
 
 /// Renames a saved connection in place without altering any other fields.
-pub(crate) fn rename_connection(
-    connection_id: &str,
-    new_name: &str,
-) -> Result<InventorySnapshot, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    rename_connection_with_cm(&cm, connection_id, new_name)
-}
-
 pub(crate) fn rename_connection_with_cm(
     cm: &ConfigManager,
     connection_id: &str,

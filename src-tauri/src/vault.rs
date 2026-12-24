@@ -843,6 +843,11 @@ impl VaultState {
         effective
     }
 
+    /// A store to ask for keys only.
+    pub(crate) fn unopened_store(&self, effective: &SecretSettings) -> ConnectionStore {
+        ConnectionStore::new(self.manager_for(effective), effective)
+    }
+
     /// Opens a vault for writing: with its remembered secret if there is one, otherwise it
     /// has to be unlocked. Returns its label as well.
     ///

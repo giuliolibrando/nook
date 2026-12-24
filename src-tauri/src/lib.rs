@@ -36,6 +36,7 @@ mod sftp_session;
 mod sftp_transfer;
 mod terminal_share_bridge;
 mod vault;
+mod vault_move;
 mod vault_remember;
 #[cfg(test)]
 mod vault_tests;
@@ -46,8 +47,7 @@ use std::sync::atomic::AtomicBool;
 
 use config_migration::{LegacyDirs, migrate_legacy_rustconn_config};
 use conn_detail::{
-    ConnectionDetailDto, SaveConnectionDetailResult, get_connection_detail, save_connection_detail,
-    test_host_port,
+    ConnectionDetailDto, SaveConnectionDetailResult, get_connection_detail, test_host_port,
 };
 use desktop::{DesktopEvent, DesktopManager, DesktopStartInput, StartedDesktopSession};
 use extras::{
@@ -65,10 +65,9 @@ use importers::{
 };
 use inventory::{
     InventorySnapshot, SaveConnectionInput, connection_command_preview, create_group,
-    delete_connection, delete_group, duplicate_connection, duplicate_connection_range,
-    load_inventory, move_connection, parse_quick_connect, rename_connection,
+    duplicate_connection, duplicate_connection_range, load_inventory, parse_quick_connect,
     resolve_connection_launch, resolve_connection_tool_launch, resolve_host_key_launch,
-    save_connection, set_group_expanded, toggle_connection_favorite, update_group,
+    save_connection, set_group_expanded, toggle_connection_favorite,
 };
 use jump_proxy::{JumpHop, nested_proxy_command};
 use ops::{
@@ -106,6 +105,7 @@ use vault::{
     ConnectionSecretInfoDto, RevealedSecretDto, SaveVaultProfileInput, SaveVaultSettingsInput,
     VaultState, VaultStatusDto,
 };
+use vault_move::{Edited, GroupEdit};
 
 #[derive(Debug, Clone, serde::Serialize)]
 struct CopyPasswordResultDto {
@@ -214,8 +214,12 @@ fn save_connection_cmd(input: SaveConnectionInput) -> Result<InventorySnapshot, 
 
 /// Deletes a saved connection by ID.
 #[tauri::command]
-fn delete_connection_cmd(connection_id: String) -> Result<InventorySnapshot, String> {
-    delete_connection(&connection_id)
+async fn delete_connection_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+) -> Result<Edited<InventorySnapshot>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Box::pin(vault_move::delete_connection(&vault, &cm, &connection_id)).await
 }
 
 /// Creates a new connection group.
@@ -237,30 +241,60 @@ fn set_group_expanded_cmd(group_id: String, expanded: bool) -> Result<(), String
 
 /// Updates an existing group's name, parent, description, and icon.
 #[tauri::command]
-fn update_group_cmd(
+async fn update_group_cmd(
+    vault: State<'_, VaultState>,
     group_id: String,
     name: String,
     parent_id: Option<String>,
     description: Option<String>,
     icon: Option<String>,
-) -> Result<InventorySnapshot, String> {
-    update_group(&group_id, &name, parent_id, description, icon)
+    force: Option<bool>,
+) -> Result<Edited<InventorySnapshot>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let input = GroupEdit {
+        name,
+        parent_id,
+        description,
+        icon,
+    };
+    let force = force.unwrap_or(false);
+    Box::pin(vault_move::update_group(
+        &vault, &cm, &group_id, input, force,
+    ))
+    .await
 }
 
 /// Deletes a group while promoting its children and connections to its parent.
 #[tauri::command]
-fn delete_group_cmd(group_id: String) -> Result<InventorySnapshot, String> {
-    delete_group(&group_id)
+async fn delete_group_cmd(
+    vault: State<'_, VaultState>,
+    group_id: String,
+    force: Option<bool>,
+) -> Result<Edited<InventorySnapshot>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let force = force.unwrap_or(false);
+    Box::pin(vault_move::delete_group(&vault, &cm, &group_id, force)).await
 }
 
 /// Moves a connection to a different group or reorders it before another connection.
 #[tauri::command]
-fn move_connection_cmd(
+async fn move_connection_cmd(
+    vault: State<'_, VaultState>,
     connection_id: String,
     target_group_id: Option<String>,
     before_connection_id: Option<String>,
-) -> Result<InventorySnapshot, String> {
-    move_connection(&connection_id, target_group_id, before_connection_id)
+    force: Option<bool>,
+) -> Result<Edited<InventorySnapshot>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Box::pin(vault_move::move_connection(
+        &vault,
+        &cm,
+        &connection_id,
+        target_group_id,
+        before_connection_id,
+        force.unwrap_or(false),
+    ))
+    .await
 }
 
 /// Loads saved snippets.
@@ -1563,11 +1597,22 @@ fn toggle_connection_favorite_cmd(connection_id: String) -> Result<InventorySnap
 
 /// Renames a saved connection in place.
 #[tauri::command]
-fn rename_connection_cmd(
+async fn rename_connection_cmd(
+    vault: State<'_, VaultState>,
     connection_id: String,
     new_name: String,
-) -> Result<InventorySnapshot, String> {
-    rename_connection(&connection_id, &new_name)
+    force: Option<bool>,
+) -> Result<Edited<InventorySnapshot>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let force = force.unwrap_or(false);
+    Box::pin(vault_move::rename_connection(
+        &vault,
+        &cm,
+        &connection_id,
+        &new_name,
+        force,
+    ))
+    .await
 }
 
 /// Duplicates a saved connection.
@@ -1653,10 +1698,17 @@ fn get_connection_detail_cmd(connection_id: String) -> Result<ConnectionDetailDt
 
 /// Saves full 6-section details for a new or existing connection.
 #[tauri::command]
-fn save_connection_detail_cmd(
+async fn save_connection_detail_cmd(
+    vault: State<'_, VaultState>,
     input: ConnectionDetailDto,
-) -> Result<SaveConnectionDetailResult, String> {
-    save_connection_detail(input)
+    force: Option<bool>,
+) -> Result<Edited<SaveConnectionDetailResult>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let force = force.unwrap_or(false);
+    Box::pin(vault_move::save_connection_detail(
+        &vault, &cm, input, force,
+    ))
+    .await
 }
 
 /// Tests raw TCP reachability for a host & port before saving a connection.

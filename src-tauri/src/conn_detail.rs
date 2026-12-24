@@ -973,14 +973,36 @@ fn update_existing_protocol_config(
     Ok(())
 }
 
-/// Saves a full 6-section connection detail (create or update) into `connections.toml`.
-pub(crate) fn save_connection_detail(
-    input: ConnectionDetailDto,
-) -> Result<SaveConnectionDetailResult, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    save_connection_detail_with_cm(&cm, input)
+/// Changes in `conn` what [`save_connection_detail_with_cm`] will change of the fields that
+/// decide which vault entry holds its password.
+pub(crate) fn preview_connection_detail(
+    cm: &ConfigManager,
+    conn: &mut Connection,
+    input: &ConnectionDetailDto,
+) -> Result<(), String> {
+    let name = input.name.trim();
+    let host = input.host.trim();
+    if name.is_empty() || host.is_empty() {
+        // Refused by the save itself.
+        return Ok(());
+    }
+    conn.name = name.to_string();
+    conn.group_id = non_empty(input.group_id.clone())
+        .map(|raw| Uuid::parse_str(&raw))
+        .transpose()
+        .map_err(|e| format!("Invalid group ID: {e}"))?;
+    conn.protocol = build_detail_protocol_config(input)?.protocol_type();
+    conn.password_source = parse_password_source(&input.password_source, &conn.password_source);
+    (conn.secret_backend, conn.secret_backend_off) = resolve_saved_secret_backend(
+        cm,
+        conn.group_id,
+        input.secret_backend.as_deref(),
+        input.secret_backend_off,
+    )?;
+    Ok(())
 }
 
+/// Saves a full 6-section connection detail (create or update) into `connections.toml`.
 pub(crate) fn save_connection_detail_with_cm(
     cm: &ConfigManager,
     input: ConnectionDetailDto,
