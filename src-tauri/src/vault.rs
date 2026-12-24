@@ -49,14 +49,14 @@ fn default_portable_file_path(config_dir: &Path, profile_id: Option<Uuid>) -> Pa
     )
 }
 
-/// Resolves the effective portable vault path, honoring `RUSTCONN_CONFIG_DIR` when no
-/// explicit path is configured.
+/// Resolves the effective portable vault path, honoring Nook/RustConn config dir overrides
+/// when no explicit path is configured.
 fn resolve_portable_file_path(effective: &SecretSettings, profile_id: Option<Uuid>) -> PathBuf {
     if let Some(ref explicit) = effective.portable_file_path {
         return explicit.clone();
     }
-    if let Some(dir) = std::env::var_os("RUSTCONN_CONFIG_DIR").filter(|v| !v.is_empty()) {
-        return default_portable_file_path(&PathBuf::from(dir), profile_id);
+    if let Some(dir) = rustconn_core::config::rustconn_config_dir() {
+        return default_portable_file_path(&dir, profile_id);
     }
     rustconn_core::secret::PortableEncryptedFileBackend::new()
         .path()
@@ -616,7 +616,6 @@ impl VaultState {
 
         if settings.preferred_backend == SecretBackendType::PortableEncryptedFile
             && settings.portable_file_path.is_none()
-            && std::env::var_os("RUSTCONN_CONFIG_DIR").is_some_and(|v| !v.is_empty())
         {
             settings.portable_file_path = Some(resolve_portable_file_path(&settings, profile_id));
         }
