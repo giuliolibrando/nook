@@ -265,9 +265,10 @@
           <ConnectionIcon {conn} />
         </span>
 
-        <span class="row-label">
-          {conn.name}{#if isPod(conn) && conn.description}<span class="pod-status">({conn.description})</span>{/if}
-        </span>
+        <span class="row-label">{conn.name}</span>
+        {#if isPod(conn) && conn.description}
+          <span class="pod-status">({conn.description})</span>
+        {/if}
 
         {#if conn.is_pinned}
           <span class="fav-star" title="Favorite">★</span>
@@ -451,7 +452,8 @@
   .pod-status {
     color: var(--text-muted);
     font-size: 11.8px;
-    margin-left: 5px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .live-dot {

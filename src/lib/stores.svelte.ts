@@ -1201,7 +1201,7 @@ class NookStore {
         return;
       }
       this.showToast(
-        `Refreshed "${summary.group_name}": ${summary.discovered_count} ${cluster ? "pods" : "hosts"} (${summary.duration_ms} ms)`,
+        `Refreshed "${summary.group_name}": ${summary.discovered_count} ${cluster ? "pod" : "host"}${summary.discovered_count === 1 ? "" : "s"} (${summary.duration_ms} ms)`,
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
