@@ -188,7 +188,8 @@ pub(crate) struct ConnectionDetailDto {
     pub(crate) log_activity: bool,
     #[serde(default)]
     pub(crate) log_input: bool,
-    #[serde(default)]
+    /// Off only when the user turned it off, see `LogConfig::omit_output`.
+    #[serde(default = "default_true")]
     pub(crate) log_output: bool,
     #[serde(default)]
     pub(crate) log_timestamps: bool,
@@ -526,7 +527,7 @@ pub(crate) fn get_connection_detail_with_cm(
         log_max_files: log.max_files.unwrap_or(0),
         log_activity: log.log_activity,
         log_input: log.log_input,
-        log_output: log.log_output,
+        log_output: !log.omit_output,
         log_timestamps: log.log_timestamps,
         auto_username_prompt: conn.automation.username_prompt.clone(),
         auto_password_prompt: conn.automation.password_prompt.clone(),
@@ -810,8 +811,13 @@ fn apply_vars_and_logging(conn: &mut Connection, input: &ConnectionDetailDto) {
         max_files: (input.log_max_files > 0).then_some(input.log_max_files),
         log_activity: input.log_activity,
         log_input: input.log_input,
-        log_output: input.log_output,
+        // Older files have it off although the output was recorded; `omit_output` decides.
+        log_output: conn
+            .log_config
+            .as_ref()
+            .map_or_else(|| LogConfig::default().log_output, |log| log.log_output),
         log_timestamps: input.log_timestamps,
+        omit_output: !input.log_output,
     };
     // What the form shows for a connection without settings of its own.
     let untouched = [LogConfig::default().path_template, default_log_template()]
@@ -1491,6 +1497,7 @@ mod tests {
             log_input: false,
             log_output: false,
             log_timestamps: true,
+            omit_output: true,
         });
         c.key_sequence = Some(KeySequence::parse("{ENTER}").expect("keys"));
         c.remember_window_position = true;

@@ -2,7 +2,8 @@
 //!
 //! Every file is written under a temporary name next to its destination and takes its real name
 //! once it is complete, so that a transfer that is cancelled or fails never leaves half a file
-//! under a name that looks right.
+//! under a name that looks right. The exception is a file on the server that the user may write in
+//! a folder where they may not create another: that one is written in place.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -13,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::sftp_browser::{
-    FileEntryDto, expand_tilde_local, join_posix_path, normalize_posix_path, parse_sftp_ls_output,
-    quote_sftp_arg,
+    FileEntryDto, check_local_name, expand_tilde_local, is_rename_refused, join_posix_path,
+    normalize_posix_path, parse_sftp_ls_output, quote_sftp_arg,
 };
 use crate::sftp_session::{Cancel, ScriptError, ScriptLine, SftpSession};
 use crate::vault::VaultState;
@@ -61,6 +62,9 @@ pub(crate) struct TransferResultDto {
     /// Links and special files inside the folders, which are not copied.
     pub(crate) skipped: usize,
     pub(crate) cancelled: bool,
+    /// What is already at the destination. Unless empty, nothing was copied: the user has to agree
+    /// to overwrite first.
+    pub(crate) conflicts: Vec<String>,
 }
 
 /// One file to copy.
@@ -86,6 +90,8 @@ struct Plan {
     folders: Vec<NewFolder>,
     steps: Vec<Step>,
     skipped: usize,
+    /// The files to replace, and the selected folders that would be merged into another.
+    conflicts: Vec<String>,
 }
 
 fn part_name() -> String {
@@ -177,6 +183,18 @@ async fn walk_remote(
     Ok(tree)
 }
 
+/// Where a remote path goes in `dir`, when `root` is what the user selected.
+fn local_place(dir: &Path, root: &str, path: &str, windows: bool) -> Result<PathBuf, String> {
+    let parent = root.rsplit_once('/').map_or("", |(parent, _)| parent);
+    let inside = path.strip_prefix(parent).unwrap_or(path);
+    let mut place = dir.to_path_buf();
+    for name in inside.trim_start_matches('/').split('/') {
+        check_local_name(name, windows)?;
+        place.push(name);
+    }
+    Ok(place)
+}
+
 async fn plan_download(
     session: &SftpSession,
     vault: &VaultState,
@@ -184,7 +202,10 @@ async fn plan_download(
     local_dir: &Path,
 ) -> Result<Plan, String> {
     let mut plan = Plan::default();
-    let mut add = |source: String, dest: PathBuf, size: u64| {
+    let add = |plan: &mut Plan, source: String, dest: PathBuf, size: u64| {
+        if std::fs::symlink_metadata(&dest).is_ok() {
+            plan.conflicts.push(dest.display().to_string());
+        }
         // A link is followed, as `sftp` does, and stays a link.
         let dest = std::fs::canonicalize(&dest).unwrap_or(dest);
         if dest.is_dir() {
@@ -201,26 +222,26 @@ async fn plan_download(
     };
     for item in items {
         let source = normalize_posix_path(&item.path);
-        let dest = local_dir.join(base_name(&source));
+        let place = |path: &str| local_place(local_dir, &source, path, cfg!(windows));
+        let dest = place(&source)?;
         if !item.is_dir {
-            add(source, dest, item.size)?;
+            add(&mut plan, source, dest, item.size)?;
             continue;
         }
+        if dest.exists() {
+            plan.conflicts.push(dest.display().to_string());
+        }
         let tree = walk_remote(session, vault, vec![source.clone()]).await?;
-        let place = |path: &str| {
-            let inside = path.strip_prefix(&source).unwrap_or_default();
-            dest.join(inside.trim_start_matches('/'))
-        };
         for (folder, mode) in &tree.folders {
             plan.folders.push(NewFolder {
-                path: place(folder).display().to_string(),
+                path: place(folder)?.display().to_string(),
                 mode: mode.and_then(folder_mode),
             });
         }
         for entry in tree.others {
             if entry.permissions.starts_with('-') {
-                let dest = place(&entry.path);
-                add(entry.path, dest, entry.size)?;
+                let dest = place(&entry.path)?;
+                add(&mut plan, entry.path, dest, entry.size)?;
             } else {
                 plan.skipped += 1;
             }
@@ -260,7 +281,7 @@ fn walk_local(items: &[TransferItem], remote_dir: &str) -> Result<LocalTree, Str
     let mut tree = LocalTree::default();
     let mut pending = Vec::new();
     for item in items {
-        let path = expand_tilde_local(item.path.trim());
+        let path = expand_tilde_local(&item.path);
         // The selected item may be a link; the ones inside a folder are not followed.
         let meta = std::fs::metadata(&path).map_err(|e| read_error(&path, e))?;
         pending.push((path, meta, remote_dir.to_string(), 0));
@@ -338,7 +359,11 @@ async fn plan_upload(
         ..Plan::default()
     };
     for folder in local.folders {
-        if !existing.contains_key(&folder.dest) {
+        if existing.contains_key(&folder.dest) {
+            if folder.depth == 0 {
+                plan.conflicts.push(folder.dest);
+            }
+        } else {
             plan.folders.push(NewFolder {
                 path: folder.dest,
                 mode: folder_mode(folder.mode),
@@ -355,7 +380,10 @@ async fn plan_upload(
             Some(entry) if entry.is_dir => {
                 return Err(format!("\"{dest}\" is already a folder on the server"));
             }
-            Some(entry) => octal_of(&entry.permissions).map(|mode| format!("{mode:04o}")),
+            Some(entry) => {
+                plan.conflicts.push(dest.clone());
+                octal_of(&entry.permissions).map(|mode| format!("{mode:04o}"))
+            }
             None => None,
         };
         let parent = dest.rsplit_once('/').map_or("/", |(parent, _)| parent);
@@ -409,13 +437,19 @@ async fn create_folders(
     session.run_batch(vault, &batch).await.map(drop)
 }
 
-fn script(direction: Direction, steps: &[Step]) -> Result<String, String> {
+/// The commands that copy `steps`. With `first_in_place`, the first one writes into the file it
+/// replaces.
+fn script(direction: Direction, steps: &[Step], first_in_place: bool) -> Result<String, String> {
     let mut script = "progress\n".to_string();
-    for step in steps {
+    for (index, step) in steps.iter().enumerate() {
         let source = quote_sftp_arg(&step.source)?;
         let part = quote_sftp_arg(&step.part)?;
         if direction == Direction::Download {
             let _ = writeln!(script, "get {source} {part}");
+            continue;
+        }
+        if first_in_place && index == 0 {
+            let _ = writeln!(script, "put {source} {}", quote_sftp_arg(&step.dest)?);
             continue;
         }
         let _ = writeln!(script, "put {source} {part}");
@@ -517,7 +551,12 @@ impl<F: FnMut(TransferProgressDto)> Tracker<'_, F> {
 
 /// Copies the selected files and folders into `dest_dir`, reporting progress as it goes.
 ///
-/// A cancelled transfer is not an error: the files copied until then stay.
+/// A cancelled transfer is not an error: the files copied until then stay. Without `overwrite`,
+/// nothing is copied when something is already there, and the result says what.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a field of the request the frontend sends"
+)]
 pub(crate) async fn transfer(
     session: &SftpSession,
     vault: &VaultState,
@@ -525,13 +564,14 @@ pub(crate) async fn transfer(
     direction: Direction,
     items: Vec<TransferItem>,
     dest_dir: &str,
+    overwrite: bool,
     report: impl FnMut(TransferProgressDto) + Send,
 ) -> Result<TransferResultDto, String> {
     let guard = session.start_transfer(transfer_id);
     let planning = async {
         let plan = match direction {
             Direction::Download => {
-                let local_dir = expand_tilde_local(dest_dir.trim());
+                let local_dir = expand_tilde_local(dest_dir);
                 plan_download(session, vault, &items, &local_dir).await?
             }
             Direction::Upload => {
@@ -539,7 +579,10 @@ pub(crate) async fn transfer(
             }
         };
         // Built here to find a name that cannot be copied before anything is.
-        script(direction, &plan.steps)?;
+        script(direction, &plan.steps, false)?;
+        if !overwrite && !plan.conflicts.is_empty() {
+            return Ok(plan);
+        }
         create_folders(session, vault, direction, &plan.folders).await?;
         Ok::<_, String>(plan)
     };
@@ -550,8 +593,18 @@ pub(crate) async fn transfer(
             files_total: 0,
             skipped: 0,
             cancelled: true,
+            conflicts: Vec::new(),
         }),
     };
+    if !overwrite && !plan.conflicts.is_empty() {
+        return Ok(TransferResultDto {
+            files_done: 0,
+            files_total: plan.steps.len(),
+            skipped: plan.skipped,
+            cancelled: false,
+            conflicts: plan.conflicts,
+        });
+    }
 
     let mut tracker = Tracker {
         direction,
@@ -573,6 +626,7 @@ pub(crate) async fn transfer(
         files_total: plan.steps.len(),
         skipped: plan.skipped,
         cancelled: true,
+        conflicts: Vec::new(),
     };
     let error = match (failure, outcome) {
         (Some(error), _) | (None, Err(ScriptError::Failed(error))) => error,
@@ -602,9 +656,12 @@ async fn copy_files<F: FnMut(TransferProgressDto) + Send>(
     tracker: &mut Tracker<'_, F>,
 ) -> Result<(), ScriptError> {
     let steps = tracker.steps;
+    // The step that has to write into the file it replaces.
+    let mut in_place = None;
     while tracker.done < steps.len() {
-        let text =
-            script(tracker.direction, &steps[tracker.done..]).map_err(ScriptError::Failed)?;
+        let first_in_place = in_place == Some(tracker.done);
+        let text = script(tracker.direction, &steps[tracker.done..], first_in_place)
+            .map_err(ScriptError::Failed)?;
         tracker.started = false;
         tracker.renaming = false;
         let outcome = session
@@ -618,13 +675,38 @@ async fn copy_files<F: FnMut(TransferProgressDto) + Send>(
             return Ok(());
         };
         let step = &steps[tracker.done];
-        if error != ScriptError::Cancelled && tracker.renaming && step.replaces.is_some() {
-            // Without the OpenSSH extension a server does not rename over an existing file.
-            replace_remote(session, vault, step)
-                .await
-                .map_err(ScriptError::Failed)?;
-            tracker.complete();
-            continue;
+        if tracker.direction == Direction::Upload
+            && tracker.started
+            && let ScriptError::Failed(error) = &error
+        {
+            if in_place == Some(tracker.done) {
+                if is_permission_denied(error) {
+                    return Err(ScriptError::Failed(error.clone()));
+                }
+                return Err(ScriptError::Failed(format!(
+                    "\"{}\" may be incomplete, because its folder does not allow a temporary \
+                     file. {error}",
+                    step.dest
+                )));
+            }
+            match after_failed_upload(session, vault, step, tracker.renaming, error).await {
+                Recovery::Done => {
+                    tracker.complete();
+                    continue;
+                }
+                Recovery::Replace => {
+                    replace_remote(session, vault, step)
+                        .await
+                        .map_err(ScriptError::Failed)?;
+                    tracker.complete();
+                    continue;
+                }
+                Recovery::WriteInPlace => {
+                    in_place = Some(tracker.done);
+                    continue;
+                }
+                Recovery::None => {}
+            }
         }
         if tracker.started {
             remove_parts(session, vault, tracker.direction, &steps[tracker.done..]).await;
@@ -632,6 +714,59 @@ async fn copy_files<F: FnMut(TransferProgressDto) + Send>(
         return Err(error);
     }
     Ok(())
+}
+
+/// What to do about an upload that failed.
+enum Recovery {
+    /// The file has its real name: only the answer was lost.
+    Done,
+    /// The server does not rename over an existing file.
+    Replace,
+    /// The server does not create a file in that folder.
+    WriteInPlace,
+    None,
+}
+
+fn is_permission_denied(error: &str) -> bool {
+    error.to_lowercase().contains("permission denied")
+}
+
+/// Looks at what an upload that failed has left on the server. The error alone does not tell: a
+/// connection may be lost after the server did what it was asked.
+async fn after_failed_upload(
+    session: &SftpSession,
+    vault: &VaultState,
+    step: &Step,
+    renaming: bool,
+    error: &str,
+) -> Recovery {
+    let parent = step.dest.rsplit_once('/').map_or("/", |(dir, _)| dir);
+    let parent = normalize_posix_path(parent);
+    let Ok(listing) = list_folders(session, vault, &[parent]).await else {
+        return Recovery::None;
+    };
+    let find = |path: &str| {
+        listing
+            .iter()
+            .flat_map(|(_, entries)| entries)
+            .find(|entry| entry.path == path)
+    };
+    let (part, dest) = (find(&step.part), find(&step.dest));
+    match (part, dest) {
+        (None, Some(dest)) if renaming && dest.size == step.size => Recovery::Done,
+        (Some(_), Some(_)) if renaming && step.replaces.is_some() && is_rename_refused(error) => {
+            Recovery::Replace
+        }
+        (None, Some(_))
+            if !renaming
+                && step.replaces.is_some()
+                && is_permission_denied(error)
+                && std::fs::File::open(&step.source).is_ok() =>
+        {
+            Recovery::WriteInPlace
+        }
+        _ => Recovery::None,
+    }
 }
 
 async fn replace_remote(
@@ -766,6 +901,16 @@ mod tests {
             names: &[&str],
             report: impl FnMut(TransferProgressDto) + Send,
         ) -> Result<TransferResultDto, String> {
+            self.run_with(direction, names, true, report).await
+        }
+
+        async fn run_with(
+            &self,
+            direction: Direction,
+            names: &[&str],
+            overwrite: bool,
+            report: impl FnMut(TransferProgressDto) + Send,
+        ) -> Result<TransferResultDto, String> {
             let (from, to) = match direction {
                 Direction::Upload => (&self.local, &self.remote),
                 Direction::Download => (&self.remote, &self.local),
@@ -777,6 +922,7 @@ mod tests {
                 direction,
                 names.iter().map(|name| item(&from.join(name))).collect(),
                 to.to_str().expect("text"),
+                overwrite,
                 report,
             )
             .await
@@ -818,6 +964,8 @@ mod tests {
             fs::write(from.join("a[1]*.txt"), "glob").expect("write");
             fs::write(from.join("a1zz.txt"), "not selected").expect("write");
             fs::write(from.join("50% è \"q\" 🚀"), "odd").expect("write");
+            fs::write(from.join(" blanks "), "blanks").expect("write");
+            fs::write(from.join("blanks"), "not selected").expect("write");
             fs::create_dir_all(from.join("dir/sub/empty")).expect("dirs");
             fs::write(from.join("dir/sub/.hidden"), "deep").expect("write");
             fs::write(from.join("dir/none"), "").expect("write");
@@ -827,22 +975,105 @@ mod tests {
 
             let mut reports = Vec::new();
             let result = f
-                .run(direction, &["a[1]*.txt", "50% è \"q\" 🚀", "dir"], |p| {
-                    reports.push(p);
-                })
+                .run(
+                    direction,
+                    &["a[1]*.txt", "50% è \"q\" 🚀", " blanks ", "dir"],
+                    |p| reports.push(p),
+                )
                 .await
                 .expect("transfer");
 
-            assert_eq!((result.files_done, result.files_total), (4, 4));
+            assert_eq!((result.files_done, result.files_total), (5, 5));
             assert_eq!((result.skipped, result.cancelled), (1, false));
-            assert_eq!(names(to), ["50% è \"q\" 🚀", "a[1]*.txt", "dir"]);
+            assert_eq!(
+                names(to),
+                [" blanks ", "50% è \"q\" 🚀", "a[1]*.txt", "dir"]
+            );
+            assert_eq!(fs::read(to.join(" blanks ")).expect("read"), b"blanks");
             assert_eq!(fs::read(to.join("a[1]*.txt")).expect("read"), b"glob");
             assert_eq!(names(&to.join("dir")), ["none", "sub"]);
             assert_eq!(names(&to.join("dir/sub")), [".hidden", "empty"]);
             assert_eq!(mode(&to.join("dir/sub")), 0o700);
             let last = reports.last().expect("progress");
-            assert_eq!((last.files_done, last.bytes_done), (4, 11));
-            assert_eq!(last.bytes_total, 11);
+            assert_eq!((last.files_done, last.bytes_done), (5, 17));
+            assert_eq!(last.bytes_total, 17);
+        }
+    }
+
+    #[test]
+    fn a_server_cannot_choose_where_a_download_goes() {
+        let place = |path: &str, windows| local_place(Path::new("/dl"), "/srv/dir", path, windows);
+        for windows in [false, true] {
+            assert_eq!(place("/srv/dir", windows), Ok("/dl/dir".into()));
+            let deep = place("/srv/dir/sub/file", windows);
+            assert_eq!(deep, Ok("/dl/dir/sub/file".into()));
+        }
+        for name in [r"..\..\evil.bat", r"C:\evil.bat", "sub/NUL"] {
+            assert!(place(&format!("/srv/dir/{name}"), true).is_err(), "{name}");
+        }
+        assert!(local_place(Path::new("/dl"), "/", "/", false).is_err());
+    }
+
+    #[tokio::test]
+    async fn nothing_is_replaced_until_the_user_agrees() {
+        for direction in BOTH {
+            let Some(f) = Fixture::new() else { return };
+            let (from, to) = match direction {
+                Direction::Upload => (&f.local, &f.remote),
+                Direction::Download => (&f.remote, &f.local),
+            };
+            for dir in [from, to] {
+                fs::create_dir_all(dir.join("dir/sub")).expect("dirs");
+            }
+            for name in ["a", "new", "dir/sub/deep", "dir/new"] {
+                fs::write(from.join(name), "new").expect("write");
+            }
+            for name in ["a", "dir/sub/deep"] {
+                fs::write(to.join(name), "old").expect("write");
+            }
+
+            let selected = ["a", "new", "dir"];
+            let asked = f.run_with(direction, &selected, false, |_| {}).await;
+            let mut asked = asked.expect("a question is not an error");
+            asked.conflicts.sort();
+            let there = ["a", "dir", "dir/sub/deep"].map(|n| to.join(n).display().to_string());
+            assert_eq!(asked.conflicts, there);
+            assert_eq!((asked.files_done, asked.files_total), (0, 4));
+            assert_eq!(names(to), ["a", "dir"]);
+            assert_eq!(names(&to.join("dir")), ["sub"]);
+            assert_eq!(fs::read(to.join("a")).expect("read"), b"old");
+
+            let agreed = f.run_with(direction, &selected, true, |_| {}).await;
+            assert_eq!(agreed.expect("transfer").files_done, 4);
+            for name in ["a", "new", "dir/sub/deep", "dir/new"] {
+                assert_eq!(fs::read(to.join(name)).expect("read"), b"new", "{name}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn renaming_on_the_server_replaces_a_file_only_when_told() {
+        // The second server cannot rename over an existing file.
+        for options in ["", "-P posix-rename"] {
+            let Some(f) = Fixture::with(None, options) else {
+                return;
+            };
+            let rename = async |from: &str, to: &str, overwrite: bool| {
+                let [from, to] = [from, to].map(|n| f.remote.join(n).display().to_string());
+                crate::sftp_browser::rename_remote(&f.session, &f.vault, &from, &to, overwrite)
+                    .await
+            };
+            fs::write(f.remote.join("a"), "a").expect("write");
+            fs::write(f.remote.join("b"), "b").expect("write");
+            fs::create_dir(f.remote.join("dir")).expect("dir");
+
+            assert_eq!(rename("a", "b", false).await, Ok(false));
+            assert_eq!(names(&f.remote), ["a", "b", "dir"]);
+            assert!(rename("a", "dir", true).await.is_err());
+            assert_eq!(rename("a", "b", true).await, Ok(true));
+            assert_eq!(fs::read(f.remote.join("b")).expect("read"), b"a");
+            assert_eq!(rename("b", "c", false).await, Ok(true));
+            assert_eq!(names(&f.remote), ["c", "dir"]);
         }
     }
 
@@ -872,6 +1103,81 @@ mod tests {
                 assert_eq!(names(to), ["one", "run.sh", "two"]);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_file_in_a_folder_that_is_not_writable_is_replaced_in_place() {
+        use std::os::unix::fs::MetadataExt;
+
+        let Some(f) = Fixture::new() else { return };
+        for name in ["a", "b"] {
+            fs::write(f.local.join(name), "new").expect("write");
+            fs::write(f.remote.join(name), "old and longer").expect("write");
+        }
+        fs::set_permissions(f.remote.join("b"), fs::Permissions::from_mode(0o640)).expect("chmod");
+        let inode = |name: &str| fs::metadata(f.remote.join(name)).expect("metadata").ino();
+        let before = ["a", "b"].map(inode);
+        fs::set_permissions(&f.remote, fs::Permissions::from_mode(0o500)).expect("chmod");
+        if fs::write(f.remote.join("probe"), "").is_ok() {
+            return; // Permissions do not bind root.
+        }
+
+        let result = f.run(Direction::Upload, &["a", "b"], |_| {}).await;
+        assert_eq!(result.expect("transfer").files_done, 2);
+        for name in ["a", "b"] {
+            assert_eq!(fs::read(f.remote.join(name)).expect("read"), b"new");
+        }
+        assert_eq!(["a", "b"].map(inode), before);
+        assert_eq!(mode(&f.remote.join("b")), 0o640);
+        fs::set_permissions(&f.remote, fs::Permissions::from_mode(0o700)).expect("chmod");
+    }
+
+    #[tokio::test]
+    async fn an_upload_whose_last_answer_was_lost_is_not_deleted() {
+        let Some(f) = Fixture::new() else { return };
+        let path = |name: &str| f.remote.join(name).display().to_string();
+        let step = Step {
+            source: f.local.join("a").display().to_string(),
+            part: path(".nook-x.part"),
+            dest: path("a"),
+            size: 3,
+            replaces: Some("0644".to_string()),
+        };
+        let recovery =
+            async |error: &str| after_failed_upload(&f.session, &f.vault, &step, true, error).await;
+        let lost = "Connection closed";
+        let refused = "remote rename \"/x/.nook-x.part\" to \"/x/a\": Failure";
+
+        // The server had renamed it: there is nothing left to replace it with.
+        fs::write(f.remote.join("a"), "new").expect("write");
+        for error in [lost, refused] {
+            assert!(matches!(recovery(error).await, Recovery::Done));
+        }
+        fs::write(f.remote.join("a"), "the old version").expect("write");
+        assert!(matches!(recovery(refused).await, Recovery::None));
+        // It had not.
+        fs::write(f.remote.join(".nook-x.part"), "new").expect("write");
+        assert!(matches!(recovery(lost).await, Recovery::None));
+        assert!(matches!(recovery(refused).await, Recovery::Replace));
+    }
+
+    #[tokio::test]
+    async fn a_remote_file_being_edited_is_private_on_this_computer() {
+        let Some(f) = Fixture::new() else { return };
+        fs::write(f.remote.join("open"), "text").expect("write");
+        fs::set_permissions(f.remote.join("open"), fs::Permissions::from_mode(0o666))
+            .expect("chmod");
+        let staged = crate::sftp_session::private_temp_file("view", b"").expect("create");
+        let path = &staged.0[0];
+        assert_eq!(mode(path), 0o600);
+        let batch = format!(
+            "get \"{}\" \"{}\"\n",
+            f.remote.join("open").display(),
+            path.display()
+        );
+        f.session.run_batch(&f.vault, &batch).await.expect("get");
+        assert_eq!(fs::read(path).expect("read"), b"text");
+        assert_eq!(mode(path), 0o600, "`sftp` keeps what is there");
     }
 
     #[tokio::test]
@@ -1002,7 +1308,9 @@ mod tests {
         fs::write(f.remote.join("kept/file"), "x").expect("write");
         std::os::unix::fs::symlink("../kept", f.remote.join("dir/link")).expect("link");
 
-        let items = ["dir", "a[1]"].map(|name| item(&f.remote.join(name)));
+        fs::write(f.remote.join("a1 "), "x").expect("write");
+
+        let items = ["dir", "a[1]", "a1 "].map(|name| item(&f.remote.join(name)));
         delete_remote(&f.session, &f.vault, &items)
             .await
             .expect("delete");

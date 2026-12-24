@@ -150,6 +150,7 @@ const mocked = vi.hoisted(() => {
     ),
     stopMonitoring: vi.fn().mockResolvedValue(undefined),
     writePty: vi.fn().mockResolvedValue(undefined),
+    type: (_data: string): void => {},
     resizePty: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -170,7 +171,8 @@ vi.mock("@xterm/xterm", () => ({
       }
     }
     writeln(): void {}
-    onData(): { dispose: () => void } {
+    onData(type: (data: string) => void): { dispose: () => void } {
+      mocked.type = type;
       return { dispose: () => {} };
     }
     onSelectionChange(): { dispose: () => void } {
@@ -579,6 +581,23 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     await vi.waitFor(() => {
       expect(nodeRow.querySelector("[data-shared-indicator]")).not.toBeNull();
     });
+  });
+
+  it("TerminalView says when a program is not taking its input", async () => {
+    const tab: AppTab = {
+      id: "pty-busy",
+      kind: "terminal",
+      title: "edge-01",
+      sessionId: "sess-busy",
+      protocol: "ssh",
+      status: "connected",
+    };
+    render(TerminalView, { props: { tab, visible: true, focused: true } });
+    await vi.waitFor(() => expect(mocked.getPtyDataCb()).not.toBeNull());
+    mocked.writePty.mockRejectedValueOnce("Input not sent");
+    mocked.type("x");
+    await vi.waitFor(() => expect(store.toast?.message).toBe("Input not sent"));
+    expect(mocked.writePty).toHaveBeenLastCalledWith("sess-busy", "x");
   });
 
   it("TerminalView streams pty:data into xterm, marks pty:exit, and renders live SSH Monitoring metrics", async () => {

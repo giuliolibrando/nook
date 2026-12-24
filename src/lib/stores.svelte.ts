@@ -2013,7 +2013,7 @@ class NookStore {
       case "local":
         return spawnLocalShell(100, 30);
       case "connection":
-        return spawnConnection(launch.connectionId, 100, 30, launchId);
+        return spawnConnection(launch.connectionId, 100, 30, launchId, launch.asSsh);
       case "quick":
         return spawnQuickConnect(launch.target, 100, 30, launch.protocol, password);
       case "tool":
@@ -2701,6 +2701,26 @@ class NookStore {
     return opened.tabId;
   }
 
+  /** Opens a terminal on the server that an SFTP browser shows. */
+  async openSshTerminal(conn: ConnectionDto): Promise<string | null> {
+    if (conn.protocol !== "sftp") return this.openConnection(conn);
+    const existing = this.tabs.find(
+      (t) => t.connectionId === conn.id && t.kind === "terminal" &&
+        t.launch?.kind === "connection" &&
+        t.status !== "exited",
+    );
+    if (existing) {
+      this.selectTab(existing.id);
+      return existing.id;
+    }
+    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return null;
+    const opened = await this.openTerminalTab(
+      { kind: "connection", connectionId: conn.id, asSsh: true },
+      { title: conn.name, protocol: "ssh" },
+    );
+    return opened.tabId;
+  }
+
   private selectSftpBrowser(conn: ConnectionDto): boolean {
     const existing = this.tabs.find((t) => t.kind === "sftp" && t.connectionId === conn.id);
     if (existing) this.selectTab(existing.id);
@@ -2961,6 +2981,22 @@ class NookStore {
   /** Tabs of the SFTP browsers that are copying files. */
   sftpTransferTabs = $state<string[]>([]);
 
+  /** Files with unsaved changes in an SFTP editor, by the tab that shows it. */
+  unsavedEdits = $state<Record<string, string>>({});
+
+  /** What closing `tabs` would lose, or `null` when there is nothing to ask about. */
+  private closingLosses(tabs: AppTab[]): string | null {
+    const live = this.settings.ui_confirm_close_connected_tab ? this.liveSessionCount(tabs) : 0;
+    const files = tabs
+      .flatMap((t) => [t, ...(t.workspacePanes ?? []).map((p) => p.tab)])
+      .flatMap((t) => this.unsavedEdits[t.id] ?? []);
+    const losses = [
+      ...(files.length > 0 ? [`Unsaved changes to ${files.join(", ")} will be lost.`] : []),
+      ...(live > 0 ? [`${live} active session${live === 1 ? "" : "s"} will be disconnected.`] : []),
+    ];
+    return losses.length > 0 ? losses.join(" ") : null;
+  }
+
   private liveSessionCount(tabs: AppTab[]): number {
     const isLive = (t: AppTab): boolean =>
       ((t.kind === "terminal" || t.kind === "desktop") &&
@@ -2978,11 +3014,11 @@ class NookStore {
 
   /** Asks once before closing tabs that still hold live sessions. */
   private async confirmClosingTabs(tabs: AppTab[]): Promise<boolean> {
-    const live = this.liveSessionCount(tabs);
-    if (live === 0 || !this.settings.ui_confirm_close_connected_tab) return true;
+    const message = this.closingLosses(tabs);
+    if (!message) return true;
     return dialogs.confirm({
       title: tabs.length === 1 ? `Close "${tabs[0].title}"?` : `Close ${tabs.length} tabs?`,
-      message: `${live} active session${live === 1 ? "" : "s"} will be disconnected.`,
+      message,
       confirmLabel: "Close",
       danger: true,
     });
@@ -2990,14 +3026,14 @@ class NookStore {
 
   private quitConfirmation: Promise<boolean> | null = null;
 
-  /** Asks before quitting with live sessions; repeated requests share the same question. */
+  /** Asks before quitting with live sessions or unsaved edits; repeated requests share the same question. */
   confirmQuit(): Promise<boolean> {
-    const live = this.activeSessionCount();
-    if (live === 0 || !this.settings.ui_confirm_close_connected_tab) return Promise.resolve(true);
+    const message = this.closingLosses(this.tabs);
+    if (!message) return Promise.resolve(true);
     this.quitConfirmation ??= dialogs
       .confirm({
         title: "Quit Nook?",
-        message: `${live} active session${live === 1 ? "" : "s"} will be disconnected.`,
+        message,
         confirmLabel: "Quit",
         danger: true,
       })

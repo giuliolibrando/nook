@@ -980,6 +980,7 @@ async fn live_docker_sftp_browser_module_and_ssh_tools_end_to_end() {
         Direction::Upload,
         vec![selected(&local_src.display().to_string(), false)],
         &remote_dir,
+        false,
         |_| {},
     )
     .await
@@ -995,7 +996,7 @@ async fn live_docker_sftp_browser_module_and_ssh_tools_end_to_end() {
     );
 
     let renamed_remote = format!("{remote_dir}/renamed file.txt");
-    rename_remote(&session, &vault, &uploaded, &renamed_remote)
+    rename_remote(&session, &vault, &uploaded, &renamed_remote, false)
         .await
         .expect("rename_remote");
 
@@ -1009,6 +1010,7 @@ async fn live_docker_sftp_browser_module_and_ssh_tools_end_to_end() {
         Direction::Download,
         vec![selected(&renamed_remote, false)],
         &dl_dir.display().to_string(),
+        false,
         |_| {},
     )
     .await
@@ -1458,6 +1460,7 @@ async fn live_docker_sftp_recursive_dir_transfer_and_remote_edit() {
         Direction::Upload,
         vec![selected(&local_tree.display().to_string(), true)],
         &remote_base,
+        false,
         |_| {},
     )
     .await
@@ -1494,6 +1497,7 @@ async fn live_docker_sftp_recursive_dir_transfer_and_remote_edit() {
         Direction::Download,
         vec![selected(&uploaded_dir, true)],
         &dl_root.display().to_string(),
+        false,
         |_| {},
     )
     .await

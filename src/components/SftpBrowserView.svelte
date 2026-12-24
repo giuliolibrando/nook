@@ -30,6 +30,7 @@
     FileEntryDto,
     SftpDirection,
     SftpTransferProgressDto,
+    SftpTransferResultDto,
   } from "../lib/types";
   import SftpOverlays, {
     describeEntries,
@@ -42,6 +43,8 @@
 
   type PaneSide = "local" | "remote";
   type SortCol = "name" | "size" | "modified";
+
+  const MAX_LISTED_CONFLICTS = 12;
 
   interface ContextMenuState {
     x: number;
@@ -244,6 +247,12 @@
     return `${dir.replace(/\/+$/, "")}/${name}`;
   }
 
+  /** A path from a field: blanks around it are typing slips, unless a shown folder has that name. */
+  function typedPath(value: string): string {
+    const shown = [localListing?.path, remoteListing?.path];
+    return shown.includes(value) ? value : value.trim();
+  }
+
   async function refreshLocal(path: string | null = localListing?.path ?? null): Promise<void> {
     localLoading = true;
     localError = null;
@@ -275,6 +284,19 @@
     }
   }
 
+  function confirmOverwrite(paths: string[], where: string): Promise<boolean> {
+    const one = paths.length === 1;
+    const listed = paths.slice(0, MAX_LISTED_CONFLICTS);
+    if (paths.length > listed.length) listed.push(`and ${paths.length - listed.length} more`);
+    return dialogs.confirm({
+      title: one ? "Overwrite the existing item?" : `Overwrite ${paths.length} existing items?`,
+      message: `${one ? "This is" : "These are"} already ${where}. Files are replaced; folders keep what else they hold.`,
+      detail: listed.join("\n"),
+      confirmLabel: "Overwrite",
+      danger: true,
+    });
+  }
+
   async function startTransfer(
     direction: SftpDirection,
     entries: FileEntryDto[],
@@ -288,31 +310,30 @@
       store.showToast("Wait for the current operation to finish", "error");
       return;
     }
-    const existing =
-      shown && destDir === shown.path
-        ? entries.filter((entry) => shown.entries.some((e) => e.name === entry.name))
-        : [];
-    if (
-      existing.length > 0 &&
-      !(await dialogs.confirm({
-        title: `Overwrite ${describeEntries(existing)}?`,
-        message: `${existing.length === 1 ? "An item with this name already exists" : "Items with these names already exist"} ${upload ? "on the remote server" : "in the local folder"}.`,
-        detail: existing.length > 1 ? existing.map((e) => e.name).join("\n") : undefined,
-        confirmLabel: "Overwrite",
-        danger: true,
-      }))
-    ) {
-      return;
-    }
-    const id = crypto.randomUUID();
+    const browser = remote;
+    const items = entries.map(({ path, is_dir, size }) => ({ path, is_dir, size }));
+    const run = async (overwrite: boolean): Promise<SftpTransferResultDto> => {
+      const id = crypto.randomUUID();
+      transfer = { id, direction, label: describeEntries(entries), progress: null, cancelling: false };
+      store.sftpTransferTabs = [...store.sftpTransferTabs, tab.id];
+      try {
+        return await sftpTransfer(browser, id, direction, items, destDir, overwrite, (progress) => {
+          if (transfer?.id === id) transfer.progress = progress;
+        });
+      } finally {
+        transfer = null;
+        store.sftpTransferTabs = store.sftpTransferTabs.filter((t) => t !== tab.id);
+      }
+    };
     transferBusy = true;
-    transfer = { id, direction, label: describeEntries(entries), progress: null, cancelling: false };
-    store.sftpTransferTabs = [...store.sftpTransferTabs, tab.id];
     try {
-      const items = entries.map(({ path, is_dir, size }) => ({ path, is_dir, size }));
-      const result = await sftpTransfer(remote, id, direction, items, destDir, (progress) => {
-        if (transfer?.id === id) transfer.progress = progress;
-      });
+      let result = await run(false);
+      if (result.conflicts.length > 0) {
+        if (!(await confirmOverwrite(result.conflicts, upload ? "on the remote server" : "on this computer"))) {
+          return;
+        }
+        result = await run(true);
+      }
       const skipped = result.skipped
         ? ` Skipped ${result.skipped === 1 ? "1 link or special file" : `${result.skipped} links or special files`}.`
         : "";
@@ -329,8 +350,6 @@
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
       transferBusy = false;
-      transfer = null;
-      store.sftpTransferTabs = store.sftpTransferTabs.filter((t) => t !== tab.id);
       // Also after a failure: some of the files may be there.
       if (upload && destDir === remoteListing?.path) await refreshRemote();
       if (!upload && destDir === localListing?.path) await refreshLocal();
@@ -430,7 +449,7 @@
       await startTransfer(
         p.side === "remote" ? "download" : "upload",
         p.entries,
-        p.value.trim(),
+        typedPath(p.value),
       );
       return;
     }
@@ -465,16 +484,23 @@
         }
       } else if (p.kind === "rename") {
         const name = p.value.trim();
-        if (p.side === "local" && localListing) {
-          await sftpRenameLocal(p.entry.path, joinPath(localListing.path, name));
+        const listing = p.side === "local" ? localListing : remoteListing;
+        const browser = remote;
+        if (!listing || p.value === p.entry.name || (p.side === "remote" && !browser)) return;
+        const target = joinPath(listing.path, name);
+        const rename = (overwrite: boolean): Promise<boolean> =>
+          p.side === "remote" && browser
+            ? sftpRenameRemote(browser, p.entry.path, target, overwrite)
+            : sftpRenameLocal(p.entry.path, target, overwrite);
+        if (!(await rename(false))) {
+          const where = p.side === "local" ? "on this computer" : "on the remote server";
+          if (!(await confirmOverwrite([target], where))) return;
+          await rename(true);
+        }
+        if (p.side === "local") {
           store.showToast(`Renamed to "${name}"`);
           await refreshLocal();
-        } else if (p.side === "remote" && remoteListing && remote) {
-          await sftpRenameRemote(
-            remote,
-            p.entry.path,
-            joinPath(remoteListing.path, name),
-          );
+        } else {
           store.showToast(`Renamed remote item to "${name}"`);
           await refreshRemote();
         }
@@ -570,6 +596,19 @@
     }
   }
 
+  /** The file whose edits closing this tab would lose. */
+  const unsavedFile = $derived(
+    editorState && editorState.content !== editorState.original ? editorState.entry.name : null,
+  );
+  $effect(() => {
+    if (unsavedFile === null) return;
+    const id = tab.id;
+    store.unsavedEdits[id] = unsavedFile;
+    return () => {
+      delete store.unsavedEdits[id];
+    };
+  });
+
   onMount(() => {
     void Promise.all([refreshLocal(null), refreshRemote(null)]);
   });
@@ -607,7 +646,7 @@
           type="button"
           class="tb-btn"
           title="Open SSH terminal to this host"
-          onclick={() => void store.openConnection(conn)}
+          onclick={() => void store.openSshTerminal(conn)}
         >
           SSH Terminal
         </button>
@@ -653,7 +692,7 @@
           class="path-form"
           onsubmit={(e) => {
             e.preventDefault();
-            void refreshLocal(localPathInput);
+            void refreshLocal(typedPath(localPathInput));
           }}
         >
           <button
@@ -834,7 +873,7 @@
           class="path-form"
           onsubmit={(e) => {
             e.preventDefault();
-            void refreshRemote(remotePathInput);
+            void refreshRemote(typedPath(remotePathInput));
           }}
         >
           <button
@@ -1309,6 +1348,7 @@
     bind:chmod={chmodState}
     bind:properties={propertiesState}
     busy={transferBusy}
+    {visible}
     onSubmitPrompt={handleSubmitPrompt}
     onSaveEditor={handleSaveEditor}
     onApplyChmod={handleApplyChmod}

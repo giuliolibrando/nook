@@ -212,10 +212,18 @@
     };
   }
 
+  function sendInput(sessionId: string, data: string): void {
+    writePty(sessionId, data).catch((err) => {
+      // What is typed after the end of the session has nowhere to go.
+      if (tab.status === "exited") return;
+      store.showToast(err instanceof Error ? err.message : String(err), "error");
+    });
+  }
+
   function sendPasteToPty(text: string): void {
     if (!tab.sessionId || !text) return;
     const normalized = text.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
-    void writePty(tab.sessionId, normalized);
+    sendInput(tab.sessionId, normalized);
     store.broadcastInput(tab.id, normalized);
   }
 
@@ -453,7 +461,7 @@
     term.onData((data) => {
       const sid = activeSessionId ?? tab.sessionId;
       if (!sid) return;
-      void writePty(sid, data);
+      sendInput(sid, data);
       store.broadcastInput(tab.id, data);
     });
 

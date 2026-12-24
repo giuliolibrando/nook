@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use rustconn_core::config::{AppSettings, ConfigManager};
-use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
+use rustconn_core::connection::ssh_inheritance::resolve_ssh_agent_socket;
 use rustconn_core::dynamic_folder::{
     self, descendant_group_ids, empty_dynamic_subgroup_ids, keep_user_credentials,
     plan_dynamic_refresh, settle_standalone, subgroup_icon_update,
@@ -30,7 +30,7 @@ use crate::JumpHops;
 use crate::config_write::config_write_lock;
 use crate::inventory::{
     InventorySnapshot, build_jump_launch_context, load_inventory_with_cm,
-    refuse_option_as_destination,
+    refuse_option_as_destination, ssh_login_args,
 };
 use crate::jump_proxy::nested_proxy_command;
 use crate::vault::VaultState;
@@ -94,9 +94,16 @@ fn monitoring_proxy(jump: JumpHops) -> Option<JumpProxy> {
     })
 }
 
+/// What the registry holds for a terminal session.
+enum MonitorSlot {
+    /// Its credentials are still being looked up, by the call that put this here.
+    Starting(Arc<()>),
+    Running(Arc<Monitor>),
+}
+
 /// Manages active SSH remote host metrics collectors keyed by terminal session ID.
 pub(crate) struct MonitoringManager {
-    monitors: Arc<Mutex<HashMap<String, Arc<Monitor>>>>,
+    monitors: Arc<Mutex<HashMap<String, MonitorSlot>>>,
 }
 
 impl Default for MonitoringManager {
@@ -122,12 +129,92 @@ impl MonitoringManager {
         connection_id: String,
         on_event: Channel<MonitoringEventDto>,
     ) -> Result<(), String> {
-        // Stop any existing collector for the same session before starting a fresh one.
-        self.stop(&session_id).await;
-
-        let target_id =
-            Uuid::parse_str(&connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
         let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+        self.start_with_cm(&cm, vault, session_id, &connection_id, on_event)
+            .await
+    }
+
+    /// Returns quietly, with nothing started, when the session is stopped in the meantime.
+    async fn start_with_cm(
+        &self,
+        cm: &ConfigManager,
+        vault: &VaultState,
+        session_id: String,
+        connection_id: &str,
+        on_event: Channel<MonitoringEventDto>,
+    ) -> Result<(), String> {
+        let poisoned = |_| "Monitoring registry lock poisoned".to_string();
+        let own = Arc::new(());
+        let is_own =
+            |slot: &MonitorSlot| matches!(slot, MonitorSlot::Starting(s) if Arc::ptr_eq(s, &own));
+
+        // Stop any existing collector for the same session before starting a fresh one.
+        let previous = self
+            .monitors
+            .lock()
+            .map_err(poisoned)?
+            .insert(session_id.clone(), MonitorSlot::Starting(Arc::clone(&own)));
+        if let Some(MonitorSlot::Running(monitor)) = previous {
+            monitor.stop().await;
+        }
+
+        let prepared = Self::prepare(cm, vault, connection_id).await;
+
+        let mut guard = self.monitors.lock().map_err(poisoned)?;
+        if !guard.get(&session_id).is_some_and(is_own) {
+            return Ok(());
+        }
+        let (ssh, mon_settings) = match prepared {
+            Ok(prepared) => prepared,
+            Err(err) => {
+                guard.remove(&session_id);
+                return Err(err);
+            }
+        };
+        let exec = {
+            let ssh = ssh.clone();
+            move |command| {
+                let ssh = ssh.clone();
+                async move { ssh.exec(command).await }
+            }
+        };
+        let (collector, mut rx) = start_collector(mon_settings, exec);
+        let monitor = Arc::new(Monitor { collector, ssh });
+        guard.insert(
+            session_id.clone(),
+            MonitorSlot::Running(Arc::clone(&monitor)),
+        );
+        drop(guard);
+
+        let monitors = Arc::clone(&self.monitors);
+        tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                if on_event.send(metrics_event_to_dto(ev)).is_err() {
+                    break;
+                }
+            }
+            if let Ok(mut guard) = monitors.lock()
+                // Not the one that has replaced it since.
+                && guard.get(&session_id).is_some_and(
+                    |slot| matches!(slot, MonitorSlot::Running(m) if Arc::ptr_eq(m, &monitor)),
+                )
+            {
+                guard.remove(&session_id);
+            }
+            monitor.stop().await;
+        });
+
+        Ok(())
+    }
+
+    /// Looks up how to reach the host of a connection. Connects to nothing yet.
+    async fn prepare(
+        cm: &ConfigManager,
+        vault: &VaultState,
+        connection_id: &str,
+    ) -> Result<(SshExecSession, MonitoringSettings), String> {
+        let target_id =
+            Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
         let connections = cm
             .load_connections()
             .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -142,7 +229,7 @@ impl MonitoringManager {
             .ok_or_else(|| format!("Connection not found: {connection_id}"))?
             .clone();
 
-        if conn.protocol != ProtocolType::Ssh {
+        if !matches!(conn.protocol, ProtocolType::Ssh | ProtocolType::Sftp) {
             return Err("Host monitoring is only available for SSH sessions".to_string());
         }
         if conn.monitoring_config.as_ref().and_then(|mc| mc.enabled) == Some(false) {
@@ -158,8 +245,6 @@ impl MonitoringManager {
         let username = resolve_effective_username(&conn, &groups)
             .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
         refuse_option_as_destination(&conn.host, username.as_deref())?;
-        let identity_file =
-            resolve_ssh_key_path(&conn, &groups).map(|p| p.to_string_lossy().into_owned());
         let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network);
         let jump = crate::resolve_jump_hops(jump.as_ref(), &groups, &settings, vault).await?;
         let agent_socket = resolve_ssh_agent_socket(&conn, &groups);
@@ -180,54 +265,28 @@ impl MonitoringManager {
             host: conn.host.clone(),
             port: conn.port,
             username,
-            identity_file,
+            // Among the login arguments, like the other options of the connection.
+            identity_file: None,
             jump_host: None,
             agent_socket,
         };
-        let ssh = SshExecSession::new(target, password, monitoring_proxy(jump));
-
-        let exec = {
-            let ssh = ssh.clone();
-            move |command| {
-                let ssh = ssh.clone();
-                async move { ssh.exec(command).await }
-            }
-        };
-        let (collector, mut rx) = start_collector(mon_settings, exec);
-        let monitor = Arc::new(Monitor { collector, ssh });
-
-        self.monitors
-            .lock()
-            .map_err(|_| "Monitoring registry lock poisoned".to_string())?
-            .insert(session_id.clone(), Arc::clone(&monitor));
-
-        let monitors = Arc::clone(&self.monitors);
-        tokio::spawn(async move {
-            while let Some(ev) = rx.recv().await {
-                if on_event.send(metrics_event_to_dto(ev)).is_err() {
-                    break;
-                }
-            }
-            if let Ok(mut guard) = monitors.lock()
-                // Not the one that has replaced it since.
-                && guard.get(&session_id).is_some_and(|m| Arc::ptr_eq(m, &monitor))
-            {
-                guard.remove(&session_id);
-            }
-            monitor.stop().await;
-        });
-
-        Ok(())
+        let ssh = SshExecSession::with_login_args(
+            target,
+            password,
+            monitoring_proxy(jump),
+            ssh_login_args(&conn, &groups),
+        );
+        Ok((ssh, mon_settings))
     }
 
     /// Stops an active host metrics collector for `session_id`.
     pub(crate) async fn stop(&self, session_id: &str) {
-        let monitor = self
+        let slot = self
             .monitors
             .lock()
             .ok()
             .and_then(|mut guard| guard.remove(session_id));
-        if let Some(monitor) = monitor {
+        if let Some(MonitorSlot::Running(monitor)) = slot {
             monitor.stop().await;
         }
     }
@@ -238,7 +297,13 @@ impl MonitoringManager {
             let Ok(mut guard) = self.monitors.lock() else {
                 return;
             };
-            guard.drain().map(|(_, m)| m).collect()
+            guard
+                .drain()
+                .filter_map(|(_, slot)| match slot {
+                    MonitorSlot::Running(monitor) => Some(monitor),
+                    MonitorSlot::Starting(_) => None,
+                })
+                .collect()
         };
         let mut stopping = tokio::task::JoinSet::new();
         for monitor in monitors {
@@ -670,11 +735,125 @@ mod monitoring_tests {
     }
 
     #[tokio::test]
+    async fn every_feature_logs_in_like_the_terminal() {
+        use rustconn_core::config::ConfigManager;
+        use rustconn_core::models::{ConnectionGroup, SshKeySource};
+
+        let dir = std::env::temp_dir().join(format!("nook-login-{}", uuid::Uuid::new_v4()));
+        let cm = ConfigManager::with_config_dir(dir.clone());
+        let mut group = ConnectionGroup::new("Group".to_string());
+        group.ssh_key_path = Some("/keys/group".into());
+        group.ssh_proxy_jump = Some("jump.example.com".to_string());
+        let mut own_key = server("own-key", None);
+        let mut own_proxy = server("2001:db8::1", None);
+        own_proxy.group_id = Some(group.id);
+        if let ProtocolConfig::Ssh(cfg) = &mut own_key.protocol_config {
+            cfg.key_source = SshKeySource::File {
+                path: "/keys/own".into(),
+            };
+            cfg.mptcp = true;
+        }
+        if let ProtocolConfig::Ssh(cfg) = &mut own_proxy.protocol_config {
+            cfg.key_path = None;
+            cfg.key_source = SshKeySource::Inherit;
+            cfg.proxy_command = Some("nc %h %p".to_string());
+            cfg.pkcs11_provider = Some("/lib/token.so".to_string());
+        }
+        cm.save_groups(&[group]).expect("save");
+        cm.save_connections(&[own_key.clone(), own_proxy.clone()])
+            .expect("save");
+
+        let expected = [
+            (&own_key, vec!["-i /keys/own", "-o IdentitiesOnly=yes"]),
+            (
+                &own_proxy,
+                vec![
+                    "-i /keys/group",
+                    "-o ProxyCommand=nc %h %p",
+                    "-o PKCS11Provider=/lib/token.so",
+                ],
+            ),
+        ];
+        let vault = VaultState::new();
+        for (conn, expected) in expected {
+            let id = conn.id.to_string();
+            let terminal = crate::inventory::resolve_connection_launch_with_cm(&cm, &id)
+                .expect("terminal")
+                .args
+                .join(" ");
+            let sftp = crate::sftp_session::login_options(&cm, &vault, &id)
+                .await
+                .expect("sftp")
+                .join(" ");
+            let (monitor, _) = super::MonitoringManager::prepare(&cm, &vault, &id)
+                .await
+                .expect("monitor");
+            let monitor = monitor.login_args().join(" ");
+            for option in expected {
+                for (name, args) in [("T", &terminal), ("S", &sftp), ("M", &monitor)] {
+                    assert!(args.contains(option), "{name}: {option} not in {args}");
+                }
+            }
+            // The user's own ProxyCommand is the route, whatever the group says.
+            assert!(!sftp.contains("jump.example.com") && !terminal.contains("-J"));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn monitoring_without_jump_hosts_has_no_proxy() {
         let settings = AppSettings::default();
         let hops = crate::resolve_jump_hops(None, &[], &settings, &VaultState::new())
             .await
             .expect("no hops");
         assert!(monitoring_proxy(hops).is_none());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod monitoring_start_tests {
+    use rustconn_core::models::PasswordSource;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_monitor_stopped_while_it_starts_does_not_start() {
+        let dir = std::env::temp_dir().join(format!("nook-monitor-{}", Uuid::new_v4()));
+        let cm = ConfigManager::with_config_dir(dir.clone());
+        let mut conn = Connection::new_ssh("slow".to_string(), "192.0.2.1".to_string(), 22);
+        // The password takes long enough for the tab to be closed first.
+        conn.password_source = PasswordSource::Script("sleep 1".to_string());
+        let id = conn.id.to_string();
+        cm.save_connections(&[conn]).expect("save");
+
+        let manager = MonitoringManager::new();
+        let vault = VaultState::default();
+        let session = "session".to_string();
+        let slots = || manager.monitors.lock().expect("lock").len();
+
+        let start = async |id: &str| {
+            let events = Channel::new(|_| Ok(()));
+            manager
+                .start_with_cm(&cm, &vault, session.clone(), id, events)
+                .await
+        };
+        let stop = async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            assert_eq!(slots(), 1);
+            manager.stop(&session).await;
+        };
+        let (started, ()) = tokio::join!(start(&id), stop);
+        assert_eq!(started, Ok(()));
+        assert_eq!(slots(), 0);
+
+        // One that cannot start leaves nothing behind either.
+        assert!(start(&Uuid::new_v4().to_string()).await.is_err());
+        assert_eq!(slots(), 0);
+
+        assert_eq!(start(&id).await, Ok(()));
+        assert_eq!(slots(), 1);
+        manager.stop_all().await;
+        assert_eq!(slots(), 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

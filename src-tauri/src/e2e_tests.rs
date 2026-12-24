@@ -281,7 +281,12 @@ fn local_sftp_crud_and_tilde_expansion() {
     );
 
     let renamed = dir.join("beta");
-    rename_local(&sub.display().to_string(), &renamed.display().to_string()).unwrap();
+    rename_local(
+        &sub.display().to_string(),
+        &renamed.display().to_string(),
+        false,
+    )
+    .unwrap();
     assert!(renamed.is_dir());
 
     delete_local(&renamed.display().to_string()).unwrap();

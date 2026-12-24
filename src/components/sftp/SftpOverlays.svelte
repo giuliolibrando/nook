@@ -45,12 +45,15 @@
 </script>
 
 <script lang="ts">
+  import { dialogs } from "../../lib/dialogs.svelte";
+
   let {
     prompt = $bindable<SftpPromptState | null>(null),
     editor = $bindable<SftpEditorState | null>(null),
     chmod = $bindable<SftpChmodState | null>(null),
     properties = $bindable<SftpPropertiesState | null>(null),
     busy = false,
+    visible,
     onSubmitPrompt,
     onSaveEditor,
     onApplyChmod,
@@ -61,6 +64,8 @@
     chmod: SftpChmodState | null;
     properties: SftpPropertiesState | null;
     busy: boolean;
+    /** Whether the browser is on screen: a hidden one leaves the keyboard alone. */
+    visible: boolean;
     onSubmitPrompt: (p: SftpPromptState) => Promise<void>;
     onSaveEditor: (ed: SftpEditorState) => Promise<void>;
     onApplyChmod: (ch: SftpChmodState) => Promise<void>;
@@ -122,7 +127,25 @@
   const chmodValid = $derived(chmod ? /^[0-7]{3,4}$/.test(chmod.octal.trim()) : false);
   const editorDirty = $derived(editor ? editor.content !== editor.original : false);
 
+  async function requestCloseEditor(): Promise<void> {
+    if (!editor || editor.saving) return;
+    if (
+      editorDirty &&
+      !(await dialogs.confirm({
+        title: "Discard unsaved changes?",
+        message: `The changes to "${editor.entry.name}" have not been saved.`,
+        confirmLabel: "Discard",
+        cancelLabel: "Keep Editing",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    editor = null;
+  }
+
   function handleWindowKeydown(e: KeyboardEvent): void {
+    if (!visible || dialogs.current) return;
     if (e.key === "Escape") {
       if (prompt) {
         prompt = null;
@@ -130,8 +153,8 @@
         chmod = null;
       } else if (properties) {
         properties = null;
-      } else if (editor && !editor.saving) {
-        editor = null;
+      } else {
+        void requestCloseEditor();
       }
     }
     if (editor && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
@@ -487,7 +510,7 @@
           class="x-btn"
           aria-label="Close"
           disabled={editor.saving}
-          onclick={() => (editor = null)}
+          onclick={() => void requestCloseEditor()}
         >
           ×
         </button>
@@ -507,7 +530,7 @@
             type="button"
             class="m-btn"
             disabled={editor.saving}
-            onclick={() => (editor = null)}
+            onclick={() => void requestCloseEditor()}
           >
             Close
           </button>

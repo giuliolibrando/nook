@@ -39,5 +39,8 @@ tracing-subscriber = { workspace = true }
 # The version whose types `portable-pty` returns.
 nix = { version = "0.28", features = ["signal", "term"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
 [lints]
 workspace = true

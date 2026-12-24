@@ -312,12 +312,14 @@
     }
   }
 
+  let destroyed = false;
+
   async function connect(
     overrideIgnoreCert?: boolean,
     useVault = false,
     explicitSize?: { width: number; height: number },
   ): Promise<void> {
-    if (!cfg || phase === "connecting") return;
+    if (!cfg || destroyed || phase === "connecting") return;
     if (overrideIgnoreCert !== undefined) {
       ignoreCertificate = overrideIgnoreCert;
     }
@@ -360,7 +362,13 @@
       );
       if (started.vault_warning) {
         store.showToast(`Password not saved: ${started.vault_warning}`, "error");
-      } else if (shouldSaveToVault) {
+      }
+      if (destroyed) {
+        // The tab was closed before there was a session to close.
+        void closeDesktopSession(started.session_id).catch(() => {});
+        return;
+      }
+      if (!started.vault_warning && shouldSaveToVault) {
         vaultHasPassword = true;
         savePasswordToVault = false;
         password = "";
@@ -667,6 +675,7 @@
   });
 
   onDestroy(() => {
+    destroyed = true;
     releaseAllModifiers();
     document.removeEventListener("fullscreenchange", handleFullscreenChange);
     window.removeEventListener("blur", releaseAllModifiers);

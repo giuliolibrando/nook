@@ -163,6 +163,15 @@ impl LaunchCommand {
                         a.clone()
                     }
                 })
+                .map(|a| match a.split_once('[') {
+                    // The brackets are for `sftp` only, see `sftp_host`.
+                    Some((user, host))
+                        if (user.is_empty() || user.ends_with('@')) && host.ends_with(']') =>
+                    {
+                        format!("{user}{}", &host[..host.len() - 1])
+                    }
+                    _ => a,
+                })
                 .collect(),
             _ => self.args.clone(),
         }
@@ -919,20 +928,12 @@ fn append_proxy_jump_args(ssh_args: &[String], target: &mut Vec<String>) {
     }
 }
 
-/// Resolves a connection only to check its host keys: jump hosts are left to the caller and the
-/// options the SFTP browser adds are included.
+/// Resolves a connection only to check its host keys: jump hosts are left to the caller.
 pub(crate) fn resolve_host_key_launch(connection_id: &str) -> Result<LaunchCommand, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    let mut launch = resolve_connection_launch_internal(&cm, connection_id, false)?;
+    let mut launch = resolve_connection_launch_internal(&cm, connection_id, false, false)?;
     if launch.jump_context.is_some() {
         crate::strip_proxy_jump_args(&mut launch.args);
-    }
-    if launch.program == "sftp"
-        && let Some((conn, _, _)) = &launch.vault_context
-    {
-        let mut args = crate::sftp_browser::sftp_ssh_options(conn);
-        args.append(&mut launch.args);
-        launch.args = args;
     }
     Ok(launch)
 }
@@ -942,7 +943,7 @@ pub(crate) fn jump_host_connection_ids(
     cm: &ConfigManager,
     connection_id: &str,
 ) -> Result<Vec<String>, String> {
-    let launch = resolve_connection_launch_internal(cm, connection_id, false)?;
+    let launch = resolve_connection_launch_internal(cm, connection_id, false, false)?;
     let hops = launch.jump_context.map(|jump| jump.hop_connections);
     Ok(hops
         .into_iter()
@@ -968,7 +969,7 @@ pub(crate) fn resolve_connection_tool_launch_with_cm(
     tool_kind: &str,
     arg: Option<&str>,
 ) -> Result<LaunchCommand, String> {
-    let mut launch = resolve_connection_launch_internal(cm, connection_id, false)?;
+    let mut launch = resolve_connection_launch_internal(cm, connection_id, false, false)?;
     if launch.program != "ssh" {
         return Err("This tool requires an SSH connection".to_string());
     }
@@ -1130,22 +1131,28 @@ pub(crate) fn update_history_with_cm(
 }
 
 /// Resolves a saved connection into an executable terminal command.
-pub(crate) fn resolve_connection_launch(connection_id: &str) -> Result<LaunchCommand, String> {
+///
+/// `as_ssh` opens a shell on the server of an SFTP connection.
+pub(crate) fn resolve_connection_launch(
+    connection_id: &str,
+    as_ssh: bool,
+) -> Result<LaunchCommand, String> {
     let config_manager = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    resolve_connection_launch_with_cm(&config_manager, connection_id)
+    resolve_connection_launch_internal(&config_manager, connection_id, true, as_ssh)
 }
 
 pub(crate) fn resolve_connection_launch_with_cm(
     config_manager: &ConfigManager,
     connection_id: &str,
 ) -> Result<LaunchCommand, String> {
-    resolve_connection_launch_internal(config_manager, connection_id, true)
+    resolve_connection_launch_internal(config_manager, connection_id, true, false)
 }
 
-fn resolve_connection_launch_internal(
+pub(crate) fn resolve_connection_launch_internal(
     config_manager: &ConfigManager,
     connection_id: &str,
     include_startup: bool,
+    as_ssh: bool,
 ) -> Result<LaunchCommand, String> {
     let target_uuid =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
@@ -1175,7 +1182,15 @@ fn resolve_connection_launch_internal(
     );
 
     match connection.protocol {
-        ProtocolType::Ssh => {
+        ProtocolType::Sftp if !as_ssh => Ok(build_sftp_launch(
+            connection,
+            &connections,
+            &groups,
+            &settings,
+            effective_user,
+            history_entry,
+        )),
+        ProtocolType::Ssh | ProtocolType::Sftp => {
             let mut launch = build_ssh_launch(
                 connection,
                 &connections,
@@ -1188,14 +1203,6 @@ fn resolve_connection_launch_internal(
             launch.vault_context = Some((connection.clone(), groups, settings));
             Ok(launch)
         }
-        ProtocolType::Sftp => Ok(build_sftp_launch(
-            connection,
-            &connections,
-            &groups,
-            &settings,
-            effective_user,
-            history_entry,
-        )),
         ProtocolType::Mosh => {
             let mut effective = connection.clone();
             effective.username = effective_user;
@@ -1239,6 +1246,45 @@ fn resolve_connection_launch_internal(
     }
 }
 
+/// The SSH settings with which every feature reaches a connection and logs in, with the key its
+/// groups give it. The jump hosts are left to the caller.
+pub(crate) fn effective_ssh_config(
+    connection: &Connection,
+    groups: &[ConnectionGroup],
+) -> Option<SshConfig> {
+    let (ProtocolConfig::Ssh(config) | ProtocolConfig::Sftp(config)) = &connection.protocol_config
+    else {
+        return None;
+    };
+    let mut config = config.clone();
+    if config.key_path.is_none() {
+        config.key_path = resolve_ssh_key_path(connection, groups);
+    }
+    config.proxy_command = config
+        .proxy_command
+        .map(|command| command.trim().to_string())
+        .filter(|command| !command.is_empty());
+    Some(config)
+}
+
+/// The arguments for `ssh` or `sftp` that log in to a connection like its terminal does, without
+/// jump hosts.
+pub(crate) fn ssh_login_args(connection: &Connection, groups: &[ConnectionGroup]) -> Vec<String> {
+    effective_ssh_config(connection, groups).map_or_else(Vec::new, |mut config| {
+        config.proxy_jump = None;
+        config.login_args()
+    })
+}
+
+/// How `sftp` has to be given a host: it takes what follows a `:` for a path.
+pub(crate) fn sftp_host(host: &str) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    }
+}
+
 fn build_sftp_launch(
     connection: &Connection,
     connections: &[Connection],
@@ -1252,22 +1298,22 @@ fn build_sftp_launch(
         args.push("-P".to_string());
         args.push(connection.port.to_string());
     }
-    if let Some(key) = resolve_ssh_key_path(connection, groups) {
-        args.push("-i".to_string());
-        args.push(key.display().to_string());
-    }
-    if let Some(jump) = resolve_proxy_jump_value(connection, connections, groups, &settings.network)
+    args.extend(ssh_login_args(connection, groups));
+    let jump_context =
+        build_jump_launch_context(connection, connections, groups, &settings.network);
+    if jump_context.is_some()
+        && let Some(jump) =
+            resolve_proxy_jump_value(connection, connections, groups, &settings.network)
     {
         args.push("-J".to_string());
         args.push(jump);
     }
+    let host = sftp_host(&connection.host);
     let dest = match effective_user {
-        Some(ref u) => format!("{u}@{}", connection.host),
-        None => connection.host.clone(),
+        Some(ref u) => format!("{u}@{host}"),
+        None => host,
     };
     args.push(dest);
-    let jump_context =
-        build_jump_launch_context(connection, connections, groups, &settings.network);
     LaunchCommand {
         title: format!("SFTP: {}", connection.name),
         program: "sftp".to_string(),
@@ -1391,12 +1437,17 @@ fn split_command_tokens(
     Ok((program.clone(), args.to_vec()))
 }
 
+/// The jump hosts on the way to a connection. One with a `ProxyCommand` of its own has none, even
+/// if its group or the settings name some: that command is its route.
 pub(crate) fn build_jump_launch_context(
     connection: &Connection,
     connections: &[Connection],
     groups: &[ConnectionGroup],
     network: &rustconn_core::config::NetworkSettings,
 ) -> Option<JumpLaunchContext> {
+    if effective_ssh_config(connection, groups).is_some_and(|c| c.proxy_command.is_some()) {
+        return None;
+    }
     let chain = resolve_jump_chain(connection, connections, groups, network);
     if chain.is_empty() {
         return None;
@@ -1431,18 +1482,17 @@ fn build_ssh_launch(
     let mut effective = connection.clone();
     effective.username = resolve_username(connection, groups);
 
-    let key_path: Option<PathBuf> = resolve_ssh_key_path(connection, groups);
     let proxy_jump = resolve_proxy_jump_value(connection, connections, groups, &settings.network);
     let agent_socket = resolve_ssh_agent_socket(connection, groups);
 
+    if let Some(config) = effective_ssh_config(connection, groups) {
+        effective.protocol_config = ProtocolConfig::Ssh(config);
+    }
     let startup_cmd = if let ProtocolConfig::Ssh(ref mut ssh_cfg) = effective.protocol_config {
         // Windows OpenSSH does not support Unix-socket ControlMaster multiplexing.
         #[cfg(windows)]
         {
             ssh_cfg.use_control_master = false;
-        }
-        if ssh_cfg.key_path.is_none() {
-            ssh_cfg.key_path = key_path;
         }
         if ssh_cfg.proxy_jump.is_none() {
             ssh_cfg.proxy_jump = proxy_jump;

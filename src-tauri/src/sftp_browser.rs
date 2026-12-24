@@ -4,7 +4,8 @@
 //! and `VaultState` (`SSH_ASKPASS`) over the system OpenSSH `sftp` client so it
 //! works uniformly on macOS, Linux, and Windows without extra native C libraries.
 
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
@@ -13,7 +14,7 @@ use rustconn_core::models::{Connection, ConnectionGroup, ProtocolConfig};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::sftp_session::SftpSession;
+use crate::sftp_session::{SftpSession, private_temp_file};
 use crate::vault::VaultState;
 
 /// Single file or directory row rendered in the dual-pane SFTP browser.
@@ -54,7 +55,7 @@ impl Drop for SecretFileGuard {
 
 /// Lists a local directory for the left pane of the SFTP browser.
 pub(crate) fn list_local_dir(path: Option<String>) -> Result<DirListingDto, String> {
-    let target = match path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+    let target = match path.filter(|p| !p.trim().is_empty()) {
         Some(raw) => expand_tilde_local(&raw),
         None => dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")),
     };
@@ -113,17 +114,16 @@ pub(crate) fn list_local_dir(path: Option<String>) -> Result<DirListingDto, Stri
 
 /// Creates a local directory.
 pub(crate) fn mkdir_local(path: &str) -> Result<(), String> {
-    let clean = path.trim();
-    if clean.is_empty() {
+    if path.trim().is_empty() {
         return Err("Directory path cannot be empty".to_string());
     }
-    std::fs::create_dir_all(expand_tilde_local(clean))
+    std::fs::create_dir_all(expand_tilde_local(path))
         .map_err(|e| format!("Failed to create directory: {e}"))
 }
 
 /// Deletes a local file or directory.
 pub(crate) fn delete_local(path: &str) -> Result<(), String> {
-    let target = expand_tilde_local(path.trim());
+    let target = expand_tilde_local(path);
     let meta =
         std::fs::symlink_metadata(&target).map_err(|e| format!("Cannot inspect path: {e}"))?;
     if meta.is_dir() {
@@ -133,16 +133,52 @@ pub(crate) fn delete_local(path: &str) -> Result<(), String> {
     }
 }
 
-/// Renames a local file or directory.
-pub(crate) fn rename_local(old_path: &str, new_path: &str) -> Result<(), String> {
-    let from = expand_tilde_local(old_path.trim());
-    let to = expand_tilde_local(new_path.trim());
-    std::fs::rename(&from, &to).map_err(|e| format!("Failed to rename: {e}"))
+/// Renames a local file or directory. Returns `false`, having done nothing, when another file has
+/// that name and `overwrite` is not set.
+pub(crate) fn rename_local(
+    old_path: &str,
+    new_path: &str,
+    overwrite: bool,
+) -> Result<bool, String> {
+    let from = expand_tilde_local(old_path);
+    let to = expand_tilde_local(new_path);
+    if let Ok(existing) = std::fs::symlink_metadata(&to)
+        && !is_same_entry(&from, &to)
+    {
+        if existing.is_dir() {
+            return Err(format!("\"{}\" is already a folder", to.display()));
+        }
+        if !overwrite {
+            return Ok(false);
+        }
+    }
+    std::fs::rename(&from, &to).map_err(|e| format!("Failed to rename: {e}"))?;
+    Ok(true)
+}
+
+/// Whether two names lead to the same entry of a folder, as names that differ only in case do on
+/// a disk that ignores it.
+fn is_same_entry(a: &Path, b: &Path) -> bool {
+    let (Some(name_a), Some(name_b)) = (a.file_name(), b.file_name()) else {
+        return false;
+    };
+    if a.parent() != b.parent()
+        || name_a.to_string_lossy().to_lowercase() != name_b.to_string_lossy().to_lowercase()
+    {
+        return false;
+    }
+    // On a disk that tells them apart, both names are in the folder.
+    name_a == name_b
+        || a.parent()
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+            .is_some_and(|mut entries| {
+                !entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == name_b))
+            })
 }
 
 /// Reads a UTF-8 local text file (up to 2 MiB) for inline View / Edit.
 pub(crate) fn read_local_file(path: &str) -> Result<String, String> {
-    let target = expand_tilde_local(path.trim());
+    let target = expand_tilde_local(path);
     let meta = std::fs::metadata(&target).map_err(|e| format!("Cannot inspect file: {e}"))?;
     if meta.is_dir() {
         return Err("Cannot open a directory as text".to_string());
@@ -160,23 +196,23 @@ pub(crate) fn read_local_file(path: &str) -> Result<String, String> {
 
 /// Writes UTF-8 text content back to a local file.
 pub(crate) fn write_local_file(path: &str, content: &str) -> Result<(), String> {
-    let target = expand_tilde_local(path.trim());
+    let target = expand_tilde_local(path);
     std::fs::write(&target, content.as_bytes()).map_err(|e| format!("Failed to save file: {e}"))
 }
 
 /// Opens a local file or folder with the operating system's default application.
 pub(crate) fn open_local_path(path: &str) -> Result<(), String> {
-    let target = expand_tilde_local(path.trim());
+    let target = expand_tilde_local(path);
     if !target.exists() {
         return Err(format!("Path does not exist: {}", target.display()));
     }
-    open_path_in_os(&target)
+    open_in_os(target.as_os_str())
 }
 
 /// Updates Unix permissions (octal mode, e.g. `644` or `0755`) on a local path.
 pub(crate) fn chmod_local(path: &str, mode_octal: &str) -> Result<(), String> {
     let (mode, _norm) = parse_octal_mode(mode_octal)?;
-    let target = expand_tilde_local(path.trim());
+    let target = expand_tilde_local(path);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -213,20 +249,105 @@ pub(crate) fn parse_octal_mode(raw: &str) -> Result<(u32, String), String> {
     Ok((val, normalized))
 }
 
-fn open_path_in_os(target: &std::path::Path) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg(target).spawn();
+/// Opens a file, folder or web address with the application the system has for it.
+fn open_in_os(target: &OsStr) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        shell_execute(target)
+    }
 
-    #[cfg(target_os = "windows")]
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "start", ""])
-        .arg(target)
-        .spawn();
+    #[cfg(not(windows))]
+    {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(program)
+            .arg(target)
+            .spawn()
+            .map(drop)
+            .map_err(|e| format!("Failed to launch system application: {e}"))
+    }
+}
 
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let status = std::process::Command::new("xdg-open").arg(target).spawn();
+/// Not through `cmd /C start`, which runs what follows an `&` as a command.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "the system call has no safe wrapper; it only reads the strings, which outlive it"
+)]
+fn shell_execute(target: &OsStr) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    status.map_err(|e| format!("Failed to launch system application: {e}"))?;
+    // The form in which Rust returns resolved paths, which the shell does not take.
+    let target = target
+        .to_str()
+        .and_then(|t| t.strip_prefix(r"\\?\"))
+        .filter(|t| !t.starts_with("UNC"))
+        .map_or(target, OsStr::new);
+    let wide: Vec<u16> = target.encode_wide().chain(std::iter::once(0)).collect();
+    let null = std::ptr::null();
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            null,
+            wide.as_ptr(),
+            null,
+            null,
+            SW_SHOWNORMAL,
+        )
+    };
+    // Up to 32 is an error code, not a handle.
+    if result as usize > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Failed to launch system application (error {})",
+            result as usize
+        ))
+    }
+}
+
+/// Checks that a name the server chose can be the name of a local file, and nothing more.
+///
+/// Elsewhere it could lead out of the folder it is copied to, or name something that is not a
+/// file: on Windows, `\` separates folders and `C:`, `a:b` and `NUL` have a meaning of their own.
+pub(crate) fn check_local_name(name: &str, windows: bool) -> Result<(), String> {
+    let refused = |why: &str| Err(format!("{name:?} cannot be saved on this computer: {why}"));
+    if matches!(name, "" | "." | "..") || name.contains(['/', '\0']) {
+        return refused("it is not a file name");
+    }
+    if !windows {
+        return Ok(());
+    }
+    if let Some(c) = name
+        .chars()
+        .find(|c| c.is_control() || r#"\:*?"<>|"#.contains(*c))
+    {
+        return refused(&format!("Windows does not allow {c:?} in a name"));
+    }
+    if name.ends_with(['.', ' ']) {
+        return refused("Windows does not allow a dot or a blank at the end of a name");
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_uppercase();
+    let is_port = ["COM", "LPT"].iter().any(|port| {
+        stem.strip_prefix(port).is_some_and(|n| {
+            let mut digits = n.chars();
+            matches!(digits.next(), Some('0'..='9' | '¹' | '²' | '³')) && digits.next().is_none()
+        })
+    });
+    if is_port
+        || matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+    {
+        return refused("Windows reserves this name");
+    }
     Ok(())
 }
 
@@ -237,8 +358,7 @@ pub(crate) async fn list_remote_dir(
     path: Option<String>,
 ) -> Result<DirListingDto, String> {
     let dir = path
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
+        .filter(|p| !p.trim().is_empty())
         .map(|p| normalize_posix_path(&p))
         .or_else(|| session.initial_path());
     let batch = match &dir {
@@ -271,19 +391,49 @@ pub(crate) async fn mkdir_remote(
     Ok(())
 }
 
-/// Renames a remote file or directory via SFTP.
+/// Whether the server itself refused a `rename`, and the connection is not what failed.
+pub(crate) fn is_rename_refused(error: &str) -> bool {
+    // Before OpenSSH 9: `Couldn't rename file "a" to "b": Failure`.
+    error.contains("remote rename \"") || error.contains("Couldn't rename file \"")
+}
+
+/// Renames a remote file or directory via SFTP. Returns `false`, having done nothing, when another
+/// file has that name and `overwrite` is not set.
 pub(crate) async fn rename_remote(
     session: &SftpSession,
     vault: &VaultState,
     old_path: &str,
     new_path: &str,
-) -> Result<(), String> {
+    overwrite: bool,
+) -> Result<bool, String> {
+    let new_path = normalize_posix_path(new_path);
     let from = quote_sftp_arg(&normalize_posix_path(old_path))?;
-    let to = quote_sftp_arg(&normalize_posix_path(new_path))?;
-    session
-        .run_batch(vault, &format!("rename {from} {to}\n"))
+    let to = quote_sftp_arg(&new_path)?;
+    // Looked up first, because an OpenSSH server replaces the other file without a word.
+    let parent = posix_parent(&new_path).unwrap_or_else(|| "/".to_string());
+    let listing = session
+        .run_batch(vault, &format!("cd {}\nls -la\n", quote_sftp_arg(&parent)?))
         .await?;
-    Ok(())
+    let existing = parse_sftp_ls_output(&listing, &parent)
+        .into_iter()
+        .find(|entry| entry.path == new_path);
+    if let Some(existing) = &existing {
+        if existing.is_dir {
+            return Err(format!("\"{new_path}\" is already a folder on the server"));
+        }
+        if !overwrite {
+            return Ok(false);
+        }
+    }
+    let rename = format!("rename {from} {to}\n");
+    let mut renamed = session.run_batch(vault, &rename).await;
+    if existing.is_some() && renamed.as_ref().is_err_and(|e| is_rename_refused(e)) {
+        // Without the OpenSSH extension a server does not rename over an existing file.
+        renamed = session
+            .run_batch(vault, &format!("rm {to}\n{rename}"))
+            .await;
+    }
+    renamed.map(|_| true)
 }
 
 /// Reads a remote UTF-8 text file (up to 2 MiB) via SFTP into memory for inline View / Edit.
@@ -293,8 +443,10 @@ pub(crate) async fn read_remote_file(
     remote_path: &str,
 ) -> Result<String, String> {
     let clean = normalize_posix_path(remote_path);
-    let tmp_path = std::env::temp_dir().join(format!("nook-sftp-view-{}", Uuid::new_v4()));
-    let _guard = SecretFileGuard(vec![tmp_path.clone()]);
+    // Created first: `sftp` writes into it and leaves its permissions alone.
+    let staged =
+        private_temp_file("view", b"").map_err(|e| format!("Failed to create temp file: {e}"))?;
+    let tmp_path = &staged.0[0];
     let batch = format!(
         "get {} {}\n",
         quote_sftp_arg(&clean)?,
@@ -312,10 +464,9 @@ pub(crate) async fn write_remote_file(
     content: &str,
 ) -> Result<(), String> {
     let clean = normalize_posix_path(remote_path);
-    let tmp_path = std::env::temp_dir().join(format!("nook-sftp-edit-{}", Uuid::new_v4()));
-    let _guard = SecretFileGuard(vec![tmp_path.clone()]);
-    std::fs::write(&tmp_path, content.as_bytes())
+    let staged = private_temp_file("edit", content.as_bytes())
         .map_err(|e| format!("Failed to stage edited file: {e}"))?;
+    let tmp_path = &staged.0[0];
     let batch = format!(
         "put {} {}\n",
         quote_sftp_arg(&tmp_path.display().to_string())?,
@@ -336,12 +487,17 @@ pub(crate) async fn open_remote_file(
         .rsplit('/')
         .find(|s| !s.is_empty())
         .ok_or_else(|| "Invalid remote file path".to_string())?;
+    check_local_name(file_name, cfg!(windows))?;
     let preview_dir = std::env::temp_dir().join(format!(
         "nook-sftp-open-{}-{}",
         std::process::id(),
         Uuid::new_v4()
     ));
-    std::fs::create_dir_all(&preview_dir)
+    let mut folder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder
+        .create(&preview_dir)
         .map_err(|e| format!("Failed to create temp folder: {e}"))?;
     let dest = preview_dir.join(file_name);
     let batch = format!(
@@ -350,7 +506,7 @@ pub(crate) async fn open_remote_file(
         quote_sftp_arg(&dest.display().to_string())?
     );
     session.run_batch(vault, &batch).await?;
-    open_path_in_os(&dest)?;
+    open_in_os(dest.as_os_str())?;
     Ok(dest.display().to_string())
 }
 
@@ -415,19 +571,7 @@ fn sweep_dead_sftp_previews_in(dir: &std::path::Path, alive: impl Fn(u32) -> boo
 pub(crate) fn open_external_url(raw_url: &str) -> Result<(), String> {
     let url = normalize_web_url(raw_url)?;
 
-    #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg(&url).spawn();
-
-    #[cfg(target_os = "windows")]
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "start", "", &url])
-        .spawn();
-
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let status = std::process::Command::new("xdg-open").arg(&url).spawn();
-
-    status.map_err(|e| format!("Failed to open browser: {e}"))?;
-    Ok(())
+    open_in_os(OsStr::new(&url))
 }
 
 /// Validates and normalizes a Web bookmark URL (only `http://` and `https://` are allowed).
@@ -487,31 +631,6 @@ pub(crate) fn resolve_effective_username(
     None
 }
 
-/// The `-o` options of a connection that `sftp` needs too.
-pub(crate) fn sftp_ssh_options(conn: &Connection) -> Vec<String> {
-    let mut options = Vec::new();
-    if let ProtocolConfig::Ssh(ref cfg) | ProtocolConfig::Sftp(ref cfg) = conn.protocol_config {
-        if cfg.identities_only {
-            options.push("IdentitiesOnly=yes".to_string());
-        }
-        if let Some(ref proxy_cmd) = cfg.proxy_command
-            && !proxy_cmd.trim().is_empty()
-        {
-            options.push(format!("ProxyCommand={}", proxy_cmd.trim()));
-        }
-        for (k, v) in &cfg.custom_options {
-            let (key, val) = (k.trim(), v.trim());
-            if !key.is_empty() && !val.is_empty() {
-                options.push(format!("{key}={val}"));
-            }
-        }
-    }
-    options
-        .into_iter()
-        .flat_map(|option| ["-o".to_string(), option])
-        .collect()
-}
-
 pub(crate) fn expand_tilde_local(raw: &str) -> PathBuf {
     if raw == "~" {
         return dirs::home_dir().unwrap_or_else(|| PathBuf::from(raw));
@@ -524,12 +643,9 @@ pub(crate) fn expand_tilde_local(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
+/// Removes slashes at the end. Blanks stay: they are part of the name.
 pub(crate) fn normalize_posix_path(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "/" {
-        return "/".to_string();
-    }
-    let no_trail = trimmed.trim_end_matches('/');
+    let no_trail = raw.trim_end_matches('/');
     if no_trail.is_empty() {
         "/".to_string()
     } else {
@@ -581,12 +697,10 @@ pub(crate) fn quote_sftp_arg(arg: &str) -> Result<String, String> {
 
 fn extract_pwd_from_output(output: &str) -> Option<String> {
     for line in output.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("Remote working directory:") {
-            let dir = rest.trim();
-            if !dir.is_empty() {
-                return Some(normalize_posix_path(dir));
-            }
+        if let Some(dir) = line.strip_prefix("Remote working directory: ")
+            && !dir.is_empty()
+        {
+            return Some(normalize_posix_path(dir));
         }
     }
     None
@@ -604,16 +718,10 @@ pub(crate) fn parse_sftp_ls_output(output: &str, base_dir: &str) -> Vec<FileEntr
 
 /// Parses a single `ls -la` output line from OpenSSH `sftp`.
 fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
-    let trimmed = line.trim();
-    if trimmed.is_empty()
-        || trimmed.starts_with("sftp>")
-        || trimmed.starts_with("Remote working directory:")
-        || trimmed.starts_with("total ")
-    {
+    if line.starts_with("sftp>") {
         return None;
     }
-
-    let first = trimmed.chars().next()?;
+    let first = line.chars().next()?;
     if !matches!(first, '-' | 'd' | 'l' | 'c' | 'b' | 'p' | 's') {
         return None;
     }
@@ -621,12 +729,15 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
     // Standard POSIX `ls -l` has 8 whitespace-delimited columns before the filename:
     // perms links owner group size month day time_or_year name...
     let mut parts = Vec::with_capacity(9);
-    let mut rest = trimmed;
+    let mut rest = line;
     for _ in 0..8 {
+        rest = rest.trim_start();
         let idx = rest.find(char::is_whitespace)?;
         parts.push(&rest[..idx]);
-        rest = rest[idx..].trim_start();
+        rest = &rest[idx..];
     }
+    // One blank ends the last column. Any other belongs to the name.
+    let rest = rest.strip_prefix(char::is_whitespace)?;
     if rest.is_empty() {
         return None;
     }
@@ -641,9 +752,9 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
     let is_dir = first == 'd';
 
     let raw_name = if is_symlink {
-        rest.split(" -> ").next().unwrap_or(rest).trim()
+        rest.split(" -> ").next().unwrap_or(rest)
     } else {
-        rest.trim()
+        rest
     };
 
     let decoded_name = unescape_sftp_octal(raw_name);
@@ -818,8 +929,6 @@ fn format_local_permissions(meta: &std::fs::Metadata) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
 
     #[test]
@@ -847,6 +956,44 @@ lrwxrwxrwx    1 root     root           11 Dec 20 12:00 current -> /srv/v2
         assert_eq!(entries[2].name, "current");
         assert!(entries[2].is_symlink);
         assert_eq!(entries[2].path, "/srv/current");
+    }
+
+    #[test]
+    fn blanks_around_a_listed_name_belong_to_it() {
+        let output = "\
+-rw-r--r-- 1 ops ops 1 Dec 24 01:00  lead\n\
+-rw-r--r-- 1 ops ops 1 Jan  5  2025 trail \r\n\
+lrwxrwxrwx 1 ops ops 1 Dec 24 01:00 link  -> x\n";
+        let entries = parse_sftp_ls_output(output, "/srv/dir ");
+        let paths: Vec<_> = entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["/srv/dir / lead", "/srv/dir /trail ", "/srv/dir /link "]
+        );
+        assert_eq!(
+            extract_pwd_from_output("Remote working directory: /srv/dir \n").as_deref(),
+            Some("/srv/dir ")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_local_name_that_ends_with_a_blank_is_not_its_neighbour() {
+        let dir = std::env::temp_dir().join(format!("nook-sftp-blank-{}", Uuid::new_v4()));
+        for name in ["docs", "docs "] {
+            std::fs::create_dir_all(dir.join(name)).expect("create");
+            std::fs::write(dir.join(name).join("file"), name).expect("write");
+        }
+        let blank = dir.join("docs ").display().to_string();
+        assert_eq!(
+            read_local_file(&format!("{blank}/file")).expect("read"),
+            "docs "
+        );
+        let listing = list_local_dir(Some(blank.clone())).expect("list");
+        assert!(listing.path.ends_with("/docs "));
+        delete_local(&blank).expect("delete");
+        assert!(dir.join("docs").exists() && !dir.join("docs ").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -890,6 +1037,44 @@ lrwxrwxrwx    1 root     root           11 Dec 20 12:00 current -> /srv/v2
     }
 
     #[test]
+    fn a_name_from_the_server_cannot_leave_the_folder_or_name_a_device() {
+        for name in ["", ".", "..", "../x", "/etc", "a\0"] {
+            for windows in [false, true] {
+                assert!(check_local_name(name, windows).is_err(), "{name:?}");
+            }
+        }
+        for name in [
+            r"..\..\evil.bat",
+            r"C:\evil.bat",
+            "C:evil.bat",
+            "file:stream",
+            "a\"b",
+            "a\nb",
+            ".. ",
+            "trail ",
+            "trail.",
+            "nul",
+            "NUL.txt",
+            "con .log",
+            "Com1",
+            "lpt9.x",
+        ] {
+            assert!(check_local_name(name, true).is_err(), "{name:?}");
+            assert!(check_local_name(name, false).is_ok(), "{name:?}");
+        }
+        for name in [
+            "a&calc.txt",
+            ".env",
+            "com10",
+            "console",
+            " lead",
+            "50% è 🚀",
+        ] {
+            assert!(check_local_name(name, true).is_ok(), "{name:?}");
+        }
+    }
+
+    #[test]
     fn normalize_web_url_validates_scheme() {
         assert_eq!(
             normalize_web_url("proxmox.local:8006").expect("ok"),
@@ -908,6 +1093,34 @@ lrwxrwxrwx    1 root     root           11 Dec 20 12:00 current -> /srv/v2
         let listing = list_local_dir(Some(tmp.display().to_string())).expect("list temp");
         assert!(!listing.path.is_empty());
         assert!(Path::new(&listing.path).exists());
+    }
+
+    #[test]
+    fn a_local_rename_replaces_a_file_only_when_told() {
+        let dir = std::env::temp_dir().join(format!("nook-sftp-rename-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("folder")).expect("create");
+        let path = |name: &str| dir.join(name).display().to_string();
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).expect("read");
+        std::fs::write(dir.join("a"), "a").expect("write");
+        std::fs::write(dir.join("b"), "b").expect("write");
+
+        assert_eq!(rename_local(&path("a"), &path("b"), false), Ok(false));
+        assert_eq!((read("a"), read("b")), ("a".to_string(), "b".to_string()));
+        assert!(rename_local(&path("a"), &path("folder"), true).is_err());
+        assert_eq!(rename_local(&path("a"), &path("b"), true), Ok(true));
+        assert_eq!(read("b"), "a");
+
+        // Only the case changes, which is not a conflict on any disk.
+        for (from, to) in [("b", "B"), ("folder", "Folder")] {
+            assert_eq!(rename_local(&path(from), &path(to), false), Ok(true));
+        }
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .expect("list")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["B", "Folder"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -765,20 +765,21 @@ pub(crate) struct SessionLogsDto {
     pub(crate) files: Vec<SessionLogFileDto>,
 }
 
-/// The files that `pattern` names, with a date in place of [`LOG_DATE`] in the file name.
+/// The files that `pattern` names, with a date in place of [`LOG_DATE`] in the file name, and
+/// their further parts.
 fn session_logs_of(pattern: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(name)) = (pattern.parent(), pattern.file_name()) else {
         return Vec::new();
     };
     let name = name.to_string_lossy();
-    let Some((prefix, suffix)) = name.split_once(LOG_DATE) else {
-        return if pattern.is_file() {
-            vec![pattern.to_path_buf()]
-        } else {
-            Vec::new()
+    let is_match = |file: &Path| {
+        let first_part = crate::pty::first_log_part(file);
+        let Some(file) = first_part.file_name().and_then(|f| f.to_str()) else {
+            return false;
         };
-    };
-    let is_match = |file: &str| {
+        let Some((prefix, suffix)) = name.split_once(LOG_DATE) else {
+            return file == name;
+        };
         file.strip_prefix(prefix)
             .and_then(|rest| rest.strip_suffix(suffix))
             .and_then(|date| date.get(..10))
@@ -789,9 +790,8 @@ fn session_logs_of(pattern: &Path) -> Vec<PathBuf> {
     };
     entries
         .flatten()
-        .filter(|entry| entry.file_name().to_str().is_some_and(is_match))
         .map(|entry| entry.path())
-        .filter(|path| path.is_file())
+        .filter(|path| is_match(path) && path.is_file())
         .collect()
 }
 
@@ -1100,10 +1100,12 @@ mod update_version_tests {
             )
         };
         let web = ssh("web", "192.0.2.1");
+        let mut fixed = ssh("fixed", "192.0.2.3");
+        fixed.log_config = Some(LogConfig::new("own/session.log"));
         let mut own = ssh("own", "192.0.2.2");
-        own.log_config = Some(LogConfig::new("own/${connection_name}-${date}.txt"));
+        own.log_config = Some(LogConfig::new("own/${connection_name}-${date}-log.txt"));
         tmp.cm
-            .save_connections(&[web.clone(), own.clone()])
+            .save_connections(&[web.clone(), own.clone(), fixed.clone()])
             .expect("save");
 
         let logs = crate::session_log_dir(&tmp.cm, &tmp.cm.load_settings().expect("settings"));
@@ -1114,7 +1116,10 @@ mod update_version_tests {
             "web_2_2026-01-02_10-00-00.log",
             "my_web_2026-01-02_10-00-00.log",
             "192.0.2.10_2026-01-02_10-00-00.log",
-            "own/own-2026-01-02_10-00-00.txt",
+            "own/own-2026-01-02_10-00-00-log.txt",
+            "own/own-2026-01-02_10-00-00-log_part002.txt",
+            "own/session.log",
+            "own/session_part002.log",
         ] {
             std::fs::write(logs.join(name), "line").expect("log");
         }
@@ -1128,7 +1133,14 @@ mod update_version_tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(shown(web.id), ["web_2026-01-02_10-00-00.log"]);
-        assert_eq!(shown(own.id), ["own-2026-01-02_10-00-00.txt"]);
+        assert_eq!(
+            shown(own.id),
+            [
+                "own-2026-01-02_10-00-00-log_part002.txt",
+                "own-2026-01-02_10-00-00-log.txt"
+            ]
+        );
+        assert_eq!(shown(fixed.id), ["session_part002.log", "session.log"]);
     }
 
     #[test]

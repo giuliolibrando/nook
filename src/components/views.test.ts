@@ -50,6 +50,7 @@ const mockedApi = vi.hoisted(() => ({
     ],
   }),
   sftpTransfer: vi.fn(),
+  sftpRenameLocal: vi.fn().mockResolvedValue(true),
   sftpCancelTransfer: vi.fn().mockResolvedValue(true),
   sftpClose: vi.fn().mockResolvedValue(undefined),
   sftpDeleteRemote: vi.fn().mockResolvedValue(undefined),
@@ -145,6 +146,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     sftpListLocal: mockedApi.sftpListLocal,
     sftpListRemote: mockedApi.sftpListRemote,
     sftpTransfer: mockedApi.sftpTransfer,
+    sftpRenameLocal: mockedApi.sftpRenameLocal,
     sftpCancelTransfer: mockedApi.sftpCancelTransfer,
     sftpClose: mockedApi.sftpClose,
     sftpDeleteRemote: mockedApi.sftpDeleteRemote,
@@ -159,6 +161,7 @@ vi.mock("../lib/api", async (importOriginal) => {
 
 import App from "../App.svelte";
 import { createEmptyConnectionDetail } from "../lib/api";
+import { dialogs } from "../lib/dialogs.svelte";
 import { store } from "../lib/stores.svelte";
 import ActivityRail from "./ActivityRail.svelte";
 import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
@@ -195,6 +198,7 @@ beforeEach(() => {
     files_total: 1,
     skipped: 0,
     cancelled: false,
+    conflicts: [],
   });
   resetAll();
   if (typeof globalThis.ResizeObserver === "undefined") {
@@ -237,6 +241,7 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
         "upload",
         [{ path: "/tmp/local/report.txt", is_dir: false, size: 512 }],
         "/home/ops",
+        false,
         expect.any(Function),
       );
     });
@@ -291,7 +296,7 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     it("downloads a selection, shows its progress and cancels it", async () => {
       let report: (p: SftpTransferProgressDto) => void = () => {};
       let finish: (r: SftpTransferResultDto) => void = () => {};
-      mockedApi.sftpTransfer.mockImplementation((_browser, _id, _direction, _items, _dir, onProgress) => {
+      mockedApi.sftpTransfer.mockImplementation((_browser, _id, _direction, _items, _dir, _overwrite, onProgress) => {
         report = onProgress;
         return new Promise((resolve) => (finish = resolve));
       });
@@ -330,9 +335,135 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(mockedApi.sftpCancelTransfer).toHaveBeenCalledWith(transferId);
       expect(screen.getByText("Cancelling…")).toBeTruthy();
-      finish({ files_done: 1, files_total: 4, skipped: 0, cancelled: true });
+      finish({ files_done: 1, files_total: 4, skipped: 0, cancelled: true, conflicts: [] });
       await vi.waitFor(() => expect(screen.queryByText("Cancelling…")).toBeNull());
       expect(store.sftpTransferTabs).toEqual([]);
+    });
+
+    const chooseFromMenu = async (row: string, action: string) => {
+      await fireEvent.contextMenu(screen.getByText(row));
+      await fireEvent.click(screen.getByRole("menuitem", { name: action }));
+    };
+    const answerPrompt = async (value: string, button: string) => {
+      await fireEvent.input(document.querySelector("#sftp-prompt-input")!, { target: { value } });
+      await fireEvent.click(screen.getByRole("button", { name: button }));
+    };
+
+    it("asks before overwriting files in a folder that is not shown", async () => {
+      const conflict = {
+        files_done: 0,
+        files_total: 1,
+        skipped: 0,
+        cancelled: false,
+        conflicts: ["/tmp/other/a.txt"],
+      };
+      mockedApi.sftpTransfer.mockResolvedValueOnce(conflict).mockResolvedValueOnce(conflict);
+      await openBrowser();
+      const overwriteFlags = () => mockedApi.sftpTransfer.mock.calls.map((call) => call[5]);
+
+      await chooseFromMenu("a.txt", "Download to...");
+      await answerPrompt("/tmp/other", "Download");
+      await vi.waitFor(() => expect(dialogs.current?.options).toHaveProperty("detail", "/tmp/other/a.txt"));
+      dialogs.cancel();
+      await vi.waitFor(() => expect(screen.queryByText("Preparing…")).toBeNull());
+      expect(overwriteFlags()).toEqual([false]);
+
+      await chooseFromMenu("a.txt", "Download to...");
+      await answerPrompt("/tmp/other", "Download");
+      await vi.waitFor(() => expect(dialogs.current).toBeTruthy());
+      dialogs.accept();
+      await vi.waitFor(() => expect(overwriteFlags()).toEqual([false, false, true]));
+      expect(mockedApi.sftpTransfer.mock.calls[2][4]).toBe("/tmp/other");
+    });
+
+    it("asks before a rename replaces another file", async () => {
+      mockedApi.sftpRenameLocal.mockResolvedValueOnce(false);
+      await openBrowser();
+      await chooseFromMenu("report.txt", "Rename");
+      await answerPrompt("notes.txt", "Rename");
+      await vi.waitFor(() => expect(dialogs.current).toBeTruthy());
+      const [from, to] = ["/tmp/local/report.txt", "/tmp/local/notes.txt"];
+      expect(mockedApi.sftpRenameLocal.mock.calls).toEqual([[from, to, false]]);
+      dialogs.accept();
+      await vi.waitFor(() =>
+        expect(mockedApi.sftpRenameLocal).toHaveBeenLastCalledWith(from, to, true),
+      );
+    });
+
+    it("opens a terminal on the server of an SFTP connection", async () => {
+      const conn = { ...store.connections[0], id: "c-sftp", name: "Files", protocol: "sftp" };
+      store.connections = [...store.connections, conn];
+      const tab: AppTab = {
+        id: "sftp-shell",
+        kind: "sftp",
+        title: "SFTP: Files",
+        connectionId: conn.id,
+        protocol: "sftp",
+        status: "connected",
+      };
+      store.tabs = [tab];
+      render(SftpBrowserView, { props: { tab, visible: true } });
+      const button = await screen.findByRole("button", { name: "SSH Terminal" });
+      await fireEvent.click(button);
+      await vi.waitFor(() => expect(store.tabs).toHaveLength(2));
+      expect(store.tabs[1]).toMatchObject({
+        kind: "terminal",
+        protocol: "ssh",
+        launch: { kind: "connection", connectionId: "c-sftp", asSsh: true },
+      });
+      await fireEvent.click(button);
+      expect(store.tabs).toHaveLength(2);
+    });
+
+    it("asks before it discards unsaved edits", async () => {
+      await openBrowser();
+      const open = async () => {
+        await chooseFromMenu("a.txt", "View / Edit");
+        await screen.findByText("Up to date");
+        return document.querySelector<HTMLTextAreaElement>("textarea.code-editor")!;
+      };
+      const isOpen = () => document.querySelector("textarea.code-editor") !== null;
+
+      await open();
+      await fireEvent.keyDown(window, { key: "Escape" });
+      expect(dialogs.current).toBeNull();
+      expect(isOpen()).toBe(false);
+
+      const editor = await open();
+      await fireEvent.input(editor, { target: { value: "changed" } });
+      const close = [
+        () => fireEvent.keyDown(window, { key: "Escape" }),
+        () => fireEvent.click(document.querySelector(".editor-card .x-btn")!),
+        () => fireEvent.click(document.querySelector(".editor-card .foot-btns .m-btn")!),
+      ];
+      for (const attempt of close) {
+        await attempt();
+        await vi.waitFor(() => expect(dialogs.current).toBeTruthy());
+        dialogs.cancel();
+        await vi.waitFor(() => expect(dialogs.current).toBeNull());
+        expect(isOpen()).toBe(true);
+        expect(editor.value).toBe("changed");
+      }
+
+      // Closing the tab or the app would lose them too.
+      store.settings = { ...store.settings, ui_confirm_close_connected_tab: false };
+      const tab: AppTab = { id: "sftp-many", kind: "sftp", title: "SFTP: Edge", status: "connected" };
+      store.tabs = [tab];
+      const closing = store.closeTab(tab.id);
+      await vi.waitFor(() => expect(dialogs.current?.options.message).toContain("a.txt"));
+      dialogs.cancel();
+      await closing;
+      expect(store.tabs).toHaveLength(1);
+      const quitting = store.confirmQuit();
+      expect(dialogs.current?.options.message).toContain("a.txt");
+      dialogs.cancel();
+      expect(await quitting).toBe(false);
+
+      await close[0]();
+      await vi.waitFor(() => expect(dialogs.current).toBeTruthy());
+      dialogs.accept();
+      await vi.waitFor(() => expect(isOpen()).toBe(false));
+      expect(await store.confirmQuit()).toBe(true);
     });
 
     it("asks once before deleting a selection", async () => {
@@ -539,6 +670,41 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     onEvent({ type: "disconnected", reason: "" });
     const again = (await screen.findByPlaceholderText("Enter password")) as HTMLInputElement;
     expect(again.value).toBe("typed");
+  });
+
+  it("closes a desktop session that starts after its tab was closed", async () => {
+    const api = await import("../lib/api");
+    const tab: AppTab = {
+      id: "desk-late",
+      kind: "desktop",
+      title: "PC",
+      protocol: "vnc",
+      status: "connecting",
+      desktopConfig: {
+        connectionId: null,
+        protocol: "vnc",
+        host: "10.0.1.51",
+        port: 5900,
+        username: null,
+        domain: null,
+        ignoreCertificate: true,
+        nlaEnabled: true,
+        viewOnly: false,
+        scaleToFit: true,
+      },
+    };
+    let started: (value: { session_id: string; protocol: string }) => void = () => {};
+    mockedApi.startDesktopSession.mockClear();
+    mockedApi.startDesktopSession.mockImplementationOnce(
+      () => new Promise((resolve) => (started = resolve)),
+    );
+    const view = render(RemoteDesktopView, { props: { tab, visible: true, focused: true } });
+    await fireEvent.click(screen.getByRole("button", { name: /Connect/i }));
+    await vi.waitFor(() => expect(mockedApi.startDesktopSession).toHaveBeenCalledTimes(1));
+    view.unmount();
+    vi.mocked(api.closeDesktopSession).mockClear();
+    started({ session_id: "desk-late-1", protocol: "vnc" });
+    await vi.waitFor(() => expect(api.closeDesktopSession).toHaveBeenCalledWith("desk-late-1"));
   });
 
   it("ConnAutomationSection edits Pre-Connect and Post-Disconnect hooks", async () => {

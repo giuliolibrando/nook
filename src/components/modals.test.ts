@@ -56,7 +56,6 @@ vi.mock("../lib/api", async (importOriginal) => {
       backend_id: "macos_keychain",
       backend_label: "System Keyring",
     }),
-    getConnectionDetail: vi.fn(),
     storeConnectionSecret: vi.fn().mockResolvedValue("System Keyring"),
     deleteConnectionSecret: vi.fn().mockResolvedValue(null),
     getInventory: vi.fn().mockResolvedValue({

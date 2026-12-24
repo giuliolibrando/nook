@@ -1654,6 +1654,20 @@ async fn jump_host_and_target_credentials_are_strictly_isolated() {
             .all(|c| matches!(c.password_source, PasswordSource::Vault))
     );
 
+    // Through `mptcpize run ssh`, the options are for `ssh`.
+    let mut launch = resolve_connection_launch_with_cm(&tmp.cm, &target_saved.connection_id)
+        .expect("resolve target launch");
+    launch.program = "mptcpize".to_string();
+    launch.args.splice(0..0, ["run", "ssh"].map(String::from));
+    let (_, files) = crate::prepare_ssh_askpass_and_proxy(&mut launch, &vault)
+        .await
+        .expect("prepare mptcp");
+    assert_eq!(launch.args[..3], ["run", "ssh", "-o"]);
+    assert!(launch.args[3].starts_with("ProxyCommand="));
+    for file in files {
+        let _ = std::fs::remove_file(file);
+    }
+
     let mut launch = resolve_connection_launch_with_cm(&tmp.cm, &target_saved.connection_id)
         .expect("resolve target launch");
     let (secret_env, cleanup_paths) = crate::prepare_ssh_askpass_and_proxy(&mut launch, &vault)
@@ -1915,4 +1929,54 @@ fn a_new_script_never_replaces_one_with_the_same_name() {
         "edited, longer"
     );
     assert_eq!(save("short", false).expect("edit")[0].content, "short");
+}
+
+/// Files written before Log Output had an effect say `log_output = false`, although the output was
+/// recorded. It still is, until the user turns the option off.
+#[test]
+fn output_is_logged_until_the_user_turns_log_output_off() {
+    let tmp = TempConfigDir::new("log_output");
+    let mut detail = sample_full_ssh_detail("Logged", "10.0.0.9", None);
+    detail.log_enabled = true;
+    let id = save_connection_detail_with_cm(&tmp.cm, detail)
+        .expect("save")
+        .connection_id;
+    let mut settings = tmp.cm.load_settings().unwrap_or_default();
+    let mut conns = tmp.cm.load_connections().expect("load");
+    for c in &mut conns {
+        if let Some(log) = &mut c.log_config {
+            log.log_output = false;
+        }
+    }
+    tmp.cm.save_connections(&conns).expect("save");
+    let reload = || {
+        let conns = tmp.cm.load_connections().expect("load");
+        conns
+            .into_iter()
+            .find(|c| c.id.to_string() == id)
+            .expect("there")
+    };
+    let log_of = |conn: &rustconn_core::models::Connection| {
+        crate::build_session_log_config_for_connection(&tmp.cm, Some(conn), &conn.name)
+    };
+    assert!(log_of(&reload()).is_some());
+    let mut detail = get_connection_detail_with_cm(&tmp.cm, &id).expect("detail");
+    assert!(detail.log_output);
+    detail.log_max_size_mb = 3;
+    save_connection_detail_with_cm(&tmp.cm, detail.clone()).expect("save");
+    assert_eq!(
+        log_of(&reload()).expect("still logged").max_bytes,
+        3 * 1024 * 1024
+    );
+
+    detail.log_output = false;
+    save_connection_detail_with_cm(&tmp.cm, detail).expect("save");
+    settings.logging.enabled = true;
+    tmp.cm.save_settings(&settings).expect("save settings");
+    assert!(
+        log_of(&reload()).is_none(),
+        "not even by the global setting"
+    );
+    let detail = get_connection_detail_with_cm(&tmp.cm, &id).expect("detail");
+    assert!(!detail.log_output);
 }

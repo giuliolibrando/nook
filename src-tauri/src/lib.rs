@@ -74,7 +74,10 @@ use ops::{
     CreateDynamicGroupInput, DynamicRefreshSummaryDto, MonitoringEventDto, MonitoringManager,
     create_dynamic_group, refresh_dynamic_folder,
 };
-use pty::{LoginCheck, PtyAttachSnapshot, PtyCommand, PtyLogConfig, PtyManager, SpawnedSession};
+use pty::{
+    LoginCheck, OwnLogFiles, PtyAttachSnapshot, PtyCommand, PtyLogConfig, PtyManager,
+    SpawnedSession,
+};
 use rustconn_core::config::ConfigManager;
 use rustconn_core::ssh_askpass::{self, AskpassSlot};
 use secrecy::SecretString;
@@ -148,6 +151,12 @@ pub(crate) fn expand_home(raw: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(trimmed)
 }
 
+/// A connection name as it appears in the names of its logs.
+fn log_name(name: &str) -> String {
+    name.to_lowercase()
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "_")
+}
+
 /// Stands for the date in the path of a session log.
 pub(crate) const LOG_DATE: &str = "${date}";
 
@@ -170,9 +179,7 @@ pub(crate) fn session_log_path(
     name: &str,
     date: &str,
 ) -> std::path::PathBuf {
-    let safe_name = name
-        .to_lowercase()
-        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let safe_name = log_name(name);
     match template.map(str::trim).filter(|t| !t.is_empty()) {
         Some(template) => log_dir.join(expand_home(
             &template
@@ -196,6 +203,27 @@ pub(crate) fn build_session_log_config_for_connection(
         && let Some(ref lc) = c.log_config
         && lc.enabled
     {
+        if lc.omit_output {
+            return None;
+        }
+        let safe_name = log_name(fallback_name);
+        let max_files = lc.max_files.filter(|max| *max > 0);
+        let own_files = max_files.and_then(|max| {
+            let template = std::path::Path::new(lc.path_template.trim())
+                .file_name()?
+                .to_str()?;
+            // The files of another connection do not count, so they must have other names.
+            let is_shared = !template.contains("${connection_name}")
+                || cm
+                    .load_connections()
+                    .ok()?
+                    .iter()
+                    .any(|other| other.id != c.id && log_name(&other.name) == safe_name);
+            (!is_shared).then(|| {
+                let template = template.replace("${connection_name}", &safe_name);
+                OwnLogFiles::new(&template, max)
+            })
+        });
         return Some(PtyLogConfig {
             path: session_log_path(
                 &log_dir,
@@ -204,8 +232,11 @@ pub(crate) fn build_session_log_config_for_connection(
                 &date_stamp,
             ),
             timestamps: lc.log_timestamps,
+            timestamp_format: lc.timestamp_format.clone(),
             strip_ansi: true,
             retention_days: lc.retention_days,
+            max_bytes: u64::from(lc.max_size_mb) * 1024 * 1024,
+            own_files,
         });
     }
 
@@ -215,8 +246,11 @@ pub(crate) fn build_session_log_config_for_connection(
     Some(PtyLogConfig {
         path: session_log_path(&log_dir, None, fallback_name, &date_stamp),
         timestamps: settings.terminal.log_timestamps,
+        timestamp_format: String::new(),
         strip_ansi: true,
         retention_days: settings.logging.retention_days,
+        max_bytes: 0,
+        own_files: None,
     })
 }
 
@@ -514,8 +548,10 @@ pub(crate) async fn prepare_ssh_askpass_and_proxy(
     if needs_proxy_isolation && !hops.is_empty() {
         strip_proxy_jump_args(&mut launch.args);
         let proxy = nested_proxy_command(&hops, 0, hops.len(), false);
-        launch.args.insert(0, format!("ProxyCommand={proxy}"));
-        launch.args.insert(0, "-o".to_string());
+        // Among the options of `ssh`, not those of `mptcpize run ssh`.
+        let start = if launch.program == "mptcpize" { 2 } else { 0 };
+        let option = ["-o".to_string(), format!("ProxyCommand={proxy}")];
+        launch.args.splice(start..start, option);
     }
 
     let target_script = if target_password.is_some() {
@@ -599,10 +635,11 @@ async fn check_port_before_connecting(launch: &inventory::LaunchCommand) -> Resu
 /// Spawns a saved connection (SSH / SFTP / Telnet / MOSH) inside a PTY using `rustconn-core`,
 /// wiring vault credentials through `SSH_ASKPASS` when available.
 ///
-/// `launch_id` names this launch for `cancel_launch_cmd`.
+/// `launch_id` names this launch for `cancel_launch_cmd`. `as_ssh` opens a shell on the server of
+/// an SFTP connection.
 #[expect(
     clippy::too_many_arguments,
-    reason = "Tauri command handler receives AppHandle, three States, and four RPC parameters"
+    reason = "Tauri command handler receives AppHandle, three States, and five RPC parameters"
 )]
 #[tauri::command]
 async fn spawn_connection(
@@ -612,11 +649,14 @@ async fn spawn_connection(
     launches: State<'_, PendingLaunches>,
     connection_id: String,
     launch_id: String,
+    as_ssh: Option<bool>,
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedSession, String> {
     let cancelled = launches.begin(&launch_id);
-    let spawned = launch_connection(&app, &pty, &vault, &connection_id, &cancelled, cols, rows);
+    let launch = resolve_connection_launch(&connection_id, as_ssh.unwrap_or(false));
+    let spawned =
+        async { launch_connection(&app, &pty, &vault, launch?, &cancelled, cols, rows).await };
     let spawned = Box::pin(spawned).await;
     launches.end(&launch_id);
     if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
@@ -632,12 +672,11 @@ async fn launch_connection(
     app: &AppHandle,
     pty: &PtyManager,
     vault: &VaultState,
-    connection_id: &str,
+    mut launch: inventory::LaunchCommand,
     cancelled: &Arc<AtomicBool>,
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedSession, String> {
-    let mut launch = resolve_connection_launch(connection_id)?;
     let mut record = SessionRecord::default();
     let mut log = None;
     if let Some((conn, _, _)) = launch.vault_context.clone() {
@@ -671,7 +710,7 @@ async fn launch_connection(
     pty.spawn(
         app,
         PtyCommand {
-            log: log.or_else(|| build_session_log_config(&launch.title)),
+            log,
             title: launch.title,
             program: launch.program,
             args: launch.args,
@@ -1193,8 +1232,12 @@ fn sftp_delete_local_cmd(path: String) -> Result<(), String> {
 
 /// Renames a local file or directory.
 #[tauri::command]
-fn sftp_rename_local_cmd(old_path: String, new_path: String) -> Result<(), String> {
-    rename_local(&old_path, &new_path)
+fn sftp_rename_local_cmd(
+    old_path: String,
+    new_path: String,
+    overwrite: bool,
+) -> Result<bool, String> {
+    rename_local(&old_path, &new_path, overwrite)
 }
 
 /// Lists a remote directory over SFTP for the right pane.
@@ -1225,6 +1268,7 @@ async fn sftp_transfer_cmd(
     direction: Direction,
     items: Vec<TransferItem>,
     dest_dir: String,
+    overwrite: bool,
     on_progress: Channel<TransferProgressDto>,
 ) -> Result<TransferResultDto, String> {
     let session = sessions.get(&browser_id, &connection_id)?;
@@ -1238,6 +1282,7 @@ async fn sftp_transfer_cmd(
         direction,
         items,
         &dest_dir,
+        overwrite,
         report,
     )
     .await
@@ -1294,9 +1339,10 @@ async fn sftp_rename_remote_cmd(
     connection_id: String,
     old_path: String,
     new_path: String,
-) -> Result<(), String> {
+    overwrite: bool,
+) -> Result<bool, String> {
     let session = sessions.get(&browser_id, &connection_id)?;
-    rename_remote(&session, &vault, &old_path, &new_path).await
+    rename_remote(&session, &vault, &old_path, &new_path, overwrite).await
 }
 
 /// Reads a local UTF-8 text file for inline View / Edit.
