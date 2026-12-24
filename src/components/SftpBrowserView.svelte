@@ -117,7 +117,11 @@
     return filtered.sort((a, b) => {
       if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
       if (sort.col === "size") return (a.size - b.size) * dir;
-      if (sort.col === "modified") return a.modified.localeCompare(b.modified) * dir;
+      if (sort.col === "modified") {
+        const diff = (a.modified_ts ?? 0) - (b.modified_ts ?? 0);
+        if (diff !== 0) return diff * dir;
+        return a.modified.localeCompare(b.modified) * dir;
+      }
       return a.name.toLowerCase().localeCompare(b.name.toLowerCase()) * dir;
     });
   }
@@ -203,6 +207,15 @@
   async function uploadEntry(entry: FileEntryDto, targetDir?: string): Promise<void> {
     const destDir = targetDir ?? remoteListing?.path;
     if (!tab.connectionId || !destDir || transferBusy) return;
+    if (
+      remoteListing &&
+      destDir === remoteListing.path &&
+      remoteListing.entries.some((e) => e.name === entry.name) &&
+      typeof window !== "undefined" &&
+      !window.confirm(`"${entry.name}" already exists on the remote server. Overwrite it?`)
+    ) {
+      return;
+    }
     transferBusy = true;
     transferNote = `Uploading ${entry.name}…`;
     try {
@@ -222,6 +235,15 @@
   async function downloadEntry(entry: FileEntryDto, targetDir?: string): Promise<void> {
     const destDir = targetDir ?? localListing?.path;
     if (!tab.connectionId || !destDir || transferBusy) return;
+    if (
+      localListing &&
+      destDir === localListing.path &&
+      localListing.entries.some((e) => e.name === entry.name) &&
+      typeof window !== "undefined" &&
+      !window.confirm(`"${entry.name}" already exists in the local folder. Overwrite it?`)
+    ) {
+      return;
+    }
     transferBusy = true;
     transferNote = `Downloading ${entry.name}…`;
     try {
@@ -831,6 +853,14 @@
                   ondblclick={() => {
                     if (entry.is_dir) {
                       void refreshRemote(entry.path);
+                    } else if (entry.is_symlink && tab.connectionId) {
+                      void sftpListRemote(tab.connectionId, entry.path)
+                        .then((res) => {
+                          remoteListing = res;
+                          remotePathInput = res.path;
+                          selectedRemote = null;
+                        })
+                        .catch(() => openViewEdit("remote", entry));
                     } else {
                       void openViewEdit("remote", entry);
                     }

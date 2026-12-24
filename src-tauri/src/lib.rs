@@ -1600,6 +1600,7 @@ fn cleanup_all_runtime_resources(app_handle: &AppHandle) {
         remove_own_secret_files_in(&dir, std::process::id());
     }
     remove_own_secret_files_in(&std::env::temp_dir(), std::process::id());
+    sftp_browser::cleanup_sftp_preview_dirs();
 }
 
 /// Boots the Nook Tauri application.

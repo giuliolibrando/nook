@@ -541,6 +541,7 @@ export interface FileEntryDto {
   is_symlink: boolean;
   size: number;
   modified: string;
+  modified_ts?: number;
   permissions: string;
   owner?: string;
   group?: string;

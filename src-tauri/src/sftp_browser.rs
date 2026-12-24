@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use rustconn_core::config::{AppSettings, ConfigManager};
 use rustconn_core::connection::resolve_proxy_jump_value;
 use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
@@ -31,6 +31,7 @@ pub(crate) struct FileEntryDto {
     pub(crate) is_symlink: bool,
     pub(crate) size: u64,
     pub(crate) modified: String,
+    pub(crate) modified_ts: i64,
     pub(crate) permissions: String,
     pub(crate) owner: String,
     pub(crate) group: String,
@@ -83,10 +84,10 @@ pub(crate) fn list_local_dir(path: Option<String>) -> Result<DirListingDto, Stri
             .is_some_and(|m| m.file_type().is_symlink());
         let is_dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
         let size = meta.as_ref().map_or(0, std::fs::Metadata::len);
-        let modified = meta
+        let (modified, modified_ts) = meta
             .as_ref()
             .and_then(|m| m.modified().ok())
-            .map_or_else(String::new, format_system_time);
+            .map_or_else(|| (String::new(), 0), format_system_time);
         let permissions = meta
             .as_ref()
             .map_or_else(|| "---------".to_string(), format_local_permissions);
@@ -98,6 +99,7 @@ pub(crate) fn list_local_dir(path: Option<String>) -> Result<DirListingDto, Stri
             is_symlink,
             size,
             modified,
+            modified_ts,
             permissions,
             owner: String::new(),
             group: String::new(),
@@ -396,10 +398,58 @@ pub(crate) async fn delete_remote_with_cm(
     is_dir: bool,
 ) -> Result<(), String> {
     let clean = normalize_posix_path(remote_path);
-    let verb = if is_dir { "rmdir" } else { "rm" };
-    let batch = format!("{verb} {}\n", quote_sftp_arg(&clean));
-    let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &batch).await?;
-    Ok(())
+    if !is_dir {
+        let batch = format!("rm {}\n", quote_sftp_arg(&clean));
+        let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &batch).await?;
+        return Ok(());
+    }
+    let batch = format!("rmdir {}\n", quote_sftp_arg(&clean));
+    if run_sftp_batch_with_cm(cm, vault, connection_id, &batch)
+        .await
+        .is_ok()
+    {
+        return Ok(());
+    }
+    delete_remote_dir_recursive(cm, vault, connection_id, &clean, 0).await
+}
+
+const MAX_REMOTE_DELETE_DEPTH: usize = 16;
+
+fn delete_remote_dir_recursive<'a>(
+    cm: &'a ConfigManager,
+    vault: &'a VaultState,
+    connection_id: &'a str,
+    dir_path: &'a str,
+    depth: usize,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+    Box::pin(async move {
+        if depth >= MAX_REMOTE_DELETE_DEPTH {
+            return Err(format!(
+                "Directory nesting exceeds limit ({MAX_REMOTE_DELETE_DEPTH}) at '{dir_path}'"
+            ));
+        }
+        let listing =
+            list_remote_dir_with_cm(cm, vault, connection_id, Some(dir_path.to_string())).await?;
+        let mut file_rm_batch = String::new();
+        let mut subdirs = Vec::new();
+        for entry in listing.entries {
+            if entry.is_dir && !entry.is_symlink {
+                subdirs.push(entry.path);
+            } else {
+                use std::fmt::Write as _;
+                let _ = writeln!(file_rm_batch, "rm {}", quote_sftp_arg(&entry.path));
+            }
+        }
+        if !file_rm_batch.is_empty() {
+            let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &file_rm_batch).await?;
+        }
+        for sub in subdirs {
+            delete_remote_dir_recursive(cm, vault, connection_id, &sub, depth + 1).await?;
+        }
+        let rmdir_batch = format!("rmdir {}\n", quote_sftp_arg(dir_path));
+        let _ = run_sftp_batch_with_cm(cm, vault, connection_id, &rmdir_batch).await?;
+        Ok(())
+    })
 }
 
 /// Renames a remote file or directory via SFTP.
@@ -480,7 +530,11 @@ pub(crate) async fn open_remote_file(
         .rsplit('/')
         .find(|s| !s.is_empty())
         .ok_or_else(|| "Invalid remote file path".to_string())?;
-    let preview_dir = std::env::temp_dir().join(format!("nook-sftp-open-{}", Uuid::new_v4()));
+    let preview_dir = std::env::temp_dir().join(format!(
+        "nook-sftp-open-{}-{}",
+        std::process::id(),
+        Uuid::new_v4()
+    ));
     std::fs::create_dir_all(&preview_dir)
         .map_err(|e| format!("Failed to create temp folder: {e}"))?;
     let dest = preview_dir.join(file_name);
@@ -507,6 +561,24 @@ pub(crate) async fn chmod_remote(
     let batch = format!("chmod {norm} {}\n", quote_sftp_arg(&clean));
     let _ = run_sftp_batch_with_cm(&cm, vault, connection_id, &batch).await?;
     Ok(())
+}
+
+/// Removes temporary SFTP preview directories created by this Nook process.
+pub(crate) fn cleanup_sftp_preview_dirs() {
+    let prefix = format!("nook-sftp-open-{}-", std::process::id());
+    cleanup_sftp_preview_dirs_in(&std::env::temp_dir(), &prefix);
+}
+
+fn cleanup_sftp_preview_dirs_in(dir: &std::path::Path, prefix: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with(prefix) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Opens an `http://` or `https://` URL in the user's default system browser.
@@ -856,12 +928,7 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
     let owner = parts[2];
     let group = parts[3];
     let size = parts[4].parse::<u64>().unwrap_or(0);
-    let day = if parts[6].len() == 1 {
-        format!("0{}", parts[6])
-    } else {
-        parts[6].to_string()
-    };
-    let modified = format!("{} {day}, {}", parts[5], parts[7]);
+    let (modified, modified_ts) = parse_ls_timestamp(parts[5], parts[6], parts[7]);
 
     let is_symlink = first == 'l';
     let is_dir = first == 'd';
@@ -886,6 +953,7 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
         is_symlink,
         size,
         modified,
+        modified_ts,
         permissions: perms.to_string(),
         owner: owner.to_string(),
         group: group.to_string(),
@@ -955,12 +1023,81 @@ fn sort_entries(entries: &mut [FileEntryDto]) {
     });
 }
 
-fn format_system_time(time: SystemTime) -> String {
+fn parse_month_abbr(raw: &str) -> Option<u32> {
+    match raw.to_ascii_lowercase().as_str() {
+        "jan" => Some(1),
+        "feb" => Some(2),
+        "mar" => Some(3),
+        "apr" => Some(4),
+        "may" => Some(5),
+        "jun" => Some(6),
+        "jul" => Some(7),
+        "aug" => Some(8),
+        "sep" => Some(9),
+        "oct" => Some(10),
+        "nov" => Some(11),
+        "dec" => Some(12),
+        _ => None,
+    }
+}
+
+fn parse_ls_timestamp(month_str: &str, day_str: &str, time_or_year: &str) -> (String, i64) {
+    let fallback = || {
+        let day = if day_str.len() == 1 {
+            format!("0{day_str}")
+        } else {
+            day_str.to_string()
+        };
+        (format!("{month_str} {day}, {time_or_year}"), 0)
+    };
+    let (Some(month), Ok(day)) = (parse_month_abbr(month_str), day_str.parse::<u32>()) else {
+        return fallback();
+    };
+    let now = Local::now();
+    if let Some((hh, mm)) = time_or_year.split_once(':') {
+        let (Ok(hour), Ok(min)) = (hh.parse::<u32>(), mm.parse::<u32>()) else {
+            return fallback();
+        };
+        let mut year = now.year();
+        if month > now.month() + 1 {
+            year -= 1;
+        }
+        let Some(date) = NaiveDate::from_ymd_opt(year, month, day) else {
+            return fallback();
+        };
+        let Some(ndt) = date.and_hms_opt(hour, min, 0) else {
+            return fallback();
+        };
+        let ts = Local
+            .from_local_datetime(&ndt)
+            .earliest()
+            .map_or(0, |dt| dt.timestamp());
+        return (ndt.format("%Y-%m-%d %H:%M").to_string(), ts);
+    }
+    if let Ok(year) = time_or_year.parse::<i32>()
+        && let Some(date) = NaiveDate::from_ymd_opt(year, month, day)
+        && let Some(ndt) = date.and_hms_opt(0, 0, 0)
+    {
+        let ts = Local
+            .from_local_datetime(&ndt)
+            .earliest()
+            .map_or(0, |dt| dt.timestamp());
+        return (date.format("%Y-%m-%d").to_string(), ts);
+    }
+    fallback()
+}
+
+fn format_system_time(time: SystemTime) -> (String, i64) {
     let secs = time
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
-    DateTime::<Utc>::from_timestamp(secs, 0)
-        .map_or_else(String::new, |dt| dt.format("%b %d, %H:%M").to_string())
+    DateTime::from_timestamp(secs, 0).map_or_else(
+        || (String::new(), 0),
+        |utc| {
+            let local = utc.with_timezone(&Local);
+            (local.format("%Y-%m-%d %H:%M").to_string(), secs)
+        },
+    )
 }
 
 #[cfg(unix)]
@@ -1086,5 +1223,34 @@ lrwxrwxrwx    1 root     root           11 Dec 20 12:00 current -> /srv/v2
         assert!(parse_octal_mode("888").is_err());
         assert!(parse_octal_mode("64").is_err());
         assert!(parse_octal_mode("77777").is_err());
+    }
+
+    #[test]
+    fn parse_ls_timestamp_includes_year_and_orders_chronologically() {
+        let (m_old, ts_old) = parse_ls_timestamp("Jan", "5", "2023");
+        let (m_mid, ts_mid) = parse_ls_timestamp("Dec", "20", "2024");
+        assert_eq!(m_old, "2023-01-05");
+        assert_eq!(m_mid, "2024-12-20");
+        assert!(ts_old > 0 && ts_mid > ts_old);
+
+        let (m_recent, ts_recent) = parse_ls_timestamp("Mar", "14", "09:30");
+        assert!(m_recent.ends_with("-03-14 09:30"));
+        assert!(ts_recent > 0);
+    }
+
+    #[test]
+    fn cleanup_sftp_preview_dirs_removes_only_matching_prefix() {
+        let base = std::env::temp_dir().join(format!("nook-sftp-clean-{}", Uuid::new_v4()));
+        let own = base.join("nook-sftp-open-99999-abc");
+        let other = base.join("nook-sftp-open-11111-def");
+        std::fs::create_dir_all(&own).expect("create own");
+        std::fs::create_dir_all(&other).expect("create other");
+        std::fs::write(own.join("file.txt"), b"x").expect("write");
+
+        cleanup_sftp_preview_dirs_in(&base, "nook-sftp-open-99999-");
+        assert!(!own.exists());
+        assert!(other.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
