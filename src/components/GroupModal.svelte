@@ -97,19 +97,21 @@
     }
     busy = false;
   }
+
+  function handleKeydown(e: KeyboardEvent): void {
+    if (!store.groupModalOpen || !store.escapesForm(e)) return;
+    e.preventDefault();
+    if (iconPickerOpen) iconPickerOpen = false;
+    else store.groupModalOpen = false;
+  }
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if store.groupModalOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div class="backdrop">
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <form
-      class="modal"
-      onsubmit={submit}
-      onkeydown={(e) => {
-        if (e.key === "Escape") store.groupModalOpen = false;
-      }}
-    >
+    <form class="modal" onsubmit={submit}>
       <div class="modal-header">
         <h3>{isEdit ? "Edit Group" : "New Group"}</h3>
         <button type="button" class="close-btn" onclick={() => (store.groupModalOpen = false)}>

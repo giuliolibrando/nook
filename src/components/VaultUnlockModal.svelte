@@ -59,7 +59,10 @@
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => {
-        if (e.key === "Escape") cancel();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          cancel();
+        }
       }}
     >
       <form class="vu-form" onsubmit={submit}>

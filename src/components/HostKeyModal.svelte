@@ -32,7 +32,15 @@
     errorMsg = null;
     store.cancelHostKeyPrompt();
   }
+
+  function handleKeydown(e: KeyboardEvent): void {
+    if (!prompt || e.key !== "Escape" || e.defaultPrevented || store.mcpApprovalOpen) return;
+    e.preventDefault();
+    handleCancel();
+  }
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if prompt}
   <div

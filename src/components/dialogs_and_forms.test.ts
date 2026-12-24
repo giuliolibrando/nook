@@ -12,6 +12,8 @@ vi.mock("../lib/api", async (importOriginal) => {
     checkConnectionSecret: vi.fn().mockRejectedValue(new Error("not available")),
     checkQuickConnectHostKey: vi.fn(),
     saveConnectionDetail: vi.fn(),
+    onMcpApprovalRequest: vi.fn(),
+    resolveMcpApproval: vi.fn().mockResolvedValue(undefined),
   };
 });
 
@@ -19,6 +21,9 @@ import { tick } from "svelte";
 import * as api from "../lib/api";
 import { store } from "../lib/stores.svelte";
 import ConnectionModal from "./ConnectionModal.svelte";
+import GroupModal from "./GroupModal.svelte";
+import HostKeyModal from "./HostKeyModal.svelte";
+import McpApprovalModal from "./McpApprovalModal.svelte";
 import QuickConnectModal from "./QuickConnectModal.svelte";
 import SnippetsPanel from "./SnippetsPanel.svelte";
 import WorkspaceModal from "./WorkspaceModal.svelte";
@@ -229,6 +234,84 @@ describe("Quick Connect", () => {
     expect(store.quickConnectOpen).toBe(true);
     const connect = document.querySelector<HTMLButtonElement>("button[type=submit]")!;
     expect(connect.disabled).toBe(false);
+    store.quickConnectOpen = false;
+  });
+});
+
+describe("Escape", () => {
+  const escape = () => fireEvent.keyDown(document.body, { key: "Escape" });
+
+  it("closes each form wherever the focus is", async () => {
+    render(ConnectionModal);
+    render(GroupModal);
+    render(QuickConnectModal);
+    render(WorkspaceModal);
+
+    store.openConnectionFormWithProtocol("ssh", 22);
+    await tick();
+    await escape();
+    expect(store.connectionModalOpen).toBe(false);
+
+    store.groupModalOpen = true;
+    await tick();
+    await escape();
+    expect(store.groupModalOpen).toBe(false);
+
+    store.workspaceModalOpen = true;
+    await tick();
+    await escape();
+    expect(store.workspaceModalOpen).toBe(false);
+
+    store.quickConnectOpen = true;
+    await tick();
+    await escape();
+    expect(store.quickConnectOpen).toBe(false);
+  });
+
+  it("refuses the host key and keeps the form below it", async () => {
+    render(QuickConnectModal);
+    render(HostKeyModal);
+    store.quickConnectOpen = true;
+    const answer = vi.fn();
+    Object.assign(store, { hostKeyPromptResolve: answer });
+    store.hostKeyPrompt = {
+      status: "unknown",
+      host: "web.example.com",
+      port: 22,
+      known_hosts_name: "web.example.com",
+      fingerprint: "SHA256:x",
+    } as unknown as typeof store.hostKeyPrompt;
+    await tick();
+    await escape();
+    expect(answer).toHaveBeenCalledWith(false);
+    expect(store.hostKeyPrompt).toBeNull();
+    expect(store.quickConnectOpen).toBe(true);
+    store.quickConnectOpen = false;
+  });
+
+  it("denies a request of the assistant, which takes the focus", async () => {
+    mockedApi.onMcpApprovalRequest.mockResolvedValue(() => {});
+    render(QuickConnectModal);
+    render(McpApprovalModal);
+    store.quickConnectOpen = true;
+    await vi.waitFor(() => expect(mockedApi.onMcpApprovalRequest).toHaveBeenCalled());
+    mockedApi.onMcpApprovalRequest.mock.calls[0][0]({
+      request_id: "r-1",
+      kind: "send",
+      title: "Send input",
+      detail: "ls",
+      allow_all_supported: false,
+    } as unknown as Parameters<Parameters<typeof api.onMcpApprovalRequest>[0]>[0]);
+    const dialog = await screen.findByRole("dialog", { name: "Send input" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
+    expect(store.mcpApprovalOpen).toBe(true);
+
+    await fireEvent.keyDown(dialog, { key: "Enter" });
+    expect(mockedApi.resolveMcpApproval).not.toHaveBeenCalled();
+    await fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(mockedApi.resolveMcpApproval).toHaveBeenCalledWith("r-1", "deny");
+    await vi.waitFor(() => expect(store.mcpApprovalOpen).toBe(false));
+    expect(store.quickConnectOpen).toBe(true);
     store.quickConnectOpen = false;
   });
 });

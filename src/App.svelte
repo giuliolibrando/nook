@@ -223,7 +223,7 @@
       return;
     }
 
-    if (e.key === "Escape" && store.settingsOpen) {
+    if (e.key === "Escape" && store.settingsOpen && !e.defaultPrevented) {
       const ae = document.activeElement;
       const inField =
         ae instanceof HTMLInputElement ||
@@ -401,6 +401,7 @@
       Boolean(store.tabActionModal) ||
       Boolean(store.vaultUnlockPrompt) ||
       Boolean(store.hostKeyPrompt) ||
+      store.mcpApprovalOpen ||
       store.workspaceModalOpen,
   );
 </script>

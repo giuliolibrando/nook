@@ -181,7 +181,15 @@
     });
     if (saved) store.closeWorkspaceModal();
   }
+
+  function handleKeydown(e: KeyboardEvent): void {
+    if (!open || !store.escapesForm(e)) return;
+    e.preventDefault();
+    store.closeWorkspaceModal();
+  }
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -193,9 +201,6 @@
       aria-labelledby="wm-title"
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
-      onkeydown={(e) => {
-        if (e.key === "Escape") store.closeWorkspaceModal();
-      }}
     >
       <div class="wm-header">
         <h3 id="wm-title">{editing ? "Edit Workspace" : "New Workspace"}</h3>

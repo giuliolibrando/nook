@@ -744,7 +744,16 @@
     store.connectionModalOpen = false;
     store.editingConnection = null;
   }
+
+  function handleKeydown(e: KeyboardEvent): void {
+    if (!store.connectionModalOpen || !store.escapesForm(e)) return;
+    e.preventDefault();
+    if (showIconPicker) showIconPicker = false;
+    else close();
+  }
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if store.connectionModalOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -764,15 +773,6 @@
       onsubmit={submit}
       onclick={() => {
         if (showIconPicker) showIconPicker = false;
-      }}
-      onkeydown={(e) => {
-        if (e.key === "Escape") {
-          if (showIconPicker) {
-            showIconPicker = false;
-          } else {
-            close();
-          }
-        }
       }}
     >
       <header class="cm-header">

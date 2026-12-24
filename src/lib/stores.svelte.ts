@@ -2183,6 +2183,22 @@ class NookStore {
     this.workspaceModalOpen = true;
   }
 
+  /** An assistant waits for the user to allow or deny something; shown above everything else. */
+  mcpApprovalOpen = $state(false);
+
+  /** Whether Escape is for the open form, and not for a dialog on top of it. */
+  escapesForm(e: KeyboardEvent): boolean {
+    return (
+      e.key === "Escape" &&
+      !e.defaultPrevented &&
+      !e.isComposing &&
+      !dialogs.current &&
+      !this.hostKeyPrompt &&
+      !this.vaultUnlockPrompt &&
+      !this.mcpApprovalOpen
+    );
+  }
+
   closeWorkspaceModal(): void {
     this.workspaceModalOpen = false;
     this.editingWorkspace = null;
