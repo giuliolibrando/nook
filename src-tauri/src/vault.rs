@@ -934,6 +934,69 @@ impl VaultState {
             .await
     }
 
+    async fn verify_non_bitwarden_secret(
+        effective: &SecretSettings,
+        secret: &SecretString,
+    ) -> Result<(), String> {
+        let mut probe_settings = effective.clone();
+        match effective.preferred_backend {
+            SecretBackendType::KdbxFile | SecretBackendType::KeePassXc => {
+                let Some(ref path) = effective.kdbx_path else {
+                    return Ok(());
+                };
+                if !path.is_file() {
+                    return Ok(());
+                }
+                probe_settings.kdbx_password = Some(secret.clone());
+                probe_settings.kdbx_enabled = true;
+                let manager = SecretManager::build_from_settings(&probe_settings);
+                manager
+                    .retrieve("__nook_unlock_probe__")
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| {
+                        format!("Wrong passphrase or failed to open KeePass database: {e}")
+                    })
+            }
+            SecretBackendType::PortableEncryptedFile => {
+                let store_path = effective.portable_file_path.clone().unwrap_or_else(|| {
+                    rustconn_core::secret::PortableEncryptedFileBackend::new()
+                        .path()
+                        .to_path_buf()
+                });
+                if !store_path.is_file() {
+                    return Ok(());
+                }
+                let backend =
+                    rustconn_core::secret::PortableEncryptedFileBackend::with_path(store_path);
+                backend.set_passphrase(secret.clone());
+                backend
+                    .verify_passphrase()
+                    .await
+                    .map_err(|e| format!("Wrong passphrase: {e}"))
+            }
+            SecretBackendType::OnePassword => {
+                probe_settings.onepassword_service_account_token = Some(secret.clone());
+                let manager = SecretManager::build_from_settings(&probe_settings);
+                manager
+                    .retrieve("__nook_unlock_probe__")
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| format!("1Password authentication failed: {e}"))
+            }
+            SecretBackendType::Passbolt => {
+                probe_settings.passbolt_passphrase = Some(secret.clone());
+                let manager = SecretManager::build_from_settings(&probe_settings);
+                manager
+                    .retrieve("__nook_unlock_probe__")
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| format!("Passbolt unlock failed: {e}"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     async fn unlock_effective_backend(
         &self,
         profile_name: Option<&str>,
@@ -955,21 +1018,25 @@ impl VaultState {
                 }
             }
             SecretBackendType::KdbxFile | SecretBackendType::KeePassXc => {
+                Self::verify_non_bitwarden_secret(effective, &secret).await?;
                 if let Ok(mut rt) = self.runtime.lock() {
                     rt.kdbx_password = Some(secret);
                 }
             }
             SecretBackendType::OnePassword => {
+                Self::verify_non_bitwarden_secret(effective, &secret).await?;
                 if let Ok(mut rt) = self.runtime.lock() {
                     rt.onepassword_token = Some(secret);
                 }
             }
             SecretBackendType::Passbolt => {
+                Self::verify_non_bitwarden_secret(effective, &secret).await?;
                 if let Ok(mut rt) = self.runtime.lock() {
                     rt.passbolt_passphrase = Some(secret);
                 }
             }
             SecretBackendType::PortableEncryptedFile => {
+                Self::verify_non_bitwarden_secret(effective, &secret).await?;
                 if let Ok(mut rt) = self.runtime.lock() {
                     rt.portable_passphrase = Some(secret);
                 }
@@ -1238,42 +1305,23 @@ impl VaultState {
         let mut app_settings = cm
             .load_settings()
             .unwrap_or_else(|_| AppSettings::default());
-        let bitwarden_data_dir = app_settings.secrets.bitwarden_data_dir.clone();
 
-        match backend.trim().to_ascii_lowercase().as_str() {
-            "bitwarden" => {
-                let dir = bitwarden_data_dir.as_deref();
-                let session_key = Box::pin(unlock_vault_in(dir, &secret))
-                    .await
-                    .map_err(|e| format_bitwarden_unlock_error(&e.to_string(), None))?;
-                set_session_key_in(dir, session_key);
-            }
-            "kdbx_file" | "keepassxc" => {
-                if let Ok(mut rt) = self.runtime.lock() {
-                    rt.kdbx_password = Some(secret.clone());
-                }
-            }
-            "onepassword" => {
-                if let Ok(mut rt) = self.runtime.lock() {
-                    rt.onepassword_token = Some(secret.clone());
-                }
-            }
-            "passbolt" => {
-                if let Ok(mut rt) = self.runtime.lock() {
-                    rt.passbolt_passphrase = Some(secret.clone());
-                }
-            }
-            "portable_encrypted_file" => {
-                if let Ok(mut rt) = self.runtime.lock() {
-                    rt.portable_passphrase = Some(secret.clone());
-                }
-            }
+        let parsed_backend = match backend.trim().to_ascii_lowercase().as_str() {
+            "bitwarden" => SecretBackendType::Bitwarden,
+            "kdbx_file" | "keepassxc" => SecretBackendType::KdbxFile,
+            "onepassword" => SecretBackendType::OnePassword,
+            "passbolt" => SecretBackendType::Passbolt,
+            "portable_encrypted_file" => SecretBackendType::PortableEncryptedFile,
             other => {
                 return Err(format!(
                     "Backend '{other}' does not require manual unlocking"
                 ));
             }
-        }
+        };
+
+        let mut effective = self.hydrate_settings(&app_settings.secrets);
+        effective.preferred_backend = parsed_backend;
+        Box::pin(self.unlock_effective_backend(None, &effective, secret.clone())).await?;
 
         if remember {
             app_settings.secrets.preferred_backend = parse_backend_type(backend);

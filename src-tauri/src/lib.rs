@@ -306,19 +306,21 @@ async fn spawn_connection(
 
     if launch.supports_ssh_askpass
         && let Some((conn, groups, settings)) = launch.vault_context
-        && let Ok(Some(creds)) = vault
-            .resolve_for_connection(&conn, &groups, &settings)
-            .await
-        && let Some(password) = creds.password
     {
-        match ssh_askpass::helper_script(AskpassSlot::Target) {
-            Ok(script) => {
-                let (env_entries, paths) = ssh_askpass::child_env(&[], Some((&password, &script)));
-                secret_env = env_entries;
-                cleanup_paths = paths;
-            }
-            Err(err) => {
-                tracing::warn!(%err, "Failed to prepare SSH_ASKPASS helper script");
+        let creds_opt = vault
+            .resolve_for_connection(&conn, &groups, &settings)
+            .await?;
+        if let Some(password) = creds_opt.and_then(|c| c.password) {
+            match ssh_askpass::helper_script(AskpassSlot::Target) {
+                Ok(script) => {
+                    let (env_entries, paths) =
+                        ssh_askpass::child_env(&[], Some((&password, &script)));
+                    secret_env = env_entries;
+                    cleanup_paths = paths;
+                }
+                Err(err) => {
+                    tracing::warn!(%err, "Failed to prepare SSH_ASKPASS helper script");
+                }
             }
         }
     }
@@ -1269,19 +1271,21 @@ async fn spawn_connection_tool_cmd(
 
     if launch.supports_ssh_askpass
         && let Some((conn, groups, settings)) = launch.vault_context
-        && let Ok(Some(creds)) = vault
-            .resolve_for_connection(&conn, &groups, &settings)
-            .await
-        && let Some(password) = creds.password
     {
-        match ssh_askpass::helper_script(AskpassSlot::Target) {
-            Ok(script) => {
-                let (env_entries, paths) = ssh_askpass::child_env(&[], Some((&password, &script)));
-                secret_env = env_entries;
-                cleanup_paths = paths;
-            }
-            Err(err) => {
-                tracing::warn!(%err, "Failed to prepare SSH_ASKPASS helper script");
+        let creds_opt = vault
+            .resolve_for_connection(&conn, &groups, &settings)
+            .await?;
+        if let Some(password) = creds_opt.and_then(|c| c.password) {
+            match ssh_askpass::helper_script(AskpassSlot::Target) {
+                Ok(script) => {
+                    let (env_entries, paths) =
+                        ssh_askpass::child_env(&[], Some((&password, &script)));
+                    secret_env = env_entries;
+                    cleanup_paths = paths;
+                }
+                Err(err) => {
+                    tracing::warn!(%err, "Failed to prepare SSH_ASKPASS helper script");
+                }
             }
         }
     }

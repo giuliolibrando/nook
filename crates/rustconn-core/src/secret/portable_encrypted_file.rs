@@ -1088,6 +1088,27 @@ impl PortableEncryptedFileBackend {
         &self.path
     }
 
+    /// Verifies that the currently set passphrase can decrypt the store file (if it exists).
+    ///
+    /// # Errors
+    /// Returns an error if the backend is locked, the file cannot be read, or the passphrase is wrong.
+    pub async fn verify_passphrase(&self) -> SecretResult<()> {
+        let pass = self.passphrase_bytes()?;
+        let path = self.path.clone();
+        let cache = Arc::clone(&self.dek_cache);
+
+        tokio::task::spawn_blocking(move || {
+            let Some(store) = read_store(&path)? else {
+                return Ok(());
+            };
+            let dek = store.unlock(&pass)?;
+            cache_store(&cache, &store, &dek)?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| SecretError::RetrieveFailed(format!("portable verify task panicked: {e}")))?
+    }
+
     /// Copies the passphrase out of the lock for use on a blocking thread.
     ///
     /// The guard is dropped as the copy is returned, so the Argon2id derivation

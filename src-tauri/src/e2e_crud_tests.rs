@@ -1437,3 +1437,68 @@ fn own_secret_files_cleanup_removes_only_matching_pid_files() {
     );
     assert!(unrelated.exists(), "unrelated files must remain untouched");
 }
+
+#[tokio::test]
+async fn wrong_portable_vault_passphrase_is_rejected_and_not_cached() {
+    use rustconn_core::config::SecretBackendType;
+    use rustconn_core::models::Credentials;
+    use rustconn_core::secret::{PortableEncryptedFileBackend, SecretBackend};
+    use secrecy::SecretString;
+
+    let tmp = TempConfigDir::new("p0_05_wrong_passphrase");
+    let store_path = tmp.path.join("portable.enc");
+
+    // Seed a real encrypted portable store with a known passphrase.
+    let seeder = PortableEncryptedFileBackend::with_path(store_path.clone());
+    seeder.set_passphrase(SecretString::from("right-passphrase-123".to_string()));
+    seeder
+        .store(
+            "conn-1",
+            &Credentials {
+                username: Some("admin".to_string()),
+                password: Some(SecretString::from("ssh-secret".to_string())),
+                domain: None,
+            },
+        )
+        .await
+        .expect("seed portable store");
+
+    let mut settings = tmp.cm.load_settings().unwrap_or_default();
+    settings.secrets.preferred_backend = SecretBackendType::PortableEncryptedFile;
+    settings.secrets.portable_file_path = Some(store_path);
+    tmp.cm.save_settings(&settings).expect("save settings");
+
+    let vault = VaultState::new();
+
+    // Wrong passphrase must fail and leave the vault locked.
+    let err = vault
+        .unlock_backend_with_cm(
+            &tmp.cm,
+            "portable_encrypted_file",
+            SecretString::from("wrong-passphrase".to_string()),
+            false,
+        )
+        .await
+        .expect_err("wrong passphrase must be rejected");
+    assert!(
+        err.to_lowercase().contains("wrong passphrase"),
+        "expected 'Wrong passphrase' error, got: {err}"
+    );
+    let status_after_wrong = vault.get_status_with_cm(&tmp.cm).await;
+    assert!(
+        !status_after_wrong.portable_unlocked,
+        "wrong passphrase must not mark portable vault unlocked"
+    );
+
+    // Correct passphrase immediately afterward must succeed.
+    let status_after_right = vault
+        .unlock_backend_with_cm(
+            &tmp.cm,
+            "portable_encrypted_file",
+            SecretString::from("right-passphrase-123".to_string()),
+            false,
+        )
+        .await
+        .expect("correct passphrase must unlock");
+    assert!(status_after_right.portable_unlocked);
+}
