@@ -126,6 +126,16 @@ import type {
 } from "./types";
 
 import { collectPaneIds, deletePaneNode, isValidCustomLayout } from "./customLayout";
+import {
+  focusWindow,
+  isTabWindow,
+  openTabWindow,
+  returnTab,
+  takeMovedTab,
+  type MovedTab,
+  type TabWindowState,
+  type TerminalViewState,
+} from "./tabWindows";
 import { dialogs } from "./dialogs.svelte";
 import { remoteScriptCommand } from "./remoteScript";
 import {
@@ -136,6 +146,14 @@ import {
 } from "./shortcuts";
 
 /** Starts the error of an edit that can be repeated with `force` (`BLOCKED` in vault_move.rs). */
+interface TerminalHandle {
+  getOutput: () => string;
+  getSelection: () => string;
+  openFind?: () => void;
+  /** How the terminal looks, to show it again in another window. */
+  getView?: () => TerminalViewState | undefined;
+}
+
 /** The error of an encrypted export that is opened without its passphrase. */
 const ENCRYPTED_EXPORT = "ENCRYPTED_EXPORT";
 const VAULT_MOVE_BLOCKED = "vault-move-blocked: ";
@@ -298,7 +316,7 @@ class NookStore {
 
   private terminalHandles = new Map<
     string,
-    { getOutput: () => string; getSelection: () => string; openFind?: () => void }
+    TerminalHandle
   >();
   private recordingBuffers = new Map<string, string[]>();
   private ephemeralDesktopPasswords = new Map<string, string>();
@@ -307,15 +325,26 @@ class NookStore {
   private pendingLaunches = new Map<string, string>();
   private connectionWaiters = new Map<string, (() => void)[]>();
 
+  /** This window only has tabs moved out of the main one. */
+  readonly tabWindow = isTabWindow();
+  /** The windows with moved tabs, by label. */
+  tabWindows = $state<Record<string, TabWindowState>>({});
+  /** How the terminals that come from another window looked there, by tab. */
+  private movedViews = new Map<string, TerminalViewState>();
+
   // Tabs & Split View
-  tabs = $state<AppTab[]>([
-    {
-      id: "welcome",
-      kind: "welcome",
-      get title() { return tr("Welcome"); },
-      status: "connected",
-    },
-  ]);
+  tabs = $state<AppTab[]>(
+    this.tabWindow
+      ? []
+      : [
+          {
+            id: "welcome",
+            kind: "welcome",
+            get title() { return tr("Welcome"); },
+            status: "connected",
+          },
+        ],
+  );
   activeTabId = $state("welcome");
   /** Bumped to ask a session view to grab keyboard focus (e.g. from Activities). */
   focusRequest = $state<{ tabId: string; nonce: number } | null>(null);
@@ -352,11 +381,11 @@ class NookStore {
   private readonly SESSION_RESTORE_KEY = "nook.sessionRestore.v1";
 
   private persistSessionRestoreSnapshot(): void {
-    if (this.restoringSessions || typeof localStorage === "undefined") return;
+    if (this.tabWindow || this.restoringSessions || typeof localStorage === "undefined") return;
     try {
       const ids = Array.from(
         new Set(
-          this.tabs
+          [...this.tabs, ...this.movedTabs()]
             .filter(
               (t) =>
                 t.connectionId &&
@@ -760,6 +789,10 @@ class NookStore {
       this.loadWorkspacesFromDisk(),
     ]);
     void this.loadVaultStatus();
+    if (this.tabWindow) {
+      await this.showMovedTab();
+      return;
+    }
     void getStartupProblem()
       .then((problem) => (this.startupProblem = problem))
       .catch(() => {});
@@ -2214,24 +2247,15 @@ class NookStore {
 
   activeConnectionIds(): Set<string> {
     const ids = new Set<string>();
-    for (const tab of this.tabs) {
-      if (tab.connectionId && tab.status === "connected") {
-        ids.add(tab.connectionId);
-      }
-      if (tab.kind === "workspace" && tab.workspacePanes) {
-        for (const pane of tab.workspacePanes) {
-          if (pane.tab.connectionId && pane.tab.status === "connected") {
-            ids.add(pane.tab.connectionId);
-          }
-        }
-      }
+    for (const tab of [...this.tabs, ...this.sessionTabs(), ...this.movedTabs()]) {
+      if (tab.connectionId && tab.status === "connected") ids.add(tab.connectionId);
     }
     return ids;
   }
 
   sharedConnectionIds(): Set<string> {
     const ids = new Set<string>();
-    for (const tab of this.sessionTabs()) {
+    for (const tab of [...this.sessionTabs(), ...this.movedTabs()]) {
       if (
         tab.connectionId &&
         tab.status === "connected" &&
@@ -3257,6 +3281,7 @@ class NookStore {
         this.selectTab(existing.id);
         return existing.id;
       }
+      if (await this.showMovedConnection(conn.id)) return null;
     }
 
     if (conn.protocol === "sftp") {
@@ -3616,16 +3641,22 @@ class NookStore {
   unsavedEdits = $state<Record<string, string>>({});
 
   /** What closing `tabs` would lose, or `null` when there is nothing to ask about. */
-  private closingLosses(tabs: AppTab[]): string | null {
-    const live = this.settings.ui_confirm_close_connected_tab ? this.liveSessionCount(tabs) : 0;
-    const files = tabs
-      .flatMap((t) => [t, ...(t.workspacePanes ?? []).map((p) => p.tab)])
-      .flatMap((t) => this.unsavedEdits[t.id] ?? []);
+  private closingLosses(tabs: AppTab[], windows: TabWindowState[] = []): string | null {
+    const live = this.settings.ui_confirm_close_connected_tab
+      ? windows.reduce((sum, w) => sum + w.live, this.liveSessionCount(tabs))
+      : 0;
+    const files = [...this.unsavedFiles(tabs), ...windows.flatMap((w) => w.unsaved)];
     const losses = [
       ...(files.length > 0 ? [tr("Unsaved changes to {files} will be lost.", { files: files.join(", ") })] : []),
       ...(live > 0 ? [trn(live, "{n} active session will be disconnected.", "{n} active sessions will be disconnected.")] : []),
     ];
     return losses.length > 0 ? losses.join(" ") : null;
+  }
+
+  private unsavedFiles(tabs: AppTab[]): string[] {
+    return tabs
+      .flatMap((t) => [t, ...(t.workspacePanes ?? []).map((p) => p.tab)])
+      .flatMap((t) => this.unsavedEdits[t.id] ?? []);
   }
 
   private liveSessionCount(tabs: AppTab[]): number {
@@ -3660,7 +3691,7 @@ class NookStore {
   /** Asks before quitting with live sessions or unsaved edits; repeated requests share the same question. */
   confirmQuit(): Promise<boolean> {
     if (this.quitConfirmation) return this.quitConfirmation;
-    const message = this.closingLosses(this.tabs);
+    const message = this.closingLosses(this.tabs, Object.values(this.tabWindows));
     const question = message
       ? dialogs.confirm({
           title: tr("Quit Nook?"),
@@ -3749,10 +3780,19 @@ class NookStore {
     await this.endSession(tab);
     for (const pane of tab.workspacePanes ?? []) await this.endSession(pane.tab);
     void this.loadHistory();
+    this.removeTab(tab);
+  }
 
+  /** Takes a tab off this window. Its session is not touched. */
+  private removeTab(tab: AppTab): void {
+    const tabId = tab.id;
     const idx = this.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const nextTabs = this.tabs.filter((t) => t.id !== tabId);
+    if (nextTabs.length === 0 && this.tabWindow) {
+      this.tabs = [];
+      return;
+    }
     if (nextTabs.length === 0) {
       this.tabs = [
         {
@@ -3789,9 +3829,147 @@ class NookStore {
     this.persistSessionRestoreSnapshot();
   }
 
+  /** The tabs that are in other windows. */
+  private movedTabs(): TabWindowState["tabs"] {
+    return Object.values(this.tabWindows).flatMap((w) => w.tabs);
+  }
+
+  /** Shows the window that has a session of this connection. */
+  private async showMovedConnection(connectionId: string): Promise<boolean> {
+    const found = Object.entries(this.tabWindows).find(([, w]) =>
+      w.tabs.some((t) => t.connectionId === connectionId && t.kind !== "sftp" && t.status !== "exited"),
+    );
+    if (!found) return false;
+    return focusWindow(found[0]).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  canMoveTab(tab: AppTab): boolean {
+    return ["terminal", "desktop", "sftp", "web", "workspace"].includes(tab.kind);
+  }
+
+  /** A tab as another window needs it; tells the user when it cannot go now. */
+  private packTab(tabId: string): MovedTab | null {
+    const found = this.tabs.find((t) => t.id === tabId);
+    if (!found || !this.canMoveTab(found)) return null;
+    const tab = $state.snapshot(found) as AppTab;
+    const all = [tab, ...(tab.workspacePanes ?? []).map((p) => p.tab)];
+    const reason = all.some((t) => this.pendingLaunches.has(t.id))
+      ? tr("Wait until the session has started")
+      : all.some((t) => t.recording)
+        ? tr("Stop the recording first")
+        : all.some((t) => this.sftpTransferTabs.includes(t.id))
+          ? tr("Wait for the current operation to finish")
+          : this.unsavedFiles([tab]).length > 0
+            ? tr("Save or close the file you are editing first")
+            : null;
+    if (reason) {
+      this.showToast(reason, "error");
+      return null;
+    }
+    const views: MovedTab["views"] = {};
+    for (const t of all) {
+      const view = this.terminalHandles.get(t.id)?.getView?.();
+      if (view) views[t.id] = view;
+      // It reaches only the terminals of one window.
+      t.broadcast = false;
+      t.activityAlert = false;
+      if (t.kind === "desktop") {
+        // The picture belongs to this window, so the other one connects again.
+        delete t.sessionId;
+        t.status = "connecting";
+      }
+    }
+    return { tab, views };
+  }
+
+  /** Gives a tab a window of its own. */
+  async moveTabToNewWindow(tabId: string): Promise<void> {
+    const moved = this.packTab(tabId);
+    if (!moved) return;
+    try {
+      const label = await openTabWindow(moved);
+      const tab = this.findTab(tabId);
+      // Until the window tells what it has.
+      this.tabWindows[label] ??= { tabs: [moved.tab], live: tab ? this.liveSessionCount([tab]) : 0, unsaved: [] };
+      if (tab) this.removeTab(tab);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : trBackend(String(err)), "error");
+    }
+  }
+
+  async moveTabToMainWindow(tabId: string): Promise<void> {
+    const moved = this.packTab(tabId);
+    if (!moved) return;
+    try {
+      await returnTab(moved);
+      const tab = this.findTab(tabId);
+      if (tab) this.removeTab(tab);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : trBackend(String(err)), "error");
+    }
+  }
+
+  /** Shows a tab that comes from another window. */
+  receiveTab(moved: MovedTab): void {
+    for (const [id, view] of Object.entries(moved.views)) this.movedViews.set(id, view);
+    this.settingsOpen = false;
+    this.activateNewTab(moved.tab);
+  }
+
+  private async showMovedTab(): Promise<void> {
+    try {
+      const moved = await takeMovedTab();
+      if (moved) this.receiveTab(moved);
+      this.movedTabShown = true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  /** The tab this window was opened for has arrived: from now on, no tabs means that it is over. */
+  movedTabShown = $state(false);
+
+  takeMovedView(tabId: string): TerminalViewState | undefined {
+    const view = this.movedViews.get(tabId);
+    this.movedViews.delete(tabId);
+    return view;
+  }
+
+  /** What the main window has to know of this one. */
+  tabWindowState(): TabWindowState {
+    return {
+      tabs: this.sessionTabs().map(({ id, kind, connectionId, status, shareMode }) => ({
+        id,
+        kind,
+        connectionId,
+        status,
+        shareMode,
+      })),
+      live: this.liveSessionCount(this.tabs),
+      unsaved: this.unsavedFiles(this.tabs),
+    };
+  }
+
+  setTabWindow(label: string, state: TabWindowState | null): void {
+    if (state) this.tabWindows[label] = state;
+    else delete this.tabWindows[label];
+    this.persistSessionRestoreSnapshot();
+  }
+
+  /** Ends everything in this window, after asking; false when the user keeps it. */
+  async endTabWindow(): Promise<boolean> {
+    if (!(await this.confirmClosingTabs(this.tabs)) || !(await this.settleRecordings(this.tabs))) return false;
+    for (const tab of this.sessionTabs()) await this.endSession(tab);
+    this.tabs = [];
+    return true;
+  }
+
   registerTerminalHandle(
     tabId: string,
-    handle: { getOutput: () => string; getSelection: () => string; openFind?: () => void },
+    handle: TerminalHandle,
   ): () => void {
     this.terminalHandles.set(tabId, handle);
     return () => {

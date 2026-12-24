@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tr, trBackend } from "./lib/i18n.svelte";
   import { protocolLabel } from "./lib/protocol";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import TitleBar from "./components/TitleBar.svelte";
   import ActivityRail from "./components/ActivityRail.svelte";
   import Sidebar from "./components/Sidebar.svelte";
@@ -39,6 +39,7 @@
   import { hasFiles } from "./lib/droppedFiles";
   import { SELECTED_CONNECTION_ACTIONS } from "./lib/shortcuts";
   import { store } from "./lib/stores.svelte";
+  import { onTabWindows, reportTabWindow } from "./lib/tabWindows";
   import type { AppTab } from "./lib/types";
 
   let searchInput = $state<HTMLInputElement | null>(null);
@@ -249,6 +250,9 @@
     if (action && runShortcut(action)) e.preventDefault();
   }
 
+  /** What the shortcuts do in a window that only has moved tabs. */
+  const TAB_WINDOW_ACTIONS = new Set(["win.find-in-terminal", "win.reconnect-pane", "win.close-tab"]);
+
   /** The session the user is working in. */
   function focusedSession(): AppTab | null | undefined {
     const targetId =
@@ -261,6 +265,7 @@
 
   /** Runs the action of a shortcut; false when it does not apply here. */
   function runShortcut(action: string): boolean {
+    if (store.tabWindow && !TAB_WINDOW_ACTIONS.has(action)) return false;
     if (SELECTED_CONNECTION_ACTIONS.has(action)) return runConnectionShortcut(action);
     switch (action) {
       case "win.toggle-sidebar":
@@ -396,6 +401,24 @@
           if (!(await store.confirmQuit())) return;
           await quitApp().catch(() => appWindow.destroy());
         };
+        if (store.tabWindow) {
+          closeThisWindow = () => appWindow.destroy();
+          unlisteners.push(
+            await appWindow.onCloseRequested((event) => {
+              event.preventDefault();
+              void store.endTabWindow();
+            }),
+            await onMenuAction(handleMenuAction),
+          );
+          return;
+        }
+        unlisteners.push(
+          ...(await onTabWindows({
+            state: (label, state) => store.setTabWindow(label, state),
+            returned: (moved) => store.receiveTab(moved),
+            closed: (label) => store.setTabWindow(label, null),
+          })),
+        );
         unlisteners.push(
           await appWindow.onCloseRequested((event) => {
             // Tauri closes the window unless the event is cancelled before the first `await`.
@@ -415,6 +438,28 @@
       for (const unlisten of unlisteners) unlisten();
     };
   });
+
+  let closeThisWindow = $state<(() => Promise<void>) | null>(null);
+  // A window for moved tabs goes with the last of them.
+  $effect(() => {
+    if (!store.tabWindow || !store.movedTabShown) return;
+    const state = store.tabWindowState();
+    if (store.tabs.length > 0) {
+      void reportTabWindow(state).catch(() => undefined);
+    } else if (closeThisWindow) {
+      // After the views in it have ended what they had open.
+      void tick().then(closeThisWindow);
+    }
+  });
+
+  /** What was changed in the main window in the meantime. */
+  function refreshTabWindow(): void {
+    if (!store.tabWindow) return;
+    void store.loadSettings();
+    void store.loadKeybindings();
+    void store.loadInventory();
+  }
+
   const configProblems = $derived(
     [store.restartNotice, store.startupProblem, store.settingsError, store.workspacesError].filter((p): p is string => Boolean(p)),
   );
@@ -445,6 +490,7 @@
   oncontextmenu={handleGlobalContextMenu}
   ondragover={refuseDroppedFiles}
   ondrop={refuseDroppedFiles}
+  onfocus={refreshTabWindow}
 />
 
 <div class="shell">
@@ -458,8 +504,10 @@
   {/each}
 
   <div class="workspace" inert={hasOpenModal}>
-    <ActivityRail />
-    <Sidebar bind:searchInput />
+    {#if !store.tabWindow}
+      <ActivityRail />
+      <Sidebar bind:searchInput />
+    {/if}
 
     {#if store.settingsOpen}
       <div class="settings-stage">
@@ -738,7 +786,9 @@
   <GroupContextMenu />
   <TabContextMenu />
   <TabActionModal />
-  <McpApprovalModal />
+  {#if !store.tabWindow}
+    <McpApprovalModal />
+  {/if}
   <VaultUnlockModal />
   <HostKeyModal />
   <ScriptEditorModal />

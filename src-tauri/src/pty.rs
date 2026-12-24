@@ -2,7 +2,7 @@
 //!
 //! Works uniformly on macOS, Linux (POSIX PTY), and Windows (ConPTY).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -348,6 +348,8 @@ impl AnsiStripper {
 pub(crate) struct PtyDataEvent {
     pub(crate) session_id: String,
     pub(crate) data_b64: String,
+    /// The place of this output in the session, counted in events.
+    pub(crate) seq: u64,
 }
 
 /// Payload emitted on the `pty:exit` event when a PTY process terminates.
@@ -372,33 +374,43 @@ pub(crate) struct SpawnedSession {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct PtyAttachSnapshot {
     pub(crate) chunks_b64: Vec<String>,
+    /// The `seq` of the first output that is not in `chunks_b64`.
+    pub(crate) next_seq: u64,
+    /// The output has been shown before, in another window.
+    pub(crate) replay: bool,
     pub(crate) ready: bool,
     pub(crate) exited: bool,
     pub(crate) exit_code: Option<u32>,
 }
 
-const MAX_PENDING_ATTACH_BYTES: usize = 256 * 1024;
+/// How much of the output of a session is kept to show it in another window.
+const MAX_HISTORY_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Default)]
 pub(crate) struct PtyStreamState {
     attached: bool,
-    pending_chunks: Vec<String>,
-    pending_bytes: usize,
+    /// The latest output, as it was sent.
+    history: VecDeque<String>,
+    history_bytes: usize,
+    next_seq: u64,
     exited: bool,
     exit_code: Option<u32>,
 }
 
 impl PtyStreamState {
-    pub(crate) fn on_chunk(&mut self, encoded_b64: String) -> Option<String> {
-        if self.attached {
-            Some(encoded_b64)
-        } else {
-            if self.pending_bytes < MAX_PENDING_ATTACH_BYTES {
-                self.pending_bytes += encoded_b64.len();
-                self.pending_chunks.push(encoded_b64);
-            }
-            None
+    /// Keeps a piece of output, and returns its place when a page is there to show it.
+    pub(crate) fn on_chunk(&mut self, encoded_b64: String) -> Option<u64> {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.history_bytes += encoded_b64.len();
+        self.history.push_back(encoded_b64);
+        while self.history_bytes > MAX_HISTORY_BYTES {
+            let Some(oldest) = self.history.pop_front() else {
+                break;
+            };
+            self.history_bytes -= oldest.len();
         }
+        self.attached.then_some(seq)
     }
 
     pub(crate) fn on_exit(&mut self, exit_code: Option<u32>) -> bool {
@@ -408,10 +420,11 @@ impl PtyStreamState {
     }
 
     pub(crate) fn attach(&mut self) -> PtyAttachSnapshot {
-        self.attached = true;
-        self.pending_bytes = 0;
+        let replay = std::mem::replace(&mut self.attached, true);
         PtyAttachSnapshot {
-            chunks_b64: std::mem::take(&mut self.pending_chunks),
+            chunks_b64: self.history.iter().cloned().collect(),
+            next_seq: self.next_seq,
+            replay,
             ready: false,
             exited: self.exited,
             exit_code: self.exit_code,
@@ -697,16 +710,17 @@ fn spawn_pty_reader_thread(
                             }
                         }
                         let encoded = BASE64.encode(&buf[..n]);
-                        let to_emit = stream_state
+                        let shown_at = stream_state
                             .lock()
                             .ok()
-                            .and_then(|mut st| st.on_chunk(encoded));
-                        if let Some(data_b64) = to_emit {
+                            .and_then(|mut st| st.on_chunk(encoded.clone()));
+                        if let Some(seq) = shown_at {
                             let _ = app.emit(
                                 "pty:data",
                                 PtyDataEvent {
                                     session_id: session_id.clone(),
-                                    data_b64,
+                                    data_b64: encoded,
+                                    seq,
                                 },
                             );
                         }
@@ -1839,5 +1853,37 @@ mod pty_utf8_tests {
             split_shell_words(r"/usr/local/bin/my\ shell -i"),
             vec!["/usr/local/bin/my shell", "-i"]
         );
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::{MAX_HISTORY_BYTES, PtyStreamState};
+
+    #[test]
+    fn a_second_window_gets_the_output_again_and_no_piece_twice() {
+        let mut state = PtyStreamState::default();
+        assert_eq!(state.on_chunk("a".to_string()), None, "no page yet");
+        let first = state.attach();
+        assert_eq!((first.chunks_b64.len(), first.replay), (1, false));
+        // What is sent from now on has a place, which tells whether a snapshot has it.
+        let shown = state.on_chunk("b".to_string()).expect("place");
+        assert!(shown >= first.next_seq);
+        let second = state.attach();
+        assert_eq!(second.chunks_b64, ["a", "b"]);
+        assert!(second.replay && shown < second.next_seq);
+    }
+
+    #[test]
+    fn keeps_only_the_latest_output() {
+        let mut state = PtyStreamState::default();
+        let chunk = "x".repeat(4096);
+        for _ in 0..(MAX_HISTORY_BYTES / 4096 + 10) {
+            state.on_chunk(chunk.clone());
+        }
+        state.on_chunk("last".to_string());
+        let kept = state.attach().chunks_b64;
+        assert!(kept.iter().map(String::len).sum::<usize>() <= MAX_HISTORY_BYTES);
+        assert_eq!(kept.last().map(String::as_str), Some("last"));
     }
 }

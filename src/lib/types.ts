@@ -714,6 +714,8 @@ export type SessionLaunch =
 export interface PtyDataEvent {
   session_id: string;
   data_b64: string;
+  /** The place of this output in the session. */
+  seq: number;
 }
 
 export interface PtyExitEvent {

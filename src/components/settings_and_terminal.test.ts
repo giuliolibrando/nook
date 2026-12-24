@@ -618,7 +618,7 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     });
 
     // Stream base64 "hello" (`aGVsbG8=`) into PTY listener -> decoded bytes written to xterm
-    mocked.getPtyDataCb()?.({ session_id: "sess-1", data_b64: "aGVsbG8=" });
+    mocked.getPtyDataCb()?.({ session_id: "sess-1", data_b64: "aGVsbG8=", seq: 0 });
     expect(mocked.xtermWrites).toHaveLength(1);
     expect(new TextDecoder().decode(mocked.xtermWrites[0])).toBe("hello");
 

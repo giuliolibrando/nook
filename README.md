@@ -32,16 +32,20 @@
 - **Proxmox VE:** list the VMs and containers of a server over SSH, with a wizard that tests the connection before saving it.
 - **Dynamic scripts:** fill a folder with the hosts that your own script prints as JSON.
 - **SSH logins:** keys, agent or password, chains of jump hosts, and host key checks on every hop.
+- **New SSH keys:** create a key, with a passphrase if you want, in **Settings → Secrets & SSH Agent**.
+- **Group logins:** give a group a username, password, key and jump host, and its connections use them.
 - **Port forwarding:** local, remote and SOCKS forwards, saved with the connection.
 - **RDP:** the sound of the remote computer, folders of yours as drives in the session, picture quality, one-way clipboard, and the admin session.
 - **Wake-on-LAN:** turn on the computer of a connection from its menu.
 - **Several at once:** select connections with `Cmd/Ctrl` or `Shift` to open, move, edit or delete them together.
 - **Import:** SSH config, Ansible, PuTTY, MobaXterm, mRemoteNG, Remmina, Royal TS, Remote Desktop Manager, SecureCRT, Asbru-CM, libvirt, `.rdp`, `.vv`, CSV and RustConn `.rcn` files.
+- **Export:** all connections, a group or a selection, to an `.rcn` file that can carry the passwords, encrypted with a passphrase, or for OpenSSH, Ansible, Remmina, MobaXterm, Royal TS, SecureCRT, Asbru-CM, `.rdp` and CSV.
 
 ### Sessions
 
 - **Workspaces:** open several sessions together in a saved layout, with split panes and input broadcast to all of them.
-- **SFTP browser:** two panes, multi-select, and transfers with progress and a Cancel button.
+- **SFTP browser:** two panes, multi-select, transfers with progress and a Cancel button, and uploads of what you drop from the Finder or another file manager.
+- **Separate windows:** move a tab to a window of its own and back; a terminal stays connected.
 - **Monitoring:** CPU, memory, load and network of the host under its terminal, and a mark on background tabs with new output.
 - **Search:** find text in the output of a terminal (`Ctrl+Shift+F`).
 - **Automatic replies:** answer the prompts of a terminal, such as the password for `sudo`.

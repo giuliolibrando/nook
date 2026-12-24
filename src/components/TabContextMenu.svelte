@@ -36,7 +36,7 @@
     const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
     const menuW = 236;
-    const menuH = 490;
+    const menuH = 520;
     const left = Math.min(Math.max(8, menu.x), Math.max(8, vw - menuW - 8));
     const top = Math.min(Math.max(8, menu.y), Math.max(8, vh - menuH - 8));
     const flipLeft = left + menuW + 245 > vw;
@@ -160,6 +160,25 @@
       {/if}
     </button>
 
+    {#if store.canMoveTab(tab)}
+      <button
+        type="button"
+        class="ctx-item"
+        onmouseenter={() => openSub(null)}
+        onclick={() => {
+          const id = tab.id;
+          close();
+          void (store.tabWindow ? store.moveTabToMainWindow(id) : store.moveTabToNewWindow(id));
+        }}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M7.5 3H3.8a1.3 1.3 0 0 0-1.3 1.3v7.9a1.3 1.3 0 0 0 1.3 1.3h7.9a1.3 1.3 0 0 0 1.3-1.3V8.5M10 2.5h3.5V6M13.3 2.7 8 8" />
+        </svg>
+        <span class="lbl">{store.tabWindow ? tr("Move to Main Window") : tr("Move to New Window")}</span>
+      </button>
+    {/if}
+
+    {#if !store.tabWindow}
     <!-- Split Pane > -->
     <div
       class="sub-anchor"
@@ -246,6 +265,8 @@
         </div>
       {/if}
     </div>
+
+    {/if}
 
     <div class="ctx-sep"></div>
 

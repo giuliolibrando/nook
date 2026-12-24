@@ -333,7 +333,7 @@ describe("Activity monitor", () => {
     await vi.waitFor(() => expect(mockedApi.onPtyData).toHaveBeenCalled());
     const show = (visible: boolean) => view.rerender({ tab: store.tabs[0], visible });
     const output = () =>
-      mockedApi.onPtyData.mock.calls[0][0]({ session_id: "s-1", data_b64: btoa("x") });
+      mockedApi.onPtyData.mock.calls[0][0]({ session_id: "s-1", data_b64: btoa("x"), seq: 0 });
     return { show, output };
   }
 

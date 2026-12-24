@@ -1846,9 +1846,9 @@ fn pty_stream_state_never_drops_initial_output_or_exit_across_100_runs() {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let encoded = BASE64.encode(&buf[..n]);
-                        let to_emit = st_bg.lock().unwrap().on_chunk(encoded);
-                        if let Some(chunk) = to_emit {
-                            chunks_bg.lock().unwrap().push(chunk);
+                        let shown = st_bg.lock().unwrap().on_chunk(encoded.clone());
+                        if shown.is_some() {
+                            chunks_bg.lock().unwrap().push(encoded);
                         }
                     }
                 }

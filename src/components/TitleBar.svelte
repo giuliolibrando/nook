@@ -43,6 +43,7 @@
     <div class="traffic-spacer" data-tauri-drag-region></div>
   {/if}
 
+  {#if !store.tabWindow}
   <button
     class="icon-btn"
     title={tr("Toggle Sidebar (F9)")}
@@ -61,6 +62,7 @@
       <line x1="7" y1="3" x2="7" y2="15" />
     </svg>
   </button>
+  {/if}
 
   <div class="tab-strip" role="tablist" bind:this={tabStripEl}>
     {#each store.tabs as tab (tab.id)}
@@ -231,6 +233,7 @@
   </div>
 
   <div class="tab-strip-controls">
+    {#if !store.tabWindow}
     <button
       class="icon-btn add-tab-btn"
       title={tr("New Local Shell")}
@@ -241,6 +244,7 @@
         <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
       </svg>
     </button>
+    {/if}
 
     {#if store.tabs.length > 1}
       <div class="tab-list-wrap">
@@ -317,6 +321,18 @@
   <div class="drag-fill" data-tauri-drag-region></div>
 
   <div class="right-controls">
+    {#if store.tabWindow}
+      <button
+        class="icon-btn"
+        title={tr("Move to Main Window")}
+        aria-label={tr("Move to Main Window")}
+        onclick={() => void store.moveTabToMainWindow(store.activeTabId)}
+      >
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 3H4.5A1.5 1.5 0 0 0 3 4.5v9A1.5 1.5 0 0 0 4.5 15h9a1.5 1.5 0 0 0 1.5-1.5V9M15 3 8.5 9.5M8.5 5.5v4h4" />
+        </svg>
+      </button>
+    {:else}
     <button
       class={["icon-btn", store.splitMode === "right" && "active"]}
       title={store.withShortcut(tr("Split Right"), "win.split-vertical")}
@@ -339,6 +355,7 @@
         <line x1="2" y1="9" x2="16" y2="9" />
       </svg>
     </button>
+    {/if}
 
     {#if store.platform !== "macos"}
       <span class="win-sep" aria-hidden="true"></span>

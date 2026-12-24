@@ -1,5 +1,6 @@
 import { Channel, invoke as invokeBackend } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   ExportedDto,
   ExportRequest,
@@ -317,6 +318,10 @@ export async function resizePty(sessionId: string, cols: number, rows: number): 
 
 export interface PtyAttachSnapshot {
   chunks_b64: string[];
+  /** The `seq` of the first output that is not in `chunks_b64`. */
+  next_seq: number;
+  /** The output has been shown before, in another window. */
+  replay: boolean;
   exited: boolean;
   exit_code: number | null;
   ready: boolean;
@@ -324,7 +329,7 @@ export interface PtyAttachSnapshot {
 
 export async function attachPty(sessionId: string): Promise<PtyAttachSnapshot> {
   if (!isTauriRuntime()) {
-    return { chunks_b64: [], exited: false, exit_code: null, ready: true };
+    return { chunks_b64: [], next_seq: 0, replay: false, exited: false, exit_code: null, ready: true };
   }
   return invoke<PtyAttachSnapshot>("attach_pty", { sessionId });
 }
@@ -1328,8 +1333,9 @@ export async function pickDirectory(title: string): Promise<string | null> {
 }
 
 /** Listens for Quit from the application menu, which must ask before dropping sessions. */
+// These two are sent to one window: `listen` would hear those for the others too.
 export function onQuitRequested(handler: () => void): Promise<UnlistenFn> {
-  return listen("app:quit-requested", handler);
+  return getCurrentWindow().listen("app:quit-requested", handler);
 }
 
 /** Actions of the macOS File menu. */
@@ -1342,7 +1348,7 @@ export type MenuAction =
   | "close-tab";
 
 export function onMenuAction(handler: (action: MenuAction) => void): Promise<UnlistenFn> {
-  return listen<MenuAction>("app:menu-action", (event) => handler(event.payload));
+  return getCurrentWindow().listen<MenuAction>("app:menu-action", (event) => handler(event.payload));
 }
 
 /** Tells the backend that quit requests can now be answered by the frontend. */

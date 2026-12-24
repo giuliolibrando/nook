@@ -25,7 +25,8 @@
   import { applyTerminalHighlights, compileHighlightRules } from "../lib/highlight";
   import { store } from "../lib/stores.svelte";
   import TerminalFindBar from "./TerminalFindBar.svelte";
-  import type { AppTab, ConnectionDetailDto, MonitoringEventDto } from "../lib/types";
+  import type { TerminalViewState } from "../lib/tabWindows";
+  import type { AppTab, ConnectionDetailDto, MonitoringEventDto, PtyDataEvent } from "../lib/types";
 
   let {
     tab,
@@ -444,6 +445,7 @@
   /** The activity monitor of the tab, called for every output. */
   function watchOutput(): void {
     clearTimeout(silenceTimer);
+    if (replaying) return;
     if (tab.activityMonitorMode === "activity" && !visible) {
       store.raiseActivityAlert(tab);
     } else if (tab.activityMonitorMode === "silence") {
@@ -534,7 +536,8 @@
 
     term.onData((data) => {
       const sid = activeSessionId ?? tab.sessionId;
-      if (!sid) return;
+      // The questions in old output were answered when it was new.
+      if (!sid || replaying) return;
       sendInput(sid, data);
       store.broadcastInput(tab.id, data);
     });
@@ -542,6 +545,7 @@
     unregisterHandle = store.registerTerminalHandle(tab.id, {
       getSelection: () => term?.getSelection() ?? "",
       openFind,
+      getView,
       getOutput: () => {
         if (!term) return "";
         const buf = term.buffer.active;
@@ -603,9 +607,9 @@
     activeSessionId = sessionId;
 
     unlistenData = await onPtyData((ev) => {
-      if (ev.session_id === activeSessionId) {
-        writeChunk(ev.data_b64);
-      }
+      if (ev.session_id !== activeSessionId) return;
+      if (held) held.push(ev);
+      else writeChunk(ev.data_b64);
     });
 
     unlistenExit = await onPtyExit((ev) => {
@@ -620,9 +624,17 @@
 
     const attachToSession = async (sid: string) => {
       try {
+        held = [];
         const snap = await attachPty(sid);
-        for (const chunk of snap.chunks_b64) {
-          writeChunk(chunk);
+        if (snap.replay) {
+          await replay(snap.chunks_b64, writeChunk);
+        } else {
+          for (const chunk of snap.chunks_b64) writeChunk(chunk);
+        }
+        const late = held;
+        held = null;
+        for (const ev of late) {
+          if (ev.seq >= snap.next_seq) writeChunk(ev.data_b64);
         }
         if (snap.ready) store.markSessionReady(sid);
         if (snap.exited) {
@@ -630,6 +642,7 @@
         }
       } catch {
         // Non-fatal if session already closed before mount completed.
+        held = null;
       }
     };
 
@@ -657,6 +670,57 @@
       if (visible && focused) term?.focus();
     });
   });
+
+  /** Output that came while what was before it is still being shown. */
+  let held: PtyDataEvent[] | null = null;
+  /** Old output is being shown again. */
+  let replaying = false;
+
+  /** Shows the output that a session had in another window. */
+  async function replay(chunks: string[], write: (chunk: string) => void): Promise<void> {
+    const t = term;
+    if (!t) return;
+    const view = store.takeMovedView(tab.id);
+    const writeAll = (before: string): Promise<void> => {
+      if (before) t.write(before);
+      for (const chunk of chunks) write(chunk);
+      return new Promise((done) => t.write("", done));
+    };
+    replaying = true;
+    try {
+      // The cursor movements in it are for the size it had.
+      if (view) t.resize(view.cols, view.rows);
+      await writeAll("");
+      if (view?.alternate && t.buffer.active.type !== "alternate") {
+        // The start of the full-screen program is no longer in what is kept.
+        t.reset();
+        await writeAll("\x1b[?1049h");
+      }
+      if (view?.modes) await new Promise<void>((done) => t.write(view.modes, done));
+    } finally {
+      replaying = false;
+    }
+    syncSize();
+  }
+
+  function getView(): TerminalViewState | undefined {
+    if (!term) return undefined;
+    const m = term.modes;
+    const mouse = { none: "", x10: "9", vt200: "1000", drag: "1002", any: "1003" }[m.mouseTrackingMode];
+    const modes = [
+      m.applicationCursorKeysMode && "\x1b[?1h",
+      m.applicationKeypadMode && "\x1b=",
+      m.bracketedPasteMode && "\x1b[?2004h",
+      m.sendFocusMode && "\x1b[?1004h",
+      mouse && `\x1b[?${mouse}h\x1b[?1006h`,
+    ];
+    return {
+      cols: term.cols,
+      rows: term.rows,
+      alternate: term.buffer.active.type === "alternate",
+      modes: modes.filter(Boolean).join(""),
+    };
+  }
 
   let attachHelper: ((sid: string) => Promise<void>) | null = null;
 

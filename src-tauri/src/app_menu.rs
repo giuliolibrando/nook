@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 use tauri::menu::{Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
-use crate::FrontendReady;
 use crate::settings_ext::{KeybindingGroupDto, list_keybindings};
+use crate::{FrontendReady, tab_windows};
 
 const QUIT_ID: &str = "nook-quit";
 /// Event asking the frontend to confirm and then call `quit_app_cmd`.
@@ -186,7 +186,16 @@ pub(crate) fn handle_event(app: &AppHandle, event: &MenuEvent) {
     if event.id().as_ref() == QUIT_ID {
         request_quit(app);
     } else if let Some((action, ..)) = FILE_ITEMS.iter().find(|(id, ..)| event.id() == id) {
-        let _ = app.emit(MENU_ACTION_EVENT, action);
+        // A window with moved tabs can close them; the rest is for the main one.
+        let tab_window = tab_windows::focused(app);
+        let target = match &tab_window {
+            Some(label) if *action == "close-tab" => label,
+            _ => tab_windows::MAIN,
+        };
+        if tab_window.is_some() && target == tab_windows::MAIN {
+            let _ = tab_windows::focus(app, target);
+        }
+        let _ = app.emit_to(target, MENU_ACTION_EVENT, action);
     }
 }
 
@@ -195,8 +204,12 @@ fn request_quit(app: &AppHandle) {
     let can_ask = app
         .try_state::<FrontendReady>()
         .is_some_and(|ready| ready.get())
-        && app.get_webview_window("main").is_some();
-    if !can_ask || app.emit(QUIT_REQUESTED_EVENT, ()).is_err() {
+        && tab_windows::focus(app, tab_windows::MAIN).is_ok();
+    if !can_ask
+        || app
+            .emit_to(tab_windows::MAIN, QUIT_REQUESTED_EVENT, ())
+            .is_err()
+    {
         app.exit(0);
     }
 }

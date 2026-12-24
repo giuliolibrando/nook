@@ -46,6 +46,7 @@ mod sftp_browser;
 mod sftp_session;
 mod sftp_transfer;
 mod ssh_keygen;
+mod tab_windows;
 mod terminal_share_bridge;
 mod vault;
 mod vault_move;
@@ -2241,6 +2242,23 @@ fn frontend_ready_cmd(ready: State<'_, FrontendReady>) {
     ready.0.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// Opens a window for a tab. On Windows a command that is not `async` would hang here.
+#[tauri::command]
+async fn open_tab_window_cmd(app: AppHandle, title: String, tab: String) -> Result<String, String> {
+    tab_windows::open(&app, title, tab)
+}
+
+/// The tab that the calling window was opened for.
+#[tauri::command]
+fn take_moved_tab_cmd(window: tauri::WebviewWindow) -> Option<String> {
+    tab_windows::take(&window)
+}
+
+#[tauri::command]
+fn focus_window_cmd(app: AppHandle, label: String) -> Result<(), String> {
+    tab_windows::focus(&app, &label)
+}
+
 /// Quits the app after the frontend has asked the user.
 #[tauri::command]
 fn quit_app_cmd(app: AppHandle) {
@@ -2376,6 +2394,7 @@ pub fn run() {
     builder
         .manage(pty)
         .manage(FrontendReady::default())
+        .manage(tab_windows::TabWindows::default())
         .manage(PendingHostKeys::default())
         .manage(PendingLaunches::default())
         .manage(StartupProblem(startup_problem))
@@ -2532,6 +2551,9 @@ pub fn run() {
             frontend_ready_cmd,
             startup_problem_cmd,
             quit_app_cmd,
+            open_tab_window_cmd,
+            take_moved_tab_cmd,
+            focus_window_cmd,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nook")
