@@ -582,9 +582,9 @@ pub(crate) async fn save_cluster(
     password: Option<SecretString>,
 ) -> Result<Edited<SavedFolderDto>, String> {
     let id = parse_id(input.id.as_deref(), "group")?;
-    save_source(vault, cm, id, password, |group| {
+    Box::pin(save_source(vault, cm, id, password, |group| {
         apply_cluster(group, &input)
-    })
+    }))
     .await
 }
 

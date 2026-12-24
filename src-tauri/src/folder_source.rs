@@ -227,7 +227,10 @@ pub(crate) async fn save_folder(
     password: Option<SecretString>,
 ) -> Result<Edited<SavedFolderDto>, String> {
     let id = parse_id(input.id.as_deref(), "group")?;
-    save_source(vault, cm, id, password, |group| apply_folder(group, &input)).await
+    Box::pin(save_source(vault, cm, id, password, |group| {
+        apply_folder(group, &input)
+    }))
+    .await
 }
 
 /// Creates or changes the dynamic folder `id` with `apply`. A password it needs goes to the
