@@ -11,6 +11,7 @@
 #[cfg(target_os = "macos")]
 mod app_menu;
 mod clipboard;
+mod config_migration;
 mod conn_detail;
 mod desktop;
 #[cfg(test)]
@@ -30,6 +31,7 @@ mod sftp_browser;
 mod terminal_share_bridge;
 mod vault;
 
+use config_migration::{LegacyDirs, migrate_legacy_rustconn_config};
 use conn_detail::{
     ConnectionDetailDto, SaveConnectionDetailResult, get_connection_detail, save_connection_detail,
     test_host_port,
@@ -1646,103 +1648,41 @@ fn cleanup_all_runtime_resources(app_handle: &AppHandle) {
     sftp_browser::cleanup_sftp_preview_dirs();
 }
 
-fn strip_written_by_header(content: &str) -> String {
-    let mut out = String::with_capacity(content.len());
-    for line in content.lines() {
-        if line.trim_start().starts_with("written_by") && line.contains('=') {
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
-}
-
-fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dst)?;
-    for entry in std::fs::read_dir(src)?.flatten() {
-        let path = entry.path();
-        let target = dst.join(entry.file_name());
-        if path.is_dir() {
-            copy_dir_recursive(&path, &target)?;
-        } else if path.is_file() {
-            let _ = std::fs::copy(&path, &target);
-        }
-    }
-    Ok(())
-}
-
-/// One-time copy of configuration files from a legacy RustConn config directory into Nook's
-/// dedicated config directory. Leaves `legacy_dir` untouched and is a no-op once `nook_dir`
-/// already contains `connections.toml` or `config.toml`.
-fn migrate_legacy_rustconn_config(legacy_dir: &std::path::Path, nook_dir: &std::path::Path) {
-    const CONFIG_FILES: &[&str] = &[
-        "connections.toml",
-        "groups.toml",
-        "snippets.toml",
-        "clusters.toml",
-        "templates.toml",
-        "history.toml",
-        "config.toml",
-        "profiles.toml",
-        "workspaces.json",
-    ];
-    if nook_dir.join("connections.toml").exists() || nook_dir.join("config.toml").exists() {
-        return;
-    }
-    if !legacy_dir.is_dir() {
-        return;
-    }
-    let has_any = CONFIG_FILES.iter().any(|f| legacy_dir.join(f).is_file());
-    if !has_any {
-        return;
-    }
-    if std::fs::create_dir_all(nook_dir).is_err() {
-        return;
-    }
-    for name in CONFIG_FILES {
-        let src = legacy_dir.join(name);
-        if !src.is_file() {
-            continue;
-        }
-        let dst = nook_dir.join(name);
-        if std::path::Path::new(name)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
-        {
-            if let Ok(text) = std::fs::read_to_string(&src) {
-                let cleaned = strip_written_by_header(&text);
-                let _ = std::fs::write(&dst, cleaned.as_bytes());
-            }
-        } else {
-            let _ = std::fs::copy(&src, &dst);
-        }
-    }
-    for subdir in ["scripts", "vaults", "bw-profiles"] {
-        let src_sub = legacy_dir.join(subdir);
-        if src_sub.is_dir() {
-            let _ = copy_dir_recursive(&src_sub, &nook_dir.join(subdir));
-        }
-    }
-}
-
 /// Initializes Nook's dedicated configuration directory (`<config_dir>/nook`), respecting
 /// `NOOK_CONFIG_DIR` and `RUSTCONN_CONFIG_DIR` overrides and performing a one-time import
-/// from `<config_dir>/rustconn` when starting fresh.
-fn init_nook_config_dir() {
+/// from `<config_dir>/rustconn` when starting fresh. Returns what went wrong with the import.
+fn init_nook_config_dir() -> Option<String> {
     if let Some(dir) = std::env::var_os("NOOK_CONFIG_DIR").filter(|v| !v.is_empty()) {
         rustconn_core::config::set_config_dir_override(std::path::PathBuf::from(dir));
-        return;
+        return None;
     }
     if std::env::var_os("RUSTCONN_CONFIG_DIR").is_some_and(|v| !v.is_empty()) {
-        return;
+        return None;
     }
-    if let Some(base) = dirs::config_dir() {
-        let nook_dir = base.join("nook");
-        let legacy_dir = base.join("rustconn");
-        migrate_legacy_rustconn_config(&legacy_dir, &nook_dir);
-        rustconn_core::config::set_config_dir_override(nook_dir);
-    }
+    let base = dirs::config_dir()?;
+    let nook_dir = base.join("nook");
+    let legacy = LegacyDirs {
+        data: dirs::data_dir()
+            .unwrap_or_else(|| base.clone())
+            .join("rustconn"),
+        config: base.join("rustconn"),
+    };
+    let problem = migrate_legacy_rustconn_config(&legacy, &nook_dir)
+        .err()
+        .map(|e| {
+            format!("The RustConn configuration was not imported: {e}. Nook will try again at the next start.")
+        });
+    rustconn_core::config::set_config_dir_override(nook_dir);
+    problem
+}
+
+/// A problem found before the window existed, shown by the frontend once it is up.
+struct StartupProblem(Option<String>);
+
+/// Returns the problem found while starting, if any.
+#[tauri::command]
+fn startup_problem_cmd(problem: State<'_, StartupProblem>) -> Option<String> {
+    problem.0.clone()
 }
 
 /// Boots the Nook Tauri application.
@@ -1755,7 +1695,7 @@ fn init_nook_config_dir() {
 )]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    init_nook_config_dir();
+    let startup_problem = init_nook_config_dir();
     let started_at = std::time::SystemTime::now();
     rustconn_core::stale_secrets::sweep_dead_owner_files();
     rustconn_core::stale_secrets::sweep_gui_owned_files(started_at);
@@ -1779,6 +1719,7 @@ pub fn run() {
     builder
         .manage(pty)
         .manage(FrontendReady::default())
+        .manage(StartupProblem(startup_problem))
         .setup(move |app| {
             let share_bridge = TerminalShareBridge::start(app.handle().clone(), pty_for_share);
             app.manage(share_bridge);
@@ -1905,6 +1846,7 @@ pub fn run() {
             accept_ssh_host_key_cmd,
             run_import_source_cmd,
             frontend_ready_cmd,
+            startup_problem_cmd,
             quit_app_cmd,
         ])
         .build(tauri::generate_context!())
@@ -1917,52 +1859,6 @@ pub fn run() {
                 cleanup_all_runtime_resources(app_handle);
             }
         });
-}
-
-#[cfg(test)]
-mod config_migration_tests {
-    use super::migrate_legacy_rustconn_config;
-    use uuid::Uuid;
-
-    #[test]
-    fn migrate_legacy_rustconn_config_copies_files_strips_written_by_and_is_idempotent() {
-        let base = std::env::temp_dir().join(format!("nook-migrate-{}", Uuid::new_v4()));
-        let legacy = base.join("rustconn");
-        let nook = base.join("nook");
-        std::fs::create_dir_all(legacy.join("scripts")).expect("create legacy");
-        std::fs::write(
-            legacy.join("connections.toml"),
-            "written_by = \"0.28.5\"\nconnections = []\n",
-        )
-        .expect("write connections");
-        std::fs::write(
-            legacy.join("config.toml"),
-            "written_by = \"0.28.5\"\n[terminal]\nfont_size = 14\n",
-        )
-        .expect("write config");
-        std::fs::write(legacy.join("config.toml.bak"), "stale backup").expect("write bak");
-        std::fs::write(legacy.join("scripts/demo.sh"), "#!/bin/sh\necho hi\n")
-            .expect("write script");
-
-        migrate_legacy_rustconn_config(&legacy, &nook);
-
-        let copied_conn =
-            std::fs::read_to_string(nook.join("connections.toml")).expect("read copied conn");
-        assert!(!copied_conn.contains("written_by"));
-        assert!(copied_conn.contains("connections = []"));
-        assert!(!nook.join("config.toml.bak").exists());
-        assert!(nook.join("scripts/demo.sh").is_file());
-
-        // Second migration must be a no-op so Nook edits are never overwritten
-        std::fs::write(nook.join("connections.toml"), "# edited by nook\n").expect("edit");
-        migrate_legacy_rustconn_config(&legacy, &nook);
-        assert_eq!(
-            std::fs::read_to_string(nook.join("connections.toml")).expect("re-read"),
-            "# edited by nook\n"
-        );
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
 }
 
 #[cfg(test)]

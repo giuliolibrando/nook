@@ -27,6 +27,7 @@ import {
   getScripts,
   getSettings,
   getSnippets,
+  getStartupProblem,
   getVaultStatus,
   getWorkspacesJson,
   isTauriRuntime,
@@ -146,6 +147,8 @@ class NookStore {
   platform = $state("macos");
   loading = $state(true);
   loadError = $state<string | null>(null);
+  /** What went wrong before the window opened, such as a failed import from RustConn. */
+  startupProblem = $state<string | null>(null);
   /** Why the settings files could not be read. Nothing is saved over them while this is set. */
   settingsError = $state<string | null>(null);
   /** Why `workspaces.json` could not be read. Nothing is saved over it while this is set. */
@@ -477,6 +480,9 @@ class NookStore {
       this.loadWorkspacesFromDisk(),
     ]);
     void this.loadVaultStatus();
+    void getStartupProblem()
+      .then((problem) => (this.startupProblem = problem))
+      .catch(() => {});
     if (this.checkUpdatesOnStartup) {
       void this.checkForUpdates(true);
     }

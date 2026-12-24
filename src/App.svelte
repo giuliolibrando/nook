@@ -373,7 +373,7 @@
     };
   });
   const configProblems = $derived(
-    [store.settingsError, store.workspacesError].filter((p): p is string => Boolean(p)),
+    [store.startupProblem, store.settingsError, store.workspacesError].filter((p): p is string => Boolean(p)),
   );
   const hasOpenModal = $derived(
     dialogs.current !== null ||

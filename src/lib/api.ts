@@ -1061,6 +1061,18 @@ export async function markFrontendReady(): Promise<void> {
   await invoke("frontend_ready_cmd");
 }
 
+/** Rejects with the reason when a page cannot be reached or refuses to be embedded. */
+export async function probeWebPage(url: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("probe_web_page_cmd", { url });
+}
+
+/** What went wrong before the window opened, such as a failed import from RustConn. */
+export async function getStartupProblem(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("startup_problem_cmd");
+}
+
 export async function quitApp(): Promise<void> {
   await invoke("quit_app_cmd");
 }

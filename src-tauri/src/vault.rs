@@ -42,7 +42,7 @@ struct RuntimeSecrets {
 
 /// Computes the default portable encrypted vault file path for a given config directory
 /// and optional backend profile ID.
-fn default_portable_file_path(config_dir: &Path, profile_id: Option<Uuid>) -> PathBuf {
+pub(crate) fn default_portable_file_path(config_dir: &Path, profile_id: Option<Uuid>) -> PathBuf {
     profile_id.map_or_else(
         || config_dir.join("portable-vault.enc"),
         |id| config_dir.join("vaults").join(format!("portable-{id}.enc")),
