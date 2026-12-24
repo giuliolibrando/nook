@@ -1,6 +1,8 @@
 import { Channel, invoke as invokeBackend } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ExportedDto,
+  ExportRequest,
   GroupInput,
   GroupLoginDto,
   McpCommandDto,
@@ -1253,8 +1255,18 @@ export async function exportTextFile(
 export async function runImportSource(
   sourceId: string,
   filePath: string | null = null,
+  passphrase: string | null = null,
 ): Promise<ImportAppliedDto> {
-  return invoke<ImportAppliedDto>("run_import_source_cmd", { sourceId, filePath });
+  return invoke<ImportAppliedDto>("run_import_source_cmd", { sourceId, filePath, passphrase });
+}
+
+/** Asks where to save and exports there; `null` when the user cancelled. */
+export async function exportConnections(
+  title: string,
+  request: ExportRequest,
+  passphrase: string | null,
+): Promise<ExportedDto | null> {
+  return invoke<ExportedDto | null>("export_connections_cmd", { title, request, passphrase });
 }
 
 export async function checkAppUpdate(includePrereleases: boolean): Promise<UpdateCheckDto> {
@@ -1296,6 +1308,7 @@ export type MenuAction =
   | "quick-connect"
   | "new-shell"
   | "import"
+  | "export"
   | "close-tab";
 
 export function onMenuAction(handler: (action: MenuAction) => void): Promise<UnlistenFn> {

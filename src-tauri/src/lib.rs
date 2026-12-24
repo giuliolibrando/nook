@@ -22,6 +22,7 @@ mod e2e_crud_tests;
 mod e2e_extended_tests;
 #[cfg(test)]
 mod e2e_tests;
+mod exporters;
 mod extras;
 mod folder_source;
 #[cfg(test)]
@@ -60,6 +61,7 @@ use conn_detail::{
     ConnectionDetailDto, SaveConnectionDetailResult, get_connection_detail, test_host_port,
 };
 use desktop::{DesktopEvent, DesktopManager, DesktopStartInput, StartedDesktopSession};
+use exporters::{ExportRequest, ExportedDto};
 use extras::{
     HistoryDto, ImportAppliedDto, ImportPreviewDto, SaveScriptInput, SaveSnippetInput, ScriptDto,
     SettingsDto, SnippetDto, apply_ssh_config_import, clear_history, delete_script, delete_snippet,
@@ -71,8 +73,7 @@ use host_key::{
     PendingHostKeys, SshHostKeyCheckDto, asks_no_host_key_question, check_host_keys, direct_address,
 };
 use importers::{
-    ImportSourceDto, list_import_sources, pick_directory, pick_import_file, run_import_source,
-    save_text_file,
+    ImportSourceDto, list_import_sources, pick_directory, pick_import_file, save_text_file,
 };
 use inventory::{
     InventorySnapshot, SaveConnectionInput, connection_command_preview, duplicate_connection,
@@ -2142,12 +2143,28 @@ fn accept_ssh_host_key_cmd(
 /// Executes the chosen import source (auto-detected or from a selected file) and merges connections.
 #[tauri::command]
 async fn run_import_source_cmd(
+    vault: State<'_, VaultState>,
     source_id: String,
     file_path: Option<String>,
+    passphrase: Option<SecretString>,
 ) -> Result<ImportAppliedDto, String> {
-    tokio::task::spawn_blocking(move || run_import_source(&source_id, file_path.as_deref()))
-        .await
-        .map_err(|e| format!("Import task failed: {e}"))?
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Box::pin(importers::import_source(
+        &vault, cm, source_id, file_path, passphrase,
+    ))
+    .await
+}
+
+/// Asks where to save connections and writes them there, for another computer or program.
+#[tauri::command]
+async fn export_connections_cmd(
+    vault: State<'_, VaultState>,
+    title: String,
+    request: ExportRequest,
+    passphrase: Option<SecretString>,
+) -> Result<Option<ExportedDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Box::pin(exporters::export(&vault, &cm, request, passphrase, title)).await
 }
 
 /// Removes any askpass or tunnel secret files owned by the current process PID.
@@ -2471,6 +2488,7 @@ pub fn run() {
             check_quick_connect_host_key_cmd,
             accept_ssh_host_key_cmd,
             run_import_source_cmd,
+            export_connections_cmd,
             frontend_ready_cmd,
             startup_problem_cmd,
             quit_app_cmd,

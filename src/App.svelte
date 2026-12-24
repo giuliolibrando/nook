@@ -17,6 +17,7 @@
   import ConnectionModal from "./components/ConnectionModal.svelte";
   import FolderModal from "./components/FolderModal.svelte";
   import GroupModal from "./components/GroupModal.svelte";
+  import ExportModal from "./components/ExportModal.svelte";
   import ImportModal from "./components/ImportModal.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import ConnectionContextMenu from "./components/ConnectionContextMenu.svelte";
@@ -188,6 +189,9 @@
       case "import":
         store.importModalOpen = true;
         break;
+      case "export":
+        store.exportTarget = {};
+        break;
       case "close-tab":
         closeFocusedTab();
         break;
@@ -274,6 +278,9 @@
         return true;
       case "win.import":
         store.importModalOpen = true;
+        return true;
+      case "win.export":
+        store.exportTarget = {};
         return true;
       case "win.settings":
         store.toggleSettings();
@@ -411,6 +418,7 @@
       store.groupModalOpen ||
       store.folderForm !== null ||
       store.importModalOpen ||
+      store.exportTarget !== null ||
       store.commandPaletteOpen ||
       Boolean(store.connectionActionModal) ||
       Boolean(store.tabActionModal) ||
@@ -713,6 +721,7 @@
   <GroupModal />
   <FolderModal />
   <ImportModal />
+  <ExportModal />
   <CommandPalette />
   <ConnectionContextMenu />
   <ConnectionActionModal />

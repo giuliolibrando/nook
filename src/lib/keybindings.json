@@ -27,6 +27,7 @@
         "accels": "<Control><Shift>t|<Control><Alt>t"
       },
       { "action": "win.import", "label": "Import Connections", "accels": "" },
+      { "action": "win.export", "label": "Export Connections", "accels": "" },
       { "action": "win.edit-connection", "label": "Edit Selected Connection", "accels": "<Control>e" },
       { "action": "win.rename-connection", "label": "Rename Selected Connection", "accels": "F2" },
       { "action": "win.move-to-group", "label": "Move Selected Connection", "accels": "<Control>m" },

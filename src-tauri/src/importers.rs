@@ -5,20 +5,25 @@ use std::path::Path;
 use std::process::Command;
 
 use rustconn_core::config::ConfigManager;
-use rustconn_core::export::NativeExport;
+use rustconn_core::export::{
+    EncryptedExportError, EncryptedExportFile, NativeExport, NativeImportError,
+};
 use rustconn_core::import::{
     AnsibleInventoryImporter, AsbruImporter, CsvImporter, ImportResult, ImportSource,
     ImportWarning, LibvirtXmlImporter, MRemoteNgImporter, MobaXtermImporter, PuttyImporter,
     RdmImporter, RdpFileImporter, RemminaImporter, RoyalTsImporter, SecureCrtImporter,
     SshConfigImporter, VirtViewerImporter,
 };
-use rustconn_core::models::{Connection, ConnectionGroup, PasswordSource};
+use rustconn_core::models::{Connection, ConnectionGroup, Credentials, PasswordSource};
+use secrecy::SecretString;
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::config_write::config_write_lock;
 use crate::extras::ImportAppliedDto;
+use crate::folder_source::store_password;
 use crate::inventory::{load_inventory_with_cm, refuse_option_as_destination};
+use crate::vault::{VaultState, load_config};
 
 /// Metadata for one import source card in the Import Connections modal.
 #[derive(Debug, Clone, Serialize)]
@@ -353,13 +358,8 @@ pub(crate) fn pick_directory(title: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// Opens a native OS Save dialog, writes `content` to the chosen path, and returns the saved path
-/// (or `None` if cancelled).
-pub(crate) fn save_text_file(
-    title: &str,
-    default_name: &str,
-    content: &str,
-) -> Result<Option<String>, String> {
+/// Opens a native OS Save dialog and returns the chosen path (or `None` if cancelled).
+pub(crate) fn pick_save_path(title: &str, default_name: &str) -> Result<Option<String>, String> {
     let chosen: Option<String> = {
         #[cfg(target_os = "macos")]
         {
@@ -411,15 +411,18 @@ pub(crate) fn save_text_file(
 
         #[cfg(target_os = "windows")]
         {
+            let extension = default_name.rsplit('.').next().unwrap_or("*");
             let ps = format!(
                 "Add-Type -AssemblyName System.Windows.Forms; \
                  $d = New-Object System.Windows.Forms.SaveFileDialog; \
                  $d.Title = '{}'; \
                  $d.FileName = '{}'; \
-                 $d.Filter = 'JSON files (*.json)|*.json|All files (*.*)|*.*'; \
+                 $d.Filter = '{} files|*.{}|All files (*.*)|*.*'; \
                  if ($d.ShowDialog() -eq 'OK') {{ Write-Output $d.FileName }}",
                 title.replace('\'', "''"),
                 default_name.replace('\'', "''"),
+                extension.to_uppercase(),
+                extension,
             );
             let output = Command::new("powershell")
                 .args(["-NoProfile", "-Command", &ps])
@@ -434,7 +437,16 @@ pub(crate) fn save_text_file(
         }
     };
 
-    let Some(path) = chosen else {
+    Ok(chosen)
+}
+
+/// Asks where to save `content`, writes it there, and returns the path (or `None` if cancelled).
+pub(crate) fn save_text_file(
+    title: &str,
+    default_name: &str,
+    content: &str,
+) -> Result<Option<String>, String> {
+    let Some(path) = pick_save_path(title, default_name)? else {
         return Ok(None);
     };
 
@@ -447,11 +459,25 @@ pub(crate) struct ImportedFile {
     pub(crate) result: ImportResult,
     /// The kinds of data in the file that Nook does not import, as text for the user.
     pub(crate) left_out: Vec<String>,
+    /// Whether the file is an encrypted one of Nook, whose passwords go to the vault.
+    pub(crate) keeps_passwords: bool,
 }
 
+/// What the error of an encrypted file without its passphrase starts with.
+pub(crate) const NEEDS_PASSPHRASE: &str = "ENCRYPTED_EXPORT";
+
+#[cfg(test)]
 pub(crate) fn execute_importer(
     source_id: &str,
     file_path: Option<&Path>,
+) -> Result<ImportedFile, String> {
+    read_source(source_id, file_path, None)
+}
+
+fn read_source(
+    source_id: &str,
+    file_path: Option<&Path>,
+    passphrase: Option<&SecretString>,
 ) -> Result<ImportedFile, String> {
     let require_path = || -> Result<&Path, String> {
         let p = file_path.ok_or_else(|| "Please choose a file to import".to_string())?;
@@ -463,8 +489,25 @@ pub(crate) fn execute_importer(
 
     if source_id == "rustconn_native" {
         let path = require_path()?;
-        let native =
-            NativeExport::from_file(path).map_err(|e| format!("Native import error: {e}"))?;
+        let failed = |e: NativeImportError| format!("Native import error: {e}");
+        let encrypted = EncryptedExportFile::probe(path).map_err(failed)?;
+        let keeps_passwords = encrypted.is_some();
+        let (native, credentials) = match encrypted {
+            Some(file) => {
+                let passphrase = passphrase.ok_or(NEEDS_PASSPHRASE)?;
+                let opened = file.decrypt(passphrase).map_err(|e| match e {
+                    EncryptedExportError::IncorrectPassphrase => {
+                        "The passphrase is not the one of this file".to_string()
+                    }
+                    other => format!("Native import error: {other}"),
+                })?;
+                (opened.export, opened.credentials)
+            }
+            None => (
+                NativeExport::from_file(path).map_err(failed)?,
+                HashMap::new(),
+            ),
+        };
         let left_out = [
             ("templates", native.templates.len()),
             ("clusters", native.clusters.len()),
@@ -479,9 +522,14 @@ pub(crate) fn execute_importer(
         let result = ImportResult {
             connections: native.connections,
             groups: native.groups,
+            credentials,
             ..ImportResult::default()
         };
-        return Ok(ImportedFile { result, left_out });
+        return Ok(ImportedFile {
+            result,
+            left_out,
+            keeps_passwords,
+        });
     }
 
     let result: ImportResult = match source_id {
@@ -509,6 +557,7 @@ pub(crate) fn execute_importer(
     Ok(ImportedFile {
         result,
         left_out: Vec::new(),
+        keeps_passwords: false,
     })
 }
 
@@ -541,6 +590,66 @@ pub(crate) fn run_import_source(
 ) -> Result<ImportAppliedDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     run_import_source_with_cm(&cm, source_id, file_path)
+}
+
+pub(crate) fn run_import_source_with_cm(
+    cm: &ConfigManager,
+    source_id: &str,
+    file_path: Option<&str>,
+) -> Result<ImportAppliedDto, String> {
+    merge_source(cm, source_id, file_path, None).map(|(applied, _)| applied)
+}
+
+/// Imports a source and puts the passwords of an encrypted export in the vault.
+pub(crate) async fn import_source(
+    vault: &VaultState,
+    cm: ConfigManager,
+    source_id: String,
+    file_path: Option<String>,
+    passphrase: Option<SecretString>,
+) -> Result<ImportAppliedDto, String> {
+    let reader = cm.clone();
+    let (mut applied, passwords) = tokio::task::spawn_blocking(move || {
+        merge_source(
+            &reader,
+            &source_id,
+            file_path.as_deref(),
+            passphrase.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Import task failed: {e}"))??;
+
+    let (_, groups, settings) = load_config(&cm)?;
+    for (id, credentials) in passwords {
+        let (name, saved) = if let Some(group) = groups.iter().find(|g| g.id == id) {
+            let saved = store_password(vault, group, &groups, &settings, credentials.password);
+            (group.name.clone(), saved.await)
+        } else if let Some(password) = credentials.password {
+            let conn = applied.inventory.connections.iter();
+            let name = conn.clone().find(|c| c.id == id.to_string());
+            let name = name.map_or_else(String::new, |c| c.name.clone());
+            let saved = vault
+                .store_for_connection_with_cm(
+                    &cm,
+                    &id.to_string(),
+                    credentials.username,
+                    password,
+                    credentials.domain,
+                )
+                .await;
+            (name, saved.map(|_| ()))
+        } else {
+            continue;
+        };
+        if let Err(error) = saved {
+            applied.passwords_not_imported += 1;
+            applied
+                .issues
+                .push(format!("The password of \"{name}\" was not saved: {error}"));
+        }
+    }
+    Ok(applied)
 }
 
 /// Finds the group each imported group stands for: the one with its id, else the one at the same
@@ -592,7 +701,7 @@ fn match_groups(
 }
 
 /// Keeps the groups that hold one of `connections`, at any depth.
-fn keep_used_groups(groups: &mut Vec<ConnectionGroup>, connections: &[Connection]) {
+pub(crate) fn keep_used_groups(groups: &mut Vec<ConnectionGroup>, connections: &[Connection]) {
     let mut used = HashSet::new();
     for conn in connections {
         let mut current = conn.group_id;
@@ -681,11 +790,24 @@ fn put_in_fallback_group(result: &mut ImportResult, source_id: &str, existing: &
     }
 }
 
-pub(crate) fn run_import_source_with_cm(
+/// What the source has that could not be read.
+fn problems_of(result: &ImportResult) -> Vec<String> {
+    let errors = result.errors.iter().map(ToString::to_string);
+    let skipped = result.skipped.iter();
+    errors
+        .chain(skipped.map(|s| format!("Skipped {}: {}", s.identifier, s.reason)))
+        .collect()
+}
+
+/// The passwords that still have to go to the vault, by the connection or group they are of.
+type LeftPasswords = Vec<(Uuid, Credentials)>;
+
+fn merge_source(
     cm: &ConfigManager,
     source_id: &str,
     file_path: Option<&str>,
-) -> Result<ImportAppliedDto, String> {
+    passphrase: Option<&SecretString>,
+) -> Result<(ImportAppliedDto, LeftPasswords), String> {
     let path_opt = file_path
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -693,16 +815,11 @@ pub(crate) fn run_import_source_with_cm(
     let ImportedFile {
         mut result,
         left_out,
-    } = execute_importer(source_id, path_opt)?;
+        keeps_passwords,
+    } = read_source(source_id, path_opt, passphrase)?;
     let mut issues = left_out;
     let mut error_count = result.errors.len();
-    issues.extend(result.errors.iter().map(ToString::to_string));
-    issues.extend(
-        result
-            .skipped
-            .iter()
-            .map(|s| format!("Skipped {}: {}", s.identifier, s.reason)),
-    );
+    issues.extend(problems_of(&result));
 
     let _lock = config_write_lock();
     let mut existing_conns = cm
@@ -749,11 +866,8 @@ pub(crate) fn run_import_source_with_cm(
         match_groups(std::mem::take(&mut result.groups), &existing_groups);
     for conn in &mut result.connections {
         conn.group_id = conn.group_id.and_then(|id| {
-            let is_known = || existing_groups.iter().any(|g| g.id == id);
-            group_ids
-                .get(&id)
-                .copied()
-                .or_else(|| is_known().then_some(id))
+            let known = existing_groups.iter().any(|g| g.id == id).then_some(id);
+            group_ids.get(&id).copied().or(known)
         });
     }
     result.groups = new_groups;
@@ -763,7 +877,17 @@ pub(crate) fn run_import_source_with_cm(
     }
 
     link_jump_hosts(&mut result, &final_ids, &existing_conns);
-    let passwords_not_imported = ask_for_passwords(&mut result);
+    let (passwords_not_imported, passwords) = if keeps_passwords {
+        let added = |id: &Uuid| {
+            result.connections.iter().any(|c| c.id == *id)
+                || result.groups.iter().any(|g| g.id == *id)
+        };
+        let credentials = std::mem::take(&mut result.credentials);
+        let passwords = credentials.into_iter().filter(|(id, _)| added(id));
+        (0, passwords.collect())
+    } else {
+        (ask_for_passwords(&mut result), Vec::new())
+    };
     issues.extend(result.warnings.iter().map(ToString::to_string));
 
     let imported_count = result.connections.len();
@@ -780,7 +904,7 @@ pub(crate) fn run_import_source_with_cm(
             .map_err(|e| format!("Failed to save imported connections: {e}"))?;
     }
 
-    Ok(ImportAppliedDto {
+    let applied = ImportAppliedDto {
         imported_count,
         skipped_duplicates,
         passwords_not_imported,
@@ -789,7 +913,8 @@ pub(crate) fn run_import_source_with_cm(
         error_count,
         issues,
         inventory: load_inventory_with_cm(cm)?,
-    })
+    };
+    Ok((applied, passwords))
 }
 
 #[cfg(test)]

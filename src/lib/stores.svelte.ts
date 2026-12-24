@@ -136,6 +136,8 @@ import {
 } from "./shortcuts";
 
 /** Starts the error of an edit that can be repeated with `force` (`BLOCKED` in vault_move.rs). */
+/** The error of an encrypted export that is opened without its passphrase. */
+const ENCRYPTED_EXPORT = "ENCRYPTED_EXPORT";
 const VAULT_MOVE_BLOCKED = "vault-move-blocked: ";
 const WORKSPACES_STORAGE_KEY = "nook.workspaces.v1";
 
@@ -251,6 +253,8 @@ class NookStore {
   quickConnectOpen = $state(false);
   commandPaletteOpen = $state(false);
   importModalOpen = $state(false);
+  /** What the export window exports; everything when it is empty. */
+  exportTarget = $state<{ groupId?: string; connectionIds?: string[] } | null>(null);
   groupModalOpen = $state(false);
   groupModalInitialParentId = $state<string | null>(null);
   editingGroup = $state<GroupDto | null>(null);
@@ -1631,9 +1635,10 @@ class NookStore {
     sourceId: string,
     sourceName: string,
     filePath: string | null = null,
-  ): Promise<ImportAppliedDto | null> {
+    passphrase: string | null = null,
+  ): Promise<ImportAppliedDto | "needs_passphrase" | null> {
     try {
-      const res = await runImportSource(sourceId, filePath);
+      const res = await runImportSource(sourceId, filePath, passphrase);
       this.applyInventory(res.inventory);
       const dupText =
         res.skipped_duplicates > 0 ? tr(" ({skipped_duplicates} duplicates skipped)", { skipped_duplicates: res.skipped_duplicates }) : "";
@@ -1644,6 +1649,7 @@ class NookStore {
       );
       return res;
     } catch (err) {
+      if (err instanceof BackendError && err.source === ENCRYPTED_EXPORT) return "needs_passphrase";
       this.showToast(err instanceof Error ? err.message : String(err), "error");
       return null;
     }

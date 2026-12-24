@@ -65,6 +65,13 @@
         run: () => (store.importModalOpen = true),
       },
       {
+        id: "cmd-export",
+        label: tr("Export Connections"),
+        detail: tr("Save connections to a file for another computer or program"),
+        badge: tr("Action"),
+        run: () => (store.exportTarget = {}),
+      },
+      {
         id: "cmd-settings",
         label: tr("Open Settings"),
         detail: tr("Configure terminal font, cursor, and network"),

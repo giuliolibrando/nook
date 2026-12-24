@@ -628,3 +628,141 @@ async fn a_connection_logs_in_with_the_login_of_its_group() {
     }
     assert!(f.keyring.entries.lock().expect("entries").is_empty());
 }
+
+/// Everything goes from one computer to another in an encrypted file, and nothing without its
+/// passphrase.
+#[tokio::test]
+async fn an_encrypted_export_carries_the_passwords() {
+    use rustconn_core::export::ExportFormat;
+
+    use crate::exporters::{ExportRequest, export_to};
+    use crate::importers::{NEEDS_PASSPHRASE, import_source};
+
+    let mut prod = ConnectionGroup::new("Prod".to_string());
+    prod.username = Some("deploy".to_string());
+    prod.password_source = Some(PasswordSource::Vault);
+    let other = ConnectionGroup::new("Other".to_string());
+    let web = ssh("web", Some(&prod));
+    let old = Fixture::keyring(
+        &[web.clone(), ssh("elsewhere", Some(&other))],
+        &[prod.clone(), other],
+    );
+    old.store(&web, "web-pw").await.expect("store");
+    let settings = old.cm.load_settings().expect("settings");
+    let groups = old.cm.load_groups().expect("groups");
+    let password = Some(SecretString::from("group-pw".to_string()));
+    crate::folder_source::store_password(&old.vault, &prod, &groups, &settings, password)
+        .await
+        .expect("group password");
+
+    let secret = |text: &str| Some(SecretString::from(text.to_string()));
+    let request = ExportRequest {
+        format: ExportFormat::Native,
+        group_id: Some(prod.id),
+        connection_ids: None,
+    };
+    let file = old.dir.join("out.rcn");
+    let done = export_to(
+        &old.vault,
+        &old.cm,
+        &request,
+        secret("correct horse"),
+        file.clone(),
+    )
+    .await
+    .expect("export");
+    assert_eq!((done.exported, done.issues), (1, Vec::<String>::new()));
+    let text = std::fs::read_to_string(&file).expect("file");
+    for private in ["web-pw", "group-pw", "deploy", "Prod"] {
+        assert!(!text.contains(private), "{private} is readable");
+    }
+
+    let new = Fixture::keyring(&[], &[]);
+    let import = |passphrase| {
+        import_source(
+            &new.vault,
+            new.cm.clone(),
+            "rustconn_native".to_string(),
+            Some(file.display().to_string()),
+            passphrase,
+        )
+    };
+    let refused = import(None).await.expect_err("no passphrase");
+    assert_eq!(refused, NEEDS_PASSPHRASE);
+    assert!(import(secret("wrong horse")).await.is_err());
+    assert!(new.cm.load_connections().expect("connections").is_empty());
+
+    let applied = import(secret("correct horse")).await.expect("import");
+    assert_eq!(
+        (applied.imported_count, applied.passwords_not_imported),
+        (1, 0)
+    );
+    assert_eq!(applied.issues, Vec::<String>::new());
+    assert_eq!(new.password(&web).await.as_deref(), Some("web-pw"));
+    let groups = new.cm.load_groups().expect("groups");
+    assert_eq!(groups.len(), 1, "only the chosen group");
+    let mut heir = ssh("heir", Some(&groups[0]));
+    heir.password_source = PasswordSource::Inherit;
+    let inherited = new
+        .vault
+        .resolve_for_connection(&heir, &groups, &settings)
+        .await
+        .expect("resolve")
+        .expect("credentials");
+    assert_eq!(inherited.expose_password(), Some("group-pw"));
+}
+
+/// A file for another program has the login that a connection takes from its group, and Nook
+/// reads its own files back.
+#[tokio::test]
+async fn exports_for_other_programs_can_be_read_back() {
+    use rustconn_core::export::ExportFormat;
+
+    use crate::exporters::{ExportRequest, export_to};
+    use crate::importers::execute_importer;
+
+    let mut group = ConnectionGroup::new("Prod".to_string());
+    group.username = Some("deploy".to_string());
+    let mut conn = ssh("web", Some(&group));
+    conn.username = None;
+    let f = Fixture::keyring(std::slice::from_ref(&conn), &[group]);
+    for (format, importer) in [
+        (ExportFormat::SshConfig, "ssh_config_file"),
+        (ExportFormat::Csv, "csv_file"),
+        (ExportFormat::Ansible, "ansible_file"),
+        (ExportFormat::Asbru, "asbru_file"),
+        (ExportFormat::MobaXterm, "mobaxterm_file"),
+        (ExportFormat::RoyalTs, "royalts_file"),
+        (ExportFormat::Native, "rustconn_native"),
+    ] {
+        let request = ExportRequest {
+            format,
+            group_id: None,
+            connection_ids: Some(vec![conn.id]),
+        };
+        let file = f.dir.join(format!("out.{}", format.file_extension()));
+        let done = export_to(&f.vault, &f.cm, &request, None, file.clone())
+            .await
+            .expect("export");
+        assert_eq!((done.exported, done.skipped), (1, 0), "{format}");
+        let read = execute_importer(importer, Some(&file))
+            .unwrap_or_else(|e| panic!("{format}: {e}"))
+            .result
+            .connections;
+        assert_eq!(read.len(), 1, "{format}");
+        assert_eq!(read[0].host, conn.host, "{format}");
+        if format != ExportFormat::Native {
+            assert_eq!(read[0].username.as_deref(), Some("deploy"), "{format}");
+        }
+    }
+
+    let rdp = ExportRequest {
+        format: ExportFormat::RdpFile,
+        group_id: None,
+        connection_ids: None,
+    };
+    let folder = f.dir.join("rdp");
+    let nothing = export_to(&f.vault, &f.cm, &rdp, None, folder.clone()).await;
+    assert!(nothing.is_err());
+    assert!(!folder.exists(), "no empty folder is left");
+}

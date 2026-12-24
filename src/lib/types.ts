@@ -17,6 +17,32 @@ export interface GroupDto {
   dynamic_last_error: string | null;
 }
 
+export type ExportFormat =
+  | "ansible"
+  | "ssh_config"
+  | "remmina"
+  | "asbru"
+  | "native"
+  | "royal_ts"
+  | "moba_xterm"
+  | "csv"
+  | "secure_crt"
+  | "rdp_file";
+
+/** With neither a group nor connections it is all of them. */
+export interface ExportRequest {
+  format: ExportFormat;
+  group_id: string | null;
+  connection_ids: string[] | null;
+}
+
+export interface ExportedDto {
+  path: string;
+  exported: number;
+  skipped: number;
+  issues: string[];
+}
+
 export interface GroupLoginDto {
   username: string | null;
   domain: string | null;

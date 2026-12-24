@@ -27,6 +27,7 @@ const FILE_ITEMS: &[(&str, &str, &str)] = &[
     ("new-shell", "New Local Shell", "win.local-shell"),
     ("", "", ""),
     ("import", "Import Connections…", "win.import"),
+    ("export", "Export Connections…", "win.export"),
     ("", "", ""),
     ("close-tab", "Close Tab", "win.close-tab"),
 ];

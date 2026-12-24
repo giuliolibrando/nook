@@ -130,6 +130,20 @@
       </svg>
       <span class="lbl">{tr("Move to Group…")}</span>
     </button>
+    <button
+      type="button"
+      class="ctx-item"
+      onclick={() => {
+        const connectionIds = several.map((c) => c.id);
+        close();
+        store.exportTarget = { connectionIds };
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <path d="M8 10V2.8M5.2 5.4 8 2.6l2.8 2.8M3 9.8v2.4a1.2 1.2 0 0 0 1.2 1.2h7.6a1.2 1.2 0 0 0 1.2-1.2V9.8" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span class="lbl">{tr("Export…")}</span>
+    </button>
 
     <div class="ctx-sep"></div>
 

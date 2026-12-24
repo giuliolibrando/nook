@@ -13,6 +13,9 @@
   let manualPath = $state("");
   let searchEl = $state<HTMLInputElement | null>(null);
   /** Shown instead of the sources when an import left something out. */
+  /** The encrypted file that waits for its passphrase. */
+  let locked = $state<string | null>(null);
+  let passphrase = $state("");
   let report = $state<ImportAppliedDto | null>(null);
 
   const reportCounts = $derived<[string, number][]>(
@@ -49,6 +52,8 @@
     manualPathOpen = false;
     manualPath = "";
     report = null;
+    locked = null;
+    passphrase = "";
     loading = true;
     void listImportSources()
       .then((list) => {
@@ -72,7 +77,7 @@
 
   async function executeSelected(): Promise<void> {
     const src = selectedSource;
-    if (!src || busy) return;
+    if (!src || busy || (locked && !passphrase)) return;
     if (!src.available) {
       store.showToast(tr("{name} was not detected automatically on this system", { name: src.name }), "error");
       return;
@@ -82,7 +87,9 @@
     try {
       let chosenPath: string | null = null;
       if (src.requires_file) {
-        if (manualPathOpen && manualPath.trim()) {
+        if (locked) {
+          chosenPath = locked;
+        } else if (manualPathOpen && manualPath.trim()) {
           chosenPath = manualPath.trim();
         } else {
           chosenPath = await pickImportFile(tr("Import from {name}", { name: src.name }), src.extensions);
@@ -93,8 +100,10 @@
         }
       }
 
-      const done = await store.runConnectionImport(src.id, src.name, chosenPath);
-      if (done && (done.passwords_not_imported > 0 || done.issues.length > 0)) {
+      const done = await store.runConnectionImport(src.id, src.name, chosenPath, locked ? passphrase : null);
+      if (done === "needs_passphrase") {
+        locked = chosenPath;
+      } else if (done && (done.passwords_not_imported > 0 || done.issues.length > 0)) {
         report = done;
       } else if (done) {
         close();
@@ -113,7 +122,7 @@
       close();
       return;
     }
-    if (report || filteredSources.length === 0) return;
+    if (report || locked || filteredSources.length === 0) return;
 
     const currentIdx = Math.max(
       0,
@@ -185,6 +194,36 @@
           <div class="foot-left"></div>
           <div class="foot-right">
             <button type="button" class="btn-import" onclick={close}>{tr("Done")}</button>
+          </div>
+        </footer>
+      {:else if locked}
+        <form
+          class="imp-body"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void executeSelected();
+          }}
+        >
+          <p class="report-note">
+            {tr("This file is encrypted. Enter the passphrase chosen when it was exported; its passwords go to your vault.")}
+          </p>
+          <div class="manual-row">
+            <!-- svelte-ignore a11y_autofocus -->
+            <input type="password" autofocus autocomplete="off" aria-label={tr("Passphrase")} bind:value={passphrase} />
+          </div>
+        </form>
+        <footer class="imp-footer">
+          <div class="foot-left"></div>
+          <div class="foot-right">
+            <button type="button" class="btn-cancel" onclick={close}>{tr("Cancel")}</button>
+            <button
+              type="button"
+              class="btn-import"
+              disabled={busy || !passphrase}
+              onclick={() => void executeSelected()}
+            >
+              {busy ? tr("Importing…") : tr("Import Now")}
+            </button>
           </div>
         </footer>
       {:else}

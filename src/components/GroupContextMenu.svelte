@@ -134,6 +134,23 @@
       <span>{isExpanded ? tr("Collapse Group") : tr("Expand Group")}</span>
     </button>
 
+    {#if !group.cluster}
+      <button
+        type="button"
+        class="gctx-item"
+        onclick={() => {
+          const groupId = group.id;
+          close();
+          store.exportTarget = { groupId };
+        }}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+          <path d="M8 10V2.8M5.2 5.4 8 2.6l2.8 2.8M3 9.8v2.4a1.2 1.2 0 0 0 1.2 1.2h7.6a1.2 1.2 0 0 0 1.2-1.2V9.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>{tr("Export…")}</span>
+      </button>
+    {/if}
+
     <div class="gctx-sep"></div>
 
     <button

@@ -1170,13 +1170,19 @@ fn own_or_inherited(
     None
 }
 
-fn resolve_username(connection: &Connection, groups: &[ConnectionGroup]) -> Option<String> {
+pub(crate) fn resolve_username(
+    connection: &Connection,
+    groups: &[ConnectionGroup],
+) -> Option<String> {
     own_or_inherited(connection.username.as_ref(), connection, groups, |g| {
         g.username.as_ref()
     })
 }
 
-fn resolve_domain(connection: &Connection, groups: &[ConnectionGroup]) -> Option<String> {
+pub(crate) fn resolve_domain(
+    connection: &Connection,
+    groups: &[ConnectionGroup],
+) -> Option<String> {
     own_or_inherited(connection.domain.as_ref(), connection, groups, |g| {
         g.domain.as_ref()
     })

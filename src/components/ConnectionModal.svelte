@@ -559,13 +559,14 @@
         });
     } else {
       const init = store.newConnectionInitialProtocol;
-      draft = {
-        ...createEmptyConnectionDetail(init?.id ?? "ssh", init?.port ?? 22),
-        group_id: store.newConnectionInitialGroupId,
-      };
       const inGroup = store.newConnectionInitialGroupId;
       // The form must not start again when the groups change while it is open.
-      if (untrack(() => store.inheritedLogin(inGroup).has_password)) draft.password_source = "inherit";
+      const groupHasPassword = untrack(() => store.inheritedLogin(inGroup).has_password);
+      draft = {
+        ...createEmptyConnectionDetail(init?.id ?? "ssh", init?.port ?? 22),
+        group_id: inGroup,
+        password_source: groupHasPassword ? "inherit" : "prompt",
+      };
       if (init?.id === "kubernetes") cluster = createEmptyCluster();
     }
   });
