@@ -257,6 +257,138 @@ fn spawn_local_shell(
     pty.spawn_local_shell(&app, cols, rows)
 }
 
+/// Strips `-J <jump>` / `-o ProxyJump=...` from OpenSSH argv when replacing with an isolated
+/// nested `ProxyCommand`.
+fn strip_proxy_jump_args(args: &mut Vec<String>) {
+    let mut cleaned = Vec::with_capacity(args.len());
+    let mut skip_next = false;
+    for (idx, arg) in args.iter().enumerate() {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == "-J" {
+            skip_next = true;
+            continue;
+        }
+        if arg == "-o"
+            && args
+                .get(idx + 1)
+                .is_some_and(|next| next.starts_with("ProxyJump="))
+        {
+            skip_next = true;
+            continue;
+        }
+        if arg.starts_with("ProxyJump=") {
+            continue;
+        }
+        cleaned.push(arg.clone());
+    }
+    *args = cleaned;
+}
+
+/// Resolves target and jump-host vault credentials and rewrites `-J` into an isolated nested
+/// `ProxyCommand` whenever jump-host key/password isolation is required so target credentials can
+/// never leak to a jump host and jump-host keys/passwords are honored.
+pub(crate) async fn prepare_ssh_askpass_and_proxy(
+    launch: &mut inventory::LaunchCommand,
+    vault: &VaultState,
+) -> Result<(Vec<zeroize::Zeroizing<String>>, Vec<std::path::PathBuf>), String> {
+    if !launch.supports_ssh_askpass {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let Some((conn, groups, settings)) = launch.vault_context.clone() else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+
+    let target_password = vault
+        .resolve_for_connection(&conn, &groups, &settings)
+        .await?
+        .and_then(|c| c.password);
+
+    let mut jump_passwords: Vec<(AskpassSlot, SecretString)> = Vec::new();
+    let mut hop_scripts: Vec<Option<std::path::PathBuf>> = Vec::new();
+
+    if let Some(ref jump_ctx) = launch.jump_context {
+        for (idx, hop_opt) in jump_ctx.hop_connections.iter().enumerate() {
+            let hop_pw = if let Some(hop_conn) = hop_opt {
+                vault
+                    .resolve_for_connection(hop_conn, &groups, &settings)
+                    .await?
+                    .and_then(|c| c.password)
+            } else {
+                None
+            };
+            if let Some(pw) = hop_pw {
+                let slot = AskpassSlot::JumpHost(idx);
+                match ssh_askpass::helper_script(slot) {
+                    Ok(script) => {
+                        jump_passwords.push((slot, pw));
+                        hop_scripts.push(Some(script));
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, hop = idx, "Failed to prepare jump-host SSH_ASKPASS script");
+                        hop_scripts.push(None);
+                    }
+                }
+            } else {
+                hop_scripts.push(None);
+            }
+        }
+
+        let any_hop_key = jump_ctx.hop_identity_files.iter().any(Option::is_some);
+        let needs_proxy_isolation =
+            !jump_passwords.is_empty() || any_hop_key || target_password.is_some();
+
+        if needs_proxy_isolation && !jump_ctx.chain.is_empty() {
+            strip_proxy_jump_args(&mut launch.args);
+            let hop_refs: Vec<&str> = jump_ctx.chain.hops.iter().map(String::as_str).collect();
+            let script_refs: Vec<Option<&std::path::Path>> =
+                hop_scripts.iter().map(|p| p.as_deref()).collect();
+            let hop_key_str = jump_ctx
+                .hop_identity_files
+                .iter()
+                .flatten()
+                .next()
+                .map(|p| p.display().to_string());
+            let proxy_cmd = rustconn_core::ssh_tunnel::build_nested_proxy_command_with_askpass(
+                &hop_refs,
+                hop_key_str.as_deref(),
+                None,
+                rustconn_core::ssh_tunnel::HopHostKeys::UserConfig,
+                &script_refs,
+                0,
+                hop_refs.len(),
+            );
+            launch.args.insert(0, format!("ProxyCommand={proxy_cmd}"));
+            launch.args.insert(0, "-o".to_string());
+        }
+    }
+
+    let target_script = if target_password.is_some() {
+        match ssh_askpass::helper_script(AskpassSlot::Target) {
+            Ok(script) => Some(script),
+            Err(err) => {
+                tracing::warn!(%err, "Failed to prepare target SSH_ASKPASS helper script");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let target_pair = match (&target_password, &target_script) {
+        (Some(pw), Some(script)) => Some((pw, script.as_path())),
+        _ => None,
+    };
+
+    if jump_passwords.is_empty() && target_pair.is_none() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+
+    Ok(ssh_askpass::child_env(&jump_passwords, target_pair))
+}
+
 /// Spawns a saved connection (SSH / SFTP / Telnet / MOSH) inside a PTY using `rustconn-core`,
 /// wiring vault credentials through `SSH_ASKPASS` when available.
 #[tauri::command]
@@ -268,7 +400,7 @@ async fn spawn_connection(
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedSession, String> {
-    let launch = resolve_connection_launch(&connection_id)?;
+    let mut launch = resolve_connection_launch(&connection_id)?;
 
     if let Some((ref conn, _, ref settings)) = launch.vault_context {
         let uses_proxy_jump = launch
@@ -301,29 +433,7 @@ async fn spawn_connection(
         }
     }
 
-    let mut secret_env = Vec::new();
-    let mut cleanup_paths = Vec::new();
-
-    if launch.supports_ssh_askpass
-        && let Some((conn, groups, settings)) = launch.vault_context
-    {
-        let creds_opt = vault
-            .resolve_for_connection(&conn, &groups, &settings)
-            .await?;
-        if let Some(password) = creds_opt.and_then(|c| c.password) {
-            match ssh_askpass::helper_script(AskpassSlot::Target) {
-                Ok(script) => {
-                    let (env_entries, paths) =
-                        ssh_askpass::child_env(&[], Some((&password, &script)));
-                    secret_env = env_entries;
-                    cleanup_paths = paths;
-                }
-                Err(err) => {
-                    tracing::warn!(%err, "Failed to prepare SSH_ASKPASS helper script");
-                }
-            }
-        }
-    }
+    let (secret_env, cleanup_paths) = prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
 
     let log_config = build_session_log_config(&launch.title);
     let spawned = pty.spawn_command_with_log(
@@ -1264,31 +1374,9 @@ async fn spawn_connection_tool_cmd(
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedSession, String> {
-    let launch = resolve_connection_tool_launch(&connection_id, &tool_kind, arg.as_deref())?;
+    let mut launch = resolve_connection_tool_launch(&connection_id, &tool_kind, arg.as_deref())?;
 
-    let mut secret_env = Vec::new();
-    let mut cleanup_paths = Vec::new();
-
-    if launch.supports_ssh_askpass
-        && let Some((conn, groups, settings)) = launch.vault_context
-    {
-        let creds_opt = vault
-            .resolve_for_connection(&conn, &groups, &settings)
-            .await?;
-        if let Some(password) = creds_opt.and_then(|c| c.password) {
-            match ssh_askpass::helper_script(AskpassSlot::Target) {
-                Ok(script) => {
-                    let (env_entries, paths) =
-                        ssh_askpass::child_env(&[], Some((&password, &script)));
-                    secret_env = env_entries;
-                    cleanup_paths = paths;
-                }
-                Err(err) => {
-                    tracing::warn!(%err, "Failed to prepare SSH_ASKPASS helper script");
-                }
-            }
-        }
-    }
+    let (secret_env, cleanup_paths) = prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
 
     pty.spawn_command(
         &app,

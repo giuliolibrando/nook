@@ -1502,3 +1502,135 @@ async fn wrong_portable_vault_passphrase_is_rejected_and_not_cached() {
         .expect("correct passphrase must unlock");
     assert!(status_after_right.portable_unlocked);
 }
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end jump-host credential isolation test sets up vault, jump host, target, and verifies env"
+)]
+#[tokio::test]
+async fn jump_host_and_target_credentials_are_strictly_isolated() {
+    use rustconn_core::config::SecretBackendType;
+    use rustconn_core::models::PasswordSource;
+    use secrecy::SecretString;
+
+    let tmp = TempConfigDir::new("p0_13_jump_host_isolation");
+    let store_path = tmp.path.join("portable.enc");
+
+    let mut settings = tmp.cm.load_settings().unwrap_or_default();
+    settings.secrets.preferred_backend = SecretBackendType::PortableEncryptedFile;
+    settings.secrets.portable_file_path = Some(store_path);
+    tmp.cm.save_settings(&settings).expect("save settings");
+
+    // 1. Create jump host connection with its own SSH key + vault password.
+    let mut jump_detail = sample_full_ssh_detail("Bastion", "10.99.0.1", None);
+    jump_detail.port = 2222;
+    jump_detail.username = Some("jumpuser".to_string());
+    jump_detail.ssh_proxy_jump = None;
+    jump_detail.ssh_key_path = Some("/tmp/bastion_id_ed25519".to_string());
+    jump_detail.password_source = "vault".to_string();
+    jump_detail.offer_as_jump_host = true;
+    let jump_saved = save_connection_detail_with_cm(&tmp.cm, jump_detail).expect("save jump");
+
+    // 2. Create target connection referencing the jump host, with its own distinct vault password.
+    let mut target_detail = sample_full_ssh_detail("InternalHost", "10.0.1.50", None);
+    target_detail.username = Some("targetuser".to_string());
+    target_detail.ssh_proxy_jump = None;
+    target_detail.ssh_jump_host_id = Some(jump_saved.connection_id.clone());
+    target_detail.password_source = "vault".to_string();
+    let target_saved = save_connection_detail_with_cm(&tmp.cm, target_detail).expect("save target");
+
+    // Unlock portable vault and store distinct passwords for jump host and target via VaultState.
+    let vault = VaultState::new();
+    vault
+        .unlock_backend_with_cm(
+            &tmp.cm,
+            "portable_encrypted_file",
+            SecretString::from("vault-pass-13".to_string()),
+            false,
+        )
+        .await
+        .expect("unlock vault");
+
+    vault
+        .store_for_connection_with_cm(
+            &tmp.cm,
+            &jump_saved.connection_id,
+            Some("jumpuser".to_string()),
+            SecretString::from("JUMP_ONLY_SECRET".to_string()),
+            None,
+        )
+        .await
+        .expect("store jump secret");
+    vault
+        .store_for_connection_with_cm(
+            &tmp.cm,
+            &target_saved.connection_id,
+            Some("targetuser".to_string()),
+            SecretString::from("TARGET_ONLY_SECRET".to_string()),
+            None,
+        )
+        .await
+        .expect("store target secret");
+
+    // Verify connections have PasswordSource::Vault persisted.
+    let loaded = tmp.cm.load_connections().expect("load connections");
+    assert!(
+        loaded
+            .iter()
+            .all(|c| matches!(c.password_source, PasswordSource::Vault))
+    );
+
+    let mut launch = resolve_connection_launch_with_cm(&tmp.cm, &target_saved.connection_id)
+        .expect("resolve target launch");
+    let (secret_env, cleanup_paths) = crate::prepare_ssh_askpass_and_proxy(&mut launch, &vault)
+        .await
+        .expect("prepare askpass and proxy");
+
+    // -J must be replaced by an isolated ProxyCommand carrying the jump host's key and clearing _RC_TGT_PW_FILE.
+    assert!(
+        !launch.args.iter().any(|a| a == "-J"),
+        "raw -J must be replaced by isolated ProxyCommand: {:?}",
+        launch.args
+    );
+    let proxy_arg = launch
+        .args
+        .iter()
+        .find(|a| a.starts_with("ProxyCommand="))
+        .expect("ProxyCommand option must be present");
+    assert!(
+        proxy_arg.contains("_RC_TGT_PW_FILE="),
+        "ProxyCommand must clear target password env var: {proxy_arg}"
+    );
+    assert!(
+        proxy_arg.contains("/tmp/bastion_id_ed25519") && proxy_arg.contains("IdentitiesOnly=yes"),
+        "ProxyCommand must pass jump host identity file: {proxy_arg}"
+    );
+    assert!(
+        proxy_arg.contains("jumpuser@10.99.0.1") && proxy_arg.contains("-p 2222"),
+        "ProxyCommand must include jump host user, host, and port: {proxy_arg}"
+    );
+
+    // Jump host and target secret files must exist and hold strictly their own passwords.
+    let jh_file = secret_env
+        .iter()
+        .find_map(|e| e.strip_prefix("_RC_JH_PW_FILE="))
+        .expect("_RC_JH_PW_FILE must be set");
+    let tgt_file = secret_env
+        .iter()
+        .find_map(|e| e.strip_prefix("_RC_TGT_PW_FILE="))
+        .expect("_RC_TGT_PW_FILE must be set");
+    assert_ne!(jh_file, tgt_file);
+    assert_eq!(
+        fs::read_to_string(jh_file).expect("read jh secret"),
+        "JUMP_ONLY_SECRET"
+    );
+    assert_eq!(
+        fs::read_to_string(tgt_file).expect("read tgt secret"),
+        "TARGET_ONLY_SECRET"
+    );
+
+    // Clean up test secret files.
+    for path in cleanup_paths {
+        let _ = fs::remove_file(path);
+    }
+}

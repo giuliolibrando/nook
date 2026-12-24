@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use rustconn_core::config::{AppSettings, ConfigManager};
-use rustconn_core::connection::resolve_proxy_jump_value;
 use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
+use rustconn_core::connection::{JumpChain, resolve_jump_chain, resolve_proxy_jump_value};
 use rustconn_core::models::{
     Connection, ConnectionGroup, ConnectionHistoryEntry, KubernetesConfig, MoshConfig,
     ProtocolConfig, ProtocolType, RdpConfig, SerialConfig, SpiceConfig, SshConfig, SshKeySource,
@@ -114,6 +114,13 @@ const fn default_true() -> bool {
     true
 }
 
+/// Resolved jump-host chain and per-hop metadata for isolated SSH key & askpass wiring.
+pub(crate) struct JumpLaunchContext {
+    pub(crate) chain: JumpChain,
+    pub(crate) hop_connections: Vec<Option<Connection>>,
+    pub(crate) hop_identity_files: Vec<Option<PathBuf>>,
+}
+
 /// Resolved command and environment to spawn in a PTY session.
 pub(crate) struct LaunchCommand {
     pub(crate) title: String,
@@ -123,6 +130,7 @@ pub(crate) struct LaunchCommand {
     pub(crate) history_entry: Option<ConnectionHistoryEntry>,
     pub(crate) supports_ssh_askpass: bool,
     pub(crate) vault_context: Option<(Connection, Vec<ConnectionGroup>, AppSettings)>,
+    pub(crate) jump_context: Option<JumpLaunchContext>,
 }
 
 /// Returns the current platform identifier for frontend chrome adjustments.
@@ -948,6 +956,7 @@ pub(crate) fn resolve_connection_tool_launch_with_cm(
                 history_entry: None,
                 supports_ssh_askpass: true,
                 vault_context: launch.vault_context,
+                jump_context: launch.jump_context,
             })
         }
         "browser_tunnel" => {
@@ -1115,6 +1124,7 @@ fn resolve_connection_launch_internal(
                 history_entry: Some(history_entry),
                 supports_ssh_askpass: true,
                 vault_context: Some((connection.clone(), groups, settings)),
+                jump_context: None,
             })
         }
         ProtocolType::Telnet
@@ -1157,6 +1167,8 @@ fn build_sftp_launch(
         None => connection.host.clone(),
     };
     args.push(dest);
+    let jump_context =
+        build_jump_launch_context(connection, connections, groups, &settings.network);
     LaunchCommand {
         title: format!("SFTP: {}", connection.name),
         program: "sftp".to_string(),
@@ -1165,6 +1177,7 @@ fn build_sftp_launch(
         history_entry: Some(history_entry),
         supports_ssh_askpass: true,
         vault_context: Some((connection.clone(), groups.to_vec(), settings.clone())),
+        jump_context,
     }
 }
 
@@ -1248,6 +1261,7 @@ fn build_cli_protocol_launch(
         history_entry: Some(history_entry),
         supports_ssh_askpass: false,
         vault_context: None,
+        jump_context: None,
     })
 }
 
@@ -1268,6 +1282,36 @@ fn split_command_tokens(
         .split_first()
         .ok_or_else(|| format!("Empty {fallback_prog} command"))?;
     Ok((program.clone(), args.to_vec()))
+}
+
+fn build_jump_launch_context(
+    connection: &Connection,
+    connections: &[Connection],
+    groups: &[ConnectionGroup],
+    network: &rustconn_core::config::NetworkSettings,
+) -> Option<JumpLaunchContext> {
+    let chain = resolve_jump_chain(connection, connections, groups, network);
+    if chain.is_empty() {
+        return None;
+    }
+    let hop_connections: Vec<Option<Connection>> = chain
+        .hop_ids
+        .iter()
+        .map(|opt_id| opt_id.and_then(|id| connections.iter().find(|c| c.id == id).cloned()))
+        .collect();
+    let hop_identity_files: Vec<Option<PathBuf>> = hop_connections
+        .iter()
+        .map(|opt_conn| {
+            opt_conn
+                .as_ref()
+                .and_then(|c| resolve_ssh_key_path(c, groups))
+        })
+        .collect();
+    Some(JumpLaunchContext {
+        chain,
+        hop_connections,
+        hop_identity_files,
+    })
 }
 
 fn build_ssh_launch(
@@ -1347,6 +1391,8 @@ fn build_ssh_launch(
         env.insert("SSH_AUTH_SOCK".to_string(), sock);
     }
 
+    let jump_context =
+        build_jump_launch_context(connection, connections, groups, &settings.network);
     Ok(LaunchCommand {
         title: connection.name.clone(),
         program: program.clone(),
@@ -1355,6 +1401,7 @@ fn build_ssh_launch(
         history_entry: None,
         supports_ssh_askpass: true,
         vault_context: None,
+        jump_context,
     })
 }
 
@@ -1457,6 +1504,7 @@ pub(crate) fn parse_quick_connect(target: &str) -> Result<LaunchCommand, String>
         history_entry: Some(history_entry),
         supports_ssh_askpass,
         vault_context: None,
+        jump_context: None,
     })
 }
 
