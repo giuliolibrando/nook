@@ -73,6 +73,7 @@
     "Add a ready-made reply…": "Aggiungi una risposta pronta…",
     "Add a saved SSH, RDP, VNC, or SFTP host": "Aggiungi un host SSH, RDP, VNC o SFTP",
     "add close to the left and close to the right to the tab menu": "aggiungi chiudi le schede a sinistra e a destra al menu",
+    "Add All Tabs to Favorites": "Aggiungi tutte le schede ai preferiti",
     "Add Folder…": "Aggiungi cartella…",
     "Add keys using ssh-add or the + button below": "Aggiungi le chiavi con ssh-add o con il pulsante + qui sotto",
     "Add Port": "Aggiungi porta",
@@ -84,6 +85,10 @@
     "Add Timestamps": "Aggiungi data e ora",
     "Add to Favorites": "Aggiungi ai preferiti",
     "add your own regex pattern colour": "aggiungi le tue espressioni regolari colore",
+    "Added {n} favorite": {
+      "one": "Aggiunto {n} preferito",
+      "other": "Aggiunti {n} preferiti"
+    },
     "Added \"{name}\"": "Aggiunto: \"{name}\"",
     "Added \"{name}\" to Favorites": "\"{name}\" aggiunto ai preferiti",
     "Added \"{name}\" to favorites": "\"{name}\" aggiunto ai preferiti",
@@ -1364,6 +1369,7 @@
     "Rename…": "Rinomina…",
     "Renaming…": "Ridenominazione…",
     "reopen previous connections on startup": "riapri le connessioni precedenti all'avvio",
+    "Reopen Closed Tab": "Riapri scheda chiusa",
     "Reopen {n} session from your previous Nook session.": {
       "one": "Riaprire {n} sessione dall'ultima volta che hai usato Nook.",
       "other": "Riaprire {n} sessioni dall'ultima volta che hai usato Nook."

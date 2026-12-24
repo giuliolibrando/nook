@@ -600,7 +600,7 @@
         void stopMonitoring(exitedSid);
       }
       if (store.settings.terminal_close_on_clean_exit && exitCode === 0) {
-        void store.closeTab(tab.id, true);
+        void store.closeTab(tab.id, true, false);
         return;
       }
       const ended = exitCode

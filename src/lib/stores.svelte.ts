@@ -71,6 +71,7 @@ import {
   storeConnectionSecret,
   deleteConnectionSecret,
   testHostPort,
+  addConnectionsToFavorites,
   toggleConnectionFavorite,
   unlockVaultBackend,
   unlockVaultProfile,
@@ -170,6 +171,14 @@ interface TerminalHandle {
 const ENCRYPTED_EXPORT = "ENCRYPTED_EXPORT";
 const VAULT_MOVE_BLOCKED = "vault-move-blocked: ";
 const WORKSPACES_STORAGE_KEY = "nook.workspaces.v1";
+
+/** A tab that the user closed, and where it was. */
+interface ClosedTab {
+  tab: AppTab;
+  index: number;
+}
+
+const MAX_CLOSED_TABS = 25;
 
 function parseStoredWorkspaces(raw: string | null): WorkspaceDto[] {
   if (!raw) return [];
@@ -303,6 +312,8 @@ class NookStore {
   contextMenu = $state<{ x: number; y: number; connection: ConnectionDto } | null>(null);
   groupContextMenu = $state<{ x: number; y: number; group: GroupDto } | null>(null);
   tabContextMenu = $state<{ x: number; y: number; tab: AppTab } | null>(null);
+  /** The menu of the tab bar, outside the tabs. */
+  tabBarMenu = $state<{ x: number; y: number } | null>(null);
   draggingConnectionId = $state<string | null>(null);
   pointerDragConn = $state<{ conn: ConnectionDto; x: number; y: number } | null>(null);
   pointerOverSplit = $state(false);
@@ -1957,6 +1968,37 @@ class NookStore {
     }
   }
 
+  /** The saved connections and workspaces of the open tabs that are not favorites yet. */
+  tabsToFavorite(): { connections: ConnectionDto[]; workspaces: WorkspaceDto[] } {
+    return {
+      connections: this.connections.filter((c) => !c.is_pinned && this.tabs.some((t) => t.connectionId === c.id)),
+      workspaces: this.workspaces.filter((w) => !w.favorite && this.tabs.some((t) => t.workspaceId === w.id)),
+    };
+  }
+
+  async addTabsToFavorites(): Promise<void> {
+    const { connections, workspaces } = this.tabsToFavorite();
+    let added = 0;
+    if (connections.length > 0) {
+      const ids = connections.map((c) => c.id);
+      try {
+        this.applyInventory(await addConnectionsToFavorites(ids));
+      } catch (err) {
+        this.showToast(err instanceof Error ? err.message : String(err), "error");
+        return;
+      }
+      added = this.connections.filter((c) => c.is_pinned && ids.includes(c.id)).length;
+    }
+    const problem = workspaces.length > 0 ? this.workspacesError : null;
+    if (workspaces.length > 0 && !problem) {
+      const ids = workspaces.map((w) => w.id);
+      this.commitWorkspaces(this.workspaces.map((w) => (ids.includes(w.id) ? { ...w, favorite: true } : w)));
+      added += workspaces.length;
+    }
+    const done = added > 0 ? [trn(added, "Added {n} favorite", "Added {n} favorites")] : [];
+    this.showToast([...done, ...(problem ? [trBackend(problem)] : [])].join("\n"), problem ? "error" : "info");
+  }
+
   async renameConnectionById(connectionId: string, newName: string): Promise<boolean> {
     try {
       const snap = await this.editWithPasswords((...force) =>
@@ -2238,7 +2280,7 @@ class NookStore {
     try {
       label = await openServerBrowser(conn.id, conn.name, tr("Cancel"), Number(tab.launch.arg));
     } catch (err) {
-      if (ownsTab) await this.closeTab(tab.id, true);
+      if (ownsTab) await this.closeTab(tab.id, true, false);
       throw err;
     }
     if (!this.findTab(tab.id)) {
@@ -2254,7 +2296,7 @@ class NookStore {
     for (const [connectionId, browser] of this.serverBrowsers) {
       if (browser.label !== label) continue;
       this.serverBrowsers.delete(connectionId);
-      if (browser.ownsTab) await this.closeTab(browser.tabId, true);
+      if (browser.ownsTab) await this.closeTab(browser.tabId, true, false);
       return;
     }
   }
@@ -2774,13 +2816,14 @@ class NookStore {
         return false;
       }
       this.pendingLaunches.delete(tabId);
-      const isFirst = !this.findTab(tabId)?.sessionId;
+      const before = this.findTab(tabId);
+      const takesTitle = !before?.sessionId && !before?.renamed;
       this.patchTab(tabId, {
         sessionId: spawned.session_id,
         commandPreview: spawned.command_preview,
         status: spawned.connecting ? "connecting" : "connected",
         startedAt: new Date().toISOString(),
-        ...(isFirst ? { title: spawned.title } : {}),
+        ...(takesTitle ? { title: spawned.title } : {}),
       });
       if (spawned.warning) this.showToast(spawned.warning, "error");
       if ((this.findTab(tabId)?.shareMode ?? "none") !== "none") {
@@ -2903,7 +2946,7 @@ class NookStore {
 
   private activateNewTab(tab: AppTab): void {
     this.settingsOpen = false;
-    this.tabs = [...this.tabs, tab];
+    this.tabs = this.withNewTab(tab);
     if (this.splitMode !== "none" && this.focusedPane === "secondary") {
       this.secondaryTabId = tab.id;
     } else {
@@ -2916,6 +2959,19 @@ class NookStore {
       this.sidebarOpen = false;
     }
     this.persistSessionRestoreSnapshot();
+  }
+
+  /** The tabs with a new one at the end, or where it was if the user is reopening it. */
+  private withNewTab(tab: AppTab): AppTab[] {
+    const closed = this.reopening;
+    if (!closed || closed.tab.connectionId !== tab.connectionId || closed.tab.workspaceId !== tab.workspaceId) {
+      return [...this.tabs, tab];
+    }
+    this.reopening = null;
+    const { title, renamed, pinned, tabGroup } = closed.tab;
+    const tabs = [...this.tabs];
+    tabs.splice(closed.index, 0, { ...tab, pinned, tabGroup, ...(renamed ? { title, renamed } : {}) });
+    return [...tabs.filter((t) => t.pinned), ...tabs.filter((t) => !t.pinned)];
   }
 
   openWelcomeTab(): void {
@@ -3932,7 +3988,8 @@ class NookStore {
     }
   }
 
-  async closeTab(tabId: string, skipConfirm = false): Promise<void> {
+  /** `byUser`: the tab can be reopened. */
+  async closeTab(tabId: string, skipConfirm = false, byUser = true): Promise<void> {
     const tab = this.findTab(tabId);
     if (!tab) return;
     if (!skipConfirm && !(await this.confirmClosingTabs([tab]))) return;
@@ -3945,7 +4002,65 @@ class NookStore {
     await this.endSession(tab);
     for (const pane of tab.workspacePanes ?? []) await this.endSession(pane.tab);
     void this.loadHistory();
+    if (byUser) this.rememberClosedTab(tabId);
     this.removeTab(tab);
+  }
+
+  /** The tabs that the user closed, the last one first, with only what opens them again. */
+  private closedTabs = $state.raw<ClosedTab[]>([]);
+  /** The closed tab that is about to be shown again. */
+  private reopening = $state.raw<ClosedTab | null>(null);
+
+  private rememberClosedTab(tabId: string): void {
+    const index = this.tabs.findIndex((t) => t.id === tabId);
+    // The Welcome tab does not go away when it is the only one.
+    if (index === -1 || (this.tabs.length === 1 && this.tabs[index].kind === "welcome")) return;
+    const { launch, workspaceId, pinned, tabGroup, renamed } = this.tabs[index];
+    const tab = { ...this.freshTab(this.tabs[index]), launch, workspaceId, pinned, tabGroup, renamed };
+    this.closedTabs = [{ tab, index }, ...this.closedTabs].slice(0, MAX_CLOSED_TABS);
+  }
+
+  /** Whether what a closed tab showed still exists, and is not open in the only tab it can have. */
+  private canOpenAgain(tab: AppTab): boolean {
+    if (tab.kind === "welcome" || tab.kind === "workspaces_home") {
+      return !this.tabs.some((t) => t.kind === tab.kind);
+    }
+    const exists = (id: string): boolean => this.connections.some((c) => c.id === id);
+    if (tab.kind === "workspace") {
+      return Boolean(this.workspaces.find((w) => w.id === tab.workspaceId)?.connectionIds.some(exists));
+    }
+    if (tab.connectionId && !exists(tab.connectionId)) return false;
+    return tab.kind !== "sftp" || !this.tabs.some((t) => t.kind === "sftp" && t.connectionId === tab.connectionId);
+  }
+
+  private nextClosedTab(): ClosedTab | undefined {
+    return this.reopening ? undefined : this.closedTabs.find(({ tab }) => this.canOpenAgain(tab));
+  }
+
+  canReopenTab(): boolean {
+    return this.nextClosedTab() !== undefined;
+  }
+
+  /** Opens again the tab that was closed last, with a new session. */
+  async reopenClosedTab(): Promise<void> {
+    const closed = this.nextClosedTab();
+    if (!closed) return;
+    this.closedTabs = this.closedTabs.filter((c) => c !== closed);
+    this.reopening = closed;
+    try {
+      const { tab } = closed;
+      const workspace = this.workspaces.find((w) => w.id === tab.workspaceId);
+      if (tab.kind === "welcome") this.activateNewTab({ ...this.freshTab(tab), title: tr("Welcome") });
+      else if (tab.kind === "workspaces_home") this.openWorkspacesHomeTab();
+      else if (workspace) await this.openWorkspace(workspace);
+      else await this.duplicateTab(tab);
+    } finally {
+      // No tab was opened, for example because the user cancelled a question.
+      if (this.reopening === closed) {
+        this.reopening = null;
+        this.closedTabs = [closed, ...this.closedTabs];
+      }
+    }
   }
 
   /** Takes a tab off this window. Its session is not touched. */
@@ -4254,7 +4369,7 @@ class NookStore {
   renameTab(tabId: string, newTitle: string): void {
     const trimmed = newTitle.trim();
     if (!trimmed) return;
-    this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, title: trimmed } : t));
+    this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, title: trimmed, renamed: true } : t));
     this.showToast(tr("Renamed tab to \"{trimmed}\"", { trimmed }));
   }
 

@@ -81,10 +81,11 @@ use importers::{
     ImportSourceDto, list_import_sources, pick_directory, pick_import_file, save_text_file,
 };
 use inventory::{
-    InventorySnapshot, SaveConnectionInput, connection_command_preview, duplicate_connection,
-    duplicate_connection_range, load_inventory, parse_quick_connect, parse_quick_connect_as,
-    resolve_connection_launch, resolve_connection_tool_launch, resolve_host_key_launch,
-    save_connection, set_group_expanded, toggle_connection_favorite,
+    InventorySnapshot, SaveConnectionInput, add_connections_to_favorites,
+    connection_command_preview, duplicate_connection, duplicate_connection_range, load_inventory,
+    parse_quick_connect, parse_quick_connect_as, resolve_connection_launch,
+    resolve_connection_tool_launch, resolve_host_key_launch, save_connection, set_group_expanded,
+    toggle_connection_favorite,
 };
 use jump_proxy::{JumpHop, nested_proxy_command};
 use ops::{
@@ -1784,6 +1785,14 @@ fn toggle_connection_favorite_cmd(connection_id: String) -> Result<InventorySnap
     toggle_connection_favorite(&connection_id)
 }
 
+/// Makes favorites of several saved connections.
+#[tauri::command]
+fn add_connections_to_favorites_cmd(
+    connection_ids: Vec<String>,
+) -> Result<InventorySnapshot, String> {
+    add_connections_to_favorites(&connection_ids)
+}
+
 /// Renames a saved connection in place.
 #[tauri::command]
 async fn rename_connection_cmd(
@@ -2506,6 +2515,7 @@ pub fn run() {
             list_terminal_themes_cmd,
             resolve_terminal_theme_cmd,
             toggle_connection_favorite_cmd,
+            add_connections_to_favorites_cmd,
             rename_connection_cmd,
             duplicate_connection_cmd,
             duplicate_connection_range_cmd,

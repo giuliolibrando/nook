@@ -27,11 +27,12 @@ use crate::folder_source::save_folder;
 use crate::folder_source_tests::script_folder;
 use crate::importers::run_import_source_with_cm;
 use crate::inventory::{
-    SaveConnectionInput, append_history_with_cm, connection_command_preview_with_cm,
-    create_group_with_cm, delete_group_with_cm, duplicate_connection_range_with_cm,
-    duplicate_connection_with_cm, move_connection_with_cm, rename_connection_with_cm,
-    resolve_connection_launch_with_cm, resolve_connection_tool_launch_with_cm,
-    save_connection_with_cm, toggle_connection_favorite_with_cm, update_group_with_cm,
+    SaveConnectionInput, add_connections_to_favorites_with_cm, append_history_with_cm,
+    connection_command_preview_with_cm, create_group_with_cm, delete_group_with_cm,
+    duplicate_connection_range_with_cm, duplicate_connection_with_cm, move_connection_with_cm,
+    rename_connection_with_cm, resolve_connection_launch_with_cm,
+    resolve_connection_tool_launch_with_cm, save_connection_with_cm,
+    toggle_connection_favorite_with_cm, update_group_with_cm,
 };
 use crate::ops::refresh_dynamic_folder_with_cm;
 use crate::settings_ext::{
@@ -333,6 +334,33 @@ fn group_hierarchy_cycle_guard_and_delete_promotion() {
         .find(|c| c.id == conn.connection_id)
         .expect("conn preserved");
     assert_eq!(moved_conn.group_id.as_deref(), Some(root_id.as_str()));
+}
+
+#[test]
+fn several_connections_become_favorites_at_once() {
+    let tmp = TempConfigDir::new("favorites");
+    let mut ids: Vec<String> = ["web", "db", "other"]
+        .iter()
+        .map(|name| {
+            let detail = sample_full_ssh_detail(name, "vm.example.com", None);
+            save_connection_detail_with_cm(&tmp.cm, detail)
+                .expect("saved")
+                .connection_id
+        })
+        .collect();
+    let other = ids.pop().expect("other");
+    toggle_connection_favorite_with_cm(&tmp.cm, &ids[0]).expect("already a favorite");
+
+    // The last one was deleted meanwhile.
+    ids.push(uuid::Uuid::new_v4().to_string());
+    let saved = add_connections_to_favorites_with_cm(&tmp.cm, &ids).expect("favorites");
+    assert_eq!(saved.connections.len(), 3);
+    assert!(
+        saved
+            .connections
+            .iter()
+            .all(|c| c.is_pinned == (c.id != other))
+    );
 }
 
 #[test]

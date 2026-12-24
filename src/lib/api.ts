@@ -1055,6 +1055,10 @@ export async function toggleConnectionFavorite(connectionId: string): Promise<In
   return invoke<InventorySnapshot>("toggle_connection_favorite_cmd", { connectionId });
 }
 
+export async function addConnectionsToFavorites(connectionIds: string[]): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("add_connections_to_favorites_cmd", { connectionIds });
+}
+
 export async function renameConnection(
   connectionId: string,
   newName: string,

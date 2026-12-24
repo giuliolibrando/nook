@@ -24,6 +24,7 @@
   import ConnectionIcon from "./components/ConnectionIcon.svelte";
   import ConnectionActionModal from "./components/ConnectionActionModal.svelte";
   import GroupContextMenu from "./components/GroupContextMenu.svelte";
+  import TabBarContextMenu from "./components/TabBarContextMenu.svelte";
   import TabContextMenu from "./components/TabContextMenu.svelte";
   import TabActionModal from "./components/TabActionModal.svelte";
   import McpApprovalModal from "./components/McpApprovalModal.svelte";
@@ -372,6 +373,9 @@
     }
     if (store.tabContextMenu) {
       store.tabContextMenu = null;
+    }
+    if (store.tabBarMenu) {
+      store.tabBarMenu = null;
     }
   }
 
@@ -787,6 +791,7 @@
   <ConnectionActionModal />
   <GroupContextMenu />
   <TabContextMenu />
+  <TabBarContextMenu />
   <TabActionModal />
   <McpApprovalModal />
   <VaultUnlockModal />

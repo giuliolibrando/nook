@@ -25,6 +25,16 @@
     }
   }
 
+  /** Right click on the bar itself; the tabs have a menu of their own. */
+  function openBarMenu(e: MouseEvent): void {
+    if (e.target instanceof Element && e.target.closest("button, .tab-list-wrap")) return;
+    e.preventDefault();
+    store.contextMenu = null;
+    store.groupContextMenu = null;
+    store.tabContextMenu = null;
+    store.tabBarMenu = { x: e.clientX, y: e.clientY };
+  }
+
   async function windowAction(action: "minimize" | "maximize" | "close"): Promise<void> {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
     const win = getCurrentWindow();
@@ -38,7 +48,12 @@
   }
 </script>
 
-<header class={["titlebar", store.platform === "macos" && "macos"]} data-tauri-drag-region>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<header
+  class={["titlebar", store.platform === "macos" && "macos"]}
+  data-tauri-drag-region
+  oncontextmenu={openBarMenu}
+>
   {#if store.platform === "macos"}
     <div class="traffic-spacer" data-tauri-drag-region></div>
   {/if}

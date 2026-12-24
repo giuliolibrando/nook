@@ -806,6 +806,37 @@ pub(crate) fn toggle_connection_favorite_with_cm(
     load_inventory_with_cm(cm)
 }
 
+/// Makes favorites of several connections at once. Those that already are, or that no longer
+/// exist, are left alone.
+pub(crate) fn add_connections_to_favorites(
+    connection_ids: &[String],
+) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    add_connections_to_favorites_with_cm(&cm, connection_ids)
+}
+
+pub(crate) fn add_connections_to_favorites_with_cm(
+    cm: &ConfigManager,
+    connection_ids: &[String],
+) -> Result<InventorySnapshot, String> {
+    let ids = connection_ids
+        .iter()
+        .map(|id| Uuid::parse_str(id).map_err(|e| format!("Invalid connection ID: {e}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let _lock = config_write_lock();
+    let mut connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    for conn in &mut connections {
+        if ids.contains(&conn.id) && !conn.is_pinned {
+            conn.toggle_pin();
+        }
+    }
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save connections: {e}"))?;
+    load_inventory_with_cm(cm)
+}
+
 /// Renames a saved connection in place without altering any other fields.
 pub(crate) fn rename_connection_with_cm(
     cm: &ConfigManager,

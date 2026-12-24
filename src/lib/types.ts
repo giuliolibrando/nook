@@ -1053,6 +1053,8 @@ export interface AppTab {
   id: string;
   kind: TabKind;
   title: string;
+  /** The user chose the title. */
+  renamed?: boolean;
   connectionId?: string;
   sessionId?: string;
   protocol?: string;

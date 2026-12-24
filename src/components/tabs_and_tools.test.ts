@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppTab, ConnectionDto } from "../lib/types";
+import type { AppTab, ConnectionDto, WorkspaceDto } from "../lib/types";
 
 const xterm = vi.hoisted(() => ({
   linkHandlers: [] as ((e: MouseEvent, uri: string) => void)[],
@@ -58,6 +58,11 @@ vi.mock("../lib/api", async (importOriginal) => {
     writePty: vi.fn().mockResolvedValue(undefined),
     spawnConnectionTool: vi.fn(),
     spawnLocalShell: vi.fn(),
+    spawnConnection: vi.fn(),
+    spawnQuickConnect: vi.fn(),
+    checkConnectionHostKeys: vi.fn().mockResolvedValue({ status: "known" }),
+    checkQuickConnectHostKey: vi.fn().mockResolvedValue({ status: "known" }),
+    addConnectionsToFavorites: vi.fn(),
     setSessionShare: vi.fn().mockResolvedValue(undefined),
     testHostPort: vi.fn(),
     onPtyData: vi.fn().mockResolvedValue(() => {}),
@@ -65,11 +70,14 @@ vi.mock("../lib/api", async (importOriginal) => {
 });
 
 import * as api from "../lib/api";
+import { dialogs } from "../lib/dialogs.svelte";
 import { isProxyTab } from "../lib/protocol";
 import { store } from "../lib/stores.svelte";
 import TabActionModal from "./TabActionModal.svelte";
+import TabBarContextMenu from "./TabBarContextMenu.svelte";
 import TabContextMenu from "./TabContextMenu.svelte";
 import TerminalView from "./TerminalView.svelte";
+import TitleBar from "./TitleBar.svelte";
 import WebBookmarkView from "./WebBookmarkView.svelte";
 
 const mockedApi = vi.mocked(api);
@@ -388,5 +396,167 @@ describe("Web bookmarks", () => {
     const allowed = container.querySelector("iframe")!.getAttribute("sandbox")!.split(" ");
     expect(allowed).toEqual(expect.arrayContaining(["allow-scripts", "allow-same-origin", "allow-forms"]));
     expect(allowed.some((a) => a.startsWith("allow-top-navigation"))).toBe(false);
+  });
+});
+
+describe("Menu of the tab bar", () => {
+  const welcome: AppTab = { id: "welcome", kind: "welcome", title: "Welcome", status: "connected" };
+  const local = (id: string): AppTab => ({
+    id,
+    kind: "terminal",
+    title: id,
+    protocol: "local",
+    status: "connected",
+    launch: { kind: "local" },
+  });
+  const sftp: AppTab = { id: "f", kind: "sftp", title: "SFTP: edge", connectionId: "c-1", protocol: "sftp", status: "connected" };
+  const lab = { id: "ws", name: "Lab", layout: "dual_horizontal", connectionIds: ["c-1"], favorite: false } as WorkspaceDto;
+  const ids = (): string[] => store.tabs.map((t) => t.id);
+  const titles = (): string[] => store.tabs.map((t) => t.title);
+
+  beforeEach(async () => {
+    mockedApi.spawnLocalShell.mockResolvedValue({ session_id: "s", title: "Local Shell", command_preview: "sh" });
+    mockedApi.spawnConnection.mockResolvedValue({ session_id: "p", title: "edge", command_preview: "ssh" });
+    // Forget what the other tests closed.
+    store.connections = [conn];
+    store.workspaces = [lab];
+    store.tabs = [];
+    while (store.canReopenTab()) {
+      await store.reopenClosedTab();
+      store.tabs = [];
+    }
+    store.workspaces = [];
+    store.tabs = [welcome];
+    store.activeTabId = "welcome";
+    store.settings = { ...store.settings, ui_confirm_close_connected_tab: false };
+  });
+
+  it("opens on the empty part of the bar only, instead of another menu", async () => {
+    store.tabs = [welcome, local("a")];
+    const { container } = render(TitleBar);
+    render(TabBarContextMenu);
+    render(TabContextMenu);
+    const reopen = (): HTMLElement | null => screen.queryByRole("button", { name: "Reopen Closed Tab" });
+
+    await fireEvent.contextMenu(screen.getByLabelText("New Local Shell"));
+    expect(reopen()).toBeNull();
+    await fireEvent.contextMenu(screen.getByRole("tab", { name: /Welcome/ }));
+    expect(store.tabContextMenu).not.toBeNull();
+    expect(reopen()).toBeNull();
+
+    for (const part of [".tab-strip", ".drag-fill", "header"]) {
+      expect(await fireEvent.contextMenu(container.querySelector(part)!)).toBe(false);
+      expect(store.tabContextMenu).toBeNull();
+      expect(reopen()).toHaveProperty("disabled", true);
+      expect(screen.getByRole("button", { name: "Add All Tabs to Favorites" })).toHaveProperty("disabled", true);
+      // The press that starts to drag the window.
+      await fireEvent.mouseDown(container.querySelector(".drag-fill")!);
+      expect(reopen()).toBeNull();
+    }
+
+    await fireEvent.contextMenu(container.querySelector(".drag-fill")!);
+    await fireEvent.contextMenu(screen.getByRole("tab", { name: /Welcome/ }));
+    expect(reopen()).toBeNull();
+    expect(store.tabContextMenu).not.toBeNull();
+    store.tabContextMenu = null;
+  });
+
+  it("reopens the closed tabs from the last one, each where it was", async () => {
+    store.tabs = [{ ...local("a"), pinned: true }, welcome, local("b"), sftp, local("c")];
+    store.renameTab("b", "build");
+    for (const id of ["b", "f", "a", "welcome"]) await store.closeTab(id);
+    expect(ids()).toEqual(["c"]);
+
+    const { container } = render(TitleBar);
+    render(TabBarContextMenu);
+    await fireEvent.contextMenu(container.querySelector(".drag-fill")!);
+    await fireEvent.click(screen.getByRole("button", { name: "Reopen Closed Tab" }));
+    expect(titles()).toEqual(["Welcome", "c"]);
+    expect(store.activeTabId).toBe("welcome");
+
+    await store.reopenClosedTab();
+    expect(titles()).toEqual(["Local Shell", "Welcome", "c"]);
+    expect(store.tabs[0].pinned).toBe(true);
+    await store.reopenClosedTab();
+    await store.reopenClosedTab();
+    expect(titles()).toEqual(["Local Shell", "Welcome", "build", "SFTP: edge", "c"]);
+    expect(store.activeTabId).toBe(store.tabs[2].id);
+    expect(store.tabs[2].sessionId).toBe("s");
+    expect(store.canReopenTab()).toBe(false);
+  });
+
+  it("reopens a workspace as one tab", async () => {
+    store.workspaces = [lab];
+    await store.openWorkspace(lab);
+    store.tabs = [...store.tabs, local("a")];
+    await store.closeTab(store.tabs[1].id);
+    await store.reopenClosedTab();
+    expect(titles()).toEqual(["Welcome", "Lab", "a"]);
+    expect(store.tabs[1].workspacePanes).toHaveLength(1);
+  });
+
+  it("skips deleted connections, and what Nook closed or moved by itself", async () => {
+    store.tabs = [welcome, local("a"), sftp, local("b")];
+    await store.closeTab("a");
+    await store.closeTab("f");
+    await store.closeTab("b", true, false);
+    store.connections = [];
+    await store.reopenClosedTab();
+    expect(titles()).toEqual(["Welcome", "Local Shell"]);
+    expect(store.canReopenTab()).toBe(false);
+
+    store.tabs = [welcome];
+    await store.closeTab("welcome");
+    expect(store.canReopenTab()).toBe(false);
+  });
+
+  it("asks again for a typed password, and keeps the tab in the list when cancelled", async () => {
+    mockedApi.spawnQuickConnect.mockResolvedValue({ session_id: "q", title: "vm", command_preview: "ssh" });
+    await store.openQuickConnect("vm.example.com", "ssh", "typed");
+    await store.closeTab(store.tabs[1].id);
+
+    const cancelled = store.reopenClosedTab();
+    await waitFor(() => expect(dialogs.current).not.toBeNull());
+    expect(store.canReopenTab()).toBe(false);
+    dialogs.cancel();
+    await cancelled;
+    expect(ids()).toEqual(["welcome"]);
+
+    const reopened = store.reopenClosedTab();
+    await waitFor(() => expect(dialogs.current).not.toBeNull());
+    dialogs.accept({ password: "again" });
+    await reopened;
+    expect(mockedApi.spawnQuickConnect).toHaveBeenLastCalledWith("vm.example.com", 100, 30, "ssh", "again");
+    expect(titles()).toEqual(["Welcome", "vm"]);
+    expect(store.canReopenTab()).toBe(false);
+  });
+
+  it("adds each connection and workspace once, and never removes one", async () => {
+    const more = ["c-2", "c-3"].map((id) => ({ ...conn, id, name: id }));
+    store.connections = [conn, { ...more[0], is_pinned: true }, more[1]];
+    store.workspaces = [lab];
+    store.tabs = [
+      welcome,
+      local("a"),
+      sftp,
+      { ...sftp, id: "t", kind: "terminal" },
+      { ...sftp, id: "u", connectionId: "c-2" },
+      { id: "w", kind: "workspace", title: "Lab", status: "connected", workspaceId: "ws" },
+    ];
+    mockedApi.addConnectionsToFavorites.mockRejectedValueOnce(new Error("disk full"));
+    await store.addTabsToFavorites();
+    expect(store.toast).toEqual({ message: "disk full", kind: "error" });
+    expect(store.workspaces[0].favorite).toBe(false);
+
+    mockedApi.addConnectionsToFavorites.mockResolvedValue({
+      connections: [{ ...conn, is_pinned: true }, { ...more[0], is_pinned: true }, more[1]],
+      groups: [],
+      warnings: [],
+    } as never);
+    await store.addTabsToFavorites();
+    expect(mockedApi.addConnectionsToFavorites).toHaveBeenLastCalledWith(["c-1"]);
+    expect(store.workspaces[0].favorite).toBe(true);
+    expect(store.toast?.message).toBe("Added 2 favorites");
+    expect(store.tabsToFavorite()).toEqual({ connections: [], workspaces: [] });
   });
 });
