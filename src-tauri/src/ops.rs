@@ -250,6 +250,17 @@ impl MonitoringManager {
         let agent_socket = resolve_ssh_agent_socket(&conn, &groups);
         let password = vault_creds.and_then(|c| c.password);
 
+        let mut login_args = ssh_login_args(&conn, &groups);
+        let proxy = monitoring_proxy(jump);
+        if password.is_some() && proxy.is_none() {
+            let mut args = login_args.clone();
+            args.extend(["-p".to_string(), conn.port.to_string(), "--".to_string()]);
+            args.push(conn.host.clone());
+            if let Some(route) = crate::host_key::proxy_without_password(&args).await {
+                login_args.splice(0..0, ["-o".to_string(), format!("ProxyCommand={route}")]);
+            }
+        }
+
         let interval_secs = conn
             .monitoring_config
             .as_ref()
@@ -270,12 +281,7 @@ impl MonitoringManager {
             jump_host: None,
             agent_socket,
         };
-        let ssh = SshExecSession::with_login_args(
-            target,
-            password,
-            monitoring_proxy(jump),
-            ssh_login_args(&conn, &groups),
-        );
+        let ssh = SshExecSession::with_login_args(target, password, proxy, login_args);
         Ok((ssh, mon_settings))
     }
 

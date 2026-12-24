@@ -554,6 +554,10 @@ pub(crate) async fn prepare_ssh_askpass_and_proxy(
         launch.args.splice(start..start, option);
     }
 
+    if target_password.is_some() {
+        keep_password_from_proxy(launch).await;
+    }
+
     let target_script = if target_password.is_some() {
         match ssh_askpass::helper_script(AskpassSlot::Target) {
             Ok(script) => Some(script),
@@ -576,6 +580,21 @@ pub(crate) async fn prepare_ssh_askpass_and_proxy(
     }
 
     Ok(ssh_askpass::child_env(&jump_passwords, target_pair))
+}
+
+/// Makes the user's own proxy route start without access to the password of the target.
+async fn keep_password_from_proxy(launch: &mut inventory::LaunchCommand) {
+    let start = match launch.program.as_str() {
+        "ssh" | "sftp" => 0,
+        "mptcpize" => 2,
+        _ => return,
+    };
+    if let Some(proxy) = host_key::proxy_without_password(&launch.ssh_args()).await {
+        strip_proxy_jump_args(&mut launch.args);
+        // First, because OpenSSH keeps the first value of an option.
+        let option = ["-o".to_string(), format!("ProxyCommand={proxy}")];
+        launch.args.splice(start..start, option);
+    }
 }
 
 /// Takes the target's password back when `ssh` is going to ask about the host key: the askpass
@@ -794,6 +813,7 @@ async fn spawn_quick_connect(
         && let Some(raw_pw) = password.filter(|p| !p.is_empty())
     {
         let secret = SecretString::from(raw_pw);
+        keep_password_from_proxy(&mut launch).await;
         if let Ok(script) = ssh_askpass::helper_script(AskpassSlot::Target) {
             let (env_entries, paths) = ssh_askpass::child_env(&[], Some((&secret, &script)));
             secret_env = env_entries;

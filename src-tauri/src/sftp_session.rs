@@ -636,6 +636,15 @@ async fn login(
         if password.is_some() { "no" } else { "yes" }
     ));
 
+    if password.is_some() {
+        let mut args = options.clone();
+        args.extend(["-p".to_string(), conn.port.to_string(), "--".to_string()]);
+        args.push(conn.host.clone());
+        if let Some(proxy) = crate::host_key::proxy_without_password(&args).await {
+            options.splice(0..0, ["-o".to_string(), format!("ProxyCommand={proxy}")]);
+        }
+    }
+
     let script = password
         .as_ref()
         .and_then(|_| ssh_askpass::helper_script(AskpassSlot::Target).ok());

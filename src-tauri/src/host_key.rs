@@ -17,6 +17,12 @@ use ring::digest;
 use serde::Serialize;
 use tokio::process::Command;
 
+#[cfg(not(windows))]
+use rustconn_core::{
+    ssh_askpass,
+    ssh_tunnel::{askpass_disabled_proxy_prefix, shell_single_quote, shell_word},
+};
+
 use crate::jump_proxy::{JumpHop, destination_args, nested_proxy_command};
 
 /// Long enough for jump hosts that answer slowly.
@@ -133,7 +139,8 @@ struct EffectiveConfig {
     user_files: Vec<String>,
     global_files: Vec<String>,
     accepts_new_keys: bool,
-    has_proxy: bool,
+    proxy_jump: Option<String>,
+    proxy_command: Option<String>,
 }
 
 impl EffectiveConfig {
@@ -162,7 +169,8 @@ impl EffectiveConfig {
             global_files: files("globalknownhostsfile"),
             accepts_new_keys: get("stricthostkeychecking")
                 .is_some_and(|v| matches!(v.as_str(), "false" | "no" | "off" | "accept-new")),
-            has_proxy: get("proxyjump").is_some() || get("proxycommand").is_some(),
+            proxy_jump: get("proxyjump"),
+            proxy_command: get("proxycommand"),
             host,
             port,
         }
@@ -180,6 +188,10 @@ impl EffectiveConfig {
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
         }
         Ok(Self::parse(&String::from_utf8_lossy(&output.stdout)))
+    }
+
+    const fn has_proxy(&self) -> bool {
+        self.proxy_jump.is_some() || self.proxy_command.is_some()
     }
 
     /// Whether any `known_hosts` file has an entry for the destination.
@@ -228,7 +240,46 @@ pub(crate) async fn asks_no_host_key_question(ssh_args: &[String]) -> bool {
 /// The address `ssh` connects to, or `None` when it goes through a proxy.
 pub(crate) async fn direct_address(ssh_args: &[String]) -> Option<(String, u16)> {
     let config = EffectiveConfig::resolve(ssh_args).await.ok()?;
-    (!config.has_proxy).then_some((config.host, config.port))
+    (!config.has_proxy()).then_some((config.host, config.port))
+}
+
+/// The `ProxyCommand` that takes the same route as `ssh_args`, without the password of the target.
+///
+/// The user's own `ProxyCommand` or `ProxyJump`, also from `~/.ssh/config`, often starts another
+/// `ssh`. That one would inherit the askpass helper and give the password to the jump host. `None`
+/// when there is no such route, or it is one of ours.
+#[cfg(not(windows))]
+pub(crate) async fn proxy_without_password(ssh_args: &[String]) -> Option<String> {
+    let config = EffectiveConfig::resolve(ssh_args).await.ok()?;
+    shielded_proxy(
+        config.proxy_jump.as_deref(),
+        config.proxy_command.as_deref(),
+    )
+}
+
+/// Windows has no `env` command to take the password out of the environment.
+#[cfg(windows)]
+#[expect(clippy::unused_async, reason = "awaited on the other platforms")]
+pub(crate) async fn proxy_without_password(_ssh_args: &[String]) -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+fn shielded_proxy(jump: Option<&str>, command: Option<&str>) -> Option<String> {
+    let prefix = askpass_disabled_proxy_prefix(0).join(" ");
+    let Some(jump) = jump else {
+        let command = command?;
+        let is_ours = command.starts_with(&format!("env {}=", ssh_askpass::TARGET_PASSWORD_ENV));
+        return (!is_ours).then(|| format!("{prefix} sh -c {}", shell_single_quote(command)));
+    };
+    // As `ssh` itself does it: the last host is the nearest to the target.
+    let (before, nearest) = jump
+        .rsplit_once(',')
+        .map_or((None, jump), |(before, nearest)| (Some(before), nearest));
+    let mut parts = vec![prefix, "ssh -W '[%h]:%p'".to_string()];
+    parts.extend(before.map(|hosts| format!("-J {}", shell_word(hosts))));
+    parts.extend(destination_args(nearest).iter().map(|a| shell_word(a)));
+    Some(parts.join(" "))
 }
 
 /// The options that make `ssh` stop after the key check, writing a new key to `scratch`.
@@ -346,7 +397,7 @@ async fn probe(
         return Ok(config.result(HostKeyStatus::Known));
     }
 
-    let status = if !config.has_proxy {
+    let status = if !config.has_proxy() {
         HostKeyStatus::Unreachable
     } else if config.has_entry().await {
         // `ssh` still refuses a key that differs from the entry.
@@ -402,6 +453,42 @@ pub(crate) async fn check_host_keys(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_proxy_of_the_user_never_sees_the_password_of_the_target() {
+        let dir = std::env::temp_dir().join(format!("nook-proxy-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let seen = dir.join("it's seen");
+        // What `ssh` starts, with quotes, a pipe and a token of the user.
+        let command = format!("(echo host=%h; env) | cat > \"{}\"", seen.display());
+        let proxy = shielded_proxy(None, Some(&command)).expect("shielded");
+        let _ = std::process::Command::new("ssh")
+            .args(["-F", "none", "-o", "BatchMode=yes", "-o"])
+            .arg(format!("ProxyCommand={proxy}"))
+            .arg("target.example")
+            .env(ssh_askpass::TARGET_PASSWORD_ENV, "/secret/file")
+            .env("SSH_ASKPASS", "/helper")
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .output()
+            .expect("ssh");
+        let env = std::fs::read_to_string(&seen).expect("the command ran");
+        assert!(env.contains("host=target.example"), "{env}");
+        assert!(
+            !env.contains("/secret/file") && !env.contains("/helper"),
+            "{env}"
+        );
+        assert!(!env.contains("force"), "{env}");
+        let _ = std::fs::remove_dir_all(dir);
+
+        assert_eq!(shielded_proxy(None, Some(&proxy)), None, "already shielded");
+        assert_eq!(shielded_proxy(None, None), None);
+        let jump = shielded_proxy(Some("a@one:2200,b@[::1]:2201"), None).expect("jump");
+        assert!(
+            jump.ends_with(" ssh -W '[%h]:%p' -J a@one:2200 -p 2201 b@::1"),
+            "{jump}"
+        );
+    }
 
     /// A real `sshd`, started by `ssh` itself through a `ProxyCommand`. Tests are skipped where
     /// it is not installed.
