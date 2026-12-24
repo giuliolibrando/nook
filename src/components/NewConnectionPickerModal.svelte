@@ -49,7 +49,7 @@
     {
       id: "remote-desktop",
       get title() { return tr("REMOTE DESKTOP & WEB"); },
-      cols: 3,
+      cols: 4,
       items: [
         {
           id: "rdp",
@@ -64,6 +64,13 @@
           get subtitle() { return tr("Screen sharing"); },
           defaultPort: 5900,
           keywords: "vnc screen sharing rfb remote desktop",
+        },
+        {
+          id: "spice",
+          label: "SPICE",
+          get subtitle() { return tr("Virtual machine"); },
+          defaultPort: 5900,
+          keywords: "spice virtual machine vm qemu kvm libvirt virt-viewer remote desktop",
         },
         {
           id: "web",
@@ -309,6 +316,12 @@
                           <rect x="2.2" y="3" width="13.6" height="9.4" rx="1.6" />
                           <rect x="5" y="5.5" width="4.2" height="3.2" rx="0.6" />
                           <path d="M11 7.8h2.2M6.2 15h5.6M9 12.4V15" stroke-linecap="round" />
+                        </svg>
+                      {:else if card.id === "spice"}
+                        <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+                          <rect x="2.2" y="3" width="13.6" height="9.4" rx="1.6" />
+                          <path d="m9 5.2 2.4 1.3v2.4L9 10.2 6.6 8.9V6.5L9 5.2Z" stroke-linejoin="round" />
+                          <path d="M6.2 15h5.6M9 12.4V15" stroke-linecap="round" />
                         </svg>
                       {:else if card.id === "telnet"}
                         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">

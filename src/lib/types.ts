@@ -534,6 +534,21 @@ export interface PortForwardDto {
   remote_port: number;
 }
 
+export interface SpiceOptionsDto {
+  tls: boolean;
+  ca_cert: string;
+  skip_cert_verify: boolean;
+  /** Subject the certificate must have, instead of the host name. */
+  host_subject: string;
+  proxy: string;
+  unix_socket: string;
+  usb_redirection: boolean;
+  shared_folder: string;
+  compression: "auto" | "off" | "glz" | "lz" | "quic";
+  /** Set by an import; the form can only turn it off. */
+  through_ssh: boolean;
+}
+
 export interface SerialLineDto {
   /** `b` and the speed, such as `b9600`. */
   baud_rate: string;
@@ -597,6 +612,7 @@ export interface ConnectionDetailDto {
   /** Asks for the console session, as `mstsc /admin` does. */
   rdp_admin_session: boolean;
   serial_line: SerialLineDto;
+  spice: SpiceOptionsDto;
   winrm_use_ssl: boolean;
   rdp_ignore_cert: boolean;
   rdp_disable_nla: boolean;
@@ -877,9 +893,12 @@ export interface DynamicRefreshSummaryDto {
   inventory: InventorySnapshot;
 }
 
+/** The protocols that show a desktop. SPICE does so in a program of its own. */
+export type DesktopProtocol = "rdp" | "vnc" | "spice";
+
 export interface DesktopStartInput {
   connection_id: string | null;
-  protocol: "rdp" | "vnc";
+  protocol: DesktopProtocol;
   host: string;
   port: number;
   username: string | null;
@@ -892,6 +911,21 @@ export interface DesktopStartInput {
   view_only: boolean;
   use_vault_credentials?: boolean;
   save_password_to_vault?: boolean;
+}
+
+export interface SpiceStartInput {
+  connection_id: string | null;
+  host: string;
+  port: number;
+  password: string | null;
+  use_vault_credentials: boolean;
+  save_password_to_vault: boolean;
+}
+
+/** The viewer is closed; `error` says why when it was not the user. */
+export interface SpiceEvent {
+  type: "ended";
+  error: string | null;
 }
 
 export interface DetectedManagerDto {
@@ -1033,7 +1067,7 @@ export type DesktopEvent =
 
 export interface DesktopTabConfig {
   connectionId: string | null;
-  protocol: "rdp" | "vnc";
+  protocol: DesktopProtocol;
   host: string;
   port: number;
   username: string | null;
@@ -1107,7 +1141,7 @@ export interface SshHostKeyCheckDto {
 }
 
 export type SortMode = "order" | "name-asc" | "name-desc";
-export type ProtocolFilter = "all" | "ssh" | "rdp" | "vnc" | "other";
+export type ProtocolFilter = "all" | "ssh" | DesktopProtocol | "other";
 
 export interface GroupTreeNode {
   group: GroupDto;

@@ -125,6 +125,11 @@ impl VirtViewerImporter {
                     }
                 });
 
+                let host_subject = fields
+                    .get("host-subject")
+                    .filter(|s| !s.is_empty())
+                    .cloned();
+
                 // Store proxy URL in SpiceConfig so it's used for connections
                 let proxy = fields.get("proxy").filter(|p| !p.is_empty()).cloned();
 
@@ -132,6 +137,7 @@ impl VirtViewerImporter {
                     ProtocolConfig::Spice(SpiceConfig {
                         tls_enabled: has_tls,
                         ca_cert_path,
+                        host_subject,
                         proxy,
                         ..SpiceConfig::default()
                     }),
@@ -195,11 +201,6 @@ impl VirtViewerImporter {
                 domain: None,
             };
             result.credentials.insert(conn.id, creds);
-        }
-
-        // Store host-subject as a tag for reference
-        if let Some(subj) = fields.get("host-subject").filter(|s| !s.is_empty()) {
-            conn.tags.push(format!("host-subject:{subj}"));
         }
 
         conn.tags.push("imported:virt-viewer".to_string());
@@ -423,7 +424,11 @@ ca=-----BEGIN CERTIFICATE-----\\nMIIFake...\\n-----END CERTIFICATE-----
             conn.protocol_config,
             ProtocolConfig::Spice(ref s) if s.proxy.as_deref() == Some("http://192.168.1.100:3128")
         ));
-        assert!(conn.tags.iter().any(|t| t.starts_with("host-subject:")));
+        assert!(matches!(
+            conn.protocol_config,
+            ProtocolConfig::Spice(ref s) if s.host_subject.as_deref()
+                == Some("OU=PVE Cluster Node,O=Proxmox Virtual Environment,CN=nuc.example.org")
+        ));
         // Inline PEM CA should be saved to a file automatically
         assert!(
             matches!(

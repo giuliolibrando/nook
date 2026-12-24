@@ -391,6 +391,11 @@ pub fn detect_spice_client() -> ClientInfo {
     {
         return info;
     }
+    if cfg!(windows)
+        && let Some(path) = crate::spice_client::find_remote_viewer()
+    {
+        return ClientInfo::installed(spec::SPICE.name, path.into(), None);
+    }
     not_installed(&spec::SPICE)
 }
 

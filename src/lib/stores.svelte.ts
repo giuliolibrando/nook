@@ -93,6 +93,7 @@ import type {
   FolderDto,
   FolderProbeDto,
   CustomLayoutNode,
+  DesktopProtocol,
   DesktopTabConfig,
   GroupDto,
   GroupInput,
@@ -140,7 +141,7 @@ import {
   type TerminalViewState,
 } from "./tabWindows";
 import { dialogs } from "./dialogs.svelte";
-import { isProxyTab } from "./protocol";
+import { isDesktopProtocol, isProxyTab } from "./protocol";
 import {
   closeServerBrowser,
   focusServerBrowser,
@@ -2389,7 +2390,7 @@ class NookStore {
   }
 
   cycleProtocolFilter(): void {
-    const order: ProtocolFilter[] = ["all", "ssh", "rdp", "vnc", "other"];
+    const order: ProtocolFilter[] = ["all", "ssh", "rdp", "vnc", "spice", "other"];
     const next = order[(order.indexOf(this.protocolFilter) + 1) % order.length];
     this.protocolFilter = next;
     this.showToast(next === "all" ? tr("Showing all protocols") : tr("Filter: {next}", { next: next.toUpperCase() }));
@@ -2507,7 +2508,7 @@ class NookStore {
     const matchesFilter = (c: ConnectionDto): boolean => {
       if (this.protocolFilter !== "all") {
         if (this.protocolFilter === "other") {
-          if (["ssh", "rdp", "vnc"].includes(c.protocol)) return false;
+          if (["ssh", "rdp", "vnc", "spice"].includes(c.protocol)) return false;
         } else if (c.protocol !== this.protocolFilter) {
           return false;
         }
@@ -2518,7 +2519,7 @@ class NookStore {
           if (ft === "proxmox") return isUnderProxmox(c.group_id);
           if (ft === "ssh") return c.protocol === "ssh";
           if (ft === "vnc_rdp") {
-            return c.protocol === "vnc" || c.protocol === "rdp" || c.protocol === "spice";
+            return isDesktopProtocol(c.protocol);
           }
           return true;
         });
@@ -3349,7 +3350,7 @@ class NookStore {
           },
         };
       }
-      if (proto === "rdp" || proto === "vnc") {
+      if (isDesktopProtocol(proto)) {
         return {
           paneId: paneTabId,
           connectionId: conn.id,
@@ -3409,7 +3410,7 @@ class NookStore {
     );
   }
 
-  private desktopConfigOf(conn: ConnectionDto, protocol: "rdp" | "vnc"): DesktopTabConfig {
+  private desktopConfigOf(conn: ConnectionDto, protocol: DesktopProtocol): DesktopTabConfig {
     return {
       connectionId: conn.id,
       protocol,
@@ -3510,7 +3511,7 @@ class NookStore {
 
     if (!(await this.prepareConnection(conn, tr("connect to \"{name}\"", { name: conn.name })))) return null;
 
-    if (conn.protocol === "rdp" || conn.protocol === "vnc") {
+    if (isDesktopProtocol(conn.protocol)) {
       const desktopConfig = this.desktopConfigOf(conn, conn.protocol);
       const tab: AppTab = {
         id: `desktop-${conn.id}-${Date.now()}`,
@@ -3646,7 +3647,7 @@ class NookStore {
   }
 
   openQuickDesktop(
-    protocol: "rdp" | "vnc",
+    protocol: DesktopProtocol,
     target: string,
     initialPassword: string | null = null,
   ): boolean {

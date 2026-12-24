@@ -39,7 +39,7 @@
       {
         id: "cmd-new-conn",
         label: tr("New Connection"),
-        detail: tr("Add a saved SSH, RDP, VNC, or SFTP host"),
+        detail: tr("Add a saved SSH, RDP, VNC, SPICE, or SFTP host"),
         badge: tr("Action"),
         run: () => store.openNewConnectionModal(),
       },

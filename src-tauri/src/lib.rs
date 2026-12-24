@@ -47,6 +47,7 @@ mod settings_ext;
 mod sftp_browser;
 mod sftp_session;
 mod sftp_transfer;
+mod spice_viewer;
 mod ssh_keygen;
 mod tab_windows;
 mod terminal_share_bridge;
@@ -119,6 +120,7 @@ use sftp_session::SftpSessions;
 use sftp_transfer::{
     Direction, TransferItem, TransferProgressDto, TransferResultDto, delete_remote, transfer,
 };
+use spice_viewer::{SpiceEvent, SpiceStartInput, SpiceViewers};
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, State};
 use terminal_share_bridge::TerminalShareBridge;
@@ -667,8 +669,20 @@ async fn check_port_before_connecting(launch: &inventory::LaunchCommand) -> Resu
         ProtocolType::Telnet => (conn.host.clone(), conn.port),
         _ => return Ok(()),
     };
+    check_port(settings, &host, port).await
+}
+
+/// Fails when nothing answers at `host:port`, unless the user has turned this check off.
+async fn check_port(
+    settings: &rustconn_core::config::AppSettings,
+    host: &str,
+    port: u16,
+) -> Result<(), String> {
+    if !settings.connection.pre_connect_port_check {
+        return Ok(());
+    }
     let timeout_secs = u64::from(settings.connection.port_check_timeout_secs.clamp(1, 30));
-    match rustconn_core::host_check::check_host_online(&host, port, timeout_secs).await {
+    match rustconn_core::host_check::check_host_online(host, port, timeout_secs).await {
         Ok(true) => Ok(()),
         Ok(false) => Err(format!(
             "Pre-connect check failed: {host}:{port} is unreachable (timeout {timeout_secs}s)"
@@ -956,6 +970,20 @@ async fn start_desktop_session(
     Box::pin(desktop.start_session(&vault, input, on_frame, on_event)).await
 }
 
+/// Opens a SPICE desktop in the viewer installed on this computer.
+#[tauri::command]
+async fn start_spice_session(
+    viewers: State<'_, SpiceViewers>,
+    vault: State<'_, VaultState>,
+    input: SpiceStartInput,
+    on_event: Channel<SpiceEvent>,
+) -> Result<StartedDesktopSession, String> {
+    let send = move |event| {
+        let _ = on_event.send(event);
+    };
+    Box::pin(viewers.start(&vault, input, send)).await
+}
+
 /// Sends pointer motion to an active embedded desktop session.
 #[tauri::command]
 fn desktop_mouse_move(
@@ -1067,12 +1095,14 @@ fn desktop_set_view_only(
     desktop.set_view_only(&session_id, enabled)
 }
 
-/// Disconnects and cleans up an active embedded desktop session.
+/// Disconnects and cleans up an active desktop session, or closes its SPICE viewer.
 #[tauri::command]
 fn close_desktop_session(
     desktop: State<'_, DesktopManager>,
+    viewers: State<'_, SpiceViewers>,
     session_id: String,
 ) -> Result<(), String> {
+    viewers.close(&session_id);
     desktop.close(&session_id)
 }
 
@@ -2291,6 +2321,9 @@ fn cleanup_all_runtime_resources(app_handle: &AppHandle) {
     if let Some(desktop) = app_handle.try_state::<DesktopManager>() {
         desktop.close_all();
     }
+    if let Some(viewers) = app_handle.try_state::<SpiceViewers>() {
+        viewers.close_all();
+    }
     close_sftp_sessions_blocking(app_handle);
     if let Some(monitoring) = app_handle.try_state::<MonitoringManager>() {
         tauri::async_runtime::block_on(monitoring.stop_all());
@@ -2392,6 +2425,7 @@ pub fn run() {
             Ok(())
         })
         .manage(DesktopManager::new())
+        .manage(SpiceViewers::default())
         .manage(VaultState::new())
         .manage(SftpSessions::default())
         .manage(MonitoringManager::new())
@@ -2428,6 +2462,7 @@ pub fn run() {
             mcp_command_cmd,
             close_pty,
             start_desktop_session,
+            start_spice_session,
             desktop_mouse_move,
             desktop_mouse_button,
             desktop_wheel,

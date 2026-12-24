@@ -10,6 +10,7 @@
   import TerminalSession from "./components/TerminalSession.svelte";
   import RemoteDesktopView from "./components/RemoteDesktopView.svelte";
   import SftpBrowserView from "./components/SftpBrowserView.svelte";
+  import SpiceView from "./components/SpiceView.svelte";
   import WebBookmarkView from "./components/WebBookmarkView.svelte";
   import QuickConnectModal from "./components/QuickConnectModal.svelte";
   import NewConnectionPickerModal from "./components/NewConnectionPickerModal.svelte";
@@ -633,6 +634,8 @@
               <WorkspaceView {tab} visible={paneSlot(tab.id) !== "hidden"} />
             {:else if tab.kind === "settings"}
               <SettingsView />
+            {:else if tab.kind === "desktop" && tab.desktopConfig?.protocol === "spice"}
+              <SpiceView {tab} visible={paneSlot(tab.id) !== "hidden"} />
             {:else if tab.kind === "desktop"}
               <RemoteDesktopView
                 {tab}

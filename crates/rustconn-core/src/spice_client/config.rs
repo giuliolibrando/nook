@@ -39,6 +39,9 @@ pub struct SpiceClientConfig {
     /// Skip TLS certificate verification (insecure)
     pub skip_cert_verify: bool,
 
+    /// Subject the server certificate must have, instead of the host name
+    pub host_subject: Option<String>,
+
     /// Enable clipboard sharing
     pub clipboard_enabled: bool,
 
@@ -145,6 +148,7 @@ impl Default for SpiceClientConfig {
             tls_enabled: false,
             ca_cert_path: None,
             skip_cert_verify: false,
+            host_subject: None,
             clipboard_enabled: true,
             usb_redirection: false,
             shared_folders: Vec::new(),
@@ -210,6 +214,13 @@ impl SpiceClientConfig {
     #[must_use]
     pub const fn with_skip_cert_verify(mut self, skip: bool) -> Self {
         self.skip_cert_verify = skip;
+        self
+    }
+
+    /// Sets the subject the server certificate must have
+    #[must_use]
+    pub fn with_host_subject(mut self, subject: impl Into<String>) -> Self {
+        self.host_subject = Some(subject.into());
         self
     }
 

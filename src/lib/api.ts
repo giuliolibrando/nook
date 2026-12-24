@@ -58,6 +58,8 @@ import type {
   SpawnedSession,
   SshAgentInfoDto,
   SshHostKeyCheckDto,
+  SpiceEvent,
+  SpiceStartInput,
   StartedDesktopSession,
   VaultWarning,
   TerminalThemePaletteDto,
@@ -411,6 +413,17 @@ export async function startDesktopSession(
     input,
     onFrame: frameChannel,
     onEvent: eventChannel,
+  });
+}
+
+/** Opens a SPICE desktop in the viewer of this computer. `closeDesktopSession` closes it. */
+export async function startSpiceSession(
+  input: SpiceStartInput,
+  onEvent: (event: SpiceEvent) => void,
+): Promise<StartedDesktopSession> {
+  return invoke<StartedDesktopSession>("start_spice_session", {
+    input,
+    onEvent: new Channel<SpiceEvent>(onEvent),
   });
 }
 
@@ -1172,6 +1185,18 @@ export function createEmptyConnectionDetail(
       stop_bits: "one",
       parity: "none",
       flow_control: "none",
+    },
+    spice: {
+      tls: false,
+      ca_cert: "",
+      skip_cert_verify: false,
+      host_subject: "",
+      proxy: "",
+      unix_socket: "",
+      usb_redirection: false,
+      shared_folder: "",
+      compression: "auto",
+      through_ssh: false,
     },
     winrm_use_ssl: false,
     rdp_ignore_cert: false,

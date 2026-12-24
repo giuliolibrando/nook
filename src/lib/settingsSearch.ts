@@ -120,7 +120,7 @@ export const SETTING_ENTRIES: SettingEntry[] = [
     ["Port check timeout (seconds)", "maximum time to wait for the tcp probe before failing"],
   ]),
   ...card("network", "Core Clients", [
-    ["Core Clients", "tools binaries detected installed ssh rdp freerdp vnc telnet sftp mosh waypipe picocom"],
+    ["Core Clients", "tools binaries detected installed ssh rdp freerdp vnc spice virt-viewer telnet sftp mosh waypipe picocom"],
   ]),
   ...card("network", "Container Orchestration", [
     ["Container Orchestration", "tools binaries kubernetes kubectl docker podman"],

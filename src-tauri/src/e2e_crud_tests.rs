@@ -104,6 +104,7 @@ fn sample_full_ssh_detail(name: &str, host: &str, group_id: Option<String>) -> C
         ssh_verbose: false,
         ssh_mptcp: false,
         ssh_startup_command: Some("tmux attach || tmux".to_string()),
+        spice: crate::spice_viewer::SpiceOptionsDto::default(),
         rdp_audio: false,
         rdp_shared_folders: Vec::new(),
         rdp_performance: rustconn_core::models::RdpPerformanceMode::Speed,

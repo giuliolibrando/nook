@@ -60,7 +60,7 @@
     { id: "active", get label() { return tr("Active Sessions"); } },
     { id: "proxmox", get label() { return tr("Proxmox (PVE)"); } },
     { id: "ssh", label: "SSH" },
-    { id: "vnc_rdp", label: "VNC / RDP" },
+    { id: "vnc_rdp", label: "VNC / RDP / SPICE" },
   ];
 
   function handleWindowClick(): void {

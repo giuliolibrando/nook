@@ -19,6 +19,7 @@
   import PortForwards from "./connection/PortForwards.svelte";
   import SerialLine from "./connection/SerialLine.svelte";
   import SharedFolders from "./connection/SharedFolders.svelte";
+  import SpiceOptions from "./connection/SpiceOptions.svelte";
   import WizardShell, { type TestResult } from "./connection/WizardShell.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
   import ToggleSwitch from "./settings/ToggleSwitch.svelte";
@@ -29,6 +30,7 @@
     { id: "mosh", label: "MOSH", port: 22, get hint() { return tr("MOSH handshake"); } },
     { id: "rdp", label: "RDP", port: 3389, get hint() { return tr("RDP, Well-Known"); } },
     { id: "vnc", label: "VNC", port: 5900, hint: "RFB / VNC" },
+    { id: "spice", label: "SPICE", port: 5900, hint: "SPICE" },
     { id: "telnet", label: "Telnet", port: 23, get hint() { return tr("Telnet, Unencrypted"); } },
     { id: "winrm", label: "WinRM", port: 5985, hint: "WinRM" },
     { id: "serial", get label() { return tr("Serial"); }, port: 0, get hint() { return tr("Console Port"); } },
@@ -1672,6 +1674,8 @@
           {#if draft.protocol === "rdp"}
             <SharedFolders bind:draft />
           {/if}
+        {:else if draft.protocol === "spice"}
+          <SpiceOptions bind:draft />
         {:else if isSerial}
           <SerialLine bind:draft />
         {:else if draft.protocol === "winrm"}

@@ -5,7 +5,7 @@
 <h1 align="center">Nook</h1>
 
 <p align="center">
-  <strong>Cross-platform connection manager for SSH, SFTP, RDP, VNC, Mosh, Telnet, Serial, WinRM, Kubernetes and Proxmox VE — with terminals you can share with an AI assistant.</strong>
+  <strong>Cross-platform connection manager for SSH, SFTP, RDP, VNC, SPICE, Mosh, Telnet, Serial, WinRM, Kubernetes and Proxmox VE — with terminals you can share with an AI assistant.</strong>
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 
 ### Connections
 
-- **Protocols:** SSH, SFTP, Mosh, RDP, VNC, Telnet, Serial (macOS and Linux), WinRM, web pages, and any command-line tool as a Custom Command.
+- **Protocols:** SSH, SFTP, Mosh, RDP, VNC, SPICE, Telnet, Serial (macOS and Linux), WinRM, web pages, and any command-line tool as a Custom Command.
 - **Kubernetes:** browse the namespaces and pods of a cluster through `kubectl`, on this computer or on an SSH server, and open a shell in the container you choose.
 - **Proxmox VE:** list the VMs and containers of a server over SSH, with a wizard that tests the connection before saving it.
 - **Dynamic scripts:** fill a folder with the hosts that your own script prints as JSON.
@@ -37,6 +37,7 @@
 - **Port forwarding:** local, remote and SOCKS forwards, saved with the connection.
 - **Browse through a server (macOS 14 or later, and Linux):** a browser window whose pages go through an SSH server, for sites that only the server can reach, including the ones on its own `localhost`.
 - **RDP:** the sound of the remote computer, folders of yours as drives in the session, picture quality, one-way clipboard, and the admin session.
+- **SPICE:** the desktop of a virtual machine, with TLS, a proxy, a shared folder and USB devices. It opens in `remote-viewer`, from the virt-viewer package, which you install yourself.
 - **Wake-on-LAN:** turn on the computer of a connection from its menu.
 - **Several at once:** select connections with `Cmd/Ctrl` or `Shift` to open, move, edit or delete them together.
 - **Import:** SSH config, Ansible, PuTTY, MobaXterm, mRemoteNG, Remmina, Royal TS, Remote Desktop Manager, SecureCRT, Asbru-CM, libvirt, `.rdp`, `.vv`, CSV and RustConn `.rcn` files.

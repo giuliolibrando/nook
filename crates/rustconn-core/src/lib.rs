@@ -320,7 +320,7 @@ pub use snippet::SnippetManager;
 pub use spice_client::{
     SpiceClientConfig, SpiceClientError, SpiceCompression, SpiceSecurityProtocol,
     SpiceSharedFolder, build_spice_extra_flags, build_spice_viewer_args, build_vv_connection_file,
-    detect_spice_viewer,
+    build_vv_file, detect_spice_viewer, find_remote_viewer,
 };
 // Split view types (tab-scoped layouts)
 pub use split::SplitDirection;

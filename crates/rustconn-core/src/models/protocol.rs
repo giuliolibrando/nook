@@ -3493,6 +3493,10 @@ pub struct SpiceConfig {
     /// Skip certificate verification (insecure)
     #[serde(default)]
     pub skip_cert_verify: bool,
+    /// Subject the server certificate must have, when it is not issued for the
+    /// host name (e.g. `OU=PVE Cluster Node,O=Proxmox Virtual Environment,CN=node1`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_subject: Option<String>,
     /// Enable USB redirection
     #[serde(default)]
     pub usb_redirection: bool,
@@ -3529,6 +3533,7 @@ impl Default for SpiceConfig {
             tls_enabled: false,
             ca_cert_path: None,
             skip_cert_verify: false,
+            host_subject: None,
             usb_redirection: false,
             shared_folders: Vec::new(),
             clipboard_enabled: true,

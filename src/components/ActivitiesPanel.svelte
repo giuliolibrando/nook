@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatLocale, rich, tr, trBackend } from "../lib/i18n.svelte";
-  import { isProxyTab as isTunnelTab, protocolLabel } from "../lib/protocol";
+  import { isDesktopProtocol, isProxyTab as isTunnelTab, protocolLabel } from "../lib/protocol";
   import { quickTarget } from "../lib/quickTarget";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, HistoryDto } from "../lib/types";
@@ -111,7 +111,7 @@
       }
     }
     const proto = item.protocol.toLowerCase();
-    if (proto === "rdp" || proto === "vnc") {
+    if (isDesktopProtocol(proto)) {
       const defaultPort = proto === "rdp" ? 3389 : 5900;
       const target = quickTarget(item.host, item.port === defaultPort ? null : item.port, item.username);
       store.openQuickDesktop(proto, target);

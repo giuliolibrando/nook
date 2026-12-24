@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "../lib/i18n.svelte";
+  import { isDesktopProtocol } from "../lib/protocol";
   import { quickTarget } from "../lib/quickTarget";
   import { store } from "../lib/stores.svelte";
 
@@ -7,6 +8,7 @@
     { id: "ssh", label: "SSH", port: 22, get note() { return tr("SSH default"); } },
     { id: "rdp", label: "RDP", port: 3389, get note() { return tr("RDP default"); } },
     { id: "vnc", label: "VNC", port: 5900, get note() { return tr("VNC default"); } },
+    { id: "spice", label: "SPICE", port: 5900, get note() { return tr("SPICE default"); } },
     { id: "telnet", label: "Telnet", port: 23, get note() { return tr("Telnet default"); } },
     { id: "mosh", label: "MOSH", port: 22, get note() { return tr("MOSH default"); } },
   ] as const;
@@ -69,7 +71,7 @@
     const target = buildTargetString();
     const secret = password || null;
     try {
-      if (protocol === "rdp" || protocol === "vnc") {
+      if (isDesktopProtocol(protocol)) {
         store.openQuickDesktop(protocol, target, secret);
       } else {
         await store.openQuickConnect(target, protocol, secret);

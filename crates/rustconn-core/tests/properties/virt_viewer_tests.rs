@@ -367,7 +367,7 @@ fn test_virt_viewer_import_without_path_returns_error() {
 }
 
 #[test]
-fn test_host_subject_stored_as_tag() {
+fn test_host_subject_stored_in_the_config() {
     let content = "\
 [virt-viewer]
 type=spice
@@ -380,10 +380,11 @@ host-subject=OU=PVE Cluster Node,O=Proxmox,CN=node1
     let result = importer.import_from_path(f.path()).expect("import");
 
     assert_eq!(result.connections.len(), 1);
-    assert!(
-        result.connections[0]
-            .tags
-            .iter()
-            .any(|t| t.starts_with("host-subject:"))
+    let ProtocolConfig::Spice(ref spice) = result.connections[0].protocol_config else {
+        panic!("Expected SPICE config");
+    };
+    assert_eq!(
+        spice.host_subject.as_deref(),
+        Some("OU=PVE Cluster Node,O=Proxmox,CN=node1")
     );
 }

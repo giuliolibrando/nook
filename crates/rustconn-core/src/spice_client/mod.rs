@@ -19,7 +19,7 @@
 mod config;
 mod error;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use config::{
     SpiceClientConfig, SpiceImageCompression as SpiceCompression, SpiceSecurityProtocol,
@@ -119,6 +119,71 @@ pub fn detect_spice_viewer() -> Option<String> {
     None
 }
 
+/// Finds `remote-viewer`, the only viewer that opens a `.vv` connection file.
+///
+/// Returns its full path, or `host:remote-viewer` when it is only on the host
+/// of a Flatpak sandbox (see [`HOST_VIEWER_PREFIX`]).
+#[must_use]
+pub fn find_remote_viewer() -> Option<String> {
+    const NAME: &str = "remote-viewer";
+    let found = if cfg!(windows) {
+        find_windows_viewer(&windows_program_dirs())
+    } else {
+        crate::which::find_in_path(NAME)
+    };
+    #[cfg(target_os = "macos")]
+    let found = found.or_else(|| crate::which::find_macos_app(SPICE_VIEWER_BUNDLES));
+    if let Some(path) = found {
+        return path.into_os_string().into_string().ok();
+    }
+    crate::which::find_on_host(NAME).map(|_| format!("{HOST_VIEWER_PREFIX}{NAME}"))
+}
+
+fn windows_program_dirs() -> Vec<PathBuf> {
+    ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// Looks for the installer's `VirtViewer v<version>\bin` folder, which is not on `PATH`.
+fn find_windows_viewer(program_dirs: &[PathBuf]) -> Option<PathBuf> {
+    const EXE: &str = "remote-viewer.exe";
+    let on_path = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .map(|dir| dir.join(EXE))
+        .find(|exe| exe.is_file());
+    on_path.or_else(|| {
+        let mut installed: Vec<PathBuf> = program_dirs
+            .iter()
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flat_map(Iterator::flatten)
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                name.starts_with("virtviewer")
+            })
+            .map(|entry| entry.path().join("bin").join(EXE))
+            .filter(|exe| exe.is_file())
+            .collect();
+        installed.sort();
+        installed.pop()
+    })
+}
+
+/// The flags for a preferred image compression; none lets viewer and server choose.
+fn compression_flags(config: &SpiceClientConfig) -> Vec<String> {
+    let value = match config.image_compression {
+        SpiceCompression::Auto => return Vec::new(),
+        SpiceCompression::Off => "off",
+        SpiceCompression::Glz => "glz",
+        SpiceCompression::Lz => "lz",
+        SpiceCompression::Quic => "quic",
+    };
+    vec![format!("--spice-preferred-compression={value}")]
+}
+
 /// Builds command-line arguments for virt-viewer/remote-viewer fallback
 ///
 /// This function generates the appropriate command-line arguments for
@@ -183,6 +248,9 @@ pub fn build_spice_viewer_args(config: &SpiceClientConfig) -> Vec<String> {
             // but we can set host-subject to empty to be more permissive
             args.push("--spice-host-subject".to_string());
             args.push(String::new());
+        } else if let Some(ref subject) = config.host_subject {
+            args.push("--spice-host-subject".to_string());
+            args.push(subject.clone());
         }
     }
 
@@ -191,14 +259,9 @@ pub fn build_spice_viewer_args(config: &SpiceClientConfig) -> Vec<String> {
         args.push("--spice-disable-audio".to_string());
     }
 
-    // ponytail: `image_compression` and `clipboard_enabled` are intentionally
-    // not translated to arguments. Spice-GTK's CLI (spice-client(1)) exposes no
-    // option to pick an image compressor — it is negotiated with the server —
-    // and no option to disable clipboard sharing; copy-paste is governed
-    // host-side (libvirt `<clipboard copypaste='no'/>`) or by the guest agent.
-    // The fields are kept because they are meaningful for the embedded client
-    // and for `.vv`-less future viewers, but remote-viewer cannot honour them.
-    // If a viewer ever grows the flags, emit them here.
+    args.extend(compression_flags(config));
+    // `clipboard_enabled` has no flag: copy-paste is governed host-side (libvirt
+    // `<clipboard copypaste='no'/>`) or by the guest agent.
 
     // SPICE proxy for tunnelled connections (e.g. Proxmox VE)
     if let Some(ref proxy) = config.proxy {
@@ -241,10 +304,7 @@ pub fn build_spice_extra_flags(config: &SpiceClientConfig) -> Vec<String> {
         args.push("--spice-disable-audio".to_string());
     }
 
-    // ponytail: `image_compression` and `clipboard_enabled` are not emitted —
-    // spice-client(1) has no flag for either (compression is server-negotiated,
-    // clipboard is a host/guest-agent setting). Same rationale as in
-    // `build_spice_viewer_args`; the `.vv` format carries neither field.
+    args.extend(compression_flags(config));
 
     args
 }
@@ -305,15 +365,25 @@ fn escape_vv_value(value: &str) -> String {
 #[must_use]
 pub fn build_vv_connection_file(config: &SpiceClientConfig) -> Option<String> {
     use secrecy::ExposeSecret;
+
+    let has_password = config
+        .password
+        .as_ref()
+        .is_some_and(|password| !password.expose_secret().is_empty());
+    has_password.then(|| build_vv_file(config)).flatten()
+}
+
+/// Builds the contents of a `.vv` connection file, with the password if there is one.
+///
+/// Unlike a URI, the file states everything about the target, so it is worth using also
+/// when the viewer will ask for the password. `None` only for a unix socket.
+#[must_use]
+pub fn build_vv_file(config: &SpiceClientConfig) -> Option<String> {
+    use secrecy::ExposeSecret;
     use std::fmt::Write as _;
 
-    // No socket support in the .vv format, and a socket needs no password.
+    // No socket support in the .vv format.
     if config.unix_socket_path.is_some() {
-        return None;
-    }
-    let password = config.password.as_ref()?;
-    let password = password.expose_secret();
-    if password.is_empty() {
         return None;
     }
 
@@ -336,6 +406,8 @@ pub fn build_vv_connection_file(config: &SpiceClientConfig) -> Option<String> {
             // An empty host-subject disables subject matching, the closest the
             // format offers to the argv `--spice-host-subject ""` this replaces.
             file.push_str("host-subject=\n");
+        } else if let Some(ref subject) = config.host_subject {
+            let _ = writeln!(file, "host-subject={}", escape_vv_value(subject));
         }
     } else {
         let _ = writeln!(file, "port={}", config.port);
@@ -347,7 +419,15 @@ pub fn build_vv_connection_file(config: &SpiceClientConfig) -> Option<String> {
     // partial write can hold the flag without the secret but never the secret
     // without the flag that cleans it up.
     file.push_str("delete-this-file=1\n");
-    let _ = writeln!(file, "password={}", escape_vv_value(password));
+    if let Some(password) = &config.password
+        && !password.expose_secret().is_empty()
+    {
+        let _ = writeln!(
+            file,
+            "password={}",
+            escape_vv_value(password.expose_secret())
+        );
+    }
 
     Some(file)
 }
@@ -532,6 +612,42 @@ mod tests {
         let flag = file.find("delete-this-file=1").expect("delete flag");
         let password = file.find("password=").expect("password key");
         assert!(flag < password);
+    }
+
+    #[test]
+    fn vv_file_without_a_password_still_describes_the_target() {
+        let config = SpiceClientConfig::new("vm.example.com")
+            .with_port(5901)
+            .with_tls(true)
+            .with_host_subject("O=Example,CN=vm");
+        let file = build_vv_file(&config).expect("vv file");
+
+        assert!(file.contains("tls-port=5901\n"));
+        assert!(file.contains("host-subject=O=Example,CN=vm\n"));
+        assert!(!file.contains("password="));
+    }
+
+    #[test]
+    fn a_chosen_compression_reaches_the_viewer() {
+        let auto = SpiceClientConfig::new("vm.example.com");
+        let quic = auto.clone().with_image_compression(SpiceCompression::Quic);
+        let flag = "--spice-preferred-compression=quic".to_string();
+        for build in [build_spice_extra_flags, build_spice_viewer_args] {
+            assert!(build(&quic).contains(&flag));
+            assert!(!build(&auto).iter().any(|a| a.contains("compression")));
+        }
+    }
+
+    #[test]
+    fn finds_the_newest_viewer_of_the_windows_installer() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for version in ["VirtViewer v10.0-256", "VirtViewer v11.0-256", "Other"] {
+            let bin = dir.path().join(version).join("bin");
+            std::fs::create_dir_all(&bin).expect("bin");
+            std::fs::write(bin.join("remote-viewer.exe"), "").expect("exe");
+        }
+        let found = find_windows_viewer(&[dir.path().to_path_buf()]).expect("viewer");
+        assert!(found.starts_with(dir.path().join("VirtViewer v11.0-256")));
     }
 
     #[test]

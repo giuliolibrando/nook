@@ -4,6 +4,7 @@
   import TerminalSession from "./TerminalSession.svelte";
   import RemoteDesktopView from "./RemoteDesktopView.svelte";
   import SftpBrowserView from "./SftpBrowserView.svelte";
+  import SpiceView from "./SpiceView.svelte";
   import { paneRects, type PaneRect } from "../lib/customLayout";
   import { store } from "../lib/stores.svelte";
   import type { AppTab } from "../lib/types";
@@ -163,7 +164,9 @@
       </div>
 
       <div class="ws-pane-body">
-        {#if pane.tab.kind === "desktop"}
+        {#if pane.tab.kind === "desktop" && pane.tab.desktopConfig?.protocol === "spice"}
+          <SpiceView tab={pane.tab} {visible} />
+        {:else if pane.tab.kind === "desktop"}
           <RemoteDesktopView
             tab={pane.tab}
             {visible}

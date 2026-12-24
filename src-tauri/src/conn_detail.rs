@@ -33,6 +33,7 @@ use crate::inventory::{
     InventorySnapshot, copy_of_connection, load_inventory_with_cm, refuse_option_as_destination,
 };
 use crate::settings_ext::HostOnlineCheckDto;
+use crate::spice_viewer::SpiceOptionsDto;
 use crate::vault::{
     ensure_backend_profile, native_system_keyring_backend, parse_backend_type,
     parse_password_source, password_source_to_str,
@@ -356,6 +357,8 @@ pub(crate) struct ConnectionDetailDto {
     pub(crate) rdp_admin_session: bool,
     #[serde(default)]
     pub(crate) serial_line: SerialLineDto,
+    #[serde(default)]
+    pub(crate) spice: SpiceOptionsDto,
     #[serde(default)]
     pub(crate) winrm_use_ssl: bool,
     #[serde(default)]
@@ -731,6 +734,10 @@ pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
             ProtocolConfig::Serial(serial) => SerialLineDto::from(serial),
             _ => SerialLineDto::default(),
         },
+        spice: match &conn.protocol_config {
+            ProtocolConfig::Spice(spice) => SpiceOptionsDto::from(spice),
+            _ => SpiceOptionsDto::default(),
+        },
         winrm_use_ssl: matches!(
             &conn.protocol_config,
             ProtocolConfig::WinRm(winrm) if winrm.use_ssl
@@ -956,7 +963,11 @@ fn build_detail_protocol_config(input: &ConnectionDetailDto) -> Result<ProtocolC
             scaling: input.vnc_scaling,
             ..VncConfig::default()
         })),
-        "spice" => Ok(ProtocolConfig::Spice(SpiceConfig::default())),
+        "spice" => {
+            let mut spice = SpiceConfig::default();
+            input.spice.apply(&mut spice);
+            Ok(ProtocolConfig::Spice(spice))
+        }
         "telnet" => Ok(ProtocolConfig::Telnet(TelnetConfig::default())),
         "sftp" => {
             let mut cfg = SshConfig::default();
@@ -1337,6 +1348,7 @@ fn update_existing_protocol_config(
             vnc.scaling = input.vnc_scaling;
         }
         ProtocolConfig::Serial(serial) => input.serial_line.apply(serial),
+        ProtocolConfig::Spice(spice) => input.spice.apply(spice),
         ProtocolConfig::WinRm(winrm) => winrm.use_ssl = input.winrm_use_ssl,
         _ => {}
     }
@@ -1632,9 +1644,9 @@ mod tests {
         ElevatedCredentials, GenericZeroTrustConfig, HighlightRule, KubernetesConfig, MoshConfig,
         NetworkMode, PasswordSource, PostpendCommand, PropertyType, ProtocolConfig, RdpConfig,
         RdpPerformanceMode, SerialBaudRate, SerialConfig, SerialDataBits, SerialFlowControl,
-        SerialParity, SerialStopBits, SpiceConfig, SshAuthMethod, SshConfig, SshKeySource,
-        TelnetConfig, VaultEntryRef, VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig,
-        ZeroTrustProvider, ZeroTrustProviderConfig,
+        SerialParity, SerialStopBits, SpiceConfig, SpiceImageCompression, SshAuthMethod, SshConfig,
+        SshKeySource, TelnetConfig, VaultEntryRef, VncConfig, WebConfig, WinRmConfig,
+        ZeroTrustConfig, ZeroTrustProvider, ZeroTrustProviderConfig,
     };
     use rustconn_core::monitoring::MonitoringConfig;
     use rustconn_core::session::LogConfig;
@@ -1721,6 +1733,25 @@ mod tests {
                 ..RdpConfig::default()
             }),
             ProtocolConfig::Vnc(VncConfig::default()),
+            ProtocolConfig::Spice(SpiceConfig {
+                skip_cert_verify: true,
+                tls_enabled: true,
+                ca_cert_path: Some("/certs/ca.pem".into()),
+                host_subject: Some("O=Example,CN=vm".into()),
+                usb_redirection: true,
+                clipboard_enabled: false,
+                image_compression: Some(SpiceImageCompression::Quic),
+                proxy: Some("http://proxy.example.com:3128".into()),
+                show_local_cursor: false,
+                jump_host_id: Some(Uuid::new_v4()),
+                unix_socket_path: Some("/run/vm.sock".into()),
+                shared_folders: ["one", "two"]
+                    .map(|name| rustconn_core::models::SharedFolder {
+                        local_path: format!("/srv/{name}").into(),
+                        share_name: format!("{name} share"),
+                    })
+                    .to_vec(),
+            }),
             ProtocolConfig::Spice(SpiceConfig {
                 skip_cert_verify: true,
                 ..SpiceConfig::default()

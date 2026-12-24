@@ -636,6 +636,7 @@ fn arb_spice_config() -> impl Strategy<Value = SpiceConfig> {
                 tls_enabled,
                 ca_cert_path,
                 skip_cert_verify,
+                host_subject: tls_enabled.then(|| "CN=vm.example.com".to_string()),
                 usb_redirection,
                 shared_folders,
                 clipboard_enabled,
