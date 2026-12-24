@@ -9,7 +9,7 @@
   import { store } from "../lib/stores.svelte";
   import { resolveFaClass } from "../lib/iconCatalog";
   import type { ConnectionDetailDto } from "../lib/types";
-  import ConnAdvancedSection from "./connection/ConnAdvancedSection.svelte";
+  import ConnAdvancedSection, { EMPTY_RULE, withRule } from "./connection/ConnAdvancedSection.svelte";
   import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
   import IconPicker from "./connection/IconPicker.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
@@ -101,6 +101,8 @@
   let newPropName = $state("");
   let newPropVal = $state("");
   let newPropType = $state<"text" | "url" | "protected">("text");
+
+  let pendingRule = $state({ ...EMPTY_RULE });
 
   const currentProtoInfo = $derived(
     PROTOCOLS.find((p) => p.id === draft.protocol.toLowerCase()) ?? PROTOCOLS[0],
@@ -429,7 +431,14 @@
     testResult = null;
     showIconPicker = false;
     addingVar = false;
+    newVarName = "";
+    newVarVal = "";
+    newVarSecret = false;
     addingProp = false;
+    newPropName = "";
+    newPropVal = "";
+    newPropType = "text";
+    pendingRule = { ...EMPTY_RULE };
 
     const editing = store.editingConnection;
     if (editing && editing.id) {
@@ -463,28 +472,23 @@
         })
         .catch(() => {});
     } else if (editing) {
-      // Duplicate via Wizard (editing.id === "")
-      draft = {
-        ...createEmptyConnectionDetail(editing.protocol, editing.port),
-        id: null,
-        name: editing.name,
-        icon: editing.icon,
-        host: editing.host,
-        username: editing.username,
-        domain: editing.domain,
-        group_id: editing.group_id,
-        tags: [...editing.tags],
-        description: editing.description,
-        ssh_key_path: editing.ssh_key_path,
-        ssh_proxy_jump: editing.ssh_proxy_jump,
-        ssh_startup_command: editing.ssh_startup_command,
-        rdp_ignore_cert: editing.rdp_ignore_cert,
-        rdp_disable_nla: editing.rdp_disable_nla,
-        rdp_keyboard_layout: null,
-        view_only: editing.view_only,
-        vnc_scaling: editing.vnc_scaling,
-        password_source: editing.password_source || "prompt",
-      };
+      // Duplicate via Wizard: it cannot be saved before the settings of the original are here.
+      const sourceId = store.duplicateSourceId;
+      draft = createEmptyConnectionDetail(editing.protocol, editing.port);
+      loadingDetail = true;
+      void getConnectionDetail(sourceId ?? "")
+        .then((detail) => {
+          if (store.editingConnection !== editing) return;
+          draft = { ...detail, id: null, name: editing.name };
+        })
+        .catch((err) => {
+          if (store.editingConnection !== editing) return;
+          store.showToast(err instanceof Error ? err.message : String(err), "error");
+          close();
+        })
+        .finally(() => {
+          loadingDetail = false;
+        });
     } else {
       const init = store.newConnectionInitialProtocol;
       draft = {
@@ -546,6 +550,31 @@
     newPropVal = "";
     newPropType = "text";
     addingProp = false;
+  }
+
+  function onEnterIn(add: () => void): (e: KeyboardEvent) => void {
+    return (e) => {
+      if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+      e.preventDefault();
+      add();
+    };
+  }
+
+  /** Adds the rows that were typed but not added; returns what one of them still needs. */
+  function addPendingRows(): string | null {
+    if (addingVar && !newVarName.trim() && newVarVal) return "Give the new variable a name";
+    if (addingProp && !newPropName.trim() && newPropVal) return "Give the new property a name";
+    const hasName = Boolean(pendingRule.name.trim());
+    if (hasName !== Boolean(pendingRule.pattern.trim())) {
+      return `Give the new highlight rule a ${hasName ? "pattern" : "name"}`;
+    }
+    if (addingVar) addLocalVar();
+    if (addingProp) addCustomProp();
+    if (hasName) {
+      draft = withRule(draft, pendingRule);
+      pendingRule = { ...EMPTY_RULE };
+    }
+    return null;
   }
 
   /** Drops what was typed; with nothing typed, marks the stored password for removal. */
@@ -684,6 +713,11 @@
     e.preventDefault();
     if (!draft.name.trim() || hostMissing || busy) return;
     commitTagInput();
+    const missing = addPendingRows();
+    if (missing) {
+      store.showToast(`${missing}, or clear it, before saving`, "error");
+      return;
+    }
     busy = true;
     const newSecret =
       draft.password_source === "vault" && vaultPasswordDirty && vaultPassword.length > 0
@@ -697,7 +731,12 @@
       port: Number(draft.port) || 0,
       tags: [...draft.tags],
     };
-    const ok = await store.persistConnectionDetail(payload, newSecret, clearSecret);
+    const ok = await store.persistConnectionDetail(
+      payload,
+      newSecret,
+      clearSecret,
+      store.editingConnection && !payload.id ? store.duplicateSourceId : null,
+    );
     if (
       ok &&
       (payload.secret_backend === "__system_keyring__" ||
@@ -717,7 +756,16 @@
     store.connectionModalOpen = false;
     store.editingConnection = null;
   }
+
+  function handleKeydown(e: KeyboardEvent): void {
+    if (!store.connectionModalOpen || !store.escapesForm(e)) return;
+    e.preventDefault();
+    if (showIconPicker) showIconPicker = false;
+    else close();
+  }
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if store.connectionModalOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -738,15 +786,6 @@
       onclick={() => {
         if (showIconPicker) showIconPicker = false;
       }}
-      onkeydown={(e) => {
-        if (e.key === "Escape") {
-          if (showIconPicker) {
-            showIconPicker = false;
-          } else {
-            close();
-          }
-        }
-      }}
     >
       <header class="cm-header">
         <div>
@@ -757,7 +796,11 @@
                 ? "Duplicate Connection"
                 : "New Connection"}
           </h2>
-          <p>Configure detailed settings, endpoints, and automation for this host</p>
+          <p>
+            {store.editingConnection && !store.editingConnection.id && draft.password_source === "vault"
+              ? "The password stored for the original is not copied. Enter it again to store it for the copy."
+              : "Configure detailed settings, endpoints, and automation for this host"}
+          </p>
         </div>
         <button type="button" class="cm-x" aria-label="Close" onclick={close}>×</button>
       </header>
@@ -1526,7 +1569,8 @@
               {/if}
 
               {#if addingVar}
-                <div class="inline-editor">
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div class="inline-editor" onkeydown={onEnterIn(addLocalVar)}>
                   <input type="text" class="cm-input" placeholder="variable_name" bind:value={newVarName} />
                   <input
                     type={newVarSecret ? "password" : "text"}
@@ -1578,7 +1622,8 @@
               {/if}
 
               {#if addingProp}
-                <div class="inline-editor">
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div class="inline-editor" onkeydown={onEnterIn(addCustomProp)}>
                   <input type="text" class="cm-input" placeholder="Property name" bind:value={newPropName} />
                   <select class="cm-select sm-sel" bind:value={newPropType}>
                     <option value="text">Text</option>
@@ -1689,7 +1734,7 @@
           {:else if activeSection === "automation"}
             <ConnAutomationSection bind:draft />
           {:else}
-            <ConnAdvancedSection bind:draft />
+            <ConnAdvancedSection bind:draft bind:pending={pendingRule} />
           {/if}
         </div>
       </div>

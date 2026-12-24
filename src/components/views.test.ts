@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AppTab,
@@ -10,6 +11,7 @@ import type {
 
 const mockedApi = vi.hoisted(() => ({
   openExternalUrl: vi.fn().mockResolvedValue(undefined),
+  copyTextNative: vi.fn().mockResolvedValue(undefined),
   sftpListLocal: vi.fn().mockResolvedValue({
     path: "/tmp/local",
     parent: "/tmp",
@@ -72,6 +74,7 @@ vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
   return {
     ...actual,
+    getConnectionDetail: vi.fn().mockRejectedValue(new Error("not found")),
     getInventory: vi.fn().mockResolvedValue({
       config_dir: "/tmp/nook-test",
       platform: "macos",
@@ -83,7 +86,6 @@ vi.mock("../lib/api", async (importOriginal) => {
     getHistory: vi.fn().mockResolvedValue([]),
     getSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
     listTerminalThemes: vi.fn().mockResolvedValue(["Follow System", "Nord"]),
-    listKeybindings: vi.fn().mockResolvedValue([]),
     detectClientsTools: vi.fn().mockResolvedValue({
       core_clients: [],
       zero_trust_clients: [],
@@ -143,6 +145,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     stopMonitoring: vi.fn().mockResolvedValue(undefined),
     setGroupExpanded: vi.fn().mockResolvedValue(undefined),
     openExternalUrl: mockedApi.openExternalUrl,
+    copyTextNative: mockedApi.copyTextNative,
     sftpListLocal: mockedApi.sftpListLocal,
     sftpListRemote: mockedApi.sftpListRemote,
     sftpTransfer: mockedApi.sftpTransfer,
@@ -585,6 +588,12 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     };
     expect(secondCallInput.width).toBe(1440);
     expect(secondCallInput.height).toBe(900);
+
+    // Text copied on the remote side reaches the clipboard, or the user is told.
+    mockedApi.copyTextNative.mockRejectedValueOnce("no clipboard");
+    onEvent({ type: "clipboard_text", text: "one" });
+    await vi.waitFor(() => expect(store.toast?.message).toContain("no clipboard"));
+    expect(mockedApi.copyTextNative).toHaveBeenCalledWith("one");
   });
 
   it("asks for the right size again when the tab was hidden during a resize the server ignored", async () => {
@@ -751,5 +760,69 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     // Ctrl+Shift+S activates Split Right
     await fireEvent.keyDown(window, { key: "s", ctrlKey: true, shiftKey: true });
     expect(store.splitMode).toBe("right");
+  });
+
+  it("App keeps the shortcuts away from the page behind an open form", async () => {
+    render(App);
+    store.tabs = [
+      ...store.tabs,
+      { id: "t-1", kind: "terminal", title: "edge", protocol: "ssh", status: "exited" },
+    ];
+    store.activeTabId = "t-1";
+    const conn = { id: "c-9", name: "edge", host: "192.0.2.9", port: 22, protocol: "ssh", tags: [] };
+    // Still loading: a form that cannot load its settings closes.
+    vi.mocked((await import("../lib/api")).getConnectionDetail).mockReturnValueOnce(
+      new Promise(() => {}),
+    );
+    store.openEditConnectionModal(conn as never);
+    await tick();
+
+    await fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+    expect(store.editingConnection?.id).toBe("c-9");
+    expect(store.newConnectionPickerOpen).toBe(false);
+    await fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+    expect(store.tabs.some((t) => t.id === "t-1")).toBe(true);
+    await fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    expect(store.settingsOpen).toBe(false);
+    store.connectionModalOpen = false;
+    store.editingConnection = null;
+    await tick();
+
+    // The palette still closes with its own shortcut.
+    await fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+    await fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+    expect(store.commandPaletteOpen).toBe(false);
+  });
+
+  it("App follows the shortcuts set by the user", async () => {
+    render(App);
+    await tick();
+    const defaults = store.keybindings;
+    store.keybindings = defaults.map((g) => ({
+      ...g,
+      items: g.items.map((i) =>
+        i.action === "win.new-connection"
+          ? { ...i, current_accel: "<Control><Alt>k", is_overridden: true }
+          : i,
+      ),
+    }));
+    await fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+    expect(store.newConnectionPickerOpen).toBe(false);
+    await fireEvent.keyDown(window, { key: "k", ctrlKey: true, altKey: true });
+    expect(store.newConnectionPickerOpen).toBe(true);
+    store.keybindings = defaults;
+  });
+
+  it("a session keeps its keys unless the app may take them", async () => {
+    const keydown = (key: string) =>
+      new KeyboardEvent("keydown", { key, ctrlKey: true });
+    store.settings = { ...store.settings, ui_terminal_passthrough_ctrl: true };
+    expect(store.takesKeyFromSession(keydown("n"))).toBe(false);
+    store.settings = { ...store.settings, ui_terminal_passthrough_ctrl: false };
+    expect(store.takesKeyFromSession(keydown("n"))).toBe(true);
+    // Those of the selected connection never act from a session.
+    expect(store.takesKeyFromSession(keydown("e"))).toBe(false);
+    expect(store.takesKeyFromSession(keydown("k"))).toBe(false);
+    store.settings = { ...store.settings, ui_terminal_passthrough_ctrl: true };
   });
 });

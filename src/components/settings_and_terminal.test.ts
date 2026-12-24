@@ -162,6 +162,7 @@ vi.mock("@xterm/xterm", () => ({
     options: Record<string, unknown> = {};
     buffer = { active: { length: 0, getLine: () => null } };
     loadAddon(): void {}
+    attachCustomKeyEventHandler(): void {}
     open(): void {}
     focus(): void {}
     dispose(): void {}
@@ -339,7 +340,7 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     expect(screen.getByText("Open Settings")).toBeTruthy();
 
     // Click shortcut badge to start recording, then press Ctrl+Alt+K
-    const badgeBtn = screen.getByRole("button", { name: /comma/i });
+    const badgeBtn = screen.getByRole("button", { name: "⌘," });
     await fireEvent.click(badgeBtn);
     await fireEvent.keyDown(badgeBtn, { key: "k", ctrlKey: true, altKey: true });
 

@@ -121,7 +121,7 @@
   <div class="sec-head">
     <div>
       <h3>Monitoring</h3>
-      <p class="sec-sub">Remote host metrics collection and activity alerts</p>
+      <p class="sec-sub">Remote host metrics collection</p>
     </div>
   </div>
 

@@ -26,7 +26,9 @@ use uuid::Uuid;
 
 use crate::config_write::config_write_lock;
 use crate::extras::HighlightRuleDto;
-use crate::inventory::{InventorySnapshot, load_inventory_with_cm, refuse_option_as_destination};
+use crate::inventory::{
+    InventorySnapshot, copy_of_connection, load_inventory_with_cm, refuse_option_as_destination,
+};
 use crate::settings_ext::HostOnlineCheckDto;
 use crate::vault::{
     ensure_backend_profile, native_system_keyring_backend, parse_backend_type,
@@ -1135,10 +1137,58 @@ pub(crate) fn preview_connection_detail(
     Ok(())
 }
 
-/// Saves a full 6-section connection detail (create or update) into `connections.toml`.
+#[cfg(test)]
 pub(crate) fn save_connection_detail_with_cm(
     cm: &ConfigManager,
     input: ConnectionDetailDto,
+) -> Result<SaveConnectionDetailResult, String> {
+    save_connection_copy_with_cm(cm, input, None)
+}
+
+/// Applies the protocol and its settings, keeping those the form does not show where it can.
+fn apply_protocol_config(conn: &mut Connection, input: &ConnectionDetailDto) -> Result<(), String> {
+    let new_proto_cfg = build_detail_protocol_config(input)?;
+    let new_proto = new_proto_cfg.protocol_type();
+    if conn.protocol == new_proto {
+        update_existing_protocol_config(&mut conn.protocol_config, input)?;
+    } else {
+        conn.protocol = new_proto;
+        // SSH and SFTP share their settings, including the ones the form does not show.
+        conn.protocol_config = match (&mut conn.protocol_config, new_proto_cfg) {
+            (ProtocolConfig::Ssh(cfg), ProtocolConfig::Sftp(_)) => {
+                apply_ssh_fields(cfg, input)?;
+                ProtocolConfig::Sftp(std::mem::take(cfg))
+            }
+            (ProtocolConfig::Sftp(cfg), ProtocolConfig::Ssh(_)) => {
+                apply_ssh_fields(cfg, input)?;
+                ProtocolConfig::Ssh(std::mem::take(cfg))
+            }
+            (_, new) => new,
+        };
+    }
+    Ok(())
+}
+
+/// Adds a copy of a connection and returns the ID of the copy.
+fn add_copy(connections: &mut Vec<Connection>, source_id: &str) -> Result<String, String> {
+    let source = connections
+        .iter()
+        .find(|c| c.id.to_string() == source_id)
+        .ok_or_else(|| format!("Connection not found: {source_id}"))?;
+    let copy = copy_of_connection(source);
+    let id = copy.id.to_string();
+    connections.push(copy);
+    Ok(id)
+}
+
+/// Saves a full 6-section connection detail (create or update) into `connections.toml`.
+///
+/// A new connection made from another one (`copy_of`) also gets the settings that the form does not
+/// show, such as port forwards.
+pub(crate) fn save_connection_copy_with_cm(
+    cm: &ConfigManager,
+    mut input: ConnectionDetailDto,
+    copy_of: Option<&str>,
 ) -> Result<SaveConnectionDetailResult, String> {
     let name = input.name.trim().to_string();
     let host = input.host.trim().to_string();
@@ -1174,6 +1224,10 @@ pub(crate) fn save_connection_detail_with_cm(
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
 
+    if let Some(source_id) = copy_of.filter(|_| input.id.is_none()) {
+        input.id = Some(add_copy(&mut connections, source_id)?);
+    }
+
     let saved_id = if let Some(raw_id) = non_empty(input.id.clone()) {
         let target_id =
             Uuid::parse_str(&raw_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
@@ -1198,25 +1252,7 @@ pub(crate) fn save_connection_detail_with_cm(
         apply_text(&mut existing.description, input.description.as_ref());
         existing.updated_at = Utc::now();
 
-        let new_proto_cfg = build_detail_protocol_config(&input)?;
-        let new_proto = new_proto_cfg.protocol_type();
-        if existing.protocol == new_proto {
-            update_existing_protocol_config(&mut existing.protocol_config, &input)?;
-        } else {
-            existing.protocol = new_proto;
-            // SSH and SFTP share their settings, including the ones the form does not show.
-            existing.protocol_config = match (&mut existing.protocol_config, new_proto_cfg) {
-                (ProtocolConfig::Ssh(cfg), ProtocolConfig::Sftp(_)) => {
-                    apply_ssh_fields(cfg, &input)?;
-                    ProtocolConfig::Sftp(std::mem::take(cfg))
-                }
-                (ProtocolConfig::Sftp(cfg), ProtocolConfig::Ssh(_)) => {
-                    apply_ssh_fields(cfg, &input)?;
-                    ProtocolConfig::Ssh(std::mem::take(cfg))
-                }
-                (_, new) => new,
-            };
-        }
+        apply_protocol_config(existing, &input)?;
         apply_host(existing, &host)?;
         refuse_option_as_destination(&existing.host, existing.username.as_deref())?;
 

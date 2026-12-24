@@ -631,8 +631,6 @@ export interface SftpTransferResultDto {
 export interface WebTabConfig {
   url: string;
   connectionId: string | null;
-  socksPort?: string;
-  tunnelTabId?: string;
 }
 
 export type MonitoringEventDto =
@@ -876,7 +874,9 @@ export interface AppTab {
   pinned?: boolean;
   tabGroup?: TabVisualGroup;
   broadcast?: boolean;
-  activityMonitorMode?: "off" | "activity" | "silence" | "command";
+  activityMonitorMode?: "off" | "activity" | "silence";
+  /** The activity monitor noticed something while the tab was not in view. */
+  activityAlert?: boolean;
   shareMode?: "none" | "read_only" | "read_write";
   recording?: boolean;
   workspaceId?: string;

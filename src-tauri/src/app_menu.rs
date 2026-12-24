@@ -9,6 +9,7 @@ use tauri::menu::{Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::FrontendReady;
+use crate::settings_ext::{KeybindingGroupDto, list_keybindings};
 
 const QUIT_ID: &str = "nook-quit";
 /// Event asking the frontend to confirm and then call `quit_app_cmd`.
@@ -16,20 +17,21 @@ const QUIT_REQUESTED_EVENT: &str = "app:quit-requested";
 
 /// Event carrying a [`FILE_ITEMS`] action to the frontend.
 const MENU_ACTION_EVENT: &str = "app:menu-action";
-/// Action, label and shortcut of the File menu; an empty action is a separator.
-const FILE_ITEMS: &[(&str, &str, Option<&str>)] = &[
-    ("new-connection", "New Connection…", Some("Cmd+N")),
-    ("quick-connect", "Quick Connect…", Some("Cmd+Shift+Q")),
-    ("new-shell", "New Local Shell", Some("Cmd+Shift+T")),
-    ("", "", None),
-    ("import", "Import Connections…", None),
-    ("", "", None),
-    ("close-tab", "Close Tab", Some("Cmd+W")),
+/// Action, label and keybinding of the File menu; an empty action is a separator.
+const FILE_ITEMS: &[(&str, &str, &str)] = &[
+    ("new-connection", "New Connection…", "win.new-connection"),
+    ("quick-connect", "Quick Connect…", "win.quick-connect"),
+    ("new-shell", "New Local Shell", "win.local-shell"),
+    ("", "", ""),
+    ("import", "Import Connections…", "win.import"),
+    ("", "", ""),
+    ("close-tab", "Close Tab", "win.close-tab"),
 ];
 
 /// Builds the default Tauri menu with Quit routed through the app.
 pub(crate) fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
+    let keybindings = list_keybindings().unwrap_or_default();
     if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
         let count = app_menu.items()?.len();
         if count > 0 {
@@ -55,15 +57,62 @@ pub(crate) fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         for _ in submenu.items()? {
             submenu.remove_at(0)?;
         }
-        for (action, label, shortcut) in FILE_ITEMS {
+        for (action, label, keybinding) in FILE_ITEMS {
             if action.is_empty() {
                 submenu.append(&PredefinedMenuItem::separator(app)?)?;
             } else {
-                submenu.append(&MenuItem::with_id(app, *action, label, true, *shortcut)?)?;
+                let shortcut = shortcut_of(&keybindings, keybinding);
+                submenu.append(&MenuItem::with_id(app, *action, label, true, shortcut)?)?;
             }
         }
     }
     Ok(menu)
+}
+
+/// Shows the shortcuts the user has just changed.
+pub(crate) fn update_shortcuts(app: &AppHandle, keybindings: &[KeybindingGroupDto]) {
+    let Some(items) = app.menu().and_then(|menu| menu.items().ok()) else {
+        return;
+    };
+    for submenu in items.iter().filter_map(MenuItemKind::as_submenu) {
+        for (action, _, keybinding) in FILE_ITEMS {
+            if let Some(MenuItemKind::MenuItem(item)) = submenu.get(*action)
+                && let Err(err) = item.set_accelerator(shortcut_of(keybindings, keybinding))
+            {
+                tracing::warn!(%err, action, "The menu keeps showing the previous shortcut");
+            }
+        }
+    }
+}
+
+/// The current shortcut of an action, as the menu wants it.
+fn shortcut_of(keybindings: &[KeybindingGroupDto], action: &str) -> Option<String> {
+    keybindings
+        .iter()
+        .flat_map(|group| &group.items)
+        .find(|item| item.action == action)
+        .and_then(|item| menu_accelerator(&item.current_accel))
+}
+
+/// Turns the first of the stored accelerators (`<Control><Shift>q|…`) into `Cmd+Shift+q`.
+fn menu_accelerator(stored: &str) -> Option<String> {
+    let first = stored.split('|').next()?;
+    let mut parts = Vec::new();
+    let mut key = first;
+    while let Some((modifier, rest)) = key.strip_prefix('<').and_then(|k| k.split_once('>')) {
+        parts.push(match modifier.to_ascii_lowercase().as_str() {
+            "shift" => "Shift",
+            "alt" => "Alt",
+            // The app takes Ctrl and Cmd alike.
+            _ => "Cmd",
+        });
+        key = rest;
+    }
+    if key.is_empty() {
+        return None;
+    }
+    parts.push(key);
+    Some(parts.join("+"))
 }
 
 /// Handles clicks and accelerators of the custom menu items.
@@ -83,5 +132,22 @@ fn request_quit(app: &AppHandle) {
         && app.get_webview_window("main").is_some();
     if !can_ask || app.emit(QUIT_REQUESTED_EVENT, ()).is_err() {
         app.exit(0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::menu_accelerator;
+
+    #[test]
+    fn stored_accelerators_become_menu_shortcuts() {
+        let menu = |stored| menu_accelerator(stored);
+        assert_eq!(menu("<Control>n").as_deref(), Some("Cmd+n"));
+        assert_eq!(
+            menu("<Control><Shift>q|<Control><Alt>q").as_deref(),
+            Some("Cmd+Shift+q")
+        );
+        assert_eq!(menu("F9").as_deref(), Some("F9"));
+        assert_eq!(menu(""), None);
     }
 }

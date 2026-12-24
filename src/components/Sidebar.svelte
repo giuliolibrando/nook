@@ -426,7 +426,7 @@
         <div class="footer-btns">
           <button
             class="footer-btn"
-            title="New Connection (Ctrl+N)"
+            title={store.withShortcut("New Connection", "win.new-connection")}
             aria-label="New Connection"
             onclick={() => store.openNewConnectionModal()}
           >

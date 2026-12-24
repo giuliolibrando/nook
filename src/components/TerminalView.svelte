@@ -12,6 +12,7 @@
     onPtyData,
     onPtyExit,
     onPtyReady,
+    openExternalUrl,
     readTextNative,
     resizePty,
     resolveTerminalTheme,
@@ -51,6 +52,8 @@
   let terminalBg = $state<string | null>(null);
   let pendingPasteText = $state<string | null>(null);
   let ctxMenu = $state<{ x: number; y: number; hasSelection: boolean } | null>(null);
+  /** Address of the link under the pointer. */
+  let hoveredLink = $state<string | null>(null);
   let showExitDetails = $state(false);
   let reconnecting = $state(false);
   let lastExitCode = $state<number | null>(null);
@@ -59,6 +62,13 @@
   let connDetail = $state<ConnectionDetailDto | null>(null);
 
   const connection = $derived(store.connections.find((c) => c.id === tab.connectionId));
+
+  /** Local address of the SOCKS proxy that this tab runs. */
+  const proxyAddress = $derived(
+    tab.launch?.kind === "tool" && tab.launch.toolKind === "browser_tunnel"
+      ? `127.0.0.1:${tab.launch.arg ?? "1080"}`
+      : null,
+  );
 
   const pendingPasteLines = $derived(
     pendingPasteText ? pendingPasteText.replace(/\r\n/g, "\n").split(/\r|\n/).length : 0,
@@ -388,6 +398,46 @@
     requestAnimationFrame(() => term?.focus());
   }
 
+  /** Links come from the remote host: only web pages open, and only on purpose. */
+  function openLink(e: MouseEvent, uri: string): void {
+    if (!(store.platform === "macos" ? e.metaKey : e.ctrlKey)) return;
+    if (!/^https?:\/\//i.test(uri)) {
+      store.showToast("Only http and https links can be opened", "error");
+      return;
+    }
+    openExternalUrl(uri).catch((err) => {
+      store.showToast(err instanceof Error ? err.message : String(err), "error");
+    });
+  }
+
+  const linkEvents = {
+    hover: (_e: MouseEvent, uri: string): void => {
+      hoveredLink = uri;
+    },
+    leave: (): void => {
+      hoveredLink = null;
+    },
+  };
+
+  let silenceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The activity monitor of the tab, called for every output. */
+  function watchOutput(): void {
+    clearTimeout(silenceTimer);
+    if (tab.activityMonitorMode === "activity" && !visible) {
+      store.raiseActivityAlert(tab);
+    } else if (tab.activityMonitorMode === "silence") {
+      silenceTimer = setTimeout(() => {
+        if (visible || tab.activityMonitorMode !== "silence" || tab.status === "exited") return;
+        store.raiseActivityAlert(tab);
+      }, store.settings.activity_silence_timeout_secs * 1000);
+    }
+  }
+
+  $effect(() => {
+    if (visible) untrack(() => store.clearActivityAlert(tab.id));
+  });
+
   function syncSize(): void {
     if (!term || !fitAddon || !visible || !tab.sessionId) return;
     try {
@@ -415,6 +465,8 @@
       // Keeps every theme readable, such as a dark blue path on black.
       minimumContrastRatio: 4.5,
       scrollback: s.terminal_scrollback_lines || 10000,
+      // Links whose text is not their address.
+      linkHandler: { activate: openLink, ...linkEvents },
       theme: {
         background: "#111113",
         foreground: "#e4e4e7",
@@ -442,7 +494,9 @@
 
     fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    term.loadAddon(new WebLinksAddon());
+    term.loadAddon(new WebLinksAddon(openLink, linkEvents));
+    // Unless keys are meant for the session, those of the app go on to its own handler.
+    term.attachCustomKeyEventHandler((e) => e.type !== "keydown" || !store.takesKeyFromSession(e));
     term.open(containerEl);
     void applyTerminalColorTheme(s.terminal_color_theme);
 
@@ -492,6 +546,7 @@
 
     const writeChunk = (dataB64: string) => {
       if (!term) return;
+      watchOutput();
       const bytes = decodeBase64ToBytes(dataB64);
       const decodedText = displayDecoder.decode(bytes, { stream: true });
       if (compiledHighlights.length > 0) {
@@ -665,6 +720,7 @@
     if (monitoringActive && tab.sessionId) {
       void stopMonitoring(tab.sessionId);
     }
+    clearTimeout(silenceTimer);
     resizeObserver?.disconnect();
     removePasteListener?.();
     unregisterHandle?.();
@@ -688,12 +744,35 @@
   class={["terminal-pane", !visible && "hidden"]}
   style={terminalBg ? `background: ${terminalBg}` : undefined}
 >
+  {#if proxyAddress && tab.status === "connected"}
+    <div class="proxy-bar" role="status">
+      <span>SOCKS5 proxy ready on <code>{proxyAddress}</code></span>
+      <button
+        type="button"
+        class="bar-btn"
+        onclick={() => void store.copyText("proxy address", proxyAddress)}
+      >
+        Copy Address
+      </button>
+      <span class="proxy-hint">
+        Set it as the SOCKS5 proxy in your browser or app. Only traffic sent to this proxy goes
+        through the server.
+      </span>
+    </div>
+  {/if}
+
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="terminal-host"
     bind:this={containerEl}
     oncontextmenu={(e) => void handleRightClick(e)}
   ></div>
+
+  {#if hoveredLink}
+    <div class="link-hint">
+      {store.platform === "macos" ? "⌘" : "Ctrl"}+click to open {hoveredLink}
+    </div>
+  {/if}
 
   {#if canMonitor && tab.status === "connected"}
     <div class="monitor-bar">
@@ -953,14 +1032,55 @@
     background: var(--bg-app);
   }
 
+  .proxy-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 6px 12px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .proxy-bar code {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .proxy-hint {
+    color: var(--text-muted);
+  }
+
+  .link-hint {
+    position: absolute;
+    left: 8px;
+    bottom: 38px;
+    z-index: 30;
+    max-width: calc(100% - 16px);
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
   .term-ctx-menu {
     position: fixed;
     z-index: 120;
     min-width: 192px;
     padding: 5px;
     border-radius: 10px;
-    background: #1b1c22;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.62);
     display: flex;
     flex-direction: column;
@@ -1003,7 +1123,7 @@
   .tctx-sep {
     height: 1px;
     margin: 4px 6px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--border-subtle);
   }
 
   .paste-backdrop {
@@ -1169,13 +1289,13 @@
   }
 
   .bar-btn:hover {
-    background: #2f2f37;
+    background: var(--bg-hover);
   }
 
   .monitor-bar {
     height: 30px;
     padding: 0 12px;
-    background: #141418;
+    background: var(--bg-chrome);
     border-top: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;

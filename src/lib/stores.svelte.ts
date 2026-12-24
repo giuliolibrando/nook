@@ -33,6 +33,7 @@ import {
   getVaultStatus,
   getWorkspacesJson,
   isTauriRuntime,
+  listKeybindings,
   jumpHostConnectionIds,
   lockVaultBackend,
   lockVaultProfile,
@@ -59,6 +60,7 @@ import {
   stopMonitoring,
   storeConnectionSecret,
   deleteConnectionSecret,
+  testHostPort,
   toggleConnectionFavorite,
   unlockVaultBackend,
   unlockVaultProfile,
@@ -78,6 +80,7 @@ import type {
   HistoryDto,
   ImportAppliedDto,
   InventorySnapshot,
+  KeybindingGroupDto,
   VaultWarning,
   SessionLaunch,
   SpawnedSession,
@@ -104,6 +107,12 @@ import type {
 
 import { collectPaneIds, deletePaneNode, isValidCustomLayout } from "./customLayout";
 import { dialogs } from "./dialogs.svelte";
+import {
+  DEFAULT_KEYBINDINGS,
+  SELECTED_CONNECTION_ACTIONS,
+  formatAccel,
+  matchAction,
+} from "./shortcuts";
 
 /** Starts the error of an edit that can be repeated with `force` (`BLOCKED` in vault_move.rs). */
 const VAULT_MOVE_BLOCKED = "vault-move-blocked: ";
@@ -204,6 +213,7 @@ class NookStore {
     resolve: (unlocked: boolean) => void;
   } | null>(null);
   settings = $state<SettingsDto>({ ...DEFAULT_SETTINGS });
+  keybindings = $state<KeybindingGroupDto[]>(DEFAULT_KEYBINDINGS);
 
   sidebarOpen = $state(true);
   sidebarWidth = $state(264);
@@ -232,6 +242,8 @@ class NookStore {
   newConnectionInitialGroupId = $state<string | null>(null);
   connectionModalOpen = $state(false);
   editingConnection = $state<ConnectionDto | null>(null);
+  /** The connection that "Duplicate via Wizard" copies; `editingConnection` then has no ID. */
+  duplicateSourceId = $state<string | null>(null);
 
   // Context menus & action modals
   contextMenu = $state<{ x: number; y: number; connection: ConnectionDto } | null>(null);
@@ -527,6 +539,7 @@ class NookStore {
       this.loadScripts(),
       this.loadHistory(),
       this.loadSettings(),
+      this.loadKeybindings(),
       this.loadWorkspacesFromDisk(),
     ]);
     void this.loadVaultStatus();
@@ -647,6 +660,38 @@ class NookStore {
       this.settingsError = err instanceof Error ? err.message : String(err);
     }
     this.applyAppearanceSettings(this.settings);
+  }
+
+  async loadKeybindings(): Promise<void> {
+    try {
+      this.keybindings = await listKeybindings();
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  /** The app action of a key press. */
+  shortcutAction(e: KeyboardEvent): string | null {
+    return matchAction(this.keybindings, e, this.platform === "macos");
+  }
+
+  /** Whether the app takes a key press although a terminal or a remote desktop has the focus. */
+  takesKeyFromSession(e: KeyboardEvent): boolean {
+    if (this.settings.ui_terminal_passthrough_ctrl) return false;
+    const action = this.shortcutAction(e);
+    return action !== null && !SELECTED_CONNECTION_ACTIONS.has(action);
+  }
+
+  /** The shortcut of an action, to show next to it; empty when it has none. */
+  shortcutLabel(action: string): string {
+    const item = this.keybindings.flatMap((g) => g.items).find((i) => i.action === action);
+    return item ? formatAccel(item.current_accel, this.platform === "macos") : "";
+  }
+
+  /** The tooltip of a button, with its shortcut. */
+  withShortcut(label: string, action: string): string {
+    const shortcut = this.shortcutLabel(action);
+    return shortcut ? `${label} (${shortcut})` : label;
   }
 
   async loadVaultStatus(): Promise<void> {
@@ -843,9 +888,12 @@ class NookStore {
     input: ConnectionDetailDto,
     vaultPassword?: string,
     clearStoredPassword = false,
+    copyOf: string | null = null,
   ): Promise<boolean> {
     try {
-      const res = await this.editWithPasswords((...force) => saveConnectionDetail(input, ...force));
+      const res = await this.editWithPasswords((...force) =>
+        saveConnectionDetail(input, copyOf, ...force),
+      );
       if (!res) return false;
       this.applyInventory(res.inventory);
 
@@ -1201,6 +1249,7 @@ class NookStore {
     try {
       this.settings = await resetAllSettings();
       this.applyAppearanceSettings(this.settings);
+      await this.loadKeybindings();
       this.showToast("Preferences reset to factory defaults");
       return true;
     } catch (err) {
@@ -1322,6 +1371,8 @@ class NookStore {
   }
 
   openDuplicateWizardModal(conn: ConnectionDto): void {
+    this.newConnectionInitialProtocol = null;
+    this.duplicateSourceId = conn.id;
     this.editingConnection = { ...conn, id: "", name: `${conn.name} (Copy)` };
     this.connectionModalOpen = true;
   }
@@ -1573,43 +1624,21 @@ class NookStore {
     arg: string | null = null,
   ): Promise<boolean> {
     if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return false;
-    const { tabId, started } = await this.openTerminalTab(
-      { kind: "tool", connectionId: conn.id, toolKind, arg },
+    const toolArg = toolKind === "browser_tunnel" ? await this.freeSocksPort() : arg;
+    const { started } = await this.openTerminalTab(
+      { kind: "tool", connectionId: conn.id, toolKind, arg: toolArg },
       { title: conn.name, protocol: conn.protocol },
     );
-    if (!started) return false;
+    return started;
+  }
 
-    if (toolKind === "browser_tunnel") {
-      const port = (arg ?? "1080").trim() || "1080";
-      const startUrl =
-        this.settings.ui_tunnel_browser_start_url.trim() || "https://ifconfig.me";
-      if (this.settings.ui_open_tunnelled_browser_in_embedded) {
-        this.activateNewTab({
-          id: `web-tunnel-${conn.id}-${Date.now()}`,
-          kind: "web",
-          title: `Browser (${conn.name})`,
-          connectionId: conn.id,
-          protocol: "web",
-          commandPreview: startUrl,
-          status: "connected",
-          startedAt: new Date().toISOString(),
-          webConfig: {
-            url: startUrl,
-            connectionId: conn.id,
-            socksPort: port,
-            tunnelTabId: tabId,
-          },
-        });
-      } else {
-        try {
-          await openExternalUrl(startUrl);
-          this.showToast(`SOCKS5 tunnel active on 127.0.0.1:${port} — opened ${startUrl}`);
-        } catch {
-          this.showToast(`SOCKS5 tunnel active on 127.0.0.1:${port}`);
-        }
-      }
+  /** The first local port from 1080 on which nothing listens, so that every proxy has its own. */
+  private async freeSocksPort(): Promise<string> {
+    for (let port = 1080; port < 1090; port += 1) {
+      const taken = await testHostPort("127.0.0.1", port).catch(() => null);
+      if (!taken?.online) return String(port);
     }
-    return true;
+    return "1080";
   }
 
   async executeSnippetOnConnection(conn: ConnectionDto, snippet: SnippetDto): Promise<void> {
@@ -2220,6 +2249,22 @@ class NookStore {
     this.workspaceModalOpen = true;
   }
 
+  /** An assistant waits for the user to allow or deny something; shown above everything else. */
+  mcpApprovalOpen = $state(false);
+
+  /** Whether Escape is for the open form, and not for a dialog on top of it. */
+  escapesForm(e: KeyboardEvent): boolean {
+    return (
+      e.key === "Escape" &&
+      !e.defaultPrevented &&
+      !e.isComposing &&
+      !dialogs.current &&
+      !this.hostKeyPrompt &&
+      !this.vaultUnlockPrompt &&
+      !this.mcpApprovalOpen
+    );
+  }
+
   closeWorkspaceModal(): void {
     this.workspaceModalOpen = false;
     this.editingWorkspace = null;
@@ -2269,7 +2314,7 @@ class NookStore {
       id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name: `${ws.name} (Copy)`,
       layout: ws.layout,
-      customLayout: ws.customLayout ? structuredClone(ws.customLayout) : undefined,
+      customLayout: ws.customLayout ? $state.snapshot(ws.customLayout) : undefined,
       connectionIds: [...ws.connectionIds],
       favorite: false,
     };
@@ -2492,12 +2537,19 @@ class NookStore {
   }
 
   async openWorkspace(ws: WorkspaceDto): Promise<void> {
-    const conns = ws.connectionIds
-      .map((id) => this.connections.find((c) => c.id === id))
-      .filter((c): c is ConnectionDto => Boolean(c));
+    const byPosition = ws.connectionIds.map((id) => this.connections.find((c) => c.id === id));
+    const conns = byPosition.filter((c): c is ConnectionDto => Boolean(c));
     if (conns.length === 0) {
       this.showToast(`No valid connections found in "${ws.name}"`, "error");
       return;
+    }
+    // Without the panes of deleted connections, so that the others stay in theirs.
+    let customLayout = ws.customLayout;
+    if (customLayout && conns.length < byPosition.length) {
+      const paneIds = collectPaneIds(customLayout);
+      for (const [idx, conn] of byPosition.entries()) {
+        if (!conn && paneIds[idx]) customLayout = deletePaneNode(customLayout, paneIds[idx]);
+      }
     }
 
     for (const conn of conns) {
@@ -2563,11 +2615,18 @@ class NookStore {
       startedAt: new Date().toISOString(),
       workspaceId: ws.id,
       workspaceLayout: ws.layout,
-      workspaceCustomLayout: ws.customLayout,
+      workspaceCustomLayout: customLayout,
       workspacePanes: panes,
       activePaneId: panes[0].paneId,
     };
     this.activateNewTab(tab);
+    const missing = byPosition.length - conns.length;
+    if (missing > 0) {
+      this.showToast(
+        `${missing} connection${missing === 1 ? "" : "s"} of "${ws.name}" no longer exist${missing === 1 ? "s" : ""}; edit the workspace to replace ${missing === 1 ? "it" : "them"}`,
+        "error",
+      );
+    }
 
     if (this.settings.ui_auto_hide_sidebar_on_connect) {
       this.sidebarOpen = false;
@@ -2882,10 +2941,15 @@ class NookStore {
     protocol = "ssh",
     password: string | null = null,
   ): Promise<boolean> {
-    if (
-      (protocol === "ssh" || protocol === "mosh") &&
-      !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)))
-    ) {
+    try {
+      if (
+        (protocol === "ssh" || protocol === "mosh") &&
+        !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)))
+      ) {
+        return false;
+      }
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
       return false;
     }
     this.quickConnectOpen = false;
@@ -2926,7 +2990,10 @@ class NookStore {
       const { target, protocol, usesPassword } = launch;
       if (
         (protocol === "ssh" || protocol === "mosh") &&
-        !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)))
+        !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)).catch((err) => {
+          this.showToast(err instanceof Error ? err.message : String(err), "error");
+          return false;
+        }))
       ) {
         return null;
       }
@@ -2973,7 +3040,14 @@ class NookStore {
         // Ignore already-closed session.
       }
     }
-    if (!(await this.startSession(tabId, launch, prepared.password))) return false;
+    // Sharing belongs to the session that has just ended.
+    const wasShared = Boolean(current.shareMode && current.shareMode !== "none");
+    if (wasShared) this.patchTab(tabId, { shareMode: "none" });
+    const started = await this.startSession(tabId, launch, prepared.password);
+    if (wasShared) {
+      this.showToast(`"${tab.title}" is no longer shared with the assistant. Share it again if needed.`);
+    }
+    if (!started) return false;
     this.focusTab(tabId);
     return true;
   }
@@ -3028,15 +3102,18 @@ class NookStore {
 
   /** Asks before quitting with live sessions or unsaved edits; repeated requests share the same question. */
   confirmQuit(): Promise<boolean> {
+    if (this.quitConfirmation) return this.quitConfirmation;
     const message = this.closingLosses(this.tabs);
-    if (!message) return Promise.resolve(true);
-    this.quitConfirmation ??= dialogs
-      .confirm({
-        title: "Quit Nook?",
-        message,
-        confirmLabel: "Quit",
-        danger: true,
-      })
+    const question = message
+      ? dialogs.confirm({
+          title: "Quit Nook?",
+          message,
+          confirmLabel: "Quit",
+          danger: true,
+        })
+      : Promise.resolve(true);
+    this.quitConfirmation = question
+      .then((quit) => quit && this.settleRecordings(this.tabs))
       .finally(() => {
         this.quitConfirmation = null;
       });
@@ -3098,6 +3175,7 @@ class NookStore {
       await this.closeWorkspacePane(workspace.id, tab);
       return;
     }
+    if (!(await this.settleRecordings([tab]))) return;
     await this.endSession(tab);
     for (const pane of tab.workspacePanes ?? []) await this.endSession(pane.tab);
     void this.loadHistory();
@@ -3126,7 +3204,14 @@ class NookStore {
     this.tabs = nextTabs;
     if (this.activeTabId === tabId) {
       const fallback = nextTabs[Math.max(0, idx - 1)];
-      this.activeTabId = fallback.id;
+      if (this.splitMode === "none" || fallback.id !== this.secondaryTabId) {
+        this.activeTabId = fallback.id;
+      } else {
+        // The other pane already shows it.
+        const other = nextTabs.find((t) => t.id !== this.secondaryTabId);
+        if (other) this.activeTabId = other.id;
+        else this.closePrimarySplitPane();
+      }
     }
     if (this.secondaryTabId === tabId) {
       const fallback = nextTabs.find((t) => t.id !== this.activeTabId);
@@ -3158,23 +3243,69 @@ class NookStore {
     }
   }
 
+  /** Offers to save a recording; false when the user neither saved nor discarded it. */
+  private async settleRecording(tab: AppTab): Promise<boolean> {
+    const chunks = this.recordingBuffers.get(tab.id) ?? [];
+    if (chunks.length > 0) {
+      const safeName = tab.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const saved = await this.saveText(
+        "Save Recording",
+        `${safeName}-recording-${stamp}.log`,
+        chunks.join(""),
+        `recording for "${tab.title}"`,
+      );
+      if (
+        !saved &&
+        !(await dialogs.confirm({
+          title: "Discard the recording?",
+          message: `The recording for "${tab.title}" was not saved.`,
+          confirmLabel: "Discard",
+          cancelLabel: "Keep Recording",
+          danger: true,
+        }))
+      ) {
+        return false;
+      }
+    }
+    this.recordingBuffers.delete(tab.id);
+    this.patchTab(tab.id, { recording: false });
+    return true;
+  }
+
+  private recordingsBeingSettled: Promise<boolean> = Promise.resolve(true);
+
+  /** Offers to save the recordings of tabs that are about to close, one after the other. */
+  private settleRecordings(tabs: AppTab[]): Promise<boolean> {
+    this.recordingsBeingSettled = this.recordingsBeingSettled.then(async () => {
+      for (const { id } of tabs) {
+        const tab = this.findTab(id);
+        if (tab?.recording && !(await this.settleRecording(tab))) return false;
+      }
+      return true;
+    });
+    return this.recordingsBeingSettled;
+  }
+
   /** Saves text where the user chooses; the WebView of macOS ignores plain downloads. */
   private async saveText(
     dialogTitle: string,
     filename: string,
     content: string,
     what: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (!isTauriRuntime()) {
       this.triggerTextDownload(filename, content);
       this.showToast(`Saved ${what}`);
-      return;
+      return true;
     }
     try {
       const path = await exportTextFile(dialogTitle, filename, content);
       this.showToast(path ? `Saved ${what} to ${path}` : `The ${what} was not saved`);
+      return Boolean(path);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
     }
   }
 
@@ -3300,26 +3431,43 @@ class NookStore {
 
   setTabActivityMonitor(
     tabId: string,
-    mode: "off" | "activity" | "silence" | "command",
+    mode: "off" | "activity" | "silence",
   ): void {
     this.tabs = this.tabs.map((t) =>
-      t.id === tabId ? { ...t, activityMonitorMode: mode } : t,
+      t.id === tabId ? { ...t, activityMonitorMode: mode, activityAlert: false } : t,
     );
     const label =
       mode === "off"
         ? "Activity Monitor off"
         : mode === "activity"
-          ? "Monitoring for terminal activity"
-          : mode === "silence"
-            ? "Monitoring for terminal silence"
-            : "Monitoring for command completion";
+          ? "New output is reported while this tab is not in view"
+          : `Silence for ${this.settings.activity_silence_timeout_secs} seconds after output is reported while this tab is not in view`;
     this.showToast(label);
+  }
+
+  /** Marks a tab that is not in view, once until the user looks at it. */
+  raiseActivityAlert(tab: AppTab): void {
+    if (tab.activityAlert) return;
+    this.patchTab(tab.id, { activityAlert: true });
+    this.showToast(
+      tab.activityMonitorMode === "silence"
+        ? `"${tab.title}" has gone quiet`
+        : `New output in "${tab.title}"`,
+    );
+  }
+
+  clearActivityAlert(tabId: string): void {
+    if (this.findTab(tabId)?.activityAlert) this.patchTab(tabId, { activityAlert: false });
   }
 
   setTabShareMode(tabId: string, mode: "none" | "read_only" | "read_write"): void {
     const target = this.tabs.find((t) => t.id === tabId);
     if (!target) return;
-    this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, shareMode: mode } : t));
+    if (!target.sessionId && mode !== "none") {
+      this.showToast("This tab has no session to share", "error");
+      return;
+    }
+    this.patchTab(tabId, { shareMode: mode });
     if (target.sessionId) {
       void setSessionShare(
         target.sessionId,
@@ -3327,6 +3475,7 @@ class NookStore {
         target.protocol ?? "ssh",
         mode,
       ).catch((err) => {
+        this.patchTab(tabId, { shareMode: target.shareMode });
         this.showToast(err instanceof Error ? err.message : String(err), "error");
       });
     }
@@ -3343,17 +3492,10 @@ class NookStore {
     const target = this.tabs.find((t) => t.id === tabId);
     if (!target) return;
     if (target.recording) {
-      const chunks = this.recordingBuffers.get(tabId) ?? [];
-      this.recordingBuffers.delete(tabId);
-      this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, recording: false } : t));
-      const safeName = target.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      void this.saveText(
-        "Save Recording",
-        `${safeName}-recording-${stamp}.log`,
-        chunks.join(""),
-        `recording for "${target.title}"`,
-      );
+      this.patchTab(tabId, { recording: false });
+      void this.settleRecording(target).then((settled) => {
+        if (!settled) this.patchTab(tabId, { recording: true });
+      });
     } else {
       this.recordingBuffers.set(tabId, []);
       this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, recording: true } : t));
@@ -3405,6 +3547,12 @@ class NookStore {
   async duplicateTab(tab: AppTab): Promise<void> {
     if (tab.kind === "terminal") {
       const launch = this.launchOf(tab);
+      if (launch.kind === "tool" && launch.toolKind === "browser_tunnel") {
+        // A second proxy needs a port of its own.
+        const conn = this.connections.find((c) => c.id === launch.connectionId);
+        if (conn) await this.openConnectionTool(conn, launch.toolKind);
+        return;
+      }
       const prepared = await this.prepareLaunch(launch, "connect");
       if (!prepared) return;
       await this.openTerminalTab(

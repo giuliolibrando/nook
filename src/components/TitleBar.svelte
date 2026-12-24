@@ -186,6 +186,9 @@
 
         <span class="tab-title">{tab.title}</span>
 
+        {#if tab.activityAlert}
+          <span class="activity-mark" title="Reported by the activity monitor"></span>
+        {/if}
         {#if tab.broadcast}
           <span class="tab-badge broadcast" title="Broadcast Input enabled">BC</span>
         {/if}
@@ -315,7 +318,7 @@
   <div class="right-controls">
     <button
       class={["icon-btn", store.splitMode === "right" && "active"]}
-      title="Split Right (Ctrl+Shift+S)"
+      title={store.withShortcut("Split Right", "win.split-vertical")}
       aria-label="Split Right"
       onclick={() => store.toggleSplit("right")}
     >
@@ -326,7 +329,7 @@
     </button>
     <button
       class={["icon-btn", store.splitMode === "down" && "active"]}
-      title="Split Down (Ctrl+Shift+H)"
+      title={store.withShortcut("Split Down", "win.split-horizontal")}
       aria-label="Split Down"
       onclick={() => store.toggleSplit("down")}
     >
@@ -631,6 +634,14 @@
     line-height: 1.25;
     letter-spacing: 0.03em;
     flex-shrink: 0;
+  }
+
+  .activity-mark {
+    flex-shrink: 0;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-orange);
   }
 
   .tab-badge.broadcast {

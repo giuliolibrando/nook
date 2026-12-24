@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::conn_detail::{
     ConnectionDetailDto, SaveConnectionDetailResult, preview_connection_detail,
-    save_connection_detail_with_cm,
+    save_connection_copy_with_cm,
 };
 use crate::inventory::{
     InventorySnapshot, delete_connection_with_cm, delete_group_with_cm, move_connection_with_cm,
@@ -458,13 +458,14 @@ pub(crate) async fn save_connection_detail(
     vault: &VaultState,
     cm: &ConfigManager,
     input: ConnectionDetailDto,
+    copy_of: Option<&str>,
     force: bool,
 ) -> Result<Edited<SaveConnectionDetailResult>, String> {
     let id = parse_id(input.id.as_deref());
     if id.is_none() {
         // A new connection has no password yet.
         return Ok(Edited {
-            result: save_connection_detail_with_cm(cm, input)?,
+            result: save_connection_copy_with_cm(cm, input, copy_of)?,
             vault_warning: None,
         });
     }
@@ -479,7 +480,7 @@ pub(crate) async fn save_connection_detail(
                 .find(|c| Some(c.id) == id)
                 .map_or(Ok(()), |c| preview_connection_detail(cm, c, &preview))
         },
-        || save_connection_detail_with_cm(cm, input),
+        || save_connection_copy_with_cm(cm, input, None),
     )
     .await
 }

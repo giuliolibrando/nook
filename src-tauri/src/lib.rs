@@ -1585,23 +1585,38 @@ async fn remove_ssh_agent_key_cmd(path: String) -> Result<SshAgentInfoDto, Strin
 
 /// Lists all keybinding categories with default and overridden accelerators.
 #[tauri::command]
-fn list_keybindings_cmd() -> Result<Vec<KeybindingGroupDto>, String> {
-    list_keybindings()
+fn list_keybindings_cmd(app: tauri::AppHandle) -> Result<Vec<KeybindingGroupDto>, String> {
+    let groups = list_keybindings()?;
+    show_shortcuts_in_menu(&app, &groups);
+    Ok(groups)
 }
 
 /// Sets or clears a keybinding override.
 #[tauri::command]
 fn set_keybinding_override_cmd(
+    app: tauri::AppHandle,
     action: String,
     accel: Option<String>,
 ) -> Result<Vec<KeybindingGroupDto>, String> {
-    set_keybinding_override(&action, accel)
+    let groups = set_keybinding_override(&action, accel)?;
+    show_shortcuts_in_menu(&app, &groups);
+    Ok(groups)
 }
 
 /// Resets all keybinding overrides to defaults.
 #[tauri::command]
-fn reset_all_keybindings_cmd() -> Result<Vec<KeybindingGroupDto>, String> {
-    reset_all_keybindings()
+fn reset_all_keybindings_cmd(app: tauri::AppHandle) -> Result<Vec<KeybindingGroupDto>, String> {
+    let groups = reset_all_keybindings()?;
+    show_shortcuts_in_menu(&app, &groups);
+    Ok(groups)
+}
+
+/// Only macOS has a native menu.
+fn show_shortcuts_in_menu(app: &tauri::AppHandle, groups: &[KeybindingGroupDto]) {
+    #[cfg(target_os = "macos")]
+    app_menu::update_shortcuts(app, groups);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, groups);
 }
 
 /// Clears per-connection monitoring overrides across all saved connections.
@@ -1772,12 +1787,17 @@ fn get_connection_detail_cmd(connection_id: String) -> Result<ConnectionDetailDt
 async fn save_connection_detail_cmd(
     vault: State<'_, VaultState>,
     input: ConnectionDetailDto,
+    copy_of: Option<String>,
     force: Option<bool>,
 ) -> Result<Edited<SaveConnectionDetailResult>, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     let force = force.unwrap_or(false);
     Box::pin(vault_move::save_connection_detail(
-        &vault, &cm, input, force,
+        &vault,
+        &cm,
+        input,
+        copy_of.as_deref(),
+        force,
     ))
     .await
 }

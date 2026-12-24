@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { onMcpApprovalRequest, resolveMcpApproval } from "../lib/api";
+  import { store } from "../lib/stores.svelte";
   import type { McpApprovalRequestEvent } from "../lib/types";
 
   let queue = $state<McpApprovalRequestEvent[]>([]);
   let busy = $state(false);
   let unlisten: (() => void) | null = null;
+  let modalEl = $state<HTMLDivElement | null>(null);
 
   const active = $derived(queue[0] ?? null);
   const cleanedDetail = $derived(
@@ -23,7 +25,46 @@
 
   onDestroy(() => {
     unlisten?.();
+    store.mcpApprovalOpen = false;
   });
+
+  const activeId = $derived(active?.request_id ?? null);
+  const isOpen = $derived(activeId !== null);
+
+  $effect(() => {
+    if (!isOpen) return;
+    const previouslyFocused = document.activeElement;
+    store.mcpApprovalOpen = true;
+    return () => {
+      store.mcpApprovalOpen = false;
+      // The page behind is inert until the dialog is gone.
+      void tick().then(() => {
+        if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus();
+      });
+    };
+  });
+
+  // The dialog itself, not a button: a key typed for something else must not allow a request.
+  $effect(() => {
+    if (activeId !== null) modalEl?.focus();
+  });
+
+  function handleKeydown(e: KeyboardEvent): void {
+    // No key may reach the page or the forms behind.
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      void decide("deny");
+      return;
+    }
+    if (e.key !== "Tab" || !modalEl) return;
+    const items = Array.from(modalEl.querySelectorAll<HTMLElement>("button"));
+    const edge = e.shiftKey ? items[0] : items[items.length - 1];
+    if (document.activeElement === edge || (e.shiftKey && document.activeElement === modalEl)) {
+      e.preventDefault();
+      items[e.shiftKey ? items.length - 1 : 0]?.focus();
+    }
+  }
 
   async function decide(decision: "allow_once" | "allow_all" | "deny"): Promise<void> {
     const req = active;
@@ -43,15 +84,14 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="mcp-backdrop" onclick={() => void decide("deny")}>
     <div
+      bind:this={modalEl}
       class="mcp-modal"
       role="dialog"
       aria-modal="true"
       aria-labelledby="mcp-approval-title"
       tabindex="-1"
       onclick={(e) => e.stopPropagation()}
-      onkeydown={(e) => {
-        if (e.key === "Escape") void decide("deny");
-      }}
+      onkeydown={handleKeydown}
     >
       <div class="mcp-head">
         <h3 id="mcp-approval-title">{active.title}</h3>
@@ -112,7 +152,7 @@
   .mcp-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 200;
+    z-index: 410;
     background: rgba(0, 0, 0, 0.65);
     display: flex;
     align-items: center;
@@ -124,6 +164,7 @@
     width: 100%;
     max-width: 560px;
     border-radius: 14px;
+    outline: none;
     background:
       radial-gradient(ellipse at top, color-mix(in srgb, var(--accent-blue) 12%, transparent) 0%, transparent 62%),
       var(--bg-surface);

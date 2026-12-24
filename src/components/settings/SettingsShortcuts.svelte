@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    listKeybindings,
     resetAllKeybindings,
     setKeybindingOverride,
   } from "../../lib/api";
+  import { accelProblem, formatAccel, recordAccel } from "../../lib/shortcuts";
   import { store } from "../../lib/stores.svelte";
-  import type { KeybindingGroupDto, SettingsDto } from "../../lib/types";
+  import type { SettingsDto } from "../../lib/types";
   import ToggleSwitch from "./ToggleSwitch.svelte";
 
   interface Props {
@@ -16,45 +16,19 @@
 
   let { draft = $bindable(), oncommit }: Props = $props();
 
-  let groups = $state<KeybindingGroupDto[]>([]);
   let loading = $state(true);
   let openGroupId = $state<string | null>(null);
   let recordingAction = $state<string | null>(null);
+
+  const isMac = $derived(store.platform === "macos");
 
   onMount(() => {
     void loadBindings();
   });
 
   async function loadBindings(): Promise<void> {
-    loading = true;
-    try {
-      groups = await listKeybindings();
-    } catch (err) {
-      store.showToast(err instanceof Error ? err.message : String(err), "error");
-    } finally {
-      loading = false;
-    }
-  }
-
-  function formatAccel(raw: string): string {
-    return raw
-      .split("|")[0]
-      .replace(/<Primary>/gi, store.platform === "macos" ? "⌘" : "Ctrl+")
-      .replace(/<Control>/gi, "Ctrl+")
-      .replace(/<Shift>/gi, "Shift+")
-      .replace(/<Alt>/gi, store.platform === "macos" ? "⌥" : "Alt+")
-      .replace(/<Super>/gi, "⌘");
-  }
-
-  function keyboardEventToAccel(e: KeyboardEvent): string | null {
-    if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return null;
-    const parts: string[] = [];
-    if (e.ctrlKey || e.metaKey) parts.push("<Control>");
-    if (e.shiftKey) parts.push("<Shift>");
-    if (e.altKey) parts.push("<Alt>");
-    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    parts.push(key);
-    return parts.join("");
+    await store.loadKeybindings();
+    loading = false;
   }
 
   async function handleRecordKeydown(e: KeyboardEvent, action: string): Promise<void> {
@@ -65,20 +39,30 @@
       recordingAction = null;
       return;
     }
-    const accel = keyboardEventToAccel(e);
+    const accel = recordAccel(e, isMac);
     if (!accel) return;
     recordingAction = null;
+    const problem = accelProblem(store.keybindings, action, accel, isMac);
+    if (problem) {
+      store.showToast(problem, "error");
+      return;
+    }
     try {
-      groups = await setKeybindingOverride(action, accel);
+      store.keybindings = await setKeybindingOverride(action, accel);
       store.showToast("Shortcut updated");
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     }
   }
 
-  async function resetBinding(action: string): Promise<void> {
+  async function resetBinding(action: string, defaultAccel: string): Promise<void> {
+    const problem = accelProblem(store.keybindings, action, defaultAccel, isMac);
+    if (problem) {
+      store.showToast(problem, "error");
+      return;
+    }
     try {
-      groups = await setKeybindingOverride(action, null);
+      store.keybindings = await setKeybindingOverride(action, null);
       store.showToast("Shortcut reset to default");
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -87,7 +71,7 @@
 
   async function resetAll(): Promise<void> {
     try {
-      groups = await resetAllKeybindings();
+      store.keybindings = await resetAllKeybindings();
       store.showToast("All keybindings reset to defaults");
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -95,52 +79,28 @@
   }
 
   const hasAnyOverride = $derived(
-    groups.some((g) => g.items.some((item) => item.is_overridden)),
+    store.keybindings.some((g) => g.items.some((item) => item.is_overridden)),
   );
 </script>
 
 <div class="sec-head">
   <div>
     <h3>Shortcuts</h3>
-    <p class="sec-sub">Keyboard shortcuts and remote passthrough behavior</p>
+    <p class="sec-sub">Keyboard shortcuts of the app and of the sessions</p>
   </div>
 </div>
 
 <div class="s-card">
-  <div class="s-card-title">Remote Passthrough</div>
+  <div class="s-card-title">Sessions</div>
 
   <div class="s-row">
     <div class="s-meta">
-      <strong>Send terminal control shortcuts to the session</strong>
-      <span>While a terminal or remote viewer is focused, let Ctrl+F/P/N and similar chords reach the session instead of the app</span>
+      <strong>Send control shortcuts to the session</strong>
+      <span>While a terminal or a remote desktop has the focus, Ctrl+F, Ctrl+P, Ctrl+N and similar keys reach the session. Turn this off to let the shortcuts below act there too.</span>
     </div>
     <ToggleSwitch
       bind:checked={draft.ui_terminal_passthrough_ctrl}
-      ariaLabel="Send terminal control shortcuts to the session"
-      onchange={oncommit}
-    />
-  </div>
-
-  <div class="s-row">
-    <div class="s-meta">
-      <strong>Remember keyboard passthrough</strong>
-      <span>Restore the passthrough state (Ctrl+Shift+Backspace) on the next start</span>
-    </div>
-    <ToggleSwitch
-      bind:checked={draft.ui_keyboard_passthrough}
-      ariaLabel="Remember keyboard passthrough"
-      onchange={oncommit}
-    />
-  </div>
-
-  <div class="s-row">
-    <div class="s-meta">
-      <strong>Auto-capture shortcuts in remote desktop</strong>
-      <span>Forward Alt+Tab, Super and other desktop shortcuts to Windows RDP and VNC sessions while focused</span>
-    </div>
-    <ToggleSwitch
-      bind:checked={draft.ui_remote_desktop_auto_capture_shortcuts}
-      ariaLabel="Auto-capture shortcuts in remote desktop"
+      ariaLabel="Send control shortcuts to the session"
       onchange={oncommit}
     />
   </div>
@@ -160,7 +120,7 @@
     <div class="s-empty">Loading keybindings…</div>
   {:else}
     <div class="kb-accordion-list">
-      {#each groups as group (group.id)}
+      {#each store.keybindings as group (group.id)}
         <div class={["kb-group", openGroupId === group.id && "open"]}>
           <button
             type="button"
@@ -219,20 +179,24 @@
                     <button
                       type="button"
                       class={["kb-pill", recordingAction === item.action && "recording"]}
-                      onclick={() =>
-                        (recordingAction = recordingAction === item.action ? null : item.action)}
+                      onclick={(e) => {
+                        // A click does not focus a button in the web view of macOS.
+                        e.currentTarget.focus();
+                        recordingAction = recordingAction === item.action ? null : item.action;
+                      }}
+                      onblur={() => (recordingAction = null)}
                       onkeydown={(e) => void handleRecordKeydown(e, item.action)}
                     >
                       {recordingAction === item.action
                         ? "Press keys… (Esc)"
-                        : formatAccel(item.current_accel)}
+                        : formatAccel(item.current_accel, isMac) || "Not set"}
                     </button>
                     {#if item.is_overridden}
                       <button
                         type="button"
                         class="kb-reset"
                         title="Reset to default"
-                        onclick={() => void resetBinding(item.action)}
+                        onclick={() => void resetBinding(item.action, item.default_accel)}
                       >
                         ↺
                       </button>

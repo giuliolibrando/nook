@@ -508,8 +508,8 @@
     min-width: 196px;
     padding: 5px;
     border-radius: 10px;
-    background: #1b1c22;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.62);
     display: flex;
     flex-direction: column;
@@ -538,12 +538,12 @@
   }
 
   .wctx-item.danger {
-    color: #f87171;
+    color: var(--status-red);
   }
 
   .wctx-item.danger:hover {
     background: rgba(239, 68, 68, 0.22);
-    color: #fecaca;
+    color: var(--status-red);
   }
 
   .wctx-ico {
@@ -577,13 +577,13 @@
     padding: 1px 6px;
     border-radius: 999px;
     background: color-mix(in srgb, var(--accent-blue) 26%, transparent);
-    color: #ffffff;
+    color: var(--text-primary);
     letter-spacing: 0.04em;
   }
 
   .wctx-sep {
     height: 1px;
     margin: 4px 6px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--border-subtle);
   }
 </style>

@@ -30,6 +30,7 @@
       username = "";
       password = "";
       showPassword = false;
+      busy = false;
       requestAnimationFrame(() => hostEl?.focus());
     }
   });
@@ -70,13 +71,16 @@
     busy = true;
     const target = buildTargetString();
     const secret = password || null;
-    if (protocol === "rdp" || protocol === "vnc") {
-      store.openQuickDesktop(protocol, target, secret);
-    } else {
-      await store.openQuickConnect(target, protocol, secret);
+    try {
+      if (protocol === "rdp" || protocol === "vnc") {
+        store.openQuickDesktop(protocol, target, secret);
+      } else {
+        await store.openQuickConnect(target, protocol, secret);
+      }
+    } finally {
+      password = "";
+      busy = false;
     }
-    password = "";
-    busy = false;
   }
 
   function close(): void {
@@ -85,12 +89,13 @@
   }
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-    }
+    if (!store.quickConnectOpen || !store.escapesForm(e)) return;
+    e.preventDefault();
+    close();
   }
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if store.quickConnectOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -102,7 +107,7 @@
     }}
   >
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <form class="qc-modal" onsubmit={submit} onkeydown={handleKeydown}>
+    <form class="qc-modal" onsubmit={submit}>
       <header class="qc-header">
         <div>
           <h2>Quick Connect</h2>

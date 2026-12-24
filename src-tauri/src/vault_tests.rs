@@ -291,7 +291,7 @@ async fn the_password_follows_renames_and_moves() {
                 detail.name = "cache".to_string();
                 detail.group_id = Some(prod.id.to_string());
                 (
-                    save_connection_detail(&f.vault, &f.cm, detail, false)
+                    save_connection_detail(&f.vault, &f.cm, detail, None, false)
                         .await
                         .expect("save")
                         .vault_warning,

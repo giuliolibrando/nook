@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Local;
-use rustconn_core::config::keybindings::{KeybindingCategory, default_keybindings};
 use rustconn_core::config::{AppSettings, ConfigManager};
 use rustconn_core::protocol::{
     ClientInfo, detect_aws_cli, detect_azure_cli, detect_boundary, detect_cloudflared,
@@ -281,30 +280,23 @@ pub(crate) fn remove_ssh_agent_key(path: &str) -> Result<SshAgentInfoDto, String
     Ok(get_ssh_agent_info())
 }
 
-const fn category_id(cat: KeybindingCategory) -> &'static str {
-    match cat {
-        KeybindingCategory::Application => "application",
-        KeybindingCategory::Connections => "connections",
-        KeybindingCategory::Navigation => "navigation",
-        KeybindingCategory::Terminal => "terminal",
-        KeybindingCategory::SplitView => "split_view",
-        KeybindingCategory::View => "view",
-    }
+/// The shortcuts of the app; the frontend reads the same file.
+const KEYBINDINGS_JSON: &str = include_str!("../../src/lib/keybindings.json");
+
+#[derive(Deserialize)]
+struct KeybindingGroupDef {
+    id: String,
+    label: String,
+    subtitle: String,
+    items: Vec<KeybindingItemDef>,
 }
 
-const fn category_subtitle(cat: KeybindingCategory) -> &'static str {
-    match cat {
-        KeybindingCategory::Application => "Global app shortcuts, settings, command palette, quit",
-        KeybindingCategory::Connections => {
-            "New connection, quick connect, disconnect, reconnect, duplicate tab"
-        }
-        KeybindingCategory::Navigation => "Switch tabs, move panes, focus next, search connections",
-        KeybindingCategory::Terminal => "Copy, paste, clear scrollback, find, zoom, reset zoom",
-        KeybindingCategory::SplitView => {
-            "Split horizontally, split vertically, close pane, toggle maximize"
-        }
-        KeybindingCategory::View => "Toggle sidebar, toggle fullscreen, zoom UI, reload interface",
-    }
+#[derive(Deserialize)]
+struct KeybindingItemDef {
+    action: String,
+    label: String,
+    /// Accelerators separated by `|`; empty when the action has none by default.
+    accels: String,
 }
 
 /// Returns all keybinding groups merged with persisted overrides from `config.toml`.
@@ -317,32 +309,29 @@ pub(crate) fn list_keybindings_with_cm(cm: &ConfigManager) -> Vec<KeybindingGrou
     let settings = cm
         .load_settings()
         .unwrap_or_else(|_| AppSettings::default());
-    let defs = default_keybindings();
+    let defs: Vec<KeybindingGroupDef> = serde_json::from_str(KEYBINDINGS_JSON)
+        .inspect_err(|err| tracing::error!(%err, "The built-in shortcuts are not valid"))
+        .unwrap_or_default();
 
-    KeybindingCategory::all()
-        .iter()
-        .map(|&cat| {
-            let items = defs
-                .iter()
-                .filter(|d| d.category == cat)
-                .map(|d| {
-                    let current = settings.keybindings.get_accel(d).to_string();
-                    let is_overridden = settings.keybindings.overrides.contains_key(&d.action);
+    defs.into_iter()
+        .map(|group| KeybindingGroupDto {
+            id: group.id,
+            label: group.label,
+            subtitle: group.subtitle,
+            items: group
+                .items
+                .into_iter()
+                .map(|item| {
+                    let custom = settings.keybindings.overrides.get(&item.action);
                     KeybindingItemDto {
-                        action: d.action.clone(),
-                        label: d.label.clone(),
-                        default_accel: d.default_accels.clone(),
-                        current_accel: current,
-                        is_overridden,
+                        current_accel: custom.unwrap_or(&item.accels).clone(),
+                        is_overridden: custom.is_some(),
+                        action: item.action,
+                        label: item.label,
+                        default_accel: item.accels,
                     }
                 })
-                .collect();
-            KeybindingGroupDto {
-                id: category_id(cat).to_string(),
-                label: cat.label().to_string(),
-                subtitle: category_subtitle(cat).to_string(),
-                items,
-            }
+                .collect(),
         })
         .collect()
 }

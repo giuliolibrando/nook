@@ -12,7 +12,6 @@ vi.mock("../lib/api", async (importOriginal) => {
     getSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
     saveSettings: vi.fn().mockImplementation(async (s) => s),
     listTerminalThemes: vi.fn().mockResolvedValue(["Follow System", "Catppuccin Mocha", "Nord"]),
-    listKeybindings: vi.fn().mockResolvedValue([]),
     detectClientsTools: vi.fn().mockResolvedValue({
       core_clients: [],
       zero_trust_clients: [],
@@ -360,7 +359,7 @@ describe("Svelte 5 Component UI Tests", () => {
     await fireEvent.mouseEnter(toolsBtn.parentElement ?? toolsBtn);
     expect(screen.getByText("Open SFTP")).toBeTruthy();
     expect(screen.getByText("Edit Remote File…")).toBeTruthy();
-    expect(screen.getByText("Open Browser via Tunnel")).toBeTruthy();
+    expect(screen.getByText("Start SOCKS Proxy")).toBeTruthy();
 
     await fireEvent.keyDown(window, { key: "Escape" });
     expect(store.contextMenu).toBeNull();

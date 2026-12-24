@@ -38,7 +38,7 @@
       id: "general",
       label: "General & Appearance",
       keywords:
-        "general theme light dark system sidebar width row spacing text size compact double click directional tab close auto hide startup welcome session restore tunnel browser workspace workspaces monitoring bar",
+        "general theme light dark system sidebar width row spacing text size compact double click directional tab close auto hide startup welcome session restore workspace workspaces monitoring bar",
     },
     {
       id: "terminal",
@@ -293,7 +293,7 @@
         <div class="sec-head">
           <div>
             <h3>General &amp; Appearance</h3>
-            <p class="sec-sub">Theme, sidebar layout, startup behavior, and tunnelled browser</p>
+            <p class="sec-sub">Theme, sidebar layout, startup behavior, and workspaces</p>
           </div>
         </div>
 
@@ -515,35 +515,6 @@
               bind:checked={draft.ui_session_restore_enabled}
               ariaLabel="Session Restore"
               onchange={() => void commitSettings()}
-            />
-          </div>
-        </div>
-
-        <div class="s-card">
-          <div class="s-card-title">Tunnelled Browser</div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Open tunnelled browser embedded</strong>
-              <span>Launch SSH-tunnelled browser tabs inside Nook instead of an external browser</span>
-            </div>
-            <ToggleSwitch
-              bind:checked={draft.ui_open_tunnelled_browser_in_embedded}
-              ariaLabel="Open tunnelled browser embedded"
-              onchange={() => void commitSettings()}
-            />
-          </div>
-
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>Start URL</strong>
-              <span>Default landing page opened when testing a SOCKS tunnel</span>
-            </div>
-            <input
-              type="text"
-              class="s-input"
-              bind:value={draft.ui_tunnel_browser_start_url}
-              onblur={() => void commitSettings()}
             />
           </div>
         </div>

@@ -50,6 +50,7 @@ import type {
   UpdateCheckDto,
   VaultStatusDto,
 } from "./types";
+import { DEFAULT_KEYBINDINGS } from "./shortcuts";
 
 export const DEFAULT_SETTINGS: SettingsDto = {
   config_dir: "",
@@ -815,7 +816,7 @@ export async function removeSshAgentKey(path: string): Promise<SshAgentInfoDto> 
 }
 
 export async function listKeybindings(): Promise<KeybindingGroupDto[]> {
-  if (!isTauriRuntime()) return [];
+  if (!isTauriRuntime()) return DEFAULT_KEYBINDINGS;
   return invoke<KeybindingGroupDto[]>("list_keybindings_cmd");
 }
 
@@ -1036,9 +1037,10 @@ export async function getConnectionDetail(connectionId: string): Promise<Connect
 
 export async function saveConnectionDetail(
   input: ConnectionDetailDto,
+  copyOf: string | null = null,
   force = false,
 ): Promise<SaveConnectionDetailResult> {
-  return invoke<SaveConnectionDetailResult>("save_connection_detail_cmd", { input, force });
+  return invoke<SaveConnectionDetailResult>("save_connection_detail_cmd", { input, copyOf, force });
 }
 
 export async function testHostPort(host: string, port: number): Promise<HostOnlineCheckDto> {

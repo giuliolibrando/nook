@@ -365,6 +365,56 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(api.writePty).toHaveBeenCalledWith("s-2", "uptime\n");
   });
 
+  it("never shows one tab in both panes after the primary one closes", async () => {
+    store.tabs = [
+      makeTab({ id: "t-1", title: "1" }),
+      makeTab({ id: "t-2", title: "2" }),
+      makeTab({ id: "t-3", title: "3" }),
+    ];
+    store.activeTabId = "t-2";
+    store.splitMode = "right";
+    store.secondaryTabId = "t-1";
+    await store.closeTab("t-2", true);
+    expect([store.activeTabId, store.secondaryTabId]).toEqual(["t-3", "t-1"]);
+
+    // With a single tab left there is nothing to split.
+    await store.closeTab("t-3", true);
+    expect(store.activeTabId).toBe("t-1");
+    expect(store.splitMode).toBe("none");
+  });
+
+  it("offers to save a running recording before its tab closes or the app quits", async () => {
+    const saveText = vi
+      .spyOn(store as unknown as { saveText: () => Promise<boolean> }, "saveText")
+      .mockResolvedValue(false);
+    store.toggleTabRecording("t-a");
+    store.appendRecordingChunk("t-a", "hello\n");
+
+    // Neither saved nor discarded: the tab stays and still records.
+    const closing = store.closeTab("t-a", true);
+    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
+    dialogs.cancel();
+    await closing;
+    expect(store.tabs.find((t) => t.id === "t-a")?.recording).toBe(true);
+
+    store.settings = { ...store.settings, ui_confirm_close_connected_tab: false };
+    const quitting = store.confirmQuit();
+    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
+    dialogs.cancel();
+    expect(await quitting).toBe(false);
+
+    saveText.mockResolvedValue(true);
+    await store.closeTab("t-a", true);
+    expect(saveText).toHaveBeenLastCalledWith(
+      "Save Recording",
+      expect.stringContaining("-recording-"),
+      "hello\n",
+      expect.any(String),
+    );
+    expect(store.tabs.some((t) => t.id === "t-a")).toBe(false);
+    saveText.mockRestore();
+  });
+
   it("records terminal chunks and exports recording log on stop", () => {
     const origCreate = URL.createObjectURL;
     const origRevoke = URL.revokeObjectURL;
@@ -622,6 +672,26 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(api.closePty).toHaveBeenCalledWith("pane-1");
     expect(panes().map((t) => t.connectionId)).toEqual(["w2", "w3"]);
     expect(store.tabs[0].workspaceCustomLayout).toEqual(layout.second);
+  });
+
+  it("keeps the panes of a workspace in place when one of its connections was deleted", async () => {
+    const api = await import("./api");
+    vi.spyOn(api, "checkConnectionHostKeys").mockResolvedValue({ status: "known" } as never);
+    store.connections = ["w2", "w3"].map((id) => makeConn({ id, name: id, protocol: "ssh" }));
+    store.tabs = [];
+    const pane = (id: string) => ({ type: "pane", id }) as const;
+    const split = { type: "split", id: "s", direction: "vertical", ratio: 30 } as const;
+    await store.openWorkspace({
+      id: "ws",
+      name: "Lab",
+      layout: "custom",
+      customLayout: { ...split, first: pane("a"), second: { ...split, first: pane("b"), second: pane("c") } },
+      connectionIds: ["deleted", "w2", "w3"],
+      favorite: false,
+    });
+    expect(store.tabs[0].workspaceCustomLayout).toEqual({ ...split, first: pane("b"), second: pane("c") });
+    expect(store.tabs[0].workspacePanes!.map((p) => p.connectionId)).toEqual(["w2", "w3"]);
+    expect(store.toast?.message).toContain("no longer exists");
   });
 
   it("starts the same quick connection again on Reconnect and Duplicate", async () => {

@@ -31,6 +31,7 @@
   import DialogHost from "./components/DialogHost.svelte";
   import { isTauriRuntime, markFrontendReady, onMenuAction, onQuitRequested, type MenuAction, quitApp } from "./lib/api";
   import { dialogs } from "./lib/dialogs.svelte";
+  import { SELECTED_CONNECTION_ACTIONS } from "./lib/shortcuts";
   import { store } from "./lib/stores.svelte";
 
   let searchInput = $state<HTMLInputElement | null>(null);
@@ -199,157 +200,131 @@
   });
 
   function handleGlobalKeydown(e: KeyboardEvent): void {
-    // Let focused remote desktop canvases receive all shortcuts (Ctrl+W, Ctrl+F, F9, etc.).
+    // A focused remote desktop receives all shortcuts, unless the user wants them for the app.
     if (
       document.activeElement instanceof HTMLElement &&
-      document.activeElement.dataset.remoteCanvas === "true"
+      document.activeElement.dataset.remoteCanvas === "true" &&
+      !store.takesKeyFromSession(e)
     ) {
       return;
     }
 
-    const mod = e.ctrlKey || e.metaKey;
-    const key = e.key.toLowerCase();
+    const action = store.shortcutAction(e);
 
-    // A question is on screen: the shortcuts below must not act on the page behind it.
-    if (dialogs.current) {
-      if (mod && key === "w") e.preventDefault();
-      return;
-    }
-
-    if (e.key === "F9") {
-      e.preventDefault();
-      if (store.settingsOpen) {
-        store.settingsOpen = false;
-        store.sidebarOpen = true;
-      } else {
-        store.sidebarOpen = !store.sidebarOpen;
+    // A dialog or a form is on screen: the shortcuts below must not act on the page behind it.
+    if (hasOpenModal) {
+      if (action === "win.command-palette" && store.commandPaletteOpen) {
+        e.preventDefault();
+        store.commandPaletteOpen = false;
+      } else if (action && !(store.platform === "macos" && e.ctrlKey)) {
+        // Nor may the web view print or search; Ctrl moves the text cursor on macOS.
+        e.preventDefault();
       }
       return;
     }
 
-    if (mod && !e.shiftKey && key === "p") {
-      e.preventDefault();
-      store.commandPaletteOpen = !store.commandPaletteOpen;
-      return;
-    }
-
-    if (mod && !e.shiftKey && key === "n") {
-      e.preventDefault();
-      store.openNewConnectionModal();
-      return;
-    }
-
-    if (mod && !e.shiftKey && key === ",") {
-      e.preventDefault();
-      store.toggleSettings();
-      return;
-    }
-
-    if (mod && !e.shiftKey && key === "f") {
-      e.preventDefault();
-      store.settingsOpen = false;
-      store.activeRail = "connections";
-      store.sidebarOpen = true;
-      requestAnimationFrame(() => searchInput?.focus());
-      return;
-    }
-
-    if ((e.ctrlKey && e.altKey && key === "q") || (mod && e.shiftKey && key === "q")) {
-      e.preventDefault();
-      store.quickConnectOpen = true;
-      return;
-    }
-
-    if ((e.ctrlKey && e.altKey && key === "t") || (mod && e.shiftKey && key === "t")) {
-      e.preventDefault();
-      void store.openLocalShell();
-      return;
-    }
-
-    if (mod && e.shiftKey && key === "s") {
-      e.preventDefault();
-      store.toggleSplit("right");
-      return;
-    }
-
-    if (mod && e.shiftKey && key === "h") {
-      e.preventDefault();
-      store.toggleSplit("down");
-      return;
-    }
-
-    if (e.key === "Escape" && store.settingsOpen) {
+    if (e.key === "Escape" && store.settingsOpen && !e.defaultPrevented) {
       const ae = document.activeElement;
       const inField =
         ae instanceof HTMLInputElement ||
         ae instanceof HTMLTextAreaElement ||
         ae instanceof HTMLSelectElement;
-      if (
-        !inField &&
-        !store.quickConnectOpen &&
-        !store.commandPaletteOpen &&
-        !store.importModalOpen &&
-        !store.connectionModalOpen &&
-        !store.groupModalOpen &&
-        !store.newConnectionPickerOpen
-      ) {
+      if (!inField) {
         e.preventDefault();
         store.closeSettings();
-        return;
       }
-    }
-
-    if (mod && e.shiftKey && key === "r") {
-      const targetId =
-        store.splitMode !== "none" && store.focusedPane === "secondary" && store.secondaryTabId
-          ? store.secondaryTabId
-          : store.activeTabId;
-      const targetTab = store.tabs.find((t) => t.id === targetId);
-      const session = targetTab?.kind === "workspace" ? store.activePane(targetTab) : targetTab;
-      if (session?.kind === "terminal") {
-        e.preventDefault();
-        void store.reconnectTab(session.id);
-        return;
-      }
-    }
-
-    if (mod && !e.shiftKey && key === "w") {
-      e.preventDefault();
-      closeFocusedTab();
       return;
     }
 
-    // Selected sidebar connection shortcuts (^E, F2, ^M, ^D) when not typing inside an input or terminal.
+    if (action && runShortcut(action)) e.preventDefault();
+  }
+
+  /** Runs the action of a shortcut; false when it does not apply here. */
+  function runShortcut(action: string): boolean {
+    if (SELECTED_CONNECTION_ACTIONS.has(action)) return runConnectionShortcut(action);
+    switch (action) {
+      case "win.toggle-sidebar":
+        if (store.settingsOpen) {
+          store.settingsOpen = false;
+          store.sidebarOpen = true;
+        } else {
+          store.sidebarOpen = !store.sidebarOpen;
+        }
+        return true;
+      case "win.command-palette":
+        store.commandPaletteOpen = true;
+        return true;
+      case "win.new-connection":
+        store.openNewConnectionModal();
+        return true;
+      case "win.import":
+        store.importModalOpen = true;
+        return true;
+      case "win.settings":
+        store.toggleSettings();
+        return true;
+      case "win.search":
+        store.settingsOpen = false;
+        store.activeRail = "connections";
+        store.sidebarOpen = true;
+        requestAnimationFrame(() => searchInput?.focus());
+        return true;
+      case "win.quick-connect":
+        store.quickConnectOpen = true;
+        return true;
+      case "win.local-shell":
+        void store.openLocalShell();
+        return true;
+      case "win.split-vertical":
+        store.toggleSplit("right");
+        return true;
+      case "win.split-horizontal":
+        store.toggleSplit("down");
+        return true;
+      case "win.reconnect-pane": {
+        const targetId =
+          store.splitMode !== "none" && store.focusedPane === "secondary" && store.secondaryTabId
+            ? store.secondaryTabId
+            : store.activeTabId;
+        const targetTab = store.tabs.find((t) => t.id === targetId);
+        const session = targetTab?.kind === "workspace" ? store.activePane(targetTab) : targetTab;
+        if (session?.kind !== "terminal") return false;
+        void store.reconnectTab(session.id);
+        return true;
+      }
+      case "win.close-tab":
+        closeFocusedTab();
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /** Acts on the connection selected in the sidebar, unless the user is typing somewhere. */
+  function runConnectionShortcut(action: string): boolean {
     const activeEl = document.activeElement;
     const inTextOrTerminal =
       activeEl instanceof HTMLInputElement ||
       activeEl instanceof HTMLTextAreaElement ||
       activeEl instanceof HTMLSelectElement ||
       (activeEl instanceof HTMLElement && activeEl.closest(".xterm") !== null);
-    if (!inTextOrTerminal && store.selectedConnectionId && !store.connectionModalOpen && !store.connectionActionModal) {
-      const selected = store.connections.find((c) => c.id === store.selectedConnectionId);
-      if (selected) {
-        if (e.key === "F2") {
-          e.preventDefault();
-          store.openConnectionActionModal("rename", selected);
-          return;
-        }
-        if (mod && !e.shiftKey && key === "e") {
-          e.preventDefault();
-          store.openEditConnectionModal(selected);
-          return;
-        }
-        if (mod && !e.shiftKey && key === "m") {
-          e.preventDefault();
-          store.openConnectionActionModal("move", selected);
-          return;
-        }
-        if (mod && !e.shiftKey && key === "d") {
-          e.preventDefault();
-          void store.duplicateConnectionById(selected);
-          return;
-        }
-      }
+    const selected = store.connections.find((c) => c.id === store.selectedConnectionId);
+    if (inTextOrTerminal || !selected) return false;
+    switch (action) {
+      case "win.rename-connection":
+        store.openConnectionActionModal("rename", selected);
+        return true;
+      case "win.edit-connection":
+        store.openEditConnectionModal(selected);
+        return true;
+      case "win.move-to-group":
+        store.openConnectionActionModal("move", selected);
+        return true;
+      case "win.duplicate-connection":
+        void store.duplicateConnectionById(selected);
+        return true;
+      default:
+        return false;
     }
   }
 
@@ -426,6 +401,7 @@
       Boolean(store.tabActionModal) ||
       Boolean(store.vaultUnlockPrompt) ||
       Boolean(store.hostKeyPrompt) ||
+      store.mcpApprovalOpen ||
       store.workspaceModalOpen,
   );
 </script>
