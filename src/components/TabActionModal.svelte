@@ -12,7 +12,8 @@
   ];
 
   const modal = $derived(store.tabActionModal);
-  const tab = $derived(modal?.tab ?? null);
+  // The live tab, as `modal.tab` stays as it was when the dialog opened.
+  const tab = $derived(modal ? (store.findTab(modal.tab.id) ?? modal.tab) : null);
 
   let renameTitle = $state("");
   let groupName = $state("");

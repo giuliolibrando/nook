@@ -2938,7 +2938,14 @@ class NookStore {
         // Ignore already-closed session.
       }
     }
-    if (!(await this.startSession(tabId, launch, prepared.password))) return false;
+    // Sharing belongs to the session that has just ended.
+    const wasShared = Boolean(current.shareMode && current.shareMode !== "none");
+    if (wasShared) this.patchTab(tabId, { shareMode: "none" });
+    const started = await this.startSession(tabId, launch, prepared.password);
+    if (wasShared) {
+      this.showToast(`"${tab.title}" is no longer shared with the assistant. Share it again if needed.`);
+    }
+    if (!started) return false;
     this.focusTab(tabId);
     return true;
   }
@@ -3326,7 +3333,11 @@ class NookStore {
   setTabShareMode(tabId: string, mode: "none" | "read_only" | "read_write"): void {
     const target = this.tabs.find((t) => t.id === tabId);
     if (!target) return;
-    this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, shareMode: mode } : t));
+    if (!target.sessionId && mode !== "none") {
+      this.showToast("This tab has no session to share", "error");
+      return;
+    }
+    this.patchTab(tabId, { shareMode: mode });
     if (target.sessionId) {
       void setSessionShare(
         target.sessionId,
@@ -3334,6 +3345,7 @@ class NookStore {
         target.protocol ?? "ssh",
         mode,
       ).catch((err) => {
+        this.patchTab(tabId, { shareMode: target.shareMode });
         this.showToast(err instanceof Error ? err.message : String(err), "error");
       });
     }

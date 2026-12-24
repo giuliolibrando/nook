@@ -57,12 +57,15 @@ vi.mock("../lib/api", async (importOriginal) => {
     resizePty: vi.fn().mockResolvedValue(undefined),
     writePty: vi.fn().mockResolvedValue(undefined),
     spawnConnectionTool: vi.fn(),
+    spawnLocalShell: vi.fn(),
+    setSessionShare: vi.fn().mockResolvedValue(undefined),
     testHostPort: vi.fn(),
   };
 });
 
 import * as api from "../lib/api";
 import { store } from "../lib/stores.svelte";
+import TabActionModal from "./TabActionModal.svelte";
 import TerminalView from "./TerminalView.svelte";
 
 const mockedApi = vi.mocked(api);
@@ -150,5 +153,39 @@ describe("SOCKS proxy", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Copy Address" }));
     expect(copyText).toHaveBeenCalledWith("proxy address", "127.0.0.1:1081");
     copyText.mockRestore();
+  });
+});
+
+describe("Sharing with the assistant", () => {
+  it("shows the new mode at once, and ends with Reconnect", async () => {
+    mockedApi.spawnLocalShell.mockResolvedValue({
+      session_id: "s-new",
+      title: "shell",
+      command_preview: "sh",
+      connecting: false,
+    });
+    store.tabs = [
+      {
+        id: "t-1",
+        kind: "terminal",
+        title: "shell",
+        protocol: "local",
+        status: "connected",
+        sessionId: "s-old",
+        launch: { kind: "local" },
+      },
+    ];
+    store.activeTabId = "t-1";
+    render(TabActionModal);
+    store.tabActionModal = { kind: "share_ai", tab: store.tabs[0] };
+    await fireEvent.click(await screen.findByRole("button", { name: /Read-Only/ }));
+    expect(screen.getByRole("button", { name: /Read-Only/ }).classList.contains("active")).toBe(true);
+    expect(screen.getByRole("button", { name: "Stop Sharing" })).toBeTruthy();
+    store.tabActionModal = null;
+
+    expect(await store.reconnectTab("t-1")).toBe(true);
+    expect(store.tabs[0].sessionId).toBe("s-new");
+    expect(store.tabs[0].shareMode).toBe("none");
+    expect(store.toast?.message).toContain("no longer shared");
   });
 });
