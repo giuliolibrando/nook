@@ -868,10 +868,6 @@ pub async fn ssh_exec_once(
 /// * `jump_host` - Optional jump host chain for `-J` flag (e.g. `"user@bastion:22"`)
 /// * `agent_socket` - The connection's own ssh-agent socket, if any; the
 ///   Settings socket and the rest follow [`crate::sftp::resolve_ssh_agent_socket`]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "the password is taken by value so callers hand it over; only the askpass file built from it outlives the call"
-)]
 pub fn ssh_exec_factory(
     host: String,
     port: u16,
@@ -885,16 +881,10 @@ pub fn ssh_exec_factory(
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
 + Send
 + 'static {
-    // Create the askpass script and the owner-only secret file once at factory
-    // creation time; both are reused for every monitoring command invocation
-    // and removed together when the factory (and its last Arc) is dropped. The
-    // password reaches OpenSSH through the file, never the environment. Shared
-    // with the embedded tunnel path in `ssh_tunnel`.
-    let askpass_script = make_askpass(password.as_ref());
     // One per factory, which is one per monitoring session.
     let proxy_logged = Arc::new(LogOnce::default());
 
-    let has_password = password.is_some();
+    let password = password.map(Arc::new);
     let target = Arc::new(ExecTarget {
         host,
         port,
@@ -906,24 +896,37 @@ pub fn ssh_exec_factory(
 
     move |command: String| {
         let target = Arc::clone(&target);
-        let askpass_script = askpass_script.clone();
+        let password = password.clone();
         let proxy_logged = Arc::clone(&proxy_logged);
 
         Box::pin(async move {
+            let timeout = Duration::from_secs(SSH_EXEC_TIMEOUT_SECS);
+            // While a shared connection is up nothing has to authenticate, so the password stays
+            // off the disk.
+            if password.is_some()
+                && std::path::Path::new(&ssh_control_path(&target.host, target.port)).exists()
+            {
+                let auth = Auth {
+                    askpass: None,
+                    has_password: false,
+                };
+                let log = proxy_logged.first();
+                match run_ssh_command(&target, auth, &command, true, timeout, log, None).await {
+                    // 255 is ssh's own failure, such as a socket whose master is gone.
+                    Err(err) if err.contains("status: 255") => {}
+                    result => return result,
+                }
+            }
+            // The askpass script and the owner-only secret file exist for this command only: they
+            // are removed when `askpass` is dropped. The password reaches OpenSSH through the
+            // file, never the environment.
+            let askpass = make_askpass(password.as_deref());
             let auth = Auth {
-                askpass: askpass_script.as_deref(),
-                has_password,
+                askpass: askpass.as_deref(),
+                has_password: password.is_some(),
             };
-            run_ssh_command(
-                &target,
-                auth,
-                &command,
-                true,
-                Duration::from_secs(SSH_EXEC_TIMEOUT_SECS),
-                proxy_logged.first(),
-                None,
-            )
-            .await
+            let log = proxy_logged.first();
+            run_ssh_command(&target, auth, &command, true, timeout, log, None).await
         })
     }
 }
@@ -933,7 +936,41 @@ mod tests {
     use super::{
         ExecTarget, LogOnce, MUX_TEMP_SUFFIX_LEN, SOCKET_PATH_MAX, USERNAME_RESERVE,
         control_path_in, push_destination, socket_with_prefix_exists, ssh_control_path,
+        ssh_exec_factory,
     };
+
+    /// Secret files of this process that hold `password`.
+    fn files_with(password: &str) -> usize {
+        let dir = crate::secret_file_dir().unwrap_or_else(std::env::temp_dir);
+        [dir, std::env::temp_dir()]
+            .iter()
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flat_map(|entries| entries.flatten())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("rc-tun-secret-")
+                    && std::fs::read_to_string(e.path()).is_ok_and(|s| s.contains(password))
+            })
+            .count()
+    }
+
+    #[tokio::test]
+    async fn the_password_is_on_disk_only_while_a_command_runs() {
+        let password = format!("test-{}", uuid::Uuid::new_v4());
+        let exec = ssh_exec_factory(
+            "127.0.0.1".to_string(),
+            1,
+            None,
+            None,
+            Some(password.clone().into()),
+            None,
+            None,
+        );
+        assert_eq!(files_with(&password), 0);
+        assert!(exec("true".to_string()).await.is_err());
+        assert_eq!(files_with(&password), 0);
+    }
 
     /// A host or user that looks like an option still lands after `--`, where
     /// ssh reads it only as the destination.
