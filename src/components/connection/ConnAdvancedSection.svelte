@@ -1,37 +1,50 @@
+<script module lang="ts">
+  /** A highlight rule that has been typed but not added yet. */
+  export interface PendingRule {
+    name: string;
+    pattern: string;
+    color: string;
+  }
+
+  export const EMPTY_RULE: PendingRule = { name: "", pattern: "", color: "#f87171" };
+
+  export function withRule(draft: ConnectionDetailDto, rule: PendingRule): ConnectionDetailDto {
+    return {
+      ...draft,
+      highlight_rules: [
+        ...draft.highlight_rules,
+        {
+          id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+          name: rule.name.trim(),
+          pattern: rule.pattern.trim(),
+          foreground_color: rule.color,
+          background_color: null,
+          enabled: true,
+        },
+      ],
+    };
+  }
+</script>
+
 <script lang="ts">
   import type { ConnectionDetailDto } from "../../lib/types";
   import ToggleSwitch from "../settings/ToggleSwitch.svelte";
 
   interface Props {
     draft: ConnectionDetailDto;
+    pending?: PendingRule;
   }
 
-  let { draft = $bindable() }: Props = $props();
+  let ownPending = $state({ ...EMPTY_RULE });
+  let { draft = $bindable(), pending = $bindable(ownPending) }: Props = $props();
 
   let openAcc = $state<"theme" | "highlight" | null>(null);
 
-  let newHlName = $state("");
-  let newHlPattern = $state("");
-  let newHlColor = $state("#f87171");
-
   function addHighlight(): void {
-    if (!newHlName.trim() || !newHlPattern.trim()) return;
-    draft = {
-      ...draft,
-      highlight_rules: [
-        ...draft.highlight_rules,
-        {
-          id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-          name: newHlName.trim(),
-          pattern: newHlPattern.trim(),
-          foreground_color: newHlColor,
-          background_color: null,
-          enabled: true,
-        },
-      ],
-    };
-    newHlName = "";
-    newHlPattern = "";
+    if (!pending.name.trim() || !pending.pattern.trim()) return;
+    draft = withRule(draft, pending);
+    pending.name = "";
+    pending.pattern = "";
   }
 </script>
 
@@ -143,10 +156,18 @@
           </button>
         </div>
       {/each}
-      <div class="hl-add">
-        <input type="text" class="cm-input flex-1" placeholder="Name" bind:value={newHlName} />
-        <input type="text" class="cm-input flex-1" placeholder="Regex pattern" bind:value={newHlPattern} />
-        <input type="color" class="color-sq" bind:value={newHlColor} />
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="hl-add"
+        onkeydown={(e) => {
+          if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+          e.preventDefault();
+          addHighlight();
+        }}
+      >
+        <input type="text" class="cm-input flex-1" placeholder="Name" bind:value={pending.name} />
+        <input type="text" class="cm-input flex-1" placeholder="Regex pattern" bind:value={pending.pattern} />
+        <input type="color" class="color-sq" bind:value={pending.color} />
         <button type="button" class="cm-btn-blue" onclick={addHighlight}>Add</button>
       </div>
     </div>

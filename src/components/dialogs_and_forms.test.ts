@@ -176,4 +176,42 @@ describe("Connection form", () => {
     );
     await tick();
   });
+
+  it("adds a variable, a property and a highlight rule with Enter, or when saving", async () => {
+    mockedApi.saveConnectionDetail.mockResolvedValue({
+      connection_id: "new",
+      inventory: { config_dir: "", platform: "linux", groups: [], connections: [], warnings: [] },
+    });
+    render(ConnectionModal);
+    store.openConnectionFormWithProtocol("ssh", 22);
+    await tick();
+    const type = (field: string, value: string) =>
+      fireEvent.input(screen.getByPlaceholderText(field), { target: { value } });
+    await type("Connection name", "edge");
+    await type("hostname or IP", "edge.example.com");
+
+    await fireEvent.click(screen.getByRole("button", { name: /Variables/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "+ Add Variable" }));
+    await type("variable_name", "region");
+    // Not prevented, Enter would submit the form.
+    expect(await fireEvent.keyDown(screen.getByPlaceholderText("variable_name"), { key: "Enter" })).toBe(
+      false,
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "+ Add Property" }));
+    await type("Property name", "owner");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    await fireEvent.click(screen.getByRole("button", { name: /Highlight Rules/ }));
+    await type("Name", "errors");
+    await fireEvent.submit(document.querySelector("form")!);
+    expect(mockedApi.saveConnectionDetail).not.toHaveBeenCalled();
+    expect(store.toast?.message).toContain("pattern");
+
+    await type("Regex pattern", "ERR");
+    await fireEvent.submit(document.querySelector("form")!);
+    const saved = mockedApi.saveConnectionDetail.mock.calls[0][0];
+    expect(saved.local_variables.map((v) => v.name)).toEqual(["region"]);
+    expect(saved.custom_properties.map((p) => p.name)).toEqual(["owner"]);
+    expect(saved.highlight_rules.map((r) => r.pattern)).toEqual(["ERR"]);
+  });
 });

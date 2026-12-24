@@ -10,7 +10,7 @@
   import { store } from "../lib/stores.svelte";
   import { resolveFaClass } from "../lib/iconCatalog";
   import type { ConnectionDetailDto } from "../lib/types";
-  import ConnAdvancedSection from "./connection/ConnAdvancedSection.svelte";
+  import ConnAdvancedSection, { EMPTY_RULE, withRule } from "./connection/ConnAdvancedSection.svelte";
   import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
   import IconPicker from "./connection/IconPicker.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
@@ -100,6 +100,8 @@
   let newPropName = $state("");
   let newPropVal = $state("");
   let newPropType = $state<"text" | "url" | "protected">("text");
+
+  let pendingRule = $state({ ...EMPTY_RULE });
 
   const currentProtoInfo = $derived(
     PROTOCOLS.find((p) => p.id === draft.protocol.toLowerCase()) ?? PROTOCOLS[0],
@@ -414,7 +416,14 @@
     testResult = null;
     showIconPicker = false;
     addingVar = false;
+    newVarName = "";
+    newVarVal = "";
+    newVarSecret = false;
     addingProp = false;
+    newPropName = "";
+    newPropVal = "";
+    newPropType = "text";
+    pendingRule = { ...EMPTY_RULE };
 
     const editing = store.editingConnection;
     if (editing && editing.id) {
@@ -533,6 +542,31 @@
     newPropVal = "";
     newPropType = "text";
     addingProp = false;
+  }
+
+  function onEnterIn(add: () => void): (e: KeyboardEvent) => void {
+    return (e) => {
+      if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+      e.preventDefault();
+      add();
+    };
+  }
+
+  /** Adds the rows that were typed but not added; returns what one of them still needs. */
+  function addPendingRows(): string | null {
+    if (addingVar && !newVarName.trim() && newVarVal) return "Give the new variable a name";
+    if (addingProp && !newPropName.trim() && newPropVal) return "Give the new property a name";
+    const hasName = Boolean(pendingRule.name.trim());
+    if (hasName !== Boolean(pendingRule.pattern.trim())) {
+      return `Give the new highlight rule a ${hasName ? "pattern" : "name"}`;
+    }
+    if (addingVar) addLocalVar();
+    if (addingProp) addCustomProp();
+    if (hasName) {
+      draft = withRule(draft, pendingRule);
+      pendingRule = { ...EMPTY_RULE };
+    }
+    return null;
   }
 
   async function clearStoredSecret(): Promise<void> {
@@ -673,6 +707,11 @@
     e.preventDefault();
     if (!draft.name.trim() || !draft.host.trim() || busy) return;
     commitTagInput();
+    const missing = addPendingRows();
+    if (missing) {
+      store.showToast(`${missing}, or clear it, before saving`, "error");
+      return;
+    }
     busy = true;
     const newSecret = vaultPasswordDirty && vaultPassword.length > 0 ? vaultPassword : undefined;
     const payload: ConnectionDetailDto = {
@@ -1530,7 +1569,8 @@
               {/if}
 
               {#if addingVar}
-                <div class="inline-editor">
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div class="inline-editor" onkeydown={onEnterIn(addLocalVar)}>
                   <input type="text" class="cm-input" placeholder="variable_name" bind:value={newVarName} />
                   <input
                     type={newVarSecret ? "password" : "text"}
@@ -1582,7 +1622,8 @@
               {/if}
 
               {#if addingProp}
-                <div class="inline-editor">
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div class="inline-editor" onkeydown={onEnterIn(addCustomProp)}>
                   <input type="text" class="cm-input" placeholder="Property name" bind:value={newPropName} />
                   <select class="cm-select sm-sel" bind:value={newPropType}>
                     <option value="text">Text</option>
@@ -1709,7 +1750,7 @@
           {:else if activeSection === "automation"}
             <ConnAutomationSection bind:draft />
           {:else}
-            <ConnAdvancedSection bind:draft />
+            <ConnAdvancedSection bind:draft bind:pending={pendingRule} />
           {/if}
         </div>
       </div>
