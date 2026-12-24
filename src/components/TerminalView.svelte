@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rich, tr, trBackend } from "../lib/i18n.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
   import { Terminal } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
@@ -145,7 +146,7 @@
             sysInfo = ev;
             break;
           case "error": {
-            monitoringError = ev.message;
+            monitoringError = trBackend(ev.message);
             const low = ev.message.toLowerCase();
             if (
               low.includes("permission denied") ||
@@ -283,7 +284,7 @@
       }
     }
     if (copied) {
-      store.showToast("Copied to clipboard");
+      store.showToast(tr("Copied to clipboard"));
     }
     requestAnimationFrame(() => term?.focus());
   }
@@ -364,7 +365,7 @@
       const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const safeTitle = tab.title.replace(/[^a-zA-Z0-9-_]+/g, "-").replace(/^-+|-+$/g, "") || "terminal";
       const savedPath = await saveTerminalScreenshot(`nook-${safeTitle}-${ts}.png`, dataUrl);
-      store.showToast(`Screenshot saved: ${savedPath}`);
+      store.showToast(tr("Screenshot saved: {savedPath}", { savedPath }));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -402,7 +403,7 @@
   function openLink(e: MouseEvent, uri: string): void {
     if (!(store.platform === "macos" ? e.metaKey : e.ctrlKey)) return;
     if (!/^https?:\/\//i.test(uri)) {
-      store.showToast("Only http and https links can be opened", "error");
+      store.showToast(tr("Only http and https links can be opened"), "error");
       return;
     }
     openExternalUrl(uri).catch((err) => {
@@ -573,8 +574,10 @@
         void store.closeTab(tab.id, true);
         return;
       }
-      const suffix = exitCode !== null && exitCode !== 0 ? ` (exit ${exitCode})` : "";
-      term?.writeln(`\r\n\x1b[90m[Session ended${suffix}]\x1b[0m`);
+      const ended = exitCode
+        ? tr("Session ended (exit {code})", { code: exitCode })
+        : tr("Session ended");
+      term?.writeln(`\r\n\x1b[90m[${ended}]\x1b[0m`);
     };
 
     activeSessionId = sessionId;
@@ -672,7 +675,7 @@
     monitoringActive = false;
     monitoringError = null;
     metrics = null;
-    term.writeln("\r\n\x1b[90m--- Reconnected ---\x1b[0m\r\n");
+    term.writeln(`\r\n\x1b[90m--- ${tr("Reconnected")} ---\x1b[0m\r\n`);
     void attachHelper?.(nextSid);
     requestAnimationFrame(() => {
       syncSize();
@@ -746,17 +749,16 @@
 >
   {#if proxyAddress && tab.status === "connected"}
     <div class="proxy-bar" role="status">
-      <span>SOCKS5 proxy ready on <code>{proxyAddress}</code></span>
+      <span>{#each rich("SOCKS5 proxy ready on <1>{proxyAddress}</1>", { proxyAddress }) as part}{#if part.tag === 1}<code>{part.text}</code>{:else}{part.text}{/if}{/each}</span>
       <button
         type="button"
         class="bar-btn"
-        onclick={() => void store.copyText("proxy address", proxyAddress)}
+        onclick={() => void store.copyText(tr("proxy address"), proxyAddress)}
       >
-        Copy Address
+        {tr("Copy Address")}
       </button>
       <span class="proxy-hint">
-        Set it as the SOCKS5 proxy in your browser or app. Only traffic sent to this proxy goes
-        through the server.
+        {tr("Set it as the SOCKS5 proxy in your browser or app. Only traffic sent to this proxy goes through the server.")}
       </span>
     </div>
   {/if}
@@ -770,7 +772,7 @@
 
   {#if hoveredLink}
     <div class="link-hint">
-      {store.platform === "macos" ? "⌘" : "Ctrl"}+click to open {hoveredLink}
+      {tr("{modifier}+click to open {hoveredLink}", { modifier: store.platform === "macos" ? "⌘" : tr("Ctrl"), hoveredLink })}
     </div>
   {/if}
 
@@ -778,11 +780,11 @@
     <div class="monitor-bar">
       <button
         class={["mon-toggle", monitoringActive && "active"]}
-        title={monitoringActive ? "Stop remote host monitoring" : "Start remote host monitoring"}
+        title={monitoringActive ? tr("Stop remote host monitoring") : tr("Start remote host monitoring")}
         onclick={() => void toggleMonitoring()}
       >
         <span class={["mon-dot", monitoringActive && "live"]}></span>
-        Monitor
+        {tr("Monitor")}
       </button>
 
       {#if monitoringActive && metrics}
@@ -843,15 +845,15 @@
 
         {#if store.settings.monitoring_show_system_info && sysInfo}
           <span class="mon-sys" title={`${sysInfo.distro} · ${sysInfo.kernel} · ${sysInfo.arch}`}>
-            {sysInfo.hostname || metrics.os_type} · up {formatUptime(sysInfo.uptime_secs)}
+            {tr("{hostname} · up {uptime}", { hostname: sysInfo.hostname || metrics.os_type, uptime: formatUptime(sysInfo.uptime_secs) })}
           </span>
         {/if}
       {:else if monitoringActive && monitoringError}
         <span class="mon-note err">{monitoringError}</span>
       {:else if monitoringActive}
-        <span class="mon-note">Collecting host metrics…</span>
+        <span class="mon-note">{tr("Collecting host metrics…")}</span>
       {:else}
-        <span class="mon-note">Click Monitor for live CPU / RAM / Load / Disk / Net</span>
+        <span class="mon-note">{tr("Click Monitor for live CPU / RAM / Load / Disk / Net")}</span>
       {/if}
     </div>
   {/if}
@@ -860,8 +862,10 @@
     <div class="exited-bar">
       <div class="exited-left">
         <span>
-          {tab.error ??
-            `Session disconnected${lastExitCode !== null && lastExitCode !== 0 ? ` (exit ${lastExitCode})` : ""}`}
+          {(tab.error && trBackend(tab.error)) ??
+            (lastExitCode
+              ? tr("Session disconnected (exit {code})", { code: lastExitCode })
+              : tr("Session disconnected"))}
         </span>
         {#if tab.commandPreview}
           <button
@@ -869,7 +873,7 @@
             class="details-link"
             onclick={() => (showExitDetails = !showExitDetails)}
           >
-            {showExitDetails ? "Hide Details" : "Details"}
+            {showExitDetails ? tr("Hide Details") : tr("Details")}
           </button>
         {/if}
         {#if showExitDetails && tab.commandPreview}
@@ -883,7 +887,7 @@
           disabled={reconnecting}
           onclick={() => void handleReconnect()}
         >
-          {reconnecting ? "Reconnecting…" : "Reconnect"}
+          {reconnecting ? tr("Reconnecting…") : tr("Reconnect")}
         </button>
         {#if connection}
           <button
@@ -891,11 +895,11 @@
             class="bar-btn"
             onclick={() => store.openEditConnectionModal(connection)}
           >
-            Edit
+            {tr("Edit")}
           </button>
         {/if}
         <button type="button" class="bar-btn" onclick={() => void store.closeTab(tab.id, true)}>
-          Close Tab
+          {tr("Close Tab")}
         </button>
       </div>
     </div>
@@ -918,7 +922,7 @@
         onclick={() => void copySelection()}
       >
         <i class="fa-regular fa-copy tctx-ico" aria-hidden="true"></i>
-        <span>Copy</span>
+        <span>{tr("Copy")}</span>
       </button>
       <button
         type="button"
@@ -928,7 +932,7 @@
         onclick={() => void pasteFromClipboard()}
       >
         <i class="fa-regular fa-paste tctx-ico" aria-hidden="true"></i>
-        <span>Paste</span>
+        <span>{tr("Paste")}</span>
       </button>
       <button
         type="button"
@@ -937,7 +941,7 @@
         onclick={selectAllTerminal}
       >
         <i class="fa-solid fa-highlighter tctx-ico" aria-hidden="true"></i>
-        <span>Select All</span>
+        <span>{tr("Select All")}</span>
       </button>
       <button
         type="button"
@@ -946,7 +950,7 @@
         onclick={clearTerminalView}
       >
         <i class="fa-solid fa-eraser tctx-ico" aria-hidden="true"></i>
-        <span>Clear Terminal</span>
+        <span>{tr("Clear Terminal")}</span>
       </button>
 
       <div class="tctx-sep"></div>
@@ -958,7 +962,7 @@
         onclick={() => void takeScreenshot()}
       >
         <i class="fa-solid fa-camera tctx-ico" aria-hidden="true"></i>
-        <span>Make Screenshot</span>
+        <span>{tr("Make Screenshot")}</span>
       </button>
 
       <div class="tctx-sep"></div>
@@ -973,7 +977,7 @@
         }}
       >
         <i class="fa-solid fa-table-columns tctx-ico" aria-hidden="true"></i>
-        <span>Split Right</span>
+        <span>{tr("Split Right")}</span>
       </button>
       <button
         type="button"
@@ -985,7 +989,7 @@
         }}
       >
         <i class="fa-solid fa-grip-lines tctx-ico" aria-hidden="true"></i>
-        <span>Split Down</span>
+        <span>{tr("Split Down")}</span>
       </button>
     </div>
   {/if}
@@ -998,7 +1002,7 @@
         class="paste-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Confirm multi-line paste"
+        aria-label={tr("Confirm multi-line paste")}
         tabindex="-1"
         onclick={(e) => e.stopPropagation()}
         onkeydown={(e) => {
@@ -1006,14 +1010,14 @@
         }}
       >
         <div class="paste-head">
-          <strong>Paste {pendingPasteLines} lines into {tab.title}?</strong>
-          <span>Multi-line text may immediately execute commands in the active shell.</span>
+          <strong>{tr("Paste {pendingPasteLines} lines into {title}?", { pendingPasteLines, title: tab.title })}</strong>
+          <span>{tr("Multi-line text may immediately execute commands in the active shell.")}</span>
         </div>
         <pre class="paste-preview">{pendingPasteText}</pre>
         <div class="paste-actions">
-          <button type="button" class="paste-btn" onclick={cancelPendingPaste}>Cancel</button>
+          <button type="button" class="paste-btn" onclick={cancelPendingPaste}>{tr("Cancel")}</button>
           <button type="button" class="paste-btn primary" onclick={confirmPendingPaste}>
-            Paste
+            {tr("Paste")}
           </button>
         </div>
       </div>

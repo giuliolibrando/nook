@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trBackend } from "../lib/i18n.svelte";
   import { onDestroy, onMount, tick } from "svelte";
   import { onMcpApprovalExpired, onMcpApprovalRequest, resolveMcpApproval } from "../lib/api";
   import { store } from "../lib/stores.svelte";
@@ -14,7 +15,7 @@
     active ? active.detail.replace(/[\r\n]+$/, "") : "",
   );
   const boxLabel = $derived(
-    active?.kind === "open" ? "CONNECTION DETAILS" : "COMMAND TO SEND",
+    active?.kind === "open" ? tr("CONNECTION DETAILS") : tr("COMMAND TO SEND"),
   );
 
   /** The workspace the terminal is in, as several of its windows may ask at once. */
@@ -107,18 +108,18 @@
       onkeydown={handleKeydown}
     >
       <div class="mcp-head">
-        <h3 id="mcp-approval-title">{active.title}</h3>
+        <h3 id="mcp-approval-title">{trBackend(active.title)}</h3>
         <div class="mcp-sub">
           <svg class="mcp-shield" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
             <path d="M8 1.5 2.5 3.7v4.1c0 3.3 2.3 5.8 5.5 6.7 3.2-.9 5.5-3.4 5.5-6.7V3.7L8 1.5Zm-.8 9.1L4.9 8.3l1-1 1.3 1.3 3-3 1 1-4 4Z" />
           </svg>
           <span>
-            MCP permission request
+            {tr("MCP permission request")}
             {#if workspace}
-              · Workspace "{workspace.title}"
+              {tr("· Workspace \"{title}\"", { title: workspace.title })}
             {/if}
             {#if queue.length > 1}
-              · {queue.length - 1} more pending
+              {tr("· {count} more pending", { count: queue.length - 1 })}
             {/if}
           </span>
         </div>
@@ -139,17 +140,17 @@
           disabled={busy}
           onclick={() => void decide("deny")}
         >
-          Deny
+          {tr("Deny")}
         </button>
         {#if active.allow_all_supported}
           <button
             type="button"
             class="mcp-btn secondary"
-            title="Allow all input to this terminal until it is closed or no longer shared"
+            title={tr("Allow all input to this terminal until it is closed or no longer shared")}
             disabled={busy}
             onclick={() => void decide("allow_all")}
           >
-            Allow All
+            {tr("Allow All")}
           </button>
         {/if}
         <button
@@ -158,7 +159,7 @@
           disabled={busy}
           onclick={() => void decide("allow_once")}
         >
-          Allow Once
+          {tr("Allow Once")}
         </button>
       </div>
     </div>

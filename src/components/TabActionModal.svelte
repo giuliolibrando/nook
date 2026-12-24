@@ -1,14 +1,15 @@
 <script lang="ts">
+  import { rich, tr } from "../lib/i18n.svelte";
   import { listTerminalThemes } from "../lib/api";
   import { store } from "../lib/stores.svelte";
 
   const GROUP_COLORS = [
-    { name: "Blue", value: "#2f6df6" },
-    { name: "Orange", value: "#ff5200" },
-    { name: "Green", value: "#38d399" },
-    { name: "Amber", value: "#f5b942" },
-    { name: "Purple", value: "#a855f7" },
-    { name: "Red", value: "#f15c5c" },
+    { get name() { return tr("Blue"); }, value: "#2f6df6" },
+    { get name() { return tr("Orange"); }, value: "#ff5200" },
+    { get name() { return tr("Green"); }, value: "#38d399" },
+    { get name() { return tr("Amber"); }, value: "#f5b942" },
+    { get name() { return tr("Purple"); }, value: "#a855f7" },
+    { get name() { return tr("Red"); }, value: "#f15c5c" },
   ];
 
   const modal = $derived(store.tabActionModal);
@@ -91,31 +92,31 @@
     <div class="dialog" onclick={(e) => e.stopPropagation()}>
       {#if modal.kind === "rename_tab"}
         <header class="dlg-head">
-          <h3>Rename Tab</h3>
+          <h3>{tr("Rename Tab")}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <form onsubmit={submitRename} class="dlg-body">
           <label class="fld">
-            <span>Tab label (current session only)</span>
+            <span>{tr("Tab label (current session only)")}</span>
             <input type="text" bind:value={renameTitle} required />
           </label>
           <footer class="dlg-foot">
-            <button type="button" class="btn-sec" onclick={close}>Cancel</button>
-            <button type="submit" class="btn-pri" disabled={!renameTitle.trim()}>Rename</button>
+            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
+            <button type="submit" class="btn-pri" disabled={!renameTitle.trim()}>{tr("Rename")}</button>
           </footer>
         </form>
       {:else if modal.kind === "set_group"}
         <header class="dlg-head">
-          <h3>Set Tab Group — {tab.title}</h3>
+          <h3>{tr("Set Tab Group — {title}", { title: tab.title })}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <form onsubmit={submitGroup} class="dlg-body">
           <label class="fld">
-            <span>Group label</span>
-            <input type="text" bind:value={groupName} placeholder="e.g. Production, Staging" />
+            <span>{tr("Group label")}</span>
+            <input type="text" bind:value={groupName} placeholder={tr("e.g. Production, Staging")} />
           </label>
           <div class="fld">
-            <span>Accent color</span>
+            <span>{tr("Accent color")}</span>
             <div class="swatch-row">
               {#each GROUP_COLORS as c (c.value)}
                 <button
@@ -139,21 +140,21 @@
                   close();
                 }}
               >
-                Clear Group
+                {tr("Clear Group")}
               </button>
             {/if}
-            <button type="button" class="btn-sec" onclick={close}>Cancel</button>
-            <button type="submit" class="btn-pri">Apply</button>
+            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
+            <button type="submit" class="btn-pri">{tr("Apply")}</button>
           </footer>
         </form>
       {:else if modal.kind === "share_ai"}
         <header class="dlg-head">
-          <h3>Share with AI Assistant — {tab.title}</h3>
+          <h3>{tr("Share with AI Assistant — {title}", { title: tab.title })}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <div class="dlg-body">
           <p class="hint">
-            Allow an MCP-enabled AI assistant (via <code>rustconn-cli mcp --allow-terminals</code>) to inspect or interact with this terminal session.
+            {#each rich("Allow an MCP-enabled AI assistant (via <1>rustconn-cli mcp --allow-terminals</1>) to inspect or interact with this terminal session.") as part}{#if part.tag === 1}<code>{part.text}</code>{:else}{part.text}{/if}{/each}
           </p>
           <div class="share-choices">
             <button
@@ -161,26 +162,26 @@
               class={["choice-btn", shareMode === "read_only" && "active"]}
               onclick={() => store.setTabShareMode(tab.id, "read_only")}
             >
-              <strong>Read-Only</strong>
-              <span>Assistant can read terminal output, cannot type commands</span>
+              <strong>{tr("Read-Only")}</strong>
+              <span>{tr("Assistant can read terminal output, cannot type commands")}</span>
             </button>
             <button
               type="button"
               class={["choice-btn", shareMode === "read_write" && "active"]}
               onclick={() => store.setTabShareMode(tab.id, "read_write")}
             >
-              <strong>Read &amp; Write</strong>
-              <span>Assistant can read output and send input to this terminal</span>
+              <strong>{tr("Read & Write")}</strong>
+              <span>{tr("Assistant can read output and send input to this terminal")}</span>
             </button>
           </div>
           <div class="cmd-box">
-            <code>rustconn-cli mcp --allow-terminals</code>
+            <code>{tr("rustconn-cli mcp --allow-terminals")}</code>
             <button
               type="button"
               class="btn-sec"
-              onclick={() => void store.copyText("MCP command", "rustconn-cli mcp --allow-terminals")}
+              onclick={() => void store.copyText(tr("MCP command"), "rustconn-cli mcp --allow-terminals")}
             >
-              Copy
+              {tr("Copy")}
             </button>
           </div>
           <footer class="dlg-foot">
@@ -190,27 +191,27 @@
                 class="btn-sec"
                 onclick={() => store.setTabShareMode(tab.id, "none")}
               >
-                Stop Sharing
+                {tr("Stop Sharing")}
               </button>
             {/if}
-            <button type="button" class="btn-pri" onclick={close}>Done</button>
+            <button type="button" class="btn-pri" onclick={close}>{tr("Done")}</button>
           </footer>
         </div>
       {:else if modal.kind === "manage_access"}
         <header class="dlg-head">
-          <h3>Manage Shared Sessions</h3>
+          <h3>{tr("Manage Shared Sessions")}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <div class="dlg-body">
           {#if sharedTabs.length === 0}
-            <div class="empty-msg">No sessions are currently shared.</div>
+            <div class="empty-msg">{tr("No sessions are currently shared.")}</div>
           {:else}
             {#each sharedTabs as st (st.id)}
               <div class="access-row">
                 <div>
                   <strong>{st.title}</strong>
                   <span>
-                    {st.shareMode === "read_write" ? "Read-Write" : "Read-Only"}{#if store.workspaceOf(st.id)}
+                    {st.shareMode === "read_write" ? tr("Read-Write") : tr("Read-Only")}{#if store.workspaceOf(st.id)}
                       · {store.workspaceOf(st.id)?.title}{/if}
                   </span>
                 </div>
@@ -219,32 +220,32 @@
                   class="btn-sec"
                   onclick={() => store.setTabShareMode(st.id, "none")}
                 >
-                  Revoke
+                  {tr("Revoke")}
                 </button>
               </div>
             {/each}
           {/if}
           <footer class="dlg-foot">
-            <button type="button" class="btn-pri" onclick={close}>Close</button>
+            <button type="button" class="btn-pri" onclick={close}>{tr("Close")}</button>
           </footer>
         </div>
       {:else if modal.kind === "terminal_theme"}
         <header class="dlg-head">
-          <h3>Terminal Theme</h3>
+          <h3>{tr("Terminal Theme")}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <form onsubmit={(e) => void applyTheme(e)} class="dlg-body">
           <label class="fld">
-            <span>Color theme</span>
+            <span>{tr("Color theme")}</span>
             <select bind:value={selectedTheme}>
               {#each themes as theme (theme)}
-                <option value={theme}>{theme}</option>
+                <option value={theme}>{tr(theme)}</option>
               {/each}
             </select>
           </label>
           <footer class="dlg-foot">
-            <button type="button" class="btn-sec" onclick={close}>Cancel</button>
-            <button type="submit" class="btn-pri">Apply Theme</button>
+            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
+            <button type="submit" class="btn-pri">{tr("Apply Theme")}</button>
           </footer>
         </form>
       {/if}

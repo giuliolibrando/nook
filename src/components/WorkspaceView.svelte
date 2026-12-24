@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { protocolLabel } from "../lib/protocol";
   import TerminalSession from "./TerminalSession.svelte";
   import RemoteDesktopView from "./RemoteDesktopView.svelte";
@@ -127,7 +128,7 @@
     >
       <div
         class="ws-pane-bar"
-        title="Drag header to swap pane position"
+        title={tr("Drag header to swap pane position")}
         onpointerdown={(e) => startPaneDrag(pane.paneId, pane.tab.title, e)}
       >
         <span class="ws-pane-title">
@@ -141,8 +142,8 @@
             <span
               class="ws-share-tag"
               title={pane.tab.shareMode === "read_write"
-                ? "Shared with the AI assistant (Read-Write)"
-                : "Shared with the AI assistant (Read-Only)"}
+                ? tr("Shared with the AI assistant (Read-Write)")
+                : tr("Shared with the AI assistant (Read-Only)")}
             >
               AI {pane.tab.shareMode === "read_write" ? "RW" : "RO"}
             </span>
@@ -152,8 +153,8 @@
               type="button"
               class={["ws-bc-pill", pane.tab.broadcast && "on"]}
               title={pane.tab.broadcast
-                ? "Included in Broadcast Command (click to exclude this terminal)"
-                : "Excluded from Broadcast Command (click to include)"}
+                ? tr("Included in Broadcast Command (click to exclude this terminal)")
+                : tr("Excluded from Broadcast Command (click to include)")}
               onclick={(e) => {
                 e.stopPropagation();
                 store.toggleWorkspacePaneBroadcast(tab.id, pane.paneId);

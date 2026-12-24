@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { tr, trn } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { WorkspaceDto, WorkspaceLayout } from "../lib/types";
 
   const SHARE_ITEMS = [
-    { mode: "read_only", label: "Share with AI (Read-Only)" },
-    { mode: "read_write", label: "Share with AI (Read-Write)" },
+    { mode: "read_only", get label() { return tr("Share with AI (Read-Only)"); } },
+    { mode: "read_write", get label() { return tr("Share with AI (Read-Write)"); } },
   ] as const;
 
   let query = $state("");
@@ -57,15 +58,15 @@
   function layoutTooltip(layout: WorkspaceLayout): string {
     switch (layout) {
       case "dual_horizontal":
-        return "Dual Horizontal Split";
+        return tr("Dual Horizontal Split");
       case "triple_horizontal":
-        return "Triple Horizontal Split";
+        return tr("Triple Horizontal Split");
       case "grid_2x2":
-        return "2x2 Grid Layout";
+        return tr("2x2 Grid Layout");
       case "split_stack":
-        return "Split Stack Layout";
+        return tr("Split Stack Layout");
       case "custom":
-        return "Custom Layout";
+        return tr("Custom Layout");
     }
   }
 </script>
@@ -94,9 +95,9 @@
         <circle cx="7.2" cy="7.2" r="4.6" />
         <path d="M10.8 10.8 14 14" stroke-linecap="round" />
       </svg>
-      <input type="text" placeholder="Search..." bind:value={query} />
+      <input type="text" placeholder={tr("Search...")} bind:value={query} />
       {#if query}
-        <button type="button" class="clear-btn" aria-label="Clear search" onclick={() => (query = "")}>
+        <button type="button" class="clear-btn" aria-label={tr("Clear search")} onclick={() => (query = "")}>
           ×
         </button>
       {/if}
@@ -105,8 +106,8 @@
     <button
       type="button"
       class={["tool-btn", sortAsc !== null && "active"]}
-      title="Sort workspaces"
-      aria-label="Sort workspaces"
+      title={tr("Sort workspaces")}
+      aria-label={tr("Sort workspaces")}
       onclick={cycleSort}
     >
       <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -117,8 +118,8 @@
     <button
       type="button"
       class={["tool-btn", favoritesOnly && "active"]}
-      title={favoritesOnly ? "Show all workspaces" : "Show favorites only"}
-      aria-label="Filter favorite workspaces"
+      title={favoritesOnly ? tr("Show all workspaces") : tr("Show favorites only")}
+      aria-label={tr("Filter favorite workspaces")}
       onclick={() => (favoritesOnly = !favoritesOnly)}
     >
       <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
@@ -129,8 +130,8 @@
     <button
       type="button"
       class="tool-btn add-ws-btn"
-      title="New Workspace"
-      aria-label="New Workspace"
+      title={tr("New Workspace")}
+      aria-label={tr("New Workspace")}
       onclick={() => store.openNewWorkspaceModal()}
     >
       <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
@@ -143,15 +144,15 @@
     {#if visibleWorkspaces.length === 0}
       <div class="ws-empty">
         {#if query || favoritesOnly}
-          No matching workspaces.
+          {tr("No matching workspaces.")}
         {:else}
-          <span>No workspaces yet.</span>
+          <span>{tr("No workspaces yet.")}</span>
           <button
             type="button"
             class="ws-empty-cta"
             onclick={() => store.openNewWorkspaceModal()}
           >
-            + New Workspace
+            {tr("+ New Workspace")}
           </button>
         {/if}
       </div>
@@ -160,7 +161,7 @@
         <button
           type="button"
           class={["ws-row", selectedId === ws.id && "selected"]}
-          title={`${ws.name} — ${layoutTooltip(ws.layout)} (${ws.connectionIds.length} host${ws.connectionIds.length === 1 ? "" : "s"})\nDouble-click to launch · Right-click for options`}
+          title={`${ws.name} — ${layoutTooltip(ws.layout)} (${trn(ws.connectionIds.length, "{n} host", "{n} hosts")})\n${tr("Double-click to launch · Right-click for options")}`}
           onclick={() => (selectedId = ws.id)}
           ondblclick={() => void store.openWorkspace(ws)}
           oncontextmenu={(e) => openMenu(e, ws)}
@@ -190,7 +191,7 @@
           </span>
           <span class="ws-name">{ws.name}</span>
           {#if ws.favorite}
-            <span class="ws-star" title="Favorite">★</span>
+            <span class="ws-star" title={tr("Favorite")}>★</span>
           {/if}
         </button>
       {/each}
@@ -224,7 +225,7 @@
       }}
     >
       <i class="fa-solid fa-play wctx-ico" aria-hidden="true"></i>
-      <span>Open Workspace</span>
+      <span>{tr("Open Workspace")}</span>
     </button>
 
     {#if findOpenWorkspaceTab(ctxMenu.ws.id)}
@@ -251,9 +252,9 @@
           <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
           <path d="M5.4 5.4a3.7 3.7 0 0 0 0 5.2M10.6 5.4a3.7 3.7 0 0 1 0 5.2M3.4 3.4a6.5 6.5 0 0 0 0 9.2M12.6 3.4a6.5 6.5 0 0 1 0 9.2" stroke-linecap="round" />
         </svg>
-        <span class="wctx-lbl">Broadcast Command</span>
+        <span class="wctx-lbl">{tr("Broadcast Command")}</span>
         {#if findOpenWorkspaceTab(ctxMenu.ws.id)?.broadcast}
-          <span class="wctx-on">ON</span>
+          <span class="wctx-on">{tr("ON")}</span>
         {/if}
       </button>
       {#each store.settings.ai_sharing_enabled ? SHARE_ITEMS : [] as share (share.mode)}
@@ -289,7 +290,7 @@
           </svg>
           <span class="wctx-lbl">{share.label}</span>
           {#if menuShareMode === share.mode}
-            <span class="wctx-on">ON</span>
+            <span class="wctx-on">{tr("ON")}</span>
           {/if}
         </button>
       {/each}
@@ -308,7 +309,7 @@
       }}
     >
       <i class="fa-solid fa-pen wctx-ico" aria-hidden="true"></i>
-      <span>Edit…</span>
+      <span>{tr("Edit…")}</span>
     </button>
 
     <button
@@ -322,7 +323,7 @@
       }}
     >
       <i class="fa-regular fa-clone wctx-ico" aria-hidden="true"></i>
-      <span>Clone</span>
+      <span>{tr("Clone")}</span>
     </button>
 
     <button
@@ -336,7 +337,7 @@
       }}
     >
       <i class="fa-solid fa-file-export wctx-ico" aria-hidden="true"></i>
-      <span>Export Layout…</span>
+      <span>{tr("Export Layout…")}</span>
     </button>
 
     <button
@@ -350,7 +351,7 @@
       }}
     >
       <i class={ctxMenu.ws.favorite ? "fa-solid fa-star wctx-ico star" : "fa-regular fa-star wctx-ico"} aria-hidden="true"></i>
-      <span>{ctxMenu.ws.favorite ? "Remove from Favorites" : "Add to Favorites"}</span>
+      <span>{ctxMenu.ws.favorite ? tr("Remove from Favorites") : tr("Add to Favorites")}</span>
     </button>
 
     <div class="wctx-sep"></div>
@@ -366,7 +367,7 @@
       }}
     >
       <i class="fa-regular fa-trash-can wctx-ico" aria-hidden="true"></i>
-      <span>Delete</span>
+      <span>{tr("Delete")}</span>
     </button>
   </div>
 {/if}

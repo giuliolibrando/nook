@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   import { store } from "../../lib/stores.svelte";
   import type { SaveVaultProfileInput, SecretBackendProfileDto } from "../../lib/types";
 
@@ -25,7 +26,7 @@
     {
       id: "bitwarden",
       name: "Vaultwarden / Bitwarden",
-      description: "Self-hosted or cloud-based vaults via CLI (bw)",
+      description: tr("Self-hosted or cloud-based vaults via CLI (bw)"),
       accent: "#3b82f6",
       needsUnlock: true,
       keywords: "bitwarden vaultwarden bw cloud self-hosted",
@@ -33,7 +34,7 @@
     {
       id: "onepassword",
       name: "1Password CLI",
-      description: "Integrate with 1Password command-line tool (op)",
+      description: tr("Integrate with 1Password command-line tool (op)"),
       accent: "#38bdf8",
       needsUnlock: true,
       keywords: "1password op service account token",
@@ -41,15 +42,15 @@
     {
       id: "keepassxc",
       name: "KeePassXC",
-      description: "Local encrypted KDBX credential database",
+      description: tr("Local encrypted KDBX credential database"),
       accent: "#22c55e",
       needsUnlock: true,
       keywords: "keepassxc keepass kdbx local database",
     },
     {
       id: "kdbx_file",
-      name: "KeePass (.kdbx file)",
-      description: "Direct KDBX file access (KeePass / GNOME Secrets)",
+      name: tr("KeePass (.kdbx file)"),
+      description: tr("Direct KDBX file access (KeePass / GNOME Secrets)"),
       accent: "#16a34a",
       needsUnlock: true,
       keywords: "kdbx keepass file gnome secrets onekeepass",
@@ -57,7 +58,7 @@
     {
       id: "passbolt",
       name: "Passbolt",
-      description: "Team password manager via CLI",
+      description: tr("Team password manager via CLI"),
       accent: "#ef4444",
       needsUnlock: true,
       keywords: "passbolt team gpg cli",
@@ -65,41 +66,41 @@
     {
       id: "proton_pass",
       name: "Proton Pass",
-      description: "Cloud-based encrypted password manager (pass-cli)",
+      description: tr("Cloud-based encrypted password manager (pass-cli)"),
       accent: "#a78bfa",
       needsUnlock: false,
       keywords: "proton pass cloud encrypted cli",
     },
     {
       id: "pass",
-      name: "pass (Unix Store)",
-      description: "Standard GPG-encrypted Unix password store",
+      name: tr("pass (Unix Store)"),
+      description: tr("Standard GPG-encrypted Unix password store"),
       accent: "#94a3b8",
       needsUnlock: false,
       keywords: "pass unix gpg password store",
     },
     {
       id: "portable_encrypted_file",
-      name: "Portable Encrypted File",
-      description: "Passphrase-protected store syncable across devices",
+      name: tr("Portable Encrypted File"),
+      description: tr("Passphrase-protected store syncable across devices"),
       accent: "#f59e0b",
       needsUnlock: true,
       keywords: "portable encrypted file passphrase sync cloud",
     },
     {
       id: "encrypted_file",
-      name: "Encrypted File",
-      description: "Local AES-256-GCM encrypted credential storage",
+      name: tr("Encrypted File"),
+      description: tr("Local AES-256-GCM encrypted credential storage"),
       accent: "#cbd5e1",
       needsUnlock: false,
       keywords: "encrypted file local aes machine",
     },
     {
       id: isMac ? "macos_keychain" : "libsecret",
-      name: isMac ? "macOS Keychain" : "Linux Secret Service",
+      name: isMac ? "macOS Keychain" : tr("Linux Secret Service"),
       description: isMac
-        ? "This device's login keychain, unlocked with your session"
-        : "GNOME Keyring / KWallet via libsecret",
+        ? tr("This device's login keychain, unlocked with your session")
+        : tr("GNOME Keyring / KWallet via libsecret"),
       accent: "#60a5fa",
       needsUnlock: false,
       keywords: "macos keychain libsecret keyring kwallet gnome system native",
@@ -210,7 +211,7 @@
     }
     if (step === 2) {
       if (!profileName.trim()) {
-        errorMsg = "Please enter a profile name.";
+        errorMsg = tr("Please enter a profile name.");
         return;
       }
       step = 3;
@@ -243,7 +244,7 @@
     const ok = await store.saveVaultProfileById(payload);
     if (!ok) {
       busy = false;
-      errorMsg = "Could not save backend profile. Check the configuration and try again.";
+      errorMsg = tr("Could not save backend profile. Check the configuration and try again.");
       return;
     }
 
@@ -284,16 +285,16 @@
   >
     <div class="wizard-header">
       <h2 id="add-backend-title">
-        {profile ? "Edit Secret Backend" : "Add Secret Backend"}
+        {profile ? tr("Edit Secret Backend") : tr("Add Secret Backend")}
       </h2>
-      <button type="button" class="close-btn" aria-label="Close" onclick={onclose}>
+      <button type="button" class="close-btn" aria-label={tr("Close")} onclick={onclose}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7">
           <path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round" />
         </svg>
       </button>
     </div>
 
-    <div class="stepper" role="navigation" aria-label="Setup steps">
+    <div class="stepper" role="navigation" aria-label={tr("Setup steps")}>
       <div class={["step-item", step === 1 && "active", step > 1 && "done"]}>
         <span class="step-dot">
           {#if step > 1 || step === 1}
@@ -302,24 +303,24 @@
             </svg>
           {/if}
         </span>
-        <span>Step 1 of 3: Choose Provider</span>
+        <span>{tr("Step 1 of 3: Choose Provider")}</span>
       </div>
       <span class="step-arrow" aria-hidden="true">→</span>
       <div class={["step-item", step === 2 && "active", step > 2 && "done"]}>
         <span class="step-dot">{step > 2 ? "✓" : ""}</span>
-        <span>Step 2: Configuration</span>
+        <span>{tr("Step 2: Configuration")}</span>
       </div>
       <span class="step-arrow" aria-hidden="true">→</span>
       <div class={["step-item", step === 3 && "active"]}>
         <span class="step-dot"></span>
-        <span>Step 3: Save &amp; Unlock</span>
+        <span>{tr("Step 3: Save & Unlock")}</span>
       </div>
     </div>
 
     <div class="wizard-body">
       {#if step === 1}
         <p class="body-sub">
-          Choose the service or storage provider you want to configure as a secrets backend.
+          {tr("Choose the service or storage provider you want to configure as a secrets backend.")}
         </p>
 
         <div class="provider-search">
@@ -329,7 +330,7 @@
           </svg>
           <input
             type="text"
-            placeholder="Search backend providers..."
+            placeholder={tr("Search backend providers...")}
             bind:value={searchQuery}
           />
         </div>
@@ -353,7 +354,7 @@
         </div>
       {:else if step === 2}
         <p class="body-sub">
-          Give this profile a recognizable name and configure its connection settings.
+          {tr("Give this profile a recognizable name and configure its connection settings.")}
         </p>
 
         <div class="selected-banner">
@@ -367,53 +368,53 @@
         </div>
 
         <label class="form-field">
-          <span class="field-label">Profile name</span>
+          <span class="field-label">{tr("Profile name")}</span>
           <input
             type="text"
             class="field-input"
-            placeholder="e.g. Bitwarden Personal"
+            placeholder={tr("e.g. Bitwarden Personal")}
             bind:value={profileName}
           />
         </label>
 
         {#if selectedType === "bitwarden"}
           <label class="form-field">
-            <span class="field-label">Server URL</span>
+            <span class="field-label">{tr("Server URL")}</span>
             <input
               type="text"
               class="field-input"
-              placeholder="Leave empty for bitwarden.com or enter https://vault.example.com"
+              placeholder={tr("Leave empty for bitwarden.com or enter https://vault.example.com")}
               bind:value={bitwardenServerUrl}
             />
             <span class="field-hint">
-              Self-hosted Vaultwarden or Bitwarden server endpoint. Leave blank for official cloud.
+              {tr("Self-hosted Vaultwarden or Bitwarden server endpoint. Leave blank for official cloud.")}
             </span>
           </label>
         {:else if selectedType === "kdbx_file" || selectedType === "keepassxc"}
           <label class="form-field">
-            <span class="field-label">KeePass database path (.kdbx)</span>
+            <span class="field-label">{tr("KeePass database path (.kdbx)")}</span>
             <input
               type="text"
               class="field-input"
               placeholder="~/Vault/passwords.kdbx"
               bind:value={kdbxPath}
             />
-            <span class="field-hint">Absolute path to your local KDBX database file.</span>
+            <span class="field-hint">{tr("Absolute path to your local KDBX database file.")}</span>
           </label>
         {:else if selectedType === "pass"}
           <label class="form-field">
-            <span class="field-label">Password store directory</span>
+            <span class="field-label">{tr("Password store directory")}</span>
             <input
               type="text"
               class="field-input"
               placeholder="~/.password-store"
               bind:value={passStoreDir}
             />
-            <span class="field-hint">Leave blank to use the default ~/.password-store location.</span>
+            <span class="field-hint">{tr("Leave blank to use the default ~/.password-store location.")}</span>
           </label>
         {:else if selectedType === "portable_encrypted_file"}
           <label class="form-field">
-            <span class="field-label">Portable vault file path (.enc)</span>
+            <span class="field-label">{tr("Portable vault file path (.enc)")}</span>
             <input
               type="text"
               class="field-input"
@@ -421,47 +422,47 @@
               bind:value={portableFilePath}
             />
             <span class="field-hint">
-              Path to your encrypted vault file (e.g. inside a synced folder). Leave blank to create an isolated vault in the config directory.
+              {tr("Path to your encrypted vault file (e.g. inside a synced folder). Leave blank to create an isolated vault in the config directory.")}
             </span>
           </label>
         {:else}
           <div class="info-box">
-            This provider uses its standard local configuration and does not require an extra endpoint or file path.
+            {tr("This provider uses its standard local configuration and does not require an extra endpoint or file path.")}
           </div>
         {/if}
       {:else}
         <p class="body-sub">
-          Review your profile settings and optionally unlock it for the current session.
+          {tr("Review your profile settings and optionally unlock it for the current session.")}
         </p>
 
         <div class="summary-card">
           <div class="summary-row">
-            <span class="summary-lbl">Provider</span>
+            <span class="summary-lbl">{tr("Provider")}</span>
             <strong>{activeProvider.name}</strong>
           </div>
           <div class="summary-row">
-            <span class="summary-lbl">Profile name</span>
+            <span class="summary-lbl">{tr("Profile name")}</span>
             <strong>{profileName.trim()}</strong>
           </div>
           {#if selectedType === "bitwarden"}
             <div class="summary-row">
-              <span class="summary-lbl">Server URL</span>
-              <strong class="mono">{bitwardenServerUrl.trim() || "bitwarden.com (default)"}</strong>
+              <span class="summary-lbl">{tr("Server URL")}</span>
+              <strong class="mono">{bitwardenServerUrl.trim() || tr("bitwarden.com (default)")}</strong>
             </div>
           {:else if selectedType === "kdbx_file" || selectedType === "keepassxc"}
             <div class="summary-row">
-              <span class="summary-lbl">Database file</span>
-              <strong class="mono">{kdbxPath.trim() || "Not specified"}</strong>
+              <span class="summary-lbl">{tr("Database file")}</span>
+              <strong class="mono">{kdbxPath.trim() || tr("Not specified")}</strong>
             </div>
           {:else if selectedType === "pass"}
             <div class="summary-row">
-              <span class="summary-lbl">Store directory</span>
+              <span class="summary-lbl">{tr("Store directory")}</span>
               <strong class="mono">{passStoreDir.trim() || "~/.password-store"}</strong>
             </div>
           {:else if selectedType === "portable_encrypted_file"}
             <div class="summary-row">
-              <span class="summary-lbl">Vault file</span>
-              <strong class="mono">{portableFilePath.trim() || "Config directory (auto)"}</strong>
+              <span class="summary-lbl">{tr("Vault file")}</span>
+              <strong class="mono">{portableFilePath.trim() || tr("Config directory (auto)")}</strong>
             </div>
           {/if}
         </div>
@@ -470,15 +471,15 @@
           <label class="form-field">
             <span class="field-label">
               {selectedType === "onepassword"
-                ? "Service account token (optional)"
-                : "Master password (optional)"}
+                ? tr("Service account token (optional)")
+                : tr("Master password (optional)")}
             </span>
             <input
               type="password"
               class="field-input"
               placeholder={selectedType === "onepassword"
-                ? "Enter token to unlock now…"
-                : "Enter master password to unlock now…"}
+                ? tr("Enter token to unlock now…")
+                : tr("Enter master password to unlock now…")}
               bind:value={unlockPassword}
               onkeydown={(e) => {
                 if (e.key === "Enter") {
@@ -488,7 +489,7 @@
               }}
             />
             <span class="field-hint">
-              Kept strictly in memory for this session. You can skip this and unlock later from Settings.
+              {tr("Kept strictly in memory for this session. You can skip this and unlock later from Settings.")}
             </span>
           </label>
         {/if}
@@ -500,11 +501,11 @@
     </div>
 
     <div class="wizard-footer">
-      <button type="button" class="btn-secondary" onclick={onclose}>Cancel</button>
+      <button type="button" class="btn-secondary" onclick={onclose}>{tr("Cancel")}</button>
       <div class="footer-right">
         {#if step > 1 && !(profile && step === 2)}
           <button type="button" class="btn-secondary" disabled={busy} onclick={goBack}>
-            ← Back
+            {tr("← Back")}
           </button>
         {/if}
         <button
@@ -514,11 +515,11 @@
           onclick={goNext}
         >
           {#if busy}
-            Saving…
+            {tr("Saving…")}
           {:else if step === 3}
-            {profile ? "Save Changes" : "Save Backend"}
+            {profile ? tr("Save Changes") : tr("Save Backend")}
           {:else}
-            Next →
+            {tr("Next →")}
           {/if}
         </button>
       </div>

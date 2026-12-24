@@ -1,12 +1,13 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
 
   const QUICK_PROTOCOLS = [
-    { id: "ssh", label: "SSH", port: 22, note: "SSH default" },
-    { id: "rdp", label: "RDP", port: 3389, note: "RDP default" },
-    { id: "vnc", label: "VNC", port: 5900, note: "VNC default" },
-    { id: "telnet", label: "Telnet", port: 23, note: "Telnet default" },
-    { id: "mosh", label: "MOSH", port: 22, note: "MOSH default" },
+    { id: "ssh", label: "SSH", port: 22, get note() { return tr("SSH default"); } },
+    { id: "rdp", label: "RDP", port: 3389, get note() { return tr("RDP default"); } },
+    { id: "vnc", label: "VNC", port: 5900, get note() { return tr("VNC default"); } },
+    { id: "telnet", label: "Telnet", port: 23, get note() { return tr("Telnet default"); } },
+    { id: "mosh", label: "MOSH", port: 22, get note() { return tr("MOSH default"); } },
   ] as const;
 
   type QuickProtocolId = (typeof QUICK_PROTOCOLS)[number]["id"];
@@ -110,10 +111,10 @@
     <form class="qc-modal" onsubmit={submit}>
       <header class="qc-header">
         <div>
-          <h2>Quick Connect</h2>
-          <p>Temporary session · Not saved to connections list</p>
+          <h2>{tr("Quick Connect")}</h2>
+          <p>{tr("Temporary session · Not saved to connections list")}</p>
         </div>
-        <button type="button" class="qc-x" aria-label="Close Quick Connect" onclick={close}>
+        <button type="button" class="qc-x" aria-label={tr("Close Quick Connect")} onclick={close}>
           ×
         </button>
       </header>
@@ -121,7 +122,7 @@
       <div class="qc-body">
         <!-- Row 1: Protocol -->
         <div class="qc-row">
-          <label class="qc-label" for="qc-proto">Protocol</label>
+          <label class="qc-label" for="qc-proto">{tr("Protocol")}</label>
           <div class="qc-ctrl">
             <select
               id="qc-proto"
@@ -138,7 +139,7 @@
 
         <!-- Row 2: Host -->
         <div class="qc-row">
-          <label class="qc-label" for="qc-host">Host</label>
+          <label class="qc-label" for="qc-host">{tr("Host")}</label>
           <div class="qc-ctrl">
             <div class="inp-wrap">
               <svg class="inp-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
@@ -151,7 +152,7 @@
                 id="qc-host"
                 bind:this={hostEl}
                 type="text"
-                placeholder="hostname or IP address (e.g., 192.168.1.50)"
+                placeholder={tr("hostname or IP address (e.g., 192.168.1.50)")}
                 bind:value={host}
                 required
               />
@@ -161,7 +162,7 @@
 
         <!-- Row 3: Port -->
         <div class="qc-row">
-          <label class="qc-label" for="qc-port">Port</label>
+          <label class="qc-label" for="qc-port">{tr("Port")}</label>
           <div class="qc-ctrl port-ctrl">
             <input
               id="qc-port"
@@ -177,7 +178,7 @@
 
         <!-- Row 4: Username -->
         <div class="qc-row">
-          <label class="qc-label" for="qc-user">Username</label>
+          <label class="qc-label" for="qc-user">{tr("Username")}</label>
           <div class="qc-ctrl">
             <div class="inp-wrap">
               <svg class="inp-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
@@ -187,7 +188,7 @@
               <input
                 id="qc-user"
                 type="text"
-                placeholder="Username (e.g., root)"
+                placeholder={tr("Username (e.g., root)")}
                 bind:value={username}
               />
             </div>
@@ -196,7 +197,7 @@
 
         <!-- Row 5: Password / Passphrase -->
         <div class="qc-row">
-          <label class="qc-label" for="qc-pass">Password / Passphrase</label>
+          <label class="qc-label" for="qc-pass">{tr("Password / Passphrase")}</label>
           <div class="qc-ctrl">
             <div class="inp-wrap has-trail">
               <svg class="inp-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
@@ -206,14 +207,14 @@
               <input
                 id="qc-pass"
                 type={showPassword ? "text" : "password"}
-                placeholder="Password or private key passphrase"
+                placeholder={tr("Password or private key passphrase")}
                 bind:value={password}
               />
               <button
                 type="button"
                 class="eye-btn"
-                title={showPassword ? "Hide password" : "Show password"}
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                title={showPassword ? tr("Hide password") : tr("Show password")}
+                aria-label={showPassword ? tr("Hide password") : tr("Show password")}
                 onclick={() => (showPassword = !showPassword)}
               >
                 <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35">
@@ -235,13 +236,13 @@
             <path d="M8 2.4 14 13H2L8 2.4Z" stroke-linejoin="round" />
             <path d="M8 6.4v2.8M8 11.2h.01" stroke-linecap="round" />
           </svg>
-          Temporary session — will not be saved
+          {tr("Temporary session — will not be saved")}
         </span>
 
         <div class="qc-actions">
-          <button type="button" class="btn-cancel" onclick={close}>Cancel</button>
+          <button type="button" class="btn-cancel" onclick={close}>{tr("Cancel")}</button>
           <button type="submit" class="btn-connect" disabled={busy || !host.trim()}>
-            {busy ? "Connecting…" : "Connect"}
+            {busy ? tr("Connecting…") : tr("Connect")}
           </button>
         </div>
       </footer>

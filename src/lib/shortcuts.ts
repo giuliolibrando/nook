@@ -1,4 +1,5 @@
 import defaults from "./keybindings.json";
+import { tr } from "./i18n.svelte";
 import type { KeybindingGroupDto, KeybindingItemDto } from "./types";
 
 /** The shortcuts of the app; the backend reads the same file. */
@@ -128,12 +129,12 @@ export function accelProblem(
   const wanted = parseAccels(raw);
   for (const accel of wanted) {
     if (!accel.mod && !/^f\d{1,2}$/.test(accel.key)) {
-      return `Use a function key, or a combination with ${isMac ? "⌘ or Ctrl" : "Ctrl"}`;
+      return tr("Use a function key, or a combination with {modifier}", { modifier: isMac ? tr("⌘ or Ctrl") : "Ctrl" });
     }
     // Text editing, and the fixed entries of the macOS application menu.
     const reserved = accel.mod && !accel.alt && (isMac ? "acvxzqh" : "acvxz").includes(accel.key);
     if (reserved && accel.key.length === 1 && !accel.shift) {
-      return `${formatAccel(raw, isMac)} is reserved for the system`;
+      return tr("{shortcut} is reserved for the system", { shortcut: formatAccel(raw, isMac) });
     }
   }
   const taken = groups
@@ -143,14 +144,14 @@ export function accelProblem(
         item.action !== action &&
         parseAccels(item.current_accel).some((a) => wanted.some((w) => sameAccel(a, w))),
     );
-  return taken ? `${formatAccel(raw, isMac)} is already used by "${taken.label}"` : null;
+  return taken ? tr("{shortcut} is already used by \"{label}\"", { shortcut: formatAccel(raw, isMac), label: tr(taken.label) }) : null;
 }
 
 /** The first shortcut as shown to the user; empty when there is none. */
 export function formatAccel(raw: string, isMac: boolean): string {
   const accel = parseAccels(raw)[0];
   if (!accel) return "";
-  const key = accel.key === " " ? "Space" : accel.key.charAt(0).toUpperCase() + accel.key.slice(1);
+  const key = accel.key === " " ? tr("Space") : accel.key.charAt(0).toUpperCase() + accel.key.slice(1);
   if (isMac) {
     return `${accel.alt ? "⌥" : ""}${accel.shift ? "⇧" : ""}${accel.mod ? "⌘" : ""}${key}`;
   }

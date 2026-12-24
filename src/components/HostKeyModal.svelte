@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rich, tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
 
   let accepting = $state(false);
@@ -61,22 +62,22 @@
         <div class="hk-heading">
           <h2 id="hk-title">
             {#if isRevoked}
-              Host Key Revoked — Connection Blocked
+              {tr("Host Key Revoked — Connection Blocked")}
             {:else if isChanged}
-              Host Key Changed — Connection Blocked
+              {tr("Host Key Changed — Connection Blocked")}
             {:else if prompt.is_jump_host}
-              Verify Jump Host Key
+              {tr("Verify Jump Host Key")}
             {:else}
-              Verify SSH Host Key
+              {tr("Verify SSH Host Key")}
             {/if}
           </h2>
           <p class="hk-sub">
             {#if isRevoked}
-              The key of <strong>{prompt.host}:{prompt.port}</strong> is marked as revoked in <code>known_hosts</code>. Do not connect until its administrator has replaced it.
+              {#each rich("The key of <1>{host}:{port}</1> is marked as revoked in <2>known_hosts</2>. Do not connect until its administrator has replaced it.", { host: prompt.host, port: prompt.port }) as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else if part.tag === 2}<code>{part.text}</code>{:else}{part.text}{/if}{/each}
             {:else if isChanged}
-              The remote host identification for <strong>{prompt.host}:{prompt.port}</strong> does not match the key stored in <code>known_hosts</code>. This could indicate a man-in-the-middle attack or a reinstalled server.
+              {#each rich("The remote host identification for <1>{host}:{port}</1> does not match the key stored in <2>known_hosts</2>. This could indicate a man-in-the-middle attack or a reinstalled server.", { host: prompt.host, port: prompt.port }) as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else if part.tag === 2}<code>{part.text}</code>{:else}{part.text}{/if}{/each}
             {:else}
-              The authenticity of {prompt.is_jump_host ? "jump host" : "host"} <strong>{prompt.host}:{prompt.port}</strong> cannot be established. Confirm the fingerprint before connecting.
+              {#each rich(prompt.is_jump_host ? "The authenticity of jump host <1>{host}:{port}</1> cannot be established. Confirm the fingerprint before connecting." : "The authenticity of host <1>{host}:{port}</1> cannot be established. Confirm the fingerprint before connecting.", { host: prompt.host, port: prompt.port }) as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
             {/if}
           </p>
         </div>
@@ -84,24 +85,24 @@
 
       <div class="hk-details">
         <div class="hk-row">
-          <span class="hk-label">{prompt.is_jump_host ? "Jump Host" : "Host"}</span>
+          <span class="hk-label">{prompt.is_jump_host ? tr("Jump Host") : tr("Host")}</span>
           <code class="hk-val">{prompt.host}:{prompt.port}</code>
         </div>
         {#if prompt.key_type}
           <div class="hk-row">
-            <span class="hk-label">Key Type</span>
+            <span class="hk-label">{tr("Key Type")}</span>
             <code class="hk-val">{prompt.key_type}</code>
           </div>
         {/if}
         {#if prompt.fingerprint}
           <div class="hk-row">
-            <span class="hk-label">{isChanged ? "Presented Fingerprint" : "SHA-256 Fingerprint"}</span>
+            <span class="hk-label">{isChanged ? tr("Presented Fingerprint") : tr("SHA-256 Fingerprint")}</span>
             <code class={["hk-val", isChanged && "danger-text"]}>{prompt.fingerprint}</code>
           </div>
         {/if}
         {#if isChanged && prompt.expected_fingerprint}
           <div class="hk-row">
-            <span class="hk-label">Expected Fingerprint</span>
+            <span class="hk-label">{tr("Expected Fingerprint")}</span>
             <code class="hk-val">{prompt.expected_fingerprint}</code>
           </div>
         {/if}
@@ -109,7 +110,7 @@
 
       {#if isChanged && !isRevoked}
         <p class="hk-note">
-          Remove the old entry with <code>{removeCommand}</code> only if you intentionally rebuilt this server.
+          {#each rich("Remove the old entry with <1>{removeCommand}</1> only if you intentionally rebuilt this server.", { removeCommand }) as part}{#if part.tag === 1}<code>{part.text}</code>{:else}{part.text}{/if}{/each}
         </p>
       {/if}
 
@@ -119,7 +120,7 @@
 
       <div class="hk-footer">
         <button type="button" class="hk-btn" onclick={handleCancel}>
-          {isChanged ? "Close" : "Cancel"}
+          {isChanged ? tr("Close") : tr("Cancel")}
         </button>
         {#if !isChanged}
           <button
@@ -128,7 +129,7 @@
             disabled={accepting}
             onclick={() => void handleAccept()}
           >
-            {accepting ? "Saving…" : "Accept & Connect"}
+            {accepting ? tr("Saving…") : tr("Accept & Connect")}
           </button>
         {/if}
       </div>

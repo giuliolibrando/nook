@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import {
     checkConnectionSecret,
     createEmptyCluster,
@@ -19,42 +20,42 @@
   import ToggleSwitch from "./settings/ToggleSwitch.svelte";
 
   const PROTOCOLS = [
-    { id: "ssh", label: "SSH", port: 22, hint: "SSH, Well-Known" },
-    { id: "sftp", label: "SFTP", port: 22, hint: "SFTP over SSH" },
-    { id: "mosh", label: "MOSH", port: 22, hint: "MOSH handshake" },
-    { id: "rdp", label: "RDP", port: 3389, hint: "RDP, Well-Known" },
+    { id: "ssh", label: "SSH", port: 22, get hint() { return tr("SSH, Well-Known"); } },
+    { id: "sftp", label: "SFTP", port: 22, get hint() { return tr("SFTP over SSH"); } },
+    { id: "mosh", label: "MOSH", port: 22, get hint() { return tr("MOSH handshake"); } },
+    { id: "rdp", label: "RDP", port: 3389, get hint() { return tr("RDP, Well-Known"); } },
     { id: "vnc", label: "VNC", port: 5900, hint: "RFB / VNC" },
-    { id: "telnet", label: "Telnet", port: 23, hint: "Telnet, Unencrypted" },
-    { id: "winrm", label: "WinRM", port: 5985, hint: "WinRM HTTP" },
-    { id: "serial", label: "Serial", port: 0, hint: "Console Port" },
+    { id: "telnet", label: "Telnet", port: 23, get hint() { return tr("Telnet, Unencrypted"); } },
+    { id: "winrm", label: "WinRM", port: 5985, get hint() { return tr("WinRM HTTP"); } },
+    { id: "serial", get label() { return tr("Serial"); }, port: 0, get hint() { return tr("Console Port"); } },
     // The id under which the backend stores a custom command.
-    { id: "zerotrust", label: "Custom Command", port: 22, hint: "CLI Tool" },
-    { id: "kubernetes", label: "Kubernetes", port: 6443, hint: "Kube API" },
-    { id: "web", label: "Web", port: 443, hint: "HTTPS" },
+    { id: "zerotrust", get label() { return tr("Custom Command"); }, port: 22, get hint() { return tr("CLI Tool"); } },
+    { id: "kubernetes", label: "Kubernetes", port: 6443, get hint() { return tr("Kube API"); } },
+    { id: "web", get label() { return tr("Web"); }, port: 443, hint: "HTTPS" },
   ] as const;
 
   /** Windows keyboard layout ids. */
   const RDP_KEYBOARDS = [
-    [0x0409, "English (US)"],
-    [0x0809, "English (UK)"],
-    [0x0406, "Danish"],
-    [0x0413, "Dutch"],
-    [0x080c, "French (Belgium)"],
-    [0x0c0c, "French (Canada)"],
-    [0x040c, "French (France)"],
-    [0x0407, "German (Germany)"],
-    [0x0807, "German (Switzerland)"],
-    [0x0410, "Italian"],
-    [0x0411, "Japanese"],
-    [0x0414, "Norwegian"],
-    [0x0415, "Polish"],
-    [0x0416, "Portuguese (Brazil)"],
-    [0x0816, "Portuguese (Portugal)"],
-    [0x0419, "Russian"],
-    [0x040a, "Spanish"],
-    [0x041d, "Swedish"],
-    [0x041f, "Turkish"],
-    [0x0422, "Ukrainian"],
+    [0x0409, tr("English (US)")],
+    [0x0809, tr("English (UK)")],
+    [0x0406, tr("Danish")],
+    [0x0413, tr("Dutch")],
+    [0x080c, tr("French (Belgium)")],
+    [0x0c0c, tr("French (Canada)")],
+    [0x040c, tr("French (France)")],
+    [0x0407, tr("German (Germany)")],
+    [0x0807, tr("German (Switzerland)")],
+    [0x0410, tr("Italian")],
+    [0x0411, tr("Japanese")],
+    [0x0414, tr("Norwegian")],
+    [0x0415, tr("Polish")],
+    [0x0416, tr("Portuguese (Brazil)")],
+    [0x0816, tr("Portuguese (Portugal)")],
+    [0x0419, tr("Russian")],
+    [0x040a, tr("Spanish")],
+    [0x041d, tr("Swedish")],
+    [0x041f, tr("Turkish")],
+    [0x0422, tr("Ukrainian")],
   ] as const;
 
   let activeSection = $state("basic");
@@ -113,12 +114,12 @@
 
   const formTitle = $derived(
     cluster
-      ? `${cluster.id ? "Edit Cluster" : "New Connection"} — Step ${step} of 2`
+      ? tr("{title} — Step {step} of 2", { title: cluster.id ? tr("Edit Cluster") : tr("New Connection"), step })
       : store.editingConnection?.id
-        ? "Edit Connection"
+        ? tr("Edit Connection")
         : store.editingConnection
-          ? "Duplicate Connection"
-          : "New Connection",
+          ? tr("Duplicate Connection")
+          : tr("New Connection"),
   );
 
   let pendingRule = $state({ ...EMPTY_RULE });
@@ -128,12 +129,12 @@
   );
   const isSerial = $derived(draft.protocol.toLowerCase() === "serial");
   const HOST_FIELDS: Record<string, [label: string, placeholder: string]> = {
-    serial: ["Device", "/dev/ttyUSB0 or COM3"],
-    kubernetes: ["Pod", "pod name"],
-    zerotrust: ["Command", "command to run"],
-    web: ["Host", "https://host.local"],
+    serial: [tr("Device"), tr("/dev/ttyUSB0 or COM3")],
+    kubernetes: [tr("Pod"), tr("pod name")],
+    zerotrust: [tr("Command"), tr("command to run")],
+    web: [tr("Host"), "https://host.local"],
   };
-  const hostField = $derived(HOST_FIELDS[draft.protocol.toLowerCase()] ?? ["Host", "hostname or IP"]);
+  const hostField = $derived(HOST_FIELDS[draft.protocol.toLowerCase()] ?? [tr("Host"), tr("hostname or IP")]);
   // A Kubernetes connection that starts a temporary pod has none to name.
   const hostMissing = $derived(
     cluster
@@ -151,8 +152,8 @@
     store.platform === "macos"
       ? "macOS Keychain"
       : store.platform === "windows"
-        ? "Encrypted File (Local)"
-        : "System Keyring (libsecret)",
+        ? tr("Encrypted File (Local)")
+        : tr("System Keyring (libsecret)"),
   );
   const nativeKeyringType = $derived(
     store.platform === "macos"
@@ -194,7 +195,7 @@
         value: `vault:${existingNative.id}`,
         spec: existingNative.id,
         backendType: existingNative.backend_type,
-        label: `Vault (${displayLabel})`,
+        label: tr("Vault ({displayLabel})", { displayLabel }),
         displayLabel,
       });
     } else {
@@ -202,7 +203,7 @@
         value: "vault:__system_keyring__",
         spec: "__system_keyring__",
         backendType: nativeKeyringType,
-        label: `Vault (${nativeKeyringLabel})`,
+        label: tr("Vault ({nativeKeyringLabel})", { nativeKeyringLabel }),
         displayLabel: nativeKeyringLabel,
       });
     }
@@ -217,7 +218,7 @@
         value: `vault:${prof.id}`,
         spec: prof.id,
         backendType: prof.backend_type,
-        label: `Vault (${displayLabel})`,
+        label: tr("Vault ({displayLabel})", { displayLabel }),
         displayLabel,
       });
     }
@@ -231,7 +232,7 @@
           value: `vault:__backend__:${vs.preferred_backend}`,
           spec: `__backend__:${vs.preferred_backend}`,
           backendType: vs.preferred_backend,
-          label: `Vault (${lbl})`,
+          label: tr("Vault ({lbl})", { lbl }),
           displayLabel: lbl,
         });
       }
@@ -240,7 +241,7 @@
           value: "vault:__backend__:bitwarden",
           spec: "__backend__:bitwarden",
           backendType: "bitwarden",
-          label: "Vault (Bitwarden)",
+          label: tr("Vault (Bitwarden)"),
           displayLabel: "Bitwarden",
         });
       }
@@ -254,7 +255,7 @@
           value: "vault:__backend__:kdbx_file",
           spec: "__backend__:kdbx_file",
           backendType: "kdbx_file",
-          label: "Vault (KeePass KDBX)",
+          label: tr("Vault (KeePass KDBX)"),
           displayLabel: "KeePass KDBX",
         });
       }
@@ -263,7 +264,7 @@
           value: "vault:__backend__:pass",
           spec: "__backend__:pass",
           backendType: "pass",
-          label: "Vault (pass)",
+          label: tr("Vault (pass)"),
           displayLabel: "pass",
         });
       }
@@ -272,7 +273,7 @@
           value: "vault:__backend__:onepassword",
           spec: "__backend__:onepassword",
           backendType: "onepassword",
-          label: "Vault (1Password)",
+          label: tr("Vault (1Password)"),
           displayLabel: "1Password",
         });
       }
@@ -281,7 +282,7 @@
           value: "vault:__backend__:passbolt",
           spec: "__backend__:passbolt",
           backendType: "passbolt",
-          label: "Vault (Passbolt)",
+          label: tr("Vault (Passbolt)"),
           displayLabel: "Passbolt",
         });
       }
@@ -290,8 +291,8 @@
           value: "vault:__backend__:portable_encrypted_file",
           spec: "__backend__:portable_encrypted_file",
           backendType: "portable_encrypted_file",
-          label: "Vault (Portable Encrypted File)",
-          displayLabel: "Portable Encrypted File",
+          label: tr("Vault (Portable Encrypted File)"),
+          displayLabel: tr("Portable Encrypted File"),
         });
       }
     }
@@ -302,7 +303,7 @@
         value: `vault:${secretProfileId}`,
         spec: secretProfileId,
         backendType: secretBackendId || "vault",
-        label: `Vault (${secretBackendLabel})`,
+        label: tr("Vault ({secretBackendLabel})", { secretBackendLabel }),
         displayLabel: secretBackendLabel,
       });
     } else if (secretBackendId && !coveredTypes.has(secretBackendId) && secretBackendLabel) {
@@ -310,7 +311,7 @@
         value: `vault:__backend__:${secretBackendId}`,
         spec: `__backend__:${secretBackendId}`,
         backendType: secretBackendId,
-        label: `Vault (${secretBackendLabel})`,
+        label: tr("Vault ({secretBackendLabel})", { secretBackendLabel }),
         displayLabel: secretBackendLabel,
       });
     }
@@ -496,7 +497,7 @@
         .catch((err: unknown) => {
           // Saving a partly filled form would erase the settings it could not load.
           store.showToast(
-            `Could not open "${editing.name}": ${err instanceof Error ? err.message : String(err)}`,
+            tr("Could not open \"{name}\": {error}", { name: editing.name, error: err instanceof Error ? err.message : String(err) }),
             "error",
           );
           close();
@@ -563,7 +564,7 @@
     const input = clusterInput();
     if (!input) return;
     if (hostMissing) {
-      testResult = { ok: false, status: "Missing host", detail: "Enter a host or IP first" };
+      testResult = { ok: false, status: tr("Missing host"), detail: tr("Enter a host or IP first") };
       return;
     }
     probeCount += 1;
@@ -577,18 +578,18 @@
       clusterProbe = found;
       if (!quiet) {
         testResult = found.error
-          ? { ok: false, status: "Failed", detail: found.error }
+          ? { ok: false, status: tr("Failed"), detail: trBackend(found.error) }
           : {
               ok: true,
-              status: "Connection successful",
-              detail: `${found.namespaces.length} namespace${found.namespaces.length === 1 ? "" : "s"}`,
+              status: tr("Connection successful"),
+              detail: trn(found.namespaces.length, "{n} namespace", "{n} namespaces"),
             };
       }
     } catch (err) {
       if (mine !== probeCount) return;
       const error = err instanceof Error ? err.message : String(err);
       clusterProbe = { contexts: [], current_context: null, namespaces: [], error };
-      if (!quiet) testResult = { ok: false, status: "Failed", detail: error };
+      if (!quiet) testResult = { ok: false, status: tr("Failed"), detail: error };
     } finally {
       if (mine === probeCount) testing = false;
     }
@@ -604,7 +605,7 @@
     const missing = addPendingRows();
     const input = clusterInput();
     if (missing || !input) {
-      store.showToast(`${missing}, or clear it, before saving`, "error");
+      store.showToast(tr("{missing}, or clear it, before saving", { missing }), "error");
       return;
     }
     busy = true;
@@ -681,11 +682,11 @@
 
   /** Adds the rows that were typed but not added; returns what one of them still needs. */
   function addPendingRows(): string | null {
-    if (addingVar && !newVarName.trim() && newVarVal) return "Give the new variable a name";
-    if (addingProp && !newPropName.trim() && newPropVal) return "Give the new property a name";
+    if (addingVar && !newVarName.trim() && newVarVal) return tr("Give the new variable a name");
+    if (addingProp && !newPropName.trim() && newPropVal) return tr("Give the new property a name");
     const hasName = Boolean(pendingRule.name.trim());
     if (hasName !== Boolean(pendingRule.pattern.trim())) {
-      return `Give the new highlight rule a ${hasName ? "pattern" : "name"}`;
+      return hasName ? tr("Give the new highlight rule a pattern") : tr("Give the new highlight rule a name");
     }
     if (addingVar) addLocalVar();
     if (addingProp) addCustomProp();
@@ -732,7 +733,7 @@
 
     if (secretBackendChanged) {
       store.showToast(
-        `Save changes first to view the password stored in ${selectedBackendDisplayLabel}`,
+        tr("Save changes first to view the password stored in {selectedBackendDisplayLabel}", { selectedBackendDisplayLabel }),
       );
       return;
     }
@@ -758,7 +759,7 @@
         showVaultPassword = true;
       } else {
         hasStoredSecret = false;
-        store.showToast(`No password stored in ${res.backend_label || "Vault"} for this connection`);
+        store.showToast(tr("No password stored in {backend_label} for this connection", { backend_label: res.backend_label || tr("Vault") }));
       }
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -788,7 +789,7 @@
         } else {
           hasStoredSecret = false;
           store.showToast(
-            `${res.backend_label || "Vault"} unlocked — no password stored for this connection`,
+            tr("{backend_label} unlocked — no password stored for this connection", { backend_label: res.backend_label || tr("Vault") }),
           );
         }
       }
@@ -808,7 +809,7 @@
     const host = draft.host.trim();
     const port = Number(draft.port) || 22;
     if (!host) {
-      testResult = { ok: false, status: "Missing host", detail: "Enter a host or IP first" };
+      testResult = { ok: false, status: tr("Missing host"), detail: tr("Enter a host or IP first") };
       return;
     }
     testing = true;
@@ -816,15 +817,15 @@
     try {
       const res = await testHostPort(host, port);
       if (res.online) {
-        const latency = res.latency_ms !== null && res.latency_ms !== undefined ? ` (${res.latency_ms} ms)` : "";
-        testResult = { ok: true, status: "Reachable", detail: `${host}:${port}${latency}` };
+        const latency = res.latency_ms !== null && res.latency_ms !== undefined ? tr(" ({latency_ms} ms)", { latency_ms: res.latency_ms }) : "";
+        testResult = { ok: true, status: tr("Reachable"), detail: `${host}:${port}${latency}` };
       } else {
-        testResult = { ok: false, status: "Unreachable", detail: res.message || `${host}:${port}` };
+        testResult = { ok: false, status: tr("Unreachable"), detail: trBackend(res.message) || `${host}:${port}` };
       }
     } catch (err) {
       testResult = {
         ok: false,
-        status: "Unreachable",
+        status: tr("Unreachable"),
         detail: err instanceof Error ? err.message : String(err),
       };
     } finally {
@@ -842,7 +843,7 @@
     commitTagInput();
     const missing = addPendingRows();
     if (missing) {
-      store.showToast(`${missing}, or clear it, before saving`, "error");
+      store.showToast(tr("{missing}, or clear it, before saving", { missing }), "error");
       return;
     }
     busy = true;
@@ -897,17 +898,17 @@
   <WizardShell
     title={formTitle}
     subtitle={store.editingConnection && !store.editingConnection.id && draft.password_source === "vault"
-      ? "The password stored for the original is not copied. Enter it again to store it for the copy."
+      ? tr("The password stored for the original is not copied. Enter it again to store it for the copy.")
       : cluster && step === 2
-        ? "Configure authentication, environment variables, and advanced options"
-        : "Configure detailed settings, endpoints, and automation for this host"}
+        ? tr("Configure authentication, environment variables, and advanced options")
+        : tr("Configure detailed settings, endpoints, and automation for this host")}
     sections={[
-      { id: "basic", label: "Basic" },
-      { id: "protocol", label: `Protocol (${currentProtoInfo.label})` },
-      { id: "variables", label: "Variables & Data" },
-      { id: "logging", label: "Logging" },
-      { id: "automation", label: "Automation" },
-      { id: "advanced", label: "Advanced" },
+      { id: "basic", label: tr("Basic") },
+      { id: "protocol", label: tr("Protocol ({label})", { label: currentProtoInfo.label }) },
+      { id: "variables", label: tr("Variables & Data") },
+      { id: "logging", label: tr("Logging") },
+      { id: "automation", label: tr("Automation") },
+      { id: "advanced", label: tr("Advanced") },
     ]}
     bind:active={activeSection}
     {testing}
@@ -918,7 +919,7 @@
     onclose={close}
   >
       {#if loadingDetail}
-        <div class="cm-empty-well">Loading connection details…</div>
+        <div class="cm-empty-well">{tr("Loading connection details…")}</div>
       {:else if cluster && ((activeSection === "basic" && step === 2) || activeSection === "protocol")}
         <ClusterSection
           part={activeSection === "protocol" ? "protocol" : "options"}
@@ -931,23 +932,23 @@
         />
       {:else if activeSection === "basic"}
         <div class="cm-card identity-card">
-          <div class="cm-card-title">Identity</div>
+          <div class="cm-card-title">{tr("Identity")}</div>
 
           <div class="cm-row">
-            <div class="cm-meta"><strong>Name</strong></div>
+            <div class="cm-meta"><strong>{tr("Name")}</strong></div>
             <input
               bind:this={nameInputEl}
               type="text"
               class="cm-input lg"
-              aria-label="Connection name"
-              placeholder="Connection name"
+              aria-label={tr("Connection name")}
+              placeholder={tr("Connection name")}
               bind:value={draft.name}
               required
             />
           </div>
 
           <div class="cm-row">
-            <div class="cm-meta"><strong>Icon</strong></div>
+            <div class="cm-meta"><strong>{tr("Icon")}</strong></div>
             <IconField
                 bind:value={draft.icon}
                 bind:pickerOpen={showIconPicker}
@@ -956,7 +957,7 @@
           </div>
 
           <div class="cm-row">
-            <div class="cm-meta"><strong>Protocol</strong></div>
+            <div class="cm-meta"><strong>{tr("Protocol")}</strong></div>
             <select
               class="cm-select lg"
               value={draft.protocol}
@@ -982,7 +983,7 @@
           />
         {:else}
         <div class="cm-card">
-          <div class="cm-card-title">Connection</div>
+          <div class="cm-card-title">{tr("Connection")}</div>
 
           <div class="cm-row">
             <div class="cm-meta"><strong>{hostField[0]}</strong></div>
@@ -997,12 +998,12 @@
 
           {#if !isSerial}
             <div class="cm-row">
-              <div class="cm-meta"><strong>Port</strong></div>
+              <div class="cm-meta"><strong>{tr("Port")}</strong></div>
               <div class="port-row">
                 <NumberStepper bind:value={draft.port} min={0} max={65535} />
                 <span class="port-hint">
                   {currentProtoInfo.port > 0 && Number(draft.port) !== currentProtoInfo.port
-                    ? "Custom Port"
+                    ? tr("Custom Port")
                     : currentProtoInfo.hint}
                 </span>
               </div>
@@ -1010,12 +1011,12 @@
 
             <div class="cm-row">
               <div class="cm-meta">
-                <strong>Network Mode</strong>
-                <span>Direct ignores a jump host inherited from a group or globally</span>
+                <strong>{tr("Network Mode")}</strong>
+                <span>{tr("Direct ignores a jump host inherited from a group or globally")}</span>
               </div>
               <select class="cm-select" bind:value={draft.network_mode}>
-                <option value="inherit">Inherit</option>
-                <option value="direct">Direct</option>
+                <option value="inherit">{tr("Inherit")}</option>
+                <option value="direct">{tr("Direct")}</option>
               </select>
             </div>
           {/if}
@@ -1023,12 +1024,12 @@
           {#if isSshLike}
             <div class="cm-row">
               <div class="cm-meta">
-                <strong>Offer as Jump Host</strong>
-                <span>List this connection when choosing a jump host for other connections</span>
+                <strong>{tr("Offer as Jump Host")}</strong>
+                <span>{tr("List this connection when choosing a jump host for other connections")}</span>
               </div>
               <div class="toggle-wrap">
                 <span class="toggle-state">{draft.offer_as_jump_host ? "ON" : "OFF"}</span>
-                <ToggleSwitch bind:checked={draft.offer_as_jump_host} ariaLabel="Offer as Jump Host" />
+                <ToggleSwitch bind:checked={draft.offer_as_jump_host} ariaLabel={tr("Offer as Jump Host")} />
               </div>
             </div>
           {/if}
@@ -1036,14 +1037,14 @@
 
         {#if !isSerial}
           <div class="cm-card">
-            <div class="cm-card-title">Authentication</div>
+            <div class="cm-card-title">{tr("Authentication")}</div>
 
             <div class="cm-row">
-              <div class="cm-meta"><strong>Username</strong></div>
+              <div class="cm-meta"><strong>{tr("Username")}</strong></div>
               <input
                 type="text"
                 class="cm-input lg"
-                placeholder="(system default)"
+                placeholder={tr("(system default)")}
                 value={draft.username ?? ""}
                 oninput={(e) => (draft.username = e.currentTarget.value)}
               />
@@ -1051,11 +1052,11 @@
 
             {#if draft.protocol === "rdp" || draft.protocol === "winrm"}
               <div class="cm-row">
-                <div class="cm-meta"><strong>Domain</strong></div>
+                <div class="cm-meta"><strong>{tr("Domain")}</strong></div>
                 <input
                   type="text"
                   class="cm-input lg"
-                  placeholder="CORP (optional)"
+                  placeholder={tr("CORP (optional)")}
                   value={draft.domain ?? ""}
                   oninput={(e) => (draft.domain = e.currentTarget.value)}
                 />
@@ -1063,35 +1064,35 @@
             {/if}
 
             <div class="cm-row">
-              <div class="cm-meta"><strong>Password Source</strong></div>
+              <div class="cm-meta"><strong>{tr("Password Source")}</strong></div>
               <select
                 class="cm-select lg"
-                aria-label="Password Source"
+                aria-label={tr("Password Source")}
                 value={passwordSourceSelectValue}
                 onchange={(e) => onPasswordSourceChange(e.currentTarget.value)}
               >
-                <option value="prompt">Prompt</option>
+                <option value="prompt">{tr("Prompt")}</option>
                 {#each vaultBackendOptions as opt (opt.value)}
                   <option value={opt.value}>{opt.label}</option>
                 {/each}
-                <option value="inherit">Inherit (from group)</option>
-                <option value="none">None (SSH key / agent)</option>
+                <option value="inherit">{tr("Inherit (from group)")}</option>
+                <option value="none">{tr("None (SSH key / agent)")}</option>
               </select>
             </div>
 
             {#if draft.password_source === "vault"}
               <div class="cm-row">
                 <div class="cm-meta">
-                  <strong>Vault Password</strong>
+                  <strong>{tr("Vault Password")}</strong>
                   <span>
                     {#if vaultNeedsUnlock && !secretBackendChanged}
-                      {selectedBackendDisplayLabel} is locked · Click eye to unlock &amp; reveal
+                      {tr("{selectedBackendDisplayLabel} is locked · Click eye to unlock & reveal", { selectedBackendDisplayLabel })}
                     {:else if clearStoredOnSave && !vaultPassword && !secretBackendChanged}
-                      Will be removed from {selectedBackendDisplayLabel} when you save
+                      {tr("Will be removed from {selectedBackendDisplayLabel} when you save", { selectedBackendDisplayLabel })}
                     {:else if hasStoredSecret && !secretBackendChanged}
-                      Stored securely in {selectedBackendDisplayLabel} · Click eye to reveal or type to replace
+                      {tr("Stored securely in {selectedBackendDisplayLabel} · Click eye to reveal or type to replace", { selectedBackendDisplayLabel })}
                     {:else}
-                      Will be stored securely in {selectedBackendDisplayLabel} · Enter password to save
+                      {tr("Will be stored securely in {selectedBackendDisplayLabel} · Enter password to save", { selectedBackendDisplayLabel })}
                     {/if}
                   </span>
                 </div>
@@ -1103,7 +1104,7 @@
                       placeholder={((hasStoredSecret && !clearStoredOnSave) || vaultNeedsUnlock) &&
                       !secretBackendChanged
                         ? "••••••••••••"
-                        : "Enter password…"}
+                        : tr("Enter password…")}
                       value={vaultPassword}
                       oninput={(e) => {
                         vaultPassword = e.currentTarget.value;
@@ -1115,13 +1116,13 @@
                       class={["pw-eye-btn", showVaultPassword && "active"]}
                       disabled={revealingSecret}
                       title={revealingSecret
-                        ? "Loading from Vault…"
+                        ? tr("Loading from Vault…")
                         : showVaultPassword
-                          ? "Hide password"
+                          ? tr("Hide password")
                           : vaultNeedsUnlock && !secretBackendChanged
-                            ? `Unlock ${selectedBackendDisplayLabel} & show password`
-                            : "Show password from Vault"}
-                      aria-label={showVaultPassword ? "Hide password" : "Show password"}
+                            ? tr("Unlock {selectedBackendDisplayLabel} & show password", { selectedBackendDisplayLabel })
+                            : tr("Show password from Vault")}
+                      aria-label={showVaultPassword ? tr("Hide password") : tr("Show password")}
                       onclick={() => void handleToggleRevealPassword()}
                     >
                       {#if revealingSecret}
@@ -1145,7 +1146,7 @@
                       class="cm-btn-sec"
                       onclick={() => (clearStoredOnSave = false)}
                     >
-                      Keep
+                      {tr("Keep")}
                     </button>
                   {:else if (hasStoredSecret && !secretBackendChanged) || vaultPassword}
                     <button
@@ -1153,7 +1154,7 @@
                       class="cm-btn-sec"
                       onclick={clearPassword}
                     >
-                      Clear
+                      {tr("Clear")}
                     </button>
                   {/if}
                 </div>
@@ -1167,18 +1168,18 @@
                       <path d="M5.5 7.2V5.3a2.5 2.5 0 0 1 5 0v1.9" />
                     </svg>
                     <span>
-                      Unlock {selectedBackendDisplayLabel}
+                      {tr("Unlock {selectedBackendDisplayLabel}", { selectedBackendDisplayLabel })}
                       {#if secretAccountHint}
                         <span class="unlock-acct">({secretAccountHint})</span>
                       {/if}
-                      to view this password
+                      {tr("to view this password")}
                     </span>
                   </div>
                   <div class="unlock-controls">
                     <input
                       type="password"
                       class="cm-input flex-1"
-                      placeholder={`Enter ${selectedBackendDisplayLabel} master password…`}
+                      placeholder={tr("Enter {selectedBackendDisplayLabel} master password…", { selectedBackendDisplayLabel })}
                       bind:value={unlockMasterSecret}
                       onkeydown={(e) => {
                         if (e.key === "Enter") {
@@ -1199,7 +1200,7 @@
                       disabled={revealingSecret || !unlockMasterSecret.trim()}
                       onclick={() => void submitUnlockAndReveal()}
                     >
-                      {revealingSecret ? "Unlocking…" : "Unlock & Reveal"}
+                      {revealingSecret ? tr("Unlocking…") : tr("Unlock & Reveal")}
                     </button>
                     <button
                       type="button"
@@ -1210,7 +1211,7 @@
                         unlockError = null;
                       }}
                     >
-                      Cancel
+                      {tr("Cancel")}
                     </button>
                   </div>
                   {#if unlockError}
@@ -1223,10 +1224,10 @@
         {/if}
 
         <div class="cm-card">
-          <div class="cm-card-title">Organization</div>
+          <div class="cm-card-title">{tr("Organization")}</div>
 
           <div class="cm-row">
-            <div class="cm-meta"><strong>Tags</strong></div>
+            <div class="cm-meta"><strong>{tr("Tags")}</strong></div>
             <div class="tag-chip-box">
               {#each draft.tags as tag (tag)}
                 <span class="tag-chip">
@@ -1234,7 +1235,7 @@
                   <button
                     type="button"
                     class="tag-x"
-                    aria-label={`Remove tag ${tag}`}
+                    aria-label={tr("Remove tag {tag}", { tag })}
                     onclick={() => removeTag(tag)}
                   >
                     ×
@@ -1244,7 +1245,7 @@
               <input
                 type="text"
                 class="tag-bare-input"
-                placeholder={draft.tags.length === 0 ? "Add tags…" : ""}
+                placeholder={draft.tags.length === 0 ? tr("Add tags…") : ""}
                 bind:value={tagInput}
                 onkeydown={handleTagKeydown}
                 onblur={commitTagInput}
@@ -1253,13 +1254,13 @@
           </div>
 
           <div class="cm-row">
-            <div class="cm-meta"><strong>Group</strong></div>
+            <div class="cm-meta"><strong>{tr("Group")}</strong></div>
             <select
               class="cm-select lg"
               value={draft.group_id ?? ""}
               onchange={(e) => (draft.group_id = e.currentTarget.value || null)}
             >
-              <option value="">(Root)</option>
+              <option value="">{tr("(Root)")}</option>
               {#each store.groups as g (g.id)}
                 <option value={g.id}>{g.name}</option>
               {/each}
@@ -1270,27 +1271,27 @@
       {:else if activeSection === "protocol"}
         {#if isSshLike}
           <div class="cm-card">
-            <div class="cm-card-title">Authentication</div>
+            <div class="cm-card-title">{tr("Authentication")}</div>
 
             <div class="cm-row">
               <div class="cm-meta">
-                <strong>Method</strong>
-                <span>How to authenticate with the server</span>
+                <strong>{tr("Method")}</strong>
+                <span>{tr("How to authenticate with the server")}</span>
               </div>
               <select class="cm-select" bind:value={draft.ssh_auth_method}>
-                <option value="password">Password</option>
-                <option value="public_key">Public Key</option>
-                <option value="agent">SSH Agent</option>
-                <option value="keyboard_interactive">Interactive</option>
-                <option value="security_key">Security Key (FIDO2)</option>
+                <option value="password">{tr("Password")}</option>
+                <option value="public_key">{tr("Public Key")}</option>
+                <option value="agent">{tr("SSH Agent")}</option>
+                <option value="keyboard_interactive">{tr("Interactive")}</option>
+                <option value="security_key">{tr("Security Key (FIDO2)")}</option>
               </select>
             </div>
 
             {#if draft.ssh_auth_method === "public_key" || draft.ssh_key_path}
               <div class="cm-row">
                 <div class="cm-meta">
-                  <strong>Identity File</strong>
-                  <span>Private key path (-i)</span>
+                  <strong>{tr("Identity File")}</strong>
+                  <span>{tr("Private key path (-i)")}</span>
                 </div>
                 <input
                   type="text"
@@ -1315,11 +1316,11 @@
               }}
             >
               <div class="cm-meta">
-                <strong>Set Up Key Authentication…</strong>
+                <strong>{tr("Set Up Key Authentication…")}</strong>
                 <span>
                   {draft.id
-                    ? "Install your SSH public key on this host with ssh-copy-id"
-                    : "Available after the connection is saved"}
+                    ? tr("Install your SSH public key on this host with ssh-copy-id")
+                    : tr("Available after the connection is saved")}
                 </span>
               </div>
               <span class="chev">›</span>
@@ -1327,19 +1328,19 @@
           </div>
 
           <div class="cm-card">
-            <div class="cm-card-title">Connection &amp; Routing</div>
+            <div class="cm-card-title">{tr("Connection & Routing")}</div>
 
             <div class="cm-row">
               <div class="cm-meta">
-                <strong>Jump Host</strong>
-                <span>Connect via another SSH connection</span>
+                <strong>{tr("Jump Host")}</strong>
+                <span>{tr("Connect via another SSH connection")}</span>
               </div>
               <select
                 class="cm-select"
                 value={draft.ssh_jump_host_id ?? ""}
                 onchange={(e) => (draft.ssh_jump_host_id = e.currentTarget.value || null)}
               >
-                <option value="">(None)</option>
+                <option value="">{tr("(None)")}</option>
                 {#each jumpHostCandidates as jh (jh.id)}
                   <option value={jh.id}>{jh.name} ({jh.host})</option>
                 {/each}
@@ -1348,8 +1349,8 @@
 
             <div class="cm-row">
               <div class="cm-meta">
-                <strong>ProxyJump</strong>
-                <span>Jump host for tunneling (-J)</span>
+                <strong>{tr("ProxyJump")}</strong>
+                <span>{tr("Jump host for tunneling (-J)")}</span>
               </div>
               <input
                 type="text"
@@ -1362,21 +1363,21 @@
 
             <div class="cm-row">
               <div class="cm-meta">
-                <strong>ProxyCommand</strong>
-                <span>Custom proxy command (e.g., for .onion hosts)</span>
+                <strong>{tr("ProxyCommand")}</strong>
+                <span>{tr("Custom proxy command (e.g., for .onion hosts)")}</span>
               </div>
               <div class="input-with-btn">
                 <input
                   type="text"
                   class="cm-input"
-                  placeholder="ncat --proxy …"
+                  placeholder={tr("ncat --proxy …")}
                   value={draft.ssh_proxy_command ?? ""}
                   oninput={(e) => (draft.ssh_proxy_command = e.currentTarget.value)}
                 />
                 <button
                   type="button"
                   class="cm-ico-btn"
-                  title="Swap ProxyJump and ProxyCommand"
+                  title={tr("Swap ProxyJump and ProxyCommand")}
                   onclick={swapProxyFields}
                 >
                   ⇄
@@ -1386,45 +1387,45 @@
 
             <label class="cm-row check-row">
               <div class="cm-meta">
-                <strong>Use Only Specified Key</strong>
-                <span>Prevents trying other keys (IdentitiesOnly)</span>
+                <strong>{tr("Use Only Specified Key")}</strong>
+                <span>{tr("Prevents trying other keys (IdentitiesOnly)")}</span>
               </div>
               <input type="checkbox" class="cm-check" bind:checked={draft.ssh_identities_only} />
             </label>
 
             <label class="cm-row check-row">
               <div class="cm-meta">
-                <strong>Connection Multiplexing</strong>
-                <span>Reuse connections (ControlMaster)</span>
+                <strong>{tr("Connection Multiplexing")}</strong>
+                <span>{tr("Reuse connections (ControlMaster)")}</span>
               </div>
               <input type="checkbox" class="cm-check" bind:checked={draft.ssh_use_control_master} />
             </label>
 
             <div class="cm-row">
               <div class="cm-meta">
-                <strong>Keep-Alive Interval</strong>
-                <span>Seconds between keep-alive packets (0 = disabled)</span>
+                <strong>{tr("Keep-Alive Interval")}</strong>
+                <span>{tr("Seconds between keep-alive packets (0 = disabled)")}</span>
               </div>
               <NumberStepper bind:value={draft.ssh_keep_alive_interval} min={0} max={300} step={5} />
             </div>
 
             <div class="cm-row">
               <div class="cm-meta">
-                <strong>Keep-Alive Count</strong>
-                <span>Disconnect after this many unanswered packets</span>
+                <strong>{tr("Keep-Alive Count")}</strong>
+                <span>{tr("Disconnect after this many unanswered packets")}</span>
               </div>
               <NumberStepper bind:value={draft.ssh_keep_alive_count_max} min={1} max={30} />
             </div>
 
             <div class="cm-row">
               <div class="cm-meta">
-                <strong>Startup Command</strong>
-                <span>Optional command executed after connecting</span>
+                <strong>{tr("Startup Command")}</strong>
+                <span>{tr("Optional command executed after connecting")}</span>
               </div>
               <input
                 type="text"
                 class="cm-input"
-                placeholder="tmux attach || tmux"
+                placeholder={tr("tmux attach || tmux")}
                 value={draft.ssh_startup_command ?? ""}
                 oninput={(e) => (draft.ssh_startup_command = e.currentTarget.value)}
               />
@@ -1432,86 +1433,86 @@
           </div>
 
           <div class="cm-card">
-            <div class="cm-card-title">Session Forwarding</div>
+            <div class="cm-card-title">{tr("Session Forwarding")}</div>
 
             <label class="cm-row check-row">
               <div class="cm-meta">
-                <strong>Agent Forwarding</strong>
-                <span>Forward SSH agent to remote host (-A)</span>
+                <strong>{tr("Agent Forwarding")}</strong>
+                <span>{tr("Forward SSH agent to remote host (-A)")}</span>
               </div>
               <input type="checkbox" class="cm-check" bind:checked={draft.ssh_agent_forwarding} />
             </label>
 
             <label class="cm-row check-row">
               <div class="cm-meta">
-                <strong>X11 Forwarding</strong>
-                <span>Forward X11 display to local host (-X)</span>
+                <strong>{tr("X11 Forwarding")}</strong>
+                <span>{tr("Forward X11 display to local host (-X)")}</span>
               </div>
               <input type="checkbox" class="cm-check" bind:checked={draft.ssh_x11_forwarding} />
             </label>
 
             <label class="cm-row check-row">
               <div class="cm-meta">
-                <strong>Compression</strong>
-                <span>Enable compression for slow connections (-C)</span>
+                <strong>{tr("Compression")}</strong>
+                <span>{tr("Enable compression for slow connections (-C)")}</span>
               </div>
               <input type="checkbox" class="cm-check" bind:checked={draft.ssh_compression} />
             </label>
 
             <label class="cm-row check-row">
               <div class="cm-meta">
-                <strong>Verbose</strong>
-                <span>Show SSH debug output for troubleshooting (-v)</span>
+                <strong>{tr("Verbose")}</strong>
+                <span>{tr("Show SSH debug output for troubleshooting (-v)")}</span>
               </div>
               <input type="checkbox" class="cm-check" bind:checked={draft.ssh_verbose} />
             </label>
 
             <label class="cm-row check-row">
               <div class="cm-meta">
-                <strong>Multipath TCP</strong>
-                <span>Use multiple network paths</span>
+                <strong>{tr("Multipath TCP")}</strong>
+                <span>{tr("Use multiple network paths")}</span>
               </div>
               <input type="checkbox" class="cm-check" bind:checked={draft.ssh_mptcp} />
             </label>
           </div>
         {:else if draft.protocol === "rdp" || draft.protocol === "vnc"}
           <div class="cm-card">
-            <div class="cm-card-title">{currentProtoInfo.label} Options</div>
+            <div class="cm-card-title">{tr("{label} Options", { label: currentProtoInfo.label })}</div>
 
             {#if draft.protocol === "rdp"}
               <div class="cm-row">
                 <div class="cm-meta">
-                  <strong>Ignore TLS Certificate</strong>
-                  <span>Accept self-signed RDP server certificates</span>
+                  <strong>{tr("Ignore TLS Certificate")}</strong>
+                  <span>{tr("Accept self-signed RDP server certificates")}</span>
                 </div>
                 <ToggleSwitch bind:checked={draft.rdp_ignore_cert} />
               </div>
               <div class="cm-row">
                 <div class="cm-meta">
-                  <strong>Disable NLA / CredSSP</strong>
-                  <span>Use legacy TLS security instead of Network Level Auth</span>
+                  <strong>{tr("Disable NLA / CredSSP")}</strong>
+                  <span>{tr("Use legacy TLS security instead of Network Level Auth")}</span>
                 </div>
                 <ToggleSwitch bind:checked={draft.rdp_disable_nla} />
               </div>
               <div class="cm-row">
                 <div class="cm-meta">
-                  <strong>Keyboard Layout</strong>
-                  <span>Choose the layout of your keyboard, as set on the remote computer</span>
+                  <strong>{tr("Keyboard Layout")}</strong>
+                  <span>{tr("Choose the layout of your keyboard, as set on the remote computer")}</span>
                 </div>
                 <select
                   class="cm-select"
-                  aria-label="Keyboard Layout"
+                  aria-label={tr("Keyboard Layout")}
                   value={draft.rdp_keyboard_layout ?? ""}
                   onchange={(e) =>
                     (draft.rdp_keyboard_layout = Number(e.currentTarget.value) || null)}
                 >
-                  <option value="">Default (English US)</option>
+                  <option value="">{tr("Default (English US)")}</option>
                   {#each RDP_KEYBOARDS as [id, label] (id)}
                     <option value={id}>{label}</option>
                   {/each}
                   {#if draft.rdp_keyboard_layout && !RDP_KEYBOARDS.some(([id]) => id === draft.rdp_keyboard_layout)}
                     <option value={draft.rdp_keyboard_layout}>
-                      Other (0x{draft.rdp_keyboard_layout.toString(16).padStart(4, "0")})
+                      {tr("Other (0x{value})", { value: draft.rdp_keyboard_layout.toString(16).padStart(4, "0") })}
                     </option>
                   {/if}
                 </select>
@@ -1521,8 +1522,8 @@
             {#if draft.protocol === "vnc"}
               <div class="cm-row">
                 <div class="cm-meta">
-                  <strong>Scale to Fit</strong>
-                  <span>Fit remote framebuffer to window size</span>
+                  <strong>{tr("Scale to Fit")}</strong>
+                  <span>{tr("Fit remote framebuffer to window size")}</span>
                 </div>
                 <ToggleSwitch bind:checked={draft.vnc_scaling} />
               </div>
@@ -1530,38 +1531,38 @@
 
             <div class="cm-row">
               <div class="cm-meta">
-                <strong>View Only</strong>
-                <span>Disable mouse and keyboard input to remote desktop</span>
+                <strong>{tr("View Only")}</strong>
+                <span>{tr("Disable mouse and keyboard input to remote desktop")}</span>
               </div>
               <ToggleSwitch bind:checked={draft.view_only} />
             </div>
           </div>
         {:else}
           <div class="cm-card">
-            <div class="cm-card-title">{currentProtoInfo.label} Options</div>
+            <div class="cm-card-title">{tr("{label} Options", { label: currentProtoInfo.label })}</div>
             <div class="cm-empty-well">
-              Standard {currentProtoInfo.label} defaults will be used. Customize host, port, and credentials in Basic.
+              {tr("Standard {label} defaults will be used. Customize host, port, and credentials in Basic.", { label: currentProtoInfo.label })}
             </div>
           </div>
         {/if}
       {:else if activeSection === "variables"}
         <div class="cm-sec-head">
-          <h4>Variables &amp; Data</h4>
-          <p>Local variables and custom metadata for this connection</p>
+          <h4>{tr("Variables & Data")}</h4>
+          <p>{tr("Local variables and custom metadata for this connection")}</p>
         </div>
 
         <div class="cm-card">
-          <div class="cm-card-title">Local Variables</div>
-          <p class="cm-card-sub">Use ${"{variable_name}"} syntax in connection fields</p>
+          <div class="cm-card-title">{tr("Local Variables")}</div>
+          <p class="cm-card-sub">{tr("Use ${value} syntax in connection fields", { value: "{variable_name}" })}</p>
 
           {#if draft.local_variables.length === 0}
-            <div class="cm-empty-well">No variables defined</div>
+            <div class="cm-empty-well">{tr("No variables defined")}</div>
           {:else}
             {#each draft.local_variables as v, idx (v.name + idx)}
               <div class="cm-row">
                 <div class="cm-meta">
                   <strong class="mono">${"{" + v.name + "}"}</strong>
-                  <span>{v.is_secret ? "•••••••• (secret)" : v.value}</span>
+                  <span>{v.is_secret ? `•••••••• (${tr("secret")})` : v.value}</span>
                 </div>
                 <button
                   type="button"
@@ -1585,30 +1586,30 @@
               <input
                 type={newVarSecret ? "password" : "text"}
                 class="cm-input flex-1"
-                placeholder="Value"
+                placeholder={tr("Value")}
                 bind:value={newVarVal}
               />
               <label class="secret-lbl">
                 <input type="checkbox" bind:checked={newVarSecret} />
-                Secret
+                {tr("Secret")}
               </label>
-              <button type="button" class="cm-btn-blue" onclick={addLocalVar}>Add</button>
+              <button type="button" class="cm-btn-blue" onclick={addLocalVar}>{tr("Add")}</button>
             </div>
           {/if}
 
           <div class="card-foot-bar">
             <button type="button" class="cm-btn-sec" onclick={() => (addingVar = !addingVar)}>
-              + Add Variable
+              {tr("+ Add Variable")}
             </button>
           </div>
         </div>
 
         <div class="cm-card">
-          <div class="cm-card-title">Custom Properties</div>
-          <p class="cm-card-sub">Text, URL (clickable), or Protected (masked) metadata</p>
+          <div class="cm-card-title">{tr("Custom Properties")}</div>
+          <p class="cm-card-sub">{tr("Text, URL (clickable), or Protected (masked) metadata")}</p>
 
           {#if draft.custom_properties.length === 0}
-            <div class="cm-empty-well">No custom properties defined</div>
+            <div class="cm-empty-well">{tr("No custom properties defined")}</div>
           {:else}
             {#each draft.custom_properties as p, idx (p.name + idx)}
               <div class="cm-row">
@@ -1634,111 +1635,111 @@
           {#if addingProp}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div class="inline-editor" onkeydown={onEnterIn(addCustomProp)}>
-              <input type="text" class="cm-input" placeholder="Property name" bind:value={newPropName} />
+              <input type="text" class="cm-input" placeholder={tr("Property name")} bind:value={newPropName} />
               <select class="cm-select sm-sel" bind:value={newPropType}>
-                <option value="text">Text</option>
+                <option value="text">{tr("Text")}</option>
                 <option value="url">URL</option>
-                <option value="protected">Protected</option>
+                <option value="protected">{tr("Protected")}</option>
               </select>
               <input
                 type={newPropType === "protected" ? "password" : "text"}
                 class="cm-input flex-1"
-                placeholder="Value"
+                placeholder={tr("Value")}
                 bind:value={newPropVal}
               />
-              <button type="button" class="cm-btn-blue" onclick={addCustomProp}>Add</button>
+              <button type="button" class="cm-btn-blue" onclick={addCustomProp}>{tr("Add")}</button>
             </div>
           {/if}
 
           <div class="card-foot-bar">
             <button type="button" class="cm-btn-sec" onclick={() => (addingProp = !addingProp)}>
-              + Add Property
+              {tr("+ Add Property")}
             </button>
           </div>
         </div>
       {:else if activeSection === "logging"}
         <div class="cm-sec-head">
-          <h4>Session Logging</h4>
-          <p>Record terminal output and activity events to files</p>
+          <h4>{tr("Session Logging")}</h4>
+          <p>{tr("Record terminal output and activity events to files")}</p>
         </div>
 
         <div class="cm-card">
-          <div class="cm-card-title">General</div>
+          <div class="cm-card-title">{tr("General")}</div>
           <div class="cm-row">
             <div class="cm-meta">
-              <strong>Enable Logging</strong>
-              <span>Record session output to log files</span>
+              <strong>{tr("Enable Logging")}</strong>
+              <span>{tr("Record session output to log files")}</span>
             </div>
-            <ToggleSwitch bind:checked={draft.log_enabled} ariaLabel="Enable Logging" />
+            <ToggleSwitch bind:checked={draft.log_enabled} ariaLabel={tr("Enable Logging")} />
           </div>
         </div>
 
         <div class="cm-card">
-          <div class="cm-card-title">Log Settings</div>
+          <div class="cm-card-title">{tr("Log Settings")}</div>
 
           <div class="cm-row">
             <div class="cm-meta">
-              <strong>Log Path</strong>
-              <span>A relative path is kept in the log directory from Settings</span>
+              <strong>{tr("Log Path")}</strong>
+              <span>{tr("A relative path is kept in the log directory from Settings")}</span>
             </div>
             <input type="text" class="cm-input lg" bind:value={draft.log_path_template} />
           </div>
 
           <div class="cm-row">
             <div class="cm-meta">
-              <strong>Timestamp Format</strong>
-              <span>Format for timestamps in log entries</span>
+              <strong>{tr("Timestamp Format")}</strong>
+              <span>{tr("Format for timestamps in log entries")}</span>
             </div>
             <select class="cm-select" bind:value={draft.log_timestamp_format}>
               <option value="%Y-%m-%d %H:%M:%S">%Y-%m-%d %H:%M:%S</option>
-              <option value="%Y-%m-%dT%H:%M:%SZ">ISO 8601 (%Y-%m-%dT%H:%M:%SZ)</option>
+              <option value="%Y-%m-%dT%H:%M:%SZ">{tr("ISO 8601 (%Y-%m-%dT%H:%M:%SZ)")}</option>
               <option value="%H:%M:%S">%H:%M:%S</option>
             </select>
           </div>
 
           <div class="cm-row">
             <div class="cm-meta">
-              <strong>Max Size (MB)</strong>
-              <span>A longer session continues in another file (0 = no limit)</span>
+              <strong>{tr("Max Size (MB)")}</strong>
+              <span>{tr("A longer session continues in another file (0 = no limit)")}</span>
             </div>
             <NumberStepper bind:value={draft.log_max_size_mb} min={0} max={1000} />
           </div>
 
           <div class="cm-row">
             <div class="cm-meta">
-              <strong>Retention (days)</strong>
-              <span>Days to keep old log files (0 = keep forever)</span>
+              <strong>{tr("Retention (days)")}</strong>
+              <span>{tr("Days to keep old log files (0 = keep forever)")}</span>
             </div>
             <NumberStepper bind:value={draft.log_retention_days} min={0} max={3650} />
           </div>
 
           <div class="cm-row">
             <div class="cm-meta">
-              <strong>Max Files</strong>
-              <span>Newest log files to keep per connection (0 = keep all)</span>
+              <strong>{tr("Max Files")}</strong>
+              <span>{tr("Newest log files to keep per connection (0 = keep all)")}</span>
             </div>
             <NumberStepper bind:value={draft.log_max_files} min={0} max={500} />
           </div>
         </div>
 
         <div class="cm-card">
-          <div class="cm-card-title">Content Options</div>
-          <p class="cm-card-sub">What to include in log files</p>
+          <div class="cm-card-title">{tr("Content Options")}</div>
+          <p class="cm-card-sub">{tr("What to include in log files")}</p>
 
           <div class="cm-row">
             <div class="cm-meta">
-              <strong>Log Output</strong>
-              <span>When off, this connection writes no log</span>
+              <strong>{tr("Log Output")}</strong>
+              <span>{tr("When off, this connection writes no log")}</span>
             </div>
-            <ToggleSwitch bind:checked={draft.log_output} ariaLabel="Log Output" />
+            <ToggleSwitch bind:checked={draft.log_output} ariaLabel={tr("Log Output")} />
           </div>
 
           <div class="cm-row">
             <div class="cm-meta">
-              <strong>Add Timestamps</strong>
-              <span>Prepend timestamp to each log line</span>
+              <strong>{tr("Add Timestamps")}</strong>
+              <span>{tr("Prepend timestamp to each log line")}</span>
             </div>
-            <ToggleSwitch bind:checked={draft.log_timestamps} ariaLabel="Add Timestamps" />
+            <ToggleSwitch bind:checked={draft.log_timestamps} ariaLabel={tr("Add Timestamps")} />
           </div>
         </div>
       {:else if activeSection === "automation"}
@@ -1750,7 +1751,7 @@
     {#snippet actions()}
       {#if cluster && step === 2}
         <button type="button" class="cm-btn-sec" onclick={() => { step = 1; activeSection = "basic"; }}>
-          ‹ Back
+          {tr("‹ Back")}
         </button>
       {/if}
       <button
@@ -1758,7 +1759,7 @@
         class="cm-btn-blue save-btn"
         disabled={busy || !draft.name.trim() || hostMissing}
       >
-        {busy ? "Saving…" : !cluster ? "Save" : step === 1 ? "Next ›" : "Finish"}
+        {busy ? tr("Saving…") : !cluster ? tr("Save") : step === 1 ? tr("Next ›") : tr("Finish")}
       </button>
     {/snippet}
   </WizardShell>

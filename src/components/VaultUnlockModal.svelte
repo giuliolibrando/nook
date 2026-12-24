@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
 
   let secret = $state("");
@@ -41,7 +42,7 @@
       secret = "";
       store.resolveVaultUnlockPrompt(true);
     } else {
-      errorMsg = "Could not unlock vault. Check your master password and try again.";
+      errorMsg = tr("Could not unlock vault. Check your master password and try again.");
       requestAnimationFrame(() => inputEl?.select());
     }
   }
@@ -67,12 +68,12 @@
     >
       <form class="vu-form" onsubmit={submit}>
       <div class="vu-head">
-        <h3 id="vu-title">Unlock "{prompt.backendLabel}"</h3>
+        <h3 id="vu-title">{tr("Unlock \"{backendLabel}\"", { backendLabel: prompt.backendLabel })}</h3>
         <div class="vu-sub">
           <svg class="vu-lock" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
             <path d="M5 7V5a3 3 0 1 1 6 0v2h1a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 12 15H4a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 4 7h1Zm1.5 0h3V5a1.5 1.5 0 0 0-3 0v2Z" />
           </svg>
-          <span>Required to {prompt.actionLabel}</span>
+          <span>{tr("Required to {actionLabel}", { actionLabel: prompt.actionLabel })}</span>
         </div>
         {#if prompt.accountHint}
           <div class="vu-hint">{prompt.accountHint}</div>
@@ -85,8 +86,8 @@
           type={showSecret ? "text" : "password"}
           class="vu-input"
           placeholder={prompt.backendId === "onepassword"
-            ? "Service account token…"
-            : "Master password…"}
+            ? tr("Service account token…")
+            : tr("Master password…")}
           bind:value={secret}
           autocomplete="current-password"
           required
@@ -94,8 +95,8 @@
         <button
           type="button"
           class="vu-eye"
-          title={showSecret ? "Hide password" : "Show password"}
-          aria-label={showSecret ? "Hide password" : "Show password"}
+          title={showSecret ? tr("Hide password") : tr("Show password")}
+          aria-label={showSecret ? tr("Hide password") : tr("Show password")}
           onclick={() => (showSecret = !showSecret)}
         >
           <i class={showSecret ? "fa-solid fa-eye-slash" : "fa-solid fa-eye"} aria-hidden="true"></i>
@@ -104,7 +105,7 @@
 
       <label class="vu-remember">
         <input type="checkbox" bind:checked={remember} disabled={busy} />
-        <span>Remember in {prompt.keyringLabel}</span>
+        <span>{tr("Remember in {keyringLabel}", { keyringLabel: prompt.keyringLabel })}</span>
       </label>
 
       {#if errorMsg}
@@ -113,10 +114,10 @@
 
       <div class="vu-actions">
         <button type="button" class="vu-btn secondary" disabled={busy} onclick={cancel}>
-          Cancel
+          {tr("Cancel")}
         </button>
         <button type="submit" class="vu-btn primary" disabled={busy || !secret}>
-          {busy ? "Unlocking…" : "Unlock & Continue"}
+          {busy ? tr("Unlocking…") : tr("Unlock & Continue")}
         </button>
       </div>
       </form>

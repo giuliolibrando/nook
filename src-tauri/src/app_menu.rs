@@ -5,6 +5,9 @@
 //! confirmation as the window close button. The File menu holds the actions of the app, because the
 //! stock one only closes the window.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use tauri::menu::{Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
@@ -67,6 +70,68 @@ pub(crate) fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
     Ok(menu)
+}
+
+/// Stands for the name of the app in the texts of the menu.
+const NAME_MARK: &str = "{name}";
+
+/// The English texts of [`all_items`], as they were before the first translation.
+static ENGLISH_TEXTS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Shows the menu in the language of the interface. `texts` goes from the English text, with
+/// `{name}` for the name of the app, to the translated one; an item that it lacks stays in English.
+pub(crate) fn translate(app: &AppHandle, texts: &HashMap<String, String>) -> tauri::Result<()> {
+    let Some(menu) = app.menu() else {
+        return Ok(());
+    };
+    let name = &app.package_info().name;
+    let items = all_items(menu.items()?)?;
+    let english = if let Some(english) = ENGLISH_TEXTS.get() {
+        english
+    } else {
+        let current = items
+            .iter()
+            .map(text_of)
+            .collect::<tauri::Result<Vec<_>>>()?;
+        ENGLISH_TEXTS.get_or_init(|| current)
+    };
+    for (item, source) in items.iter().zip(english) {
+        let key = source.replace('&', "").replace(name.as_str(), NAME_MARK);
+        // A separator has no text.
+        if key.is_empty() {
+            continue;
+        }
+        let text = texts.get(&key).unwrap_or(&key).replace(NAME_MARK, name);
+        match item {
+            MenuItemKind::MenuItem(i) => i.set_text(text)?,
+            MenuItemKind::Submenu(i) => i.set_text(text)?,
+            MenuItemKind::Predefined(i) => i.set_text(text)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn all_items(items: Vec<MenuItemKind<Wry>>) -> tauri::Result<Vec<MenuItemKind<Wry>>> {
+    let mut all = Vec::new();
+    for item in items {
+        let inner = match &item {
+            MenuItemKind::Submenu(submenu) => all_items(submenu.items()?)?,
+            _ => Vec::new(),
+        };
+        all.push(item);
+        all.extend(inner);
+    }
+    Ok(all)
+}
+
+fn text_of(item: &MenuItemKind<Wry>) -> tauri::Result<String> {
+    match item {
+        MenuItemKind::MenuItem(i) => i.text(),
+        MenuItemKind::Submenu(i) => i.text(),
+        MenuItemKind::Predefined(i) => i.text(),
+        _ => Ok(String::new()),
+    }
 }
 
 /// Shows the shortcuts the user has just changed.

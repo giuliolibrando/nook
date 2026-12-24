@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trn } from "../lib/i18n.svelte";
   import { onDestroy, onMount } from "svelte";
   import {
     sftpCancelTransfer,
@@ -178,7 +179,7 @@
   const singleSelected = $derived(selectedEntries.length === 1);
   /** Follows the verb of the actions that take the whole selection. */
   const ctxCount = $derived(
-    selectedEntries.length > 1 ? ` ${selectedEntries.length} Items` : "",
+    selectedEntries.length > 1 ? selectedEntries.length : 0,
   );
 
   function isSelected(side: PaneSide, entry: FileEntryDto): boolean {
@@ -287,12 +288,14 @@
   function confirmOverwrite(paths: string[], where: string): Promise<boolean> {
     const one = paths.length === 1;
     const listed = paths.slice(0, MAX_LISTED_CONFLICTS);
-    if (paths.length > listed.length) listed.push(`and ${paths.length - listed.length} more`);
+    if (paths.length > listed.length) listed.push(tr("and {count} more", { count: paths.length - listed.length }));
     return dialogs.confirm({
-      title: one ? "Overwrite the existing item?" : `Overwrite ${paths.length} existing items?`,
-      message: `${one ? "This is" : "These are"} already ${where}. Files are replaced; folders keep what else they hold.`,
+      title: one ? tr("Overwrite the existing item?") : tr("Overwrite {count} existing items?", { count: paths.length }),
+      message: one
+        ? tr("This is already {where}. Files are replaced; folders keep what else they hold.", { where })
+        : tr("These are already {where}. Files are replaced; folders keep what else they hold.", { where }),
       detail: listed.join("\n"),
-      confirmLabel: "Overwrite",
+      confirmLabel: tr("Overwrite"),
       danger: true,
     });
   }
@@ -307,7 +310,7 @@
     const destDir = targetDir ?? shown?.path;
     if (!remote || !destDir || entries.length === 0) return;
     if (transferBusy) {
-      store.showToast("Wait for the current operation to finish", "error");
+      store.showToast(tr("Wait for the current operation to finish"), "error");
       return;
     }
     const browser = remote;
@@ -329,21 +332,25 @@
     try {
       let result = await run(false);
       if (result.conflicts.length > 0) {
-        if (!(await confirmOverwrite(result.conflicts, upload ? "on the remote server" : "on this computer"))) {
+        if (!(await confirmOverwrite(result.conflicts, upload ? tr("on the remote server") : tr("on this computer")))) {
           return;
         }
         result = await run(true);
       }
       const skipped = result.skipped
-        ? ` Skipped ${result.skipped === 1 ? "1 link or special file" : `${result.skipped} links or special files`}.`
+        ? ` ${trn(result.skipped, "Skipped {n} link or special file.", "Skipped {n} links or special files.")}`
         : "";
       if (result.cancelled) {
         store.showToast(
-          `${upload ? "Upload" : "Download"} cancelled. ${result.files_done} of ${result.files_total} files copied.`,
+          upload
+            ? tr("Upload cancelled. {done} of {total} files copied.", { done: result.files_done, total: result.files_total })
+            : tr("Download cancelled. {done} of {total} files copied.", { done: result.files_done, total: result.files_total }),
         );
       } else {
         store.showToast(
-          `${upload ? "Uploaded" : "Downloaded"} ${describeEntries(entries)} to ${destDir}.${skipped}`,
+          (upload
+            ? tr("Uploaded {what} to {destDir}.", { what: describeEntries(entries), destDir })
+            : tr("Downloaded {what} to {destDir}.", { what: describeEntries(entries), destDir })) + skipped,
         );
       }
     } catch (err) {
@@ -371,14 +378,14 @@
 
   const transferStatus = $derived.by(() => {
     if (!transfer) return "";
-    if (transfer.cancelling) return "Cancelling…";
+    if (transfer.cancelling) return tr("Cancelling…");
     const p = transfer.progress;
-    if (!p) return "Preparing…";
+    if (!p) return tr("Preparing…");
     const parts = [
-      `${formatSize(Math.min(p.bytes_done, p.bytes_total), false)} of ${formatSize(p.bytes_total, false)}`,
+      tr("{done} of {total}", { done: formatSize(Math.min(p.bytes_done, p.bytes_total), false), total: formatSize(p.bytes_total, false) }),
     ];
     if (p.files_total > 1) {
-      parts.unshift(`File ${Math.min(p.files_done + 1, p.files_total)} of ${p.files_total}`);
+      parts.unshift(tr("File {done} of {files_total}", { done: Math.min(p.files_done + 1, p.files_total), files_total: p.files_total }));
     }
     if (p.rate) parts.push(p.rate);
     return parts.join(" · ");
@@ -387,7 +394,7 @@
   async function openViewEdit(side: PaneSide, entry: FileEntryDto): Promise<void> {
     if (entry.is_dir || transferBusy) return;
     transferBusy = true;
-    transferNote = `Opening ${entry.name}…`;
+    transferNote = tr("Opening {name}…", { name: entry.name });
     try {
       let content = "";
       if (side === "local") {
@@ -415,7 +422,7 @@
         await sftpWriteRemoteFile(remote, ed.entry.path, ed.content);
         await refreshRemote();
       }
-      store.showToast(`Saved "${ed.entry.name}"`);
+      store.showToast(tr("Saved \"{name}\"", { name: ed.entry.name }));
       editorState = { ...ed, original: ed.content, saving: false };
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -426,7 +433,7 @@
   async function handleOpenWith(side: PaneSide, entry: FileEntryDto): Promise<void> {
     if (transferBusy) return;
     transferBusy = true;
-    transferNote = `Opening ${entry.name}…`;
+    transferNote = tr("Opening {name}…", { name: entry.name });
     try {
       if (side === "local") {
         await sftpOpenLocal(entry.path);
@@ -458,7 +465,7 @@
     try {
       if (p.kind === "delete") {
         const what = describeEntries(p.entries);
-        transferNote = `Deleting ${what}…`;
+        transferNote = tr("Deleting {what}…", { what });
         try {
           if (p.side === "local") {
             for (const entry of p.entries) await sftpDeleteLocal(entry.path);
@@ -466,7 +473,7 @@
             const items = p.entries.map(({ path, is_dir, size }) => ({ path, is_dir, size }));
             await sftpDeleteRemote(remote, items);
           }
-          store.showToast(`Deleted ${p.side === "remote" ? "remote " : ""}${what}`);
+          store.showToast(p.side === "remote" ? tr("Deleted remote {what}", { what }) : tr("Deleted {what}", { what }));
         } finally {
           // Also after a failure: some of the items may be gone.
           await (p.side === "local" ? refreshLocal() : refreshRemote());
@@ -475,11 +482,11 @@
         const name = p.value.trim();
         if (p.side === "local" && localListing) {
           await sftpMkdirLocal(joinPath(localListing.path, name));
-          store.showToast(`Created folder "${name}"`);
+          store.showToast(tr("Created folder \"{name}\"", { name }));
           await refreshLocal();
         } else if (p.side === "remote" && remoteListing && remote) {
           await sftpMkdirRemote(remote, joinPath(remoteListing.path, name));
-          store.showToast(`Created remote folder "${name}"`);
+          store.showToast(tr("Created remote folder \"{name}\"", { name }));
           await refreshRemote();
         }
       } else if (p.kind === "rename") {
@@ -493,15 +500,15 @@
             ? sftpRenameRemote(browser, p.entry.path, target, overwrite)
             : sftpRenameLocal(p.entry.path, target, overwrite);
         if (!(await rename(false))) {
-          const where = p.side === "local" ? "on this computer" : "on the remote server";
+          const where = p.side === "local" ? tr("on this computer") : tr("on the remote server");
           if (!(await confirmOverwrite([target], where))) return;
           await rename(true);
         }
         if (p.side === "local") {
-          store.showToast(`Renamed to "${name}"`);
+          store.showToast(tr("Renamed to \"{name}\"", { name }));
           await refreshLocal();
         } else {
-          store.showToast(`Renamed remote item to "${name}"`);
+          store.showToast(tr("Renamed remote item to \"{name}\"", { name }));
           await refreshRemote();
         }
       }
@@ -524,7 +531,7 @@
         await sftpChmodRemote(remote, ch.entry.path, ch.octal.trim());
         await refreshRemote();
       }
-      store.showToast(`Updated permissions on "${ch.entry.name}" to ${ch.octal.trim()}`);
+      store.showToast(tr("Updated permissions on \"{name}\" to {octal}", { name: ch.entry.name, octal: ch.octal.trim() }));
       chmodState = null;
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -533,7 +540,7 @@
   }
 
   function handleCopyPath(path: string): void {
-    void store.copyText("Path", path);
+    void store.copyText(tr("Path"), path);
   }
 
   function openRowContextMenu(e: MouseEvent, side: PaneSide, entry: FileEntryDto): void {
@@ -645,17 +652,17 @@
         <button
           type="button"
           class="tb-btn"
-          title="Open SSH terminal to this host"
+          title={tr("Open SSH terminal to this host")}
           onclick={() => void store.openSshTerminal(conn)}
         >
-          SSH Terminal
+          {tr("SSH Terminal")}
         </button>
       {/if}
 
       <button
         type="button"
         class="tb-btn"
-        title="Refresh both panes"
+        title={tr("Refresh both panes")}
         onclick={() => void Promise.all([refreshLocal(), refreshRemote()])}
       >
         <svg class="btn-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -665,7 +672,7 @@
             stroke-linejoin="round"
           />
         </svg>
-        Refresh Both
+        {tr("Refresh Both")}
       </button>
     </div>
   </header>
@@ -674,7 +681,7 @@
     <!-- LOCAL PANE -->
     <section
       class={["pane", dragOverSide === "local" && "drop-target"]}
-      aria-label="Local files"
+      aria-label={tr("Local files")}
       ondragover={(e) => {
         if (dragSource?.side === "remote") {
           e.preventDefault();
@@ -687,7 +694,7 @@
       ondrop={(e) => handleDropOnPane(e, "local")}
     >
       <div class="pane-header">
-        <span class="pane-label">LOCAL</span>
+        <span class="pane-label">{tr("LOCAL")}</span>
         <form
           class="path-form"
           onsubmit={(e) => {
@@ -698,8 +705,8 @@
           <button
             type="button"
             class="icon-btn"
-            title="Parent directory"
-            aria-label="Local parent directory"
+            title={tr("Parent directory")}
+            aria-label={tr("Local parent directory")}
             disabled={!localListing?.parent}
             onclick={() => localListing?.parent && void refreshLocal(localListing.parent)}
           >
@@ -710,22 +717,22 @@
           <input
             type="text"
             class="path-input"
-            aria-label="Local directory path"
+            aria-label={tr("Local directory path")}
             bind:value={localPathInput}
           />
           <button
             type="button"
             class="folder-btn"
-            title="New local folder"
+            title={tr("New local folder")}
             onclick={() => (promptState = { kind: "mkdir", side: "local", value: "" })}
           >
-            + Folder
+            {tr("+ Folder")}
           </button>
           <button
             type="button"
             class={["icon-btn", localLoading && "spinning"]}
-            title="Refresh local directory"
-            aria-label="Refresh local"
+            title={tr("Refresh local directory")}
+            aria-label={tr("Refresh local")}
             onclick={() => void refreshLocal()}
           >
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -743,26 +750,26 @@
         <input
           type="search"
           class="filter-input"
-          placeholder="Filter local files..."
+          placeholder={tr("Filter local files...")}
           bind:value={localFilter}
         />
         {#if selectedSide === "local" && selectedEntries.length > 1}
-          <span class="sel-count">{selectedEntries.length} selected</span>
+          <span class="sel-count">{tr("{count} selected", { count: selectedEntries.length })}</span>
         {/if}
       </div>
 
       <div
         class="table-wrap"
         role="region"
-        aria-label="Local file list"
+        aria-label={tr("Local file list")}
         oncontextmenu={(e) => openPaneContextMenu(e, "local")}
       >
         {#if localError}
           <div class="pane-msg error">{localError}</div>
         {:else if localLoading && !localListing}
-          <div class="pane-msg">Loading local directory…</div>
+          <div class="pane-msg">{tr("Loading local directory…")}</div>
         {:else if visibleLocalEntries.length === 0}
-          <div class="pane-msg">Empty folder</div>
+          <div class="pane-msg">{tr("Empty folder")}</div>
         {:else}
           <table>
             <colgroup>
@@ -775,7 +782,7 @@
               <tr>
                 <th>
                   <button type="button" class="th-sort" onclick={() => toggleSort("local", "name")}>
-                    Name
+                    {tr("Name")}
                   </button>
                 </th>
                 <th class="num">
@@ -784,7 +791,7 @@
                     class="th-sort num"
                     onclick={() => toggleSort("local", "size")}
                   >
-                    Size
+                    {tr("Size")}
                   </button>
                 </th>
                 <th>
@@ -793,10 +800,10 @@
                     class="th-sort"
                     onclick={() => toggleSort("local", "modified")}
                   >
-                    Modified
+                    {tr("Modified")}
                   </button>
                 </th>
-                <th>Permissions</th>
+                <th>{tr("Permissions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -855,7 +862,7 @@
     <!-- REMOTE PANE -->
     <section
       class={["pane", dragOverSide === "remote" && "drop-target"]}
-      aria-label="Remote files"
+      aria-label={tr("Remote files")}
       ondragover={(e) => {
         if (dragSource?.side === "local") {
           e.preventDefault();
@@ -868,7 +875,7 @@
       ondrop={(e) => handleDropOnPane(e, "remote")}
     >
       <div class="pane-header">
-        <span class="pane-label">REMOTE</span>
+        <span class="pane-label">{tr("REMOTE")}</span>
         <form
           class="path-form"
           onsubmit={(e) => {
@@ -879,8 +886,8 @@
           <button
             type="button"
             class="icon-btn"
-            title="Parent directory"
-            aria-label="Remote parent directory"
+            title={tr("Parent directory")}
+            aria-label={tr("Remote parent directory")}
             disabled={!remoteListing?.parent}
             onclick={() => remoteListing?.parent && void refreshRemote(remoteListing.parent)}
           >
@@ -891,23 +898,23 @@
           <input
             type="text"
             class="path-input"
-            aria-label="Remote directory path"
+            aria-label={tr("Remote directory path")}
             bind:value={remotePathInput}
           />
           <button
             type="button"
             class="folder-btn"
-            title="New remote folder"
+            title={tr("New remote folder")}
             disabled={!remoteListing}
             onclick={() => (promptState = { kind: "mkdir", side: "remote", value: "" })}
           >
-            + Folder
+            {tr("+ Folder")}
           </button>
           <button
             type="button"
             class={["icon-btn", remoteLoading && "spinning"]}
-            title="Refresh remote directory"
-            aria-label="Refresh remote"
+            title={tr("Refresh remote directory")}
+            aria-label={tr("Refresh remote")}
             onclick={() => void refreshRemote()}
           >
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -925,32 +932,32 @@
         <input
           type="search"
           class="filter-input"
-          placeholder="Filter remote files..."
+          placeholder={tr("Filter remote files...")}
           bind:value={remoteFilter}
         />
         {#if selectedSide === "remote" && selectedEntries.length > 1}
-          <span class="sel-count">{selectedEntries.length} selected</span>
+          <span class="sel-count">{tr("{count} selected", { count: selectedEntries.length })}</span>
         {/if}
       </div>
 
       <div
         class="table-wrap"
         role="region"
-        aria-label="Remote file list"
+        aria-label={tr("Remote file list")}
         oncontextmenu={(e) => openPaneContextMenu(e, "remote")}
       >
         {#if remoteError}
           <div class="pane-msg error">
-            <strong>SFTP connection error</strong>
+            <strong>{tr("SFTP connection error")}</strong>
             <span>{remoteError}</span>
             <button type="button" class="tb-btn" onclick={() => void refreshRemote(null)}>
-              Retry
+              {tr("Retry")}
             </button>
           </div>
         {:else if remoteLoading && !remoteListing}
-          <div class="pane-msg">Connecting via SFTP…</div>
+          <div class="pane-msg">{tr("Connecting via SFTP…")}</div>
         {:else if visibleRemoteEntries.length === 0}
-          <div class="pane-msg">Empty directory</div>
+          <div class="pane-msg">{tr("Empty directory")}</div>
         {:else}
           <table>
             <colgroup>
@@ -967,7 +974,7 @@
                     class="th-sort"
                     onclick={() => toggleSort("remote", "name")}
                   >
-                    Name
+                    {tr("Name")}
                   </button>
                 </th>
                 <th class="num">
@@ -976,7 +983,7 @@
                     class="th-sort num"
                     onclick={() => toggleSort("remote", "size")}
                   >
-                    Size
+                    {tr("Size")}
                   </button>
                 </th>
                 <th>
@@ -985,10 +992,10 @@
                     class="th-sort"
                     onclick={() => toggleSort("remote", "modified")}
                   >
-                    Modified
+                    {tr("Modified")}
                   </button>
                 </th>
-                <th>Permissions</th>
+                <th>{tr("Permissions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -1054,19 +1061,19 @@
   </div>
 
   {#if transfer}
-    <div class="transfer-bar" role="status" aria-label="File transfer">
+    <div class="transfer-bar" role="status" aria-label={tr("File transfer")}>
       <div class="transfer-text">
         <span class="transfer-name">
-          {transfer.direction === "upload" ? "Uploading" : "Downloading"}
+          {transfer.direction === "upload" ? tr("Uploading") : tr("Downloading")}
           {transfer.progress?.current || transfer.label}
         </span>
         <span class="transfer-status">{transferStatus}</span>
       </div>
-      <progress class="transfer-meter" max="100" value={transferPercent} aria-label="Progress"
+      <progress class="transfer-meter" max="100" value={transferPercent} aria-label={tr("Progress")}
       ></progress>
       <span class="transfer-percent">{transferPercent}%</span>
       <button type="button" class="tb-btn" disabled={transfer.cancelling} onclick={cancelTransfer}>
-        Cancel
+        {tr("Cancel")}
       </button>
     </div>
   {/if}
@@ -1099,7 +1106,7 @@
             <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M8 2.5v7.2M5.2 7.2 8 10l2.8-2.8M2.8 11.2v1.6a.8.8 0 0 0 .8.8h8.8a.8.8 0 0 0 .8-.8v-1.6" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span>Download{ctxCount}</span>
+            <span>{ctxCount ? tr("Download {ctxCount} Items", { ctxCount }) : tr("Download")}</span>
           </button>
 
           <button
@@ -1121,7 +1128,7 @@
             <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M8 2.5v7.2M5.2 7.2 8 10l2.8-2.8M3 13.2h10" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span>Download{ctxCount} to...</span>
+            <span>{ctxCount ? tr("Download {ctxCount} Items to...", { ctxCount }) : tr("Download to...")}</span>
           </button>
         {:else}
           <button
@@ -1138,7 +1145,7 @@
             <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M8 9.8V2.6M5.2 5.4 8 2.6l2.8 2.8M2.8 11.2v1.6a.8.8 0 0 0 .8.8h8.8a.8.8 0 0 0 .8-.8v-1.6" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span>Upload{ctxCount}</span>
+            <span>{ctxCount ? tr("Upload {ctxCount} Items", { ctxCount }) : tr("Upload")}</span>
           </button>
 
           <button
@@ -1160,7 +1167,7 @@
             <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M8 9.8V2.6M5.2 5.4 8 2.6l2.8 2.8M3 13.2h10" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span>Upload{ctxCount} to...</span>
+            <span>{ctxCount ? tr("Upload {ctxCount} Items to...", { ctxCount }) : tr("Upload to...")}</span>
           </button>
         {/if}
 
@@ -1179,7 +1186,7 @@
           <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
             <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L6 12.2l-3 .8.8-3 7.5-7.3Z" stroke-linejoin="round" />
           </svg>
-          <span>View / Edit</span>
+          <span>{tr("View / Edit")}</span>
         </button>
 
         <button
@@ -1197,7 +1204,7 @@
           <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
             <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9v3.6a.9.9 0 0 1-.9.9H3.4a.9.9 0 0 1-.9-.9V4.9a.9.9 0 0 1 .9-.9H7" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <span>Open with...</span>
+          <span>{tr("Open with...")}</span>
         </button>
 
         <div class="ctx-sep"></div>
@@ -1218,7 +1225,7 @@
             <path d="M11.2 2.8a1.4 1.4 0 0 1 2 2L5.6 12.4l-2.6.6.6-2.6 7.6-7.6Z" stroke-linejoin="round" />
             <path d="M9.6 4.4 11.6 6.4" />
           </svg>
-          <span>Rename</span>
+          <span>{tr("Rename")}</span>
         </button>
 
         <button
@@ -1236,7 +1243,7 @@
           <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
             <path d="M2.8 4.4h10.4M6 4.4V3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.4l.6 8.3a1 1 0 0 0 1 .9h4.2a1 1 0 0 0 1-.9l.6-8.3M6.8 7v4M9.2 7v4" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <span>Delete{ctxCount}</span>
+          <span>{ctxCount ? tr("Delete {ctxCount} Items", { ctxCount }) : tr("Delete")}</span>
         </button>
 
         <button
@@ -1253,7 +1260,7 @@
             <rect x="5.4" y="5.4" width="7.8" height="7.8" rx="1.3" />
             <path d="M10.6 5.4V3.8a1.2 1.2 0 0 0-1.2-1.2H3.8a1.2 1.2 0 0 0-1.2 1.2v5.6a1.2 1.2 0 0 0 1.2 1.2h1.6" />
           </svg>
-          <span>{ctxCount ? "Copy Paths" : "Copy Path"}</span>
+          <span>{ctxCount ? tr("Copy Paths") : tr("Copy Path")}</span>
         </button>
 
         <div class="ctx-sep"></div>
@@ -1279,7 +1286,7 @@
             <circle cx="5.4" cy="10.2" r="2.7" />
             <path d="M7.4 8.2 13 2.6M11 4.6l1.8 1.8M9.5 6.1l1.5 1.5" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <span>Permissions (chmod)...</span>
+          <span>{tr("Permissions (chmod)...")}</span>
         </button>
 
         <button
@@ -1298,7 +1305,7 @@
             <circle cx="8" cy="8" r="5.6" />
             <path d="M8 7.2v3.6M8 5.2h.01" stroke-linecap="round" />
           </svg>
-          <span>Properties</span>
+          <span>{tr("Properties")}</span>
         </button>
       {:else}
         <button
@@ -1311,7 +1318,7 @@
             promptState = { kind: "mkdir", side, value: "" };
           }}
         >
-          <span>New Folder...</span>
+          <span>{tr("New Folder...")}</span>
         </button>
         <button
           type="button"
@@ -1324,7 +1331,7 @@
             else void refreshRemote();
           }}
         >
-          <span>Refresh</span>
+          <span>{tr("Refresh")}</span>
         </button>
         <div class="ctx-sep"></div>
         <button
@@ -1336,7 +1343,7 @@
             showHidden = !showHidden;
           }}
         >
-          <span>{showHidden ? "✓ Show Hidden Files" : "Show Hidden Files"}</span>
+          <span>{showHidden ? tr("✓ Show Hidden Files") : tr("Show Hidden Files")}</span>
         </button>
       {/if}
     </div>

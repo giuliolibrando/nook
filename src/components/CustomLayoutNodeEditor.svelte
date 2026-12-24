@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import Self from "./CustomLayoutNodeEditor.svelte";
   import type { CustomLayoutNode } from "../lib/types";
 
@@ -81,8 +82,8 @@
         <button
           type="button"
           class="cl-mini"
-          title="Split Horizontally"
-          aria-label="Split pane horizontally"
+          title={tr("Split Horizontally")}
+          aria-label={tr("Split pane horizontally")}
           onclick={(e) => {
             e.stopPropagation();
             onsplit(node.id, "horizontal");
@@ -96,8 +97,8 @@
         <button
           type="button"
           class="cl-mini"
-          title="Split Vertically"
-          aria-label="Split pane vertically"
+          title={tr("Split Vertically")}
+          aria-label={tr("Split pane vertically")}
           onclick={(e) => {
             e.stopPropagation();
             onsplit(node.id, "vertical");
@@ -112,8 +113,8 @@
           <button
             type="button"
             class="cl-mini danger"
-            title="Delete Pane"
-            aria-label="Delete selected pane"
+            title={tr("Delete Pane")}
+            aria-label={tr("Delete selected pane")}
             onclick={(e) => {
               e.stopPropagation();
               ondelete(node.id);
@@ -127,10 +128,10 @@
       </div>
     {/if}
 
-    <strong class="cl-pane-title">Pane {paneIndexMap.get(node.id) ?? 1}</strong>
+    <strong class="cl-pane-title">{tr("Pane {number}", { number: paneIndexMap.get(node.id) ?? 1 })}</strong>
     <span class="cl-pane-sub">
       {#if heightPct >= 99.5}
-        Terminal pane · {Math.round(widthPct)}% width
+        {tr("Terminal pane · {percent}% width", { percent: Math.round(widthPct) })}
       {:else}
         {Math.round(widthPct)}% × {Math.round(heightPct)}%
       {/if}
@@ -166,7 +167,7 @@
       aria-orientation={node.direction === "vertical" ? "vertical" : "horizontal"}
       aria-valuenow={node.ratio}
       tabindex="-1"
-      title="Drag to resize (5% snap)"
+      title={tr("Drag to resize (5% snap)")}
       onpointerdown={(e) => startResize(node.id, node.direction, e)}
     >
       <span class="cl-ratio-pill">{node.ratio}%</span>

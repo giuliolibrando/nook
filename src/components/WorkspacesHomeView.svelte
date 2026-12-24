@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trn } from "../lib/i18n.svelte";
   import { isTauriRuntime, pickImportFile, sftpReadLocalFile } from "../lib/api";
   import { store } from "../lib/stores.svelte";
 
@@ -8,13 +9,13 @@
     try {
       const count = store.importWorkspacesFromJson(text);
       if (count > 0) {
-        store.showToast(`Imported ${count} workspace${count === 1 ? "" : "s"}`);
+        store.showToast(trn(count, "Imported {n} workspace", "Imported {n} workspaces"));
       } else {
-        store.showToast("No valid workspaces found in file", "error");
+        store.showToast(tr("No valid workspaces found in file"), "error");
       }
     } catch (err) {
       store.showToast(
-        err instanceof Error ? `Import failed: ${err.message}` : "Invalid workspace JSON",
+        err instanceof Error ? tr("Import failed: {message}", { message: err.message }) : tr("Invalid workspace JSON"),
         "error",
       );
     }
@@ -23,13 +24,13 @@
   async function handleImportClick(): Promise<void> {
     if (isTauriRuntime()) {
       try {
-        const chosen = await pickImportFile("Import Workspace Layout", ["json"]);
+        const chosen = await pickImportFile(tr("Import Workspace Layout"), ["json"]);
         if (!chosen) return;
         const text = await sftpReadLocalFile(chosen);
         applyImportedJson(text);
       } catch (err) {
         store.showToast(
-          err instanceof Error ? `Import failed: ${err.message}` : "Failed to read layout file",
+          err instanceof Error ? tr("Import failed: {message}", { message: err.message }) : tr("Failed to read layout file"),
           "error",
         );
       }
@@ -48,7 +49,7 @@
       applyImportedJson(text);
     } catch (err) {
       store.showToast(
-        err instanceof Error ? `Import failed: ${err.message}` : "Invalid workspace JSON",
+        err instanceof Error ? tr("Import failed: {message}", { message: err.message }) : tr("Invalid workspace JSON"),
         "error",
       );
     }
@@ -58,19 +59,19 @@
 <div class="wsh-root">
   <div class="wsh-bar">
     <span class="wsh-dot" aria-hidden="true"></span>
-    <span>Workspaces</span>
+    <span>{tr("Workspaces")}</span>
   </div>
 
   <div class="wsh-center">
-    <h2>Workspaces</h2>
-    <p>Manage and launch multi-window environments, split layouts, and clustered server terminal views.</p>
+    <h2>{tr("Workspaces")}</h2>
+    <p>{tr("Manage and launch multi-window environments, split layouts, and clustered server terminal views.")}</p>
     <div class="wsh-actions">
       <button
         type="button"
         class="wsh-btn primary"
         onclick={() => store.openNewWorkspaceModal()}
       >
-        + New Workspace
+        {tr("+ New Workspace")}
       </button>
       <button
         type="button"
@@ -80,7 +81,7 @@
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M8 2.5v7.5M5.2 7.2 8 10l2.8-2.8M2.5 12.5h11" />
         </svg>
-        <span>Import Layout</span>
+        <span>{tr("Import Layout")}</span>
       </button>
     </div>
   </div>

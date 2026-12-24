@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rich, tr } from "../../lib/i18n.svelte";
   import type { ConnectionDetailDto } from "../../lib/types";
 
   interface Props {
@@ -9,35 +10,35 @@
 </script>
 
 <div class="cm-sec-head">
-  <h4>Automation</h4>
-  <p>Shell hooks executed before connecting and after disconnecting</p>
+  <h4>{tr("Automation")}</h4>
+  <p>{tr("Shell hooks executed before connecting and after disconnecting")}</p>
 </div>
 
 <div class="cm-card">
-  <div class="cm-card-title">Connection Hooks</div>
+  <div class="cm-card-title">{tr("Connection Hooks")}</div>
   <p class="cm-card-sub">
-    Commands receive <code>NOOK_HOST</code>, <code>NOOK_PORT</code>, <code>NOOK_USER</code>, <code>NOOK_NAME</code>, and any local variables defined in the Variables section.
+    {#each rich("Commands receive <1>NOOK_HOST</1>, <2>NOOK_PORT</2>, <3>NOOK_USER</3>, <4>NOOK_NAME</4>, and any local variables defined in the Variables section.") as part}{#if part.tag === 1}<code>{part.text}</code>{:else if part.tag === 2}<code>{part.text}</code>{:else if part.tag === 3}<code>{part.text}</code>{:else if part.tag === 4}<code>{part.text}</code>{:else}{part.text}{/if}{/each}
   </p>
 
   <label class="hook-fld">
-    <span class="hook-lbl">Pre-Connect Task</span>
-    <span class="hook-hint">Runs locally before opening the session. A non-zero exit cancels the connection.</span>
+    <span class="hook-lbl">{tr("Pre-Connect Task")}</span>
+    <span class="hook-hint">{tr("Runs locally before opening the session. A non-zero exit cancels the connection.")}</span>
     <input
       type="text"
       class="cm-input full"
-      placeholder="e.g., wg-quick up wg0 || true"
+      placeholder={tr("e.g., wg-quick up wg0 || true")}
       value={draft.pre_connect_command ?? ""}
       oninput={(e) => (draft.pre_connect_command = e.currentTarget.value)}
     />
   </label>
 
   <label class="hook-fld">
-    <span class="hook-lbl">Post-Disconnect Task</span>
-    <span class="hook-hint">Runs locally once after the session exits or closes.</span>
+    <span class="hook-lbl">{tr("Post-Disconnect Task")}</span>
+    <span class="hook-hint">{tr("Runs locally once after the session exits or closes.")}</span>
     <input
       type="text"
       class="cm-input full"
-      placeholder="e.g., notify-send 'Session closed'"
+      placeholder={tr("e.g., notify-send 'Session closed'")}
       value={draft.post_disconnect_command ?? ""}
       oninput={(e) => (draft.post_disconnect_command = e.currentTarget.value)}
     />

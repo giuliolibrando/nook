@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trBackend } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
 
   let chosen = $state<string | null>(null);
@@ -53,21 +54,21 @@
       <header>
         <span class="cp-badge">{@render cube()}</span>
         <div>
-          <h2 id="cp-title">Connection to pod: {prompt.pod}</h2>
+          <h2 id="cp-title">{tr("Connection to pod: {pod}", { pod: prompt.pod })}</h2>
           <p>
-            Namespace: {prompt.namespace}{prompt.environment ? ` · ${prompt.environment}` : ""}
+            {tr("Namespace: {namespace}", { namespace: prompt.namespace })}{prompt.environment ? ` · ${prompt.environment}` : ""}
           </p>
         </div>
       </header>
 
       <div class="cp-body">
         {#if prompt.error}
-          <p class="cp-error" role="alert">{prompt.error}</p>
+          <p class="cp-error" role="alert">{trBackend(prompt.error)}</p>
         {:else if !prompt.containers}
-          <p class="cp-note" role="status">Reading containers…</p>
+          <p class="cp-note" role="status">{tr("Reading containers…")}</p>
         {:else}
-          <p class="cp-label">Select container to access:</p>
-          <div class="cp-list" role="listbox" aria-label="Containers">
+          <p class="cp-label">{tr("Select container to access:")}</p>
+          <div class="cp-list" role="listbox" aria-label={tr("Containers")}>
             {#each prompt.containers as container (container.name)}
               <button
                 type="button"
@@ -86,7 +87,7 @@
             {/each}
           </div>
           {#if running.length === 0}
-            <p class="cp-note">No container of this pod is running.</p>
+            <p class="cp-note">{tr("No container of this pod is running.")}</p>
           {/if}
         {/if}
       </div>
@@ -98,10 +99,10 @@
           data-cancel="true"
           onclick={() => store.resolveContainerPrompt(null)}
         >
-          Cancel
+          {tr("Cancel")}
         </button>
         <button type="button" class="cp-connect" disabled={!selected} onclick={() => connect()}>
-          Connect
+          {tr("Connect")}
         </button>
       </footer>
     </div>

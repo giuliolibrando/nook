@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { openExternalUrl, probeWebPage } from "../lib/api";
   import { store } from "../lib/stores.svelte";
@@ -74,7 +75,7 @@
   async function launchExternal(): Promise<void> {
     try {
       await openExternalUrl(activeUrl || initialUrl);
-      store.showToast("Opened in system browser");
+      store.showToast(tr("Opened in system browser"));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -83,16 +84,16 @@
   async function copyUrl(): Promise<void> {
     try {
       await navigator.clipboard.writeText(activeUrl || initialUrl);
-      store.showToast("URL copied to clipboard");
+      store.showToast(tr("URL copied to clipboard"));
     } catch {
-      store.showToast("Could not copy URL", "error");
+      store.showToast(tr("Could not copy URL"), "error");
     }
   }
 </script>
 
 <div class={["web-root", !visible && "hidden"]}>
   <header class="web-bar">
-    <button class="bar-btn" title="Reload" onclick={reload}>↻</button>
+    <button class="bar-btn" title={tr("Reload")} onclick={reload}>↻</button>
 
     <form class="addr-form" onsubmit={navigate}>
       <span class="scheme-dot">{activeUrl.startsWith("https://") ? "🔒" : "🌐"}</span>
@@ -102,23 +103,23 @@
         placeholder="https://…"
         bind:value={addressInput}
       />
-      <button type="submit" class="bar-btn">Go</button>
+      <button type="submit" class="bar-btn">{tr("Go")}</button>
     </form>
 
-    <button class="bar-btn" title="Copy URL" onclick={() => void copyUrl()}>Copy URL</button>
+    <button class="bar-btn" title={tr("Copy URL")} onclick={() => void copyUrl()}>{tr("Copy URL")}</button>
     <button
       class="bar-btn primary"
-      title="Open in default system browser"
+      title={tr("Open in default system browser")}
       onclick={() => void launchExternal()}
     >
-      Open External ↗
+      {tr("Open External ↗")}
     </button>
   </header>
 
   {#if loadProblem}
     <div class="embed-note" role="alert">
       <span>{loadProblem}</span>
-      <button class="bar-btn" onclick={reload}>Retry</button>
+      <button class="bar-btn" onclick={reload}>{tr("Retry")}</button>
     </div>
   {/if}
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   import { onDestroy, untrack } from "svelte";
 
   interface Props {
@@ -19,7 +20,7 @@
     step = 1,
     formatThousands = false,
     disabled = false,
-    ariaLabel = "Numeric value",
+    ariaLabel = tr("Numeric value"),
     onchange,
   }: Props = $props();
 
@@ -65,11 +66,11 @@
     draftText = raw;
     const parsed = parseCandidate(raw);
     if (parsed === null) {
-      errorMsg = raw.trim() === "" ? null : `Enter a number (${min}–${max})`;
+      errorMsg = raw.trim() === "" ? null : tr("Enter a number ({min}–{max})", { min, max });
       return;
     }
     if (parsed < min || parsed > max) {
-      errorMsg = `Value must be between ${min} and ${max}`;
+      errorMsg = tr("Value must be between {min} and {max}", { min, max });
       return;
     }
     errorMsg = null;
@@ -83,11 +84,11 @@
     editing = false;
     const parsed = parseCandidate(draftText);
     if (parsed === null) {
-      errorMsg = `Enter a number (${min}–${max})`;
+      errorMsg = tr("Enter a number ({min}–{max})", { min, max });
       return;
     }
     if (parsed < min || parsed > max) {
-      errorMsg = `Value must be between ${min} and ${max}`;
+      errorMsg = tr("Value must be between {min} and {max}", { min, max });
       return;
     }
     errorMsg = null;
@@ -146,7 +147,7 @@
     <button
       type="button"
       class="step-btn"
-      aria-label="Decrease"
+      aria-label={tr("Decrease")}
       disabled={disabled || value <= min}
       onclick={() => update(value - step)}
       onpointerdown={() => startHold(-step)}
@@ -176,7 +177,7 @@
     <button
       type="button"
       class="step-btn"
-      aria-label="Increase"
+      aria-label={tr("Increase")}
       disabled={disabled || value >= max}
       onclick={() => update(value + step)}
       onpointerdown={() => startHold(step)}

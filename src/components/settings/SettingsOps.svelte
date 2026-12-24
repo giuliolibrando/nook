@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trn } from "../../lib/i18n.svelte";
   import {
     backupSettingsArchive,
     pickImportFile,
@@ -32,8 +33,8 @@
       await store.loadInventory();
       store.showToast(
         updated > 0
-          ? `Reset monitoring override on ${updated} connection${updated === 1 ? "" : "s"}`
-          : "All connections already follow the global monitoring switch",
+          ? trn(updated, "Reset monitoring override on {n} connection", "Reset monitoring override on {n} connections")
+          : tr("All connections already follow the global monitoring switch"),
       );
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -47,7 +48,7 @@
     try {
       const res = await backupSettingsArchive(null);
       lastBackupPath = res.path;
-      store.showToast(`Backed up ${res.files_count} files to ${res.path}`);
+      store.showToast(tr("Backed up {files_count} files to {path}", { files_count: res.files_count, path: res.path }));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -58,7 +59,7 @@
   async function handleRestorePick(): Promise<void> {
     busy = true;
     try {
-      const picked = await pickImportFile("Restore Settings Archive", ["zip"]);
+      const picked = await pickImportFile(tr("Restore Settings Archive"), ["zip"]);
       if (!picked) {
         busy = false;
         return;
@@ -77,25 +78,22 @@
     busy = true;
     try {
       const ok = await dialogs.confirm({
-        title: "Restore this backup?",
+        title: tr("Restore this backup?"),
         message:
-          "The connections, groups, settings and other files in the archive replace the current " +
-          "ones. The current files are first saved to an archive in the configuration folder. " +
-          "Nook must be restarted afterwards.",
+          tr("The connections, groups, settings and other files in the archive replace the current ones. The current files are first saved to an archive in the configuration folder. Nook must be restarted afterwards."),
         detail: restorePath.trim(),
-        confirmLabel: "Restore",
+        confirmLabel: tr("Restore"),
         danger: true,
       });
       if (!ok) return;
       const res = await restoreSettingsArchive(restorePath.trim());
       store.restartNotice =
-        "A backup was restored. Quit and reopen Nook to use it: until then, changes to settings " +
-        "are not saved." +
-        (res.previous_path ? ` The previous files are in ${res.previous_path}` : "");
+        tr("A backup was restored. Quit and reopen Nook to use it: until then, changes to settings are not saved.") +
+        (res.previous_path ? tr(" The previous files are in {previous_path}", { previous_path: res.previous_path }) : "");
       await store.bootstrap();
       showRestoreInput = false;
       restorePath = "";
-      store.showToast(`Restored ${res.files_count} files. Quit and reopen Nook to use them`);
+      store.showToast(tr("Restored {files_count} files. Quit and reopen Nook to use them", { files_count: res.files_count }));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -120,30 +118,30 @@
 {#if section === "monitoring"}
   <div class="sec-head">
     <div>
-      <h3>Monitoring</h3>
-      <p class="sec-sub">Remote host metrics collection</p>
+      <h3>{tr("Monitoring")}</h3>
+      <p class="sec-sub">{tr("Remote host metrics collection")}</p>
     </div>
   </div>
 
   <div class="s-card">
-    <div class="s-card-title">General</div>
+    <div class="s-card-title">{tr("General")}</div>
 
     <div class="s-row">
       <div class="s-meta">
-        <strong>Enable monitoring</strong>
-        <span>Global switch for all connections (per-connection: Advanced tab in connection settings)</span>
+        <strong>{tr("Enable monitoring")}</strong>
+        <span>{tr("Global switch for all connections (per-connection: Advanced tab in connection settings)")}</span>
       </div>
       <ToggleSwitch
         bind:checked={draft.monitoring_enabled}
-        ariaLabel="Enable monitoring"
+        ariaLabel={tr("Enable monitoring")}
         onchange={oncommit}
       />
     </div>
 
     <div class="s-row">
       <div class="s-meta">
-        <strong>Polling interval</strong>
-        <span>Seconds between metric updates</span>
+        <strong>{tr("Polling interval")}</strong>
+        <span>{tr("Seconds between metric updates")}</span>
       </div>
       <NumberStepper
         bind:value={draft.monitoring_interval_secs}
@@ -155,8 +153,8 @@
 
     <div class="s-row">
       <div class="s-meta">
-        <strong>Reset Per-Connection Overrides</strong>
-        <span>Make every connection follow the global switch. Polling intervals set per connection are kept.</span>
+        <strong>{tr("Reset Per-Connection Overrides")}</strong>
+        <span>{tr("Make every connection follow the global switch. Polling intervals set per connection are kept.")}</span>
       </div>
       <button
         type="button"
@@ -164,63 +162,60 @@
         disabled={busy}
         onclick={() => void handleResetOverrides()}
       >
-        Reset…
+        {tr("Reset…")}
       </button>
     </div>
   </div>
 
   <div class="s-card">
-    <div class="s-card-title">Visible Metrics</div>
-    <p class="s-card-desc">Select which metrics to display</p>
+    <div class="s-card-title">{tr("Visible Metrics")}</div>
+    <p class="s-card-desc">{tr("Select which metrics to display")}</p>
 
     <div class="s-row">
-      <div class="s-meta"><strong>CPU usage</strong></div>
-      <ToggleSwitch bind:checked={draft.monitoring_show_cpu} ariaLabel="CPU usage" onchange={oncommit} />
+      <div class="s-meta"><strong>{tr("CPU usage")}</strong></div>
+      <ToggleSwitch bind:checked={draft.monitoring_show_cpu} ariaLabel={tr("CPU usage")} onchange={oncommit} />
     </div>
     <div class="s-row">
-      <div class="s-meta"><strong>Memory usage</strong></div>
-      <ToggleSwitch bind:checked={draft.monitoring_show_memory} ariaLabel="Memory usage" onchange={oncommit} />
+      <div class="s-meta"><strong>{tr("Memory usage")}</strong></div>
+      <ToggleSwitch bind:checked={draft.monitoring_show_memory} ariaLabel={tr("Memory usage")} onchange={oncommit} />
     </div>
     <div class="s-row">
-      <div class="s-meta"><strong>Disk usage</strong></div>
-      <ToggleSwitch bind:checked={draft.monitoring_show_disk} ariaLabel="Disk usage" onchange={oncommit} />
+      <div class="s-meta"><strong>{tr("Disk usage")}</strong></div>
+      <ToggleSwitch bind:checked={draft.monitoring_show_disk} ariaLabel={tr("Disk usage")} onchange={oncommit} />
     </div>
     <div class="s-row">
-      <div class="s-meta"><strong>Network throughput</strong></div>
-      <ToggleSwitch bind:checked={draft.monitoring_show_network} ariaLabel="Network throughput" onchange={oncommit} />
+      <div class="s-meta"><strong>{tr("Network throughput")}</strong></div>
+      <ToggleSwitch bind:checked={draft.monitoring_show_network} ariaLabel={tr("Network throughput")} onchange={oncommit} />
     </div>
     <div class="s-row">
-      <div class="s-meta"><strong>Load average</strong></div>
-      <ToggleSwitch bind:checked={draft.monitoring_show_load} ariaLabel="Load average" onchange={oncommit} />
+      <div class="s-meta"><strong>{tr("Load average")}</strong></div>
+      <ToggleSwitch bind:checked={draft.monitoring_show_load} ariaLabel={tr("Load average")} onchange={oncommit} />
     </div>
     <div class="s-row">
       <div class="s-meta">
-        <strong>System information</strong>
-        <span>Distribution, kernel version, uptime</span>
+        <strong>{tr("System information")}</strong>
+        <span>{tr("Distribution, kernel version, uptime")}</span>
       </div>
-      <ToggleSwitch bind:checked={draft.monitoring_show_system_info} ariaLabel="System information" onchange={oncommit} />
+      <ToggleSwitch bind:checked={draft.monitoring_show_system_info} ariaLabel={tr("System information")} onchange={oncommit} />
     </div>
   </div>
 {:else}
   <div class="sec-head">
     <div>
-      <h3>Backup &amp; Restore</h3>
-      <p class="sec-sub">Export, import, or reset application settings</p>
+      <h3>{tr("Backup & Restore")}</h3>
+      <p class="sec-sub">{tr("Export, import, or reset application settings")}</p>
     </div>
   </div>
 
   <div class="s-card">
-    <div class="s-card-title">Archive</div>
+    <div class="s-card-title">{tr("Archive")}</div>
     <div class="s-row">
       <div class="s-meta">
-        <strong>Export or import connections, settings, scripts and history as a ZIP archive</strong>
+        <strong>{tr("Export or import connections, settings, scripts and history as a ZIP archive")}</strong>
         <span>
-          The archive is not encrypted and can contain secrets, such as variables and automated
-          responses: keep it in a safe place. A portable vault in the config directory is included
-          and stays encrypted. Passwords in other vaults, and vault files stored elsewhere, are not
-          included.
+          {tr("The archive is not encrypted and can contain secrets, such as variables and automated responses: keep it in a safe place. A portable vault in the config directory is included and stays encrypted. Passwords in other vaults, and vault files stored elsewhere, are not included.")}
         </span>
-        <span>Config directory: {draft.config_dir || "(default)"}</span>
+        <span>{tr("Config directory: {config_dir}", { config_dir: draft.config_dir || "(default)" })}</span>
       </div>
       <div class="archive-btns">
         <button
@@ -229,7 +224,7 @@
           disabled={busy}
           onclick={() => void handleBackup()}
         >
-          ↓ Backup Settings…
+          {tr("↓ Backup Settings…")}
         </button>
         <button
           type="button"
@@ -237,7 +232,7 @@
           disabled={busy}
           onclick={() => void handleRestorePick()}
         >
-          ↑ Restore Settings…
+          {tr("↑ Restore Settings…")}
         </button>
       </div>
     </div>
@@ -245,7 +240,7 @@
     {#if lastBackupPath}
       <div class="s-row">
         <div class="s-meta">
-          <strong>Last backup created</strong>
+          <strong>{tr("Last backup created")}</strong>
           <span class="mono-path">{lastBackupPath}</span>
         </div>
       </div>
@@ -265,21 +260,19 @@
           disabled={busy || !restorePath.trim()}
           onclick={() => void handleRestore()}
         >
-          Restore Archive
+          {tr("Restore Archive")}
         </button>
       </div>
     {/if}
   </div>
 
   <div class="danger-card">
-    <div class="danger-title">Danger Zone</div>
+    <div class="danger-title">{tr("Danger Zone")}</div>
     <div class="danger-row">
       <div class="s-meta">
-        <strong>Reset all preferences to factory defaults</strong>
+        <strong>{tr("Reset all preferences to factory defaults")}</strong>
         <span>
-          Resets appearance, terminal, logging, highlight rules, connection and network defaults,
-          monitoring, sync and keyboard shortcuts. Connections, groups, snippets, vaults with their
-          profiles, and global variables are kept. This action cannot be undone.
+          {tr("Resets appearance, terminal, logging, highlight rules, connection and network defaults, monitoring, sync and keyboard shortcuts. Connections, groups, snippets, vaults with their profiles, and global variables are kept. This action cannot be undone.")}
         </span>
       </div>
       {#if confirmReset}
@@ -290,7 +283,7 @@
             disabled={busy}
             onclick={() => (confirmReset = false)}
           >
-            Cancel
+            {tr("Cancel")}
           </button>
           <button
             type="button"
@@ -298,7 +291,7 @@
             disabled={busy}
             onclick={() => void handleFactoryReset()}
           >
-            Confirm Reset
+            {tr("Confirm Reset")}
           </button>
         </div>
       {:else}
@@ -308,7 +301,7 @@
           disabled={busy}
           onclick={() => (confirmReset = true)}
         >
-          ↻ Reset All to Defaults
+          {tr("↻ Reset All to Defaults")}
         </button>
       {/if}
     </div>

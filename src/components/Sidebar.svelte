@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trn } from "../lib/i18n.svelte";
   import { untrack } from "svelte";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
@@ -56,8 +57,8 @@
   let dragOverUngroupedId = $state<string | null>(null);
 
   const TYPE_FILTERS: { id: "active" | "proxmox" | "ssh" | "vnc_rdp"; label: string }[] = [
-    { id: "active", label: "Active Sessions" },
-    { id: "proxmox", label: "Proxmox (PVE)" },
+    { id: "active", get label() { return tr("Active Sessions"); } },
+    { id: "proxmox", get label() { return tr("Proxmox (PVE)"); } },
     { id: "ssh", label: "SSH" },
     { id: "vnc_rdp", label: "VNC / RDP" },
   ];
@@ -153,7 +154,7 @@
           <input
             bind:this={searchInput}
             type="text"
-            placeholder="Search..."
+            placeholder={tr("Search...")}
             value={searchInputValue}
             oninput={(e) => handleSearchInput(e.currentTarget.value)}
             onkeydown={(e) => {
@@ -168,7 +169,7 @@
           {#if searchInputValue}
             <button
               class="clear-btn"
-              aria-label="Clear search"
+              aria-label={tr("Clear search")}
               onclick={() => applySearchImmediate("")}
             >
               ×
@@ -178,8 +179,8 @@
 
         <button
           class={["tool-btn", store.sortMode !== "order" && "active"]}
-          title={`Sort connections (${store.sortMode})`}
-          aria-label="Sort connections"
+          title={tr("Sort connections ({sortMode})", { sortMode: store.sortMode })}
+          aria-label={tr("Sort connections")}
           onclick={() => store.cycleSortMode()}
         >
           <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -190,8 +191,8 @@
         <div class="filter-anchor">
           <button
             class={["tool-btn", (filtersActive || filterMenuOpen) && "active"]}
-            title="Filter connections"
-            aria-label="Filter connections"
+            title={tr("Filter connections")}
+            aria-label={tr("Filter connections")}
             aria-expanded={filterMenuOpen}
             onclick={(e) => {
               e.stopPropagation();
@@ -208,7 +209,7 @@
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div class="filter-popover" onclick={(e) => e.stopPropagation()}>
               <div class="fp-section">
-                <div class="fp-head">FILTER BY TYPE</div>
+                <div class="fp-head">{tr("FILTER BY TYPE")}</div>
                 <button
                   type="button"
                   class={["fp-item", !filtersActive && "checked"]}
@@ -221,7 +222,7 @@
                       </svg>
                     {/if}
                   </span>
-                  <span>All</span>
+                  <span>{tr("All")}</span>
                 </button>
 
                 {#each TYPE_FILTERS as item (item.id)}
@@ -245,7 +246,7 @@
               <div class="fp-divider"></div>
 
               <div class="fp-section">
-                <div class="fp-head">STATUS &amp; TAGS</div>
+                <div class="fp-head">{tr("STATUS & TAGS")}</div>
                 <button
                   type="button"
                   class={["fp-item", store.filterFavorites && "checked"]}
@@ -258,7 +259,7 @@
                       </svg>
                     {/if}
                   </span>
-                  <span>Favorites / Starred</span>
+                  <span>{tr("Favorites / Starred")}</span>
                 </button>
 
                 {#each availableTags.slice(0, 8) as tag (tag)}
@@ -288,14 +289,14 @@
                     filterMenuOpen = false;
                   }}
                 >
-                  Clear Filters
+                  {tr("Clear Filters")}
                 </button>
                 <button
                   type="button"
                   class="fp-reset"
                   onclick={() => store.clearAllFilters()}
                 >
-                  Reset
+                  {tr("Reset")}
                 </button>
               </div>
             </div>
@@ -324,18 +325,18 @@
         }}
       >
         {#if store.loading}
-          <div class="empty-state">Loading RustConn inventory…</div>
+          <div class="empty-state">{tr("Loading RustConn inventory…")}</div>
         {:else if store.loadError}
           <div class="empty-state error">
-            <p>Could not read RustConn config:</p>
+            <p>{tr("Could not read RustConn config:")}</p>
             <small>{store.loadError}</small>
           </div>
         {:else if tree.roots.length === 0 && tree.ungrouped.length === 0}
           <div class="empty-state">
             {#if store.searchQuery || filtersActive}
-              No matching connections.
+              {tr("No matching connections.")}
             {:else}
-              No saved connections found.
+              {tr("No saved connections found.")}
             {/if}
           </div>
         {:else}
@@ -399,23 +400,23 @@
                 store.selectedConnectionId = conn.id;
                 store.contextMenu = { x: e.clientX, y: e.clientY, connection: conn };
               }}
-              title={`${conn.name} (${conn.host}:${conn.port}) — Double-click to connect · Right-click for options · Drag to move`}
+              title={`${conn.name} (${conn.host}:${conn.port}) — ${tr("Double-click to connect · Right-click for options · Drag to move")}`}
             >
               <span class="row-icon">
                 <ConnectionIcon {conn} />
               </span>
               <span class="label">{conn.name}</span>
               {#if conn.is_pinned}
-                <span class="fav-star" title="Favorite">★</span>
+                <span class="fav-star" title={tr("Favorite")}>★</span>
               {/if}
               {#if activeIds.has(conn.id)}
-                <span class="live-dot" title="Connected"></span>
+                <span class="live-dot" title={tr("Connected")}></span>
               {:else if store.onlineCheckMap[conn.id] === "online"}
-                <span class="online-ring-dot" title="Reachable (not connected)"></span>
+                <span class="online-ring-dot" title={tr("Reachable (not connected)")}></span>
               {:else if store.onlineCheckMap[conn.id] === "offline"}
-                <span class="offline-dot" title="Offline"></span>
+                <span class="offline-dot" title={tr("Offline")}></span>
               {:else if store.onlineCheckMap[conn.id] === "checking"}
-                <span class="checking-dot" title="Checking…"></span>
+                <span class="checking-dot" title={tr("Checking…")}></span>
               {/if}
             </button>
           {/each}
@@ -423,12 +424,12 @@
       </div>
 
       <footer class="sidebar-footer" title={store.configDir}>
-        <span>{store.connections.length} hosts · {store.groups.length} groups</span>
+        <span>{trn(store.connections.length, "{n} host", "{n} hosts")} · {trn(store.groups.length, "{n} group", "{n} groups")}</span>
         <div class="footer-btns">
           <button
             class="footer-btn"
-            title={store.withShortcut("New Connection", "win.new-connection")}
-            aria-label="New Connection"
+            title={store.withShortcut(tr("New Connection"), "win.new-connection")}
+            aria-label={tr("New Connection")}
             onclick={() => store.openNewConnectionModal()}
           >
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -437,8 +438,8 @@
           </button>
           <button
             class="footer-btn"
-            title="New Group"
-            aria-label="New Group"
+            title={tr("New Group")}
+            aria-label={tr("New Group")}
             onclick={() => store.openGroupModal()}
           >
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
@@ -447,8 +448,8 @@
           </button>
           <button
             class="footer-btn"
-            title="Reload RustConn config"
-            aria-label="Reload RustConn config"
+            title={tr("Reload RustConn config")}
+            aria-label={tr("Reload RustConn config")}
             onclick={() => void store.loadInventory()}
           >
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { protocolLabel } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
 
@@ -30,58 +31,58 @@
     const actions: PaletteItem[] = [
       {
         id: "cmd-local",
-        label: "Open Local Shell",
-        detail: "Start a new local interactive terminal tab",
-        badge: "Action",
+        label: tr("Open Local Shell"),
+        detail: tr("Start a new local interactive terminal tab"),
+        badge: tr("Action"),
         run: () => void store.openLocalShell(),
       },
       {
         id: "cmd-new-conn",
-        label: "New Connection",
-        detail: "Add a saved SSH, RDP, VNC, or SFTP host",
-        badge: "Action",
+        label: tr("New Connection"),
+        detail: tr("Add a saved SSH, RDP, VNC, or SFTP host"),
+        badge: tr("Action"),
         run: () => store.openNewConnectionModal(),
       },
       {
         id: "cmd-new-group",
-        label: "New Group",
-        detail: "Create a folder to organize connections",
-        badge: "Action",
+        label: tr("New Group"),
+        detail: tr("Create a folder to organize connections"),
+        badge: tr("Action"),
         run: () => store.openGroupModal(),
       },
       {
         id: "cmd-qc",
-        label: "Quick Connect",
-        detail: "Connect immediately to user@host[:port]",
-        badge: "Action",
+        label: tr("Quick Connect"),
+        detail: tr("Connect immediately to user@host[:port]"),
+        badge: tr("Action"),
         run: () => (store.quickConnectOpen = true),
       },
       {
         id: "cmd-import",
-        label: "Import from ~/.ssh/config",
-        detail: "Preview and import OpenSSH hosts",
-        badge: "Action",
+        label: tr("Import from ~/.ssh/config"),
+        detail: tr("Preview and import OpenSSH hosts"),
+        badge: tr("Action"),
         run: () => (store.importModalOpen = true),
       },
       {
         id: "cmd-settings",
-        label: "Open Settings",
-        detail: "Configure terminal font, cursor, and network",
-        badge: "Action",
+        label: tr("Open Settings"),
+        detail: tr("Configure terminal font, cursor, and network"),
+        badge: tr("Action"),
         run: () => store.openSettingsTab(),
       },
       {
         id: "cmd-split-r",
-        label: "Toggle Split Right",
-        detail: "Show two panes side by side",
-        badge: "Layout",
+        label: tr("Toggle Split Right"),
+        detail: tr("Show two panes side by side"),
+        badge: tr("Layout"),
         run: () => store.toggleSplit("right"),
       },
       {
         id: "cmd-split-d",
-        label: "Toggle Split Down",
-        detail: "Stack two panes vertically",
-        badge: "Layout",
+        label: tr("Toggle Split Down"),
+        detail: tr("Stack two panes vertically"),
+        badge: tr("Layout"),
         run: () => store.toggleSplit("down"),
       },
     ];
@@ -99,9 +100,9 @@
     for (const s of store.snippets) {
       list.push({
         id: `snip-${s.id}`,
-        label: `Run Snippet: ${s.name}`,
+        label: tr("Run Snippet: {name}", { name: s.name }),
         detail: s.command,
-        badge: "Snippet",
+        badge: tr("Snippet"),
         run: () => void store.runSnippetInActiveTerminal(s, true),
       });
     }
@@ -153,7 +154,7 @@
       <input
         bind:this={inputEl}
         type="text"
-        placeholder="Type a host, snippet, or command…"
+        placeholder={tr("Type a host, snippet, or command…")}
         bind:value={query}
         oninput={() => (selectedIdx = 0)}
         onkeydown={handleKeydown}
@@ -161,7 +162,7 @@
 
       <div class="results">
         {#if items.length === 0}
-          <div class="empty">No matching commands or hosts.</div>
+          <div class="empty">{tr("No matching commands or hosts.")}</div>
         {:else}
           {#each items as item, idx (item.id)}
             <button

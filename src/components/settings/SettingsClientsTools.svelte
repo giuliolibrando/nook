@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trBackend } from "../../lib/i18n.svelte";
   import { onMount } from "svelte";
   import { detectClientsTools } from "../../lib/api";
   import { store } from "../../lib/stores.svelte";
@@ -32,9 +33,9 @@
   async function copyHint(text: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
-      store.showToast("Install command copied");
+      store.showToast(tr("Install command copied"));
     } catch {
-      store.showToast("Unable to copy to clipboard", "error");
+      store.showToast(tr("Unable to copy to clipboard"), "error");
     }
   }
 </script>
@@ -42,21 +43,21 @@
 {#if embedded}
   <div class="sub-head">
     <div>
-      <h4>Clients &amp; Tools</h4>
-      <p class="sec-sub">Detected local binaries, remote clients, and CLI tools</p>
+      <h4>{tr("Clients & Tools")}</h4>
+      <p class="sec-sub">{tr("Detected local binaries, remote clients, and CLI tools")}</p>
     </div>
     <button type="button" class="s-btn-subtle" disabled={loading} onclick={() => void refresh()}>
-      {loading ? "Scanning…" : "↻ Rescan"}
+      {loading ? tr("Scanning…") : tr("↻ Rescan")}
     </button>
   </div>
 {:else}
   <div class="sec-head">
     <div>
-      <h3>Clients &amp; Tools</h3>
-      <p class="sec-sub">Manage external binaries, remote clients, and CLI tools</p>
+      <h3>{tr("Clients & Tools")}</h3>
+      <p class="sec-sub">{tr("Manage external binaries, remote clients, and CLI tools")}</p>
     </div>
     <button type="button" class="s-btn-subtle" disabled={loading} onclick={() => void refresh()}>
-      {loading ? "Scanning…" : "↻ Rescan"}
+      {loading ? tr("Scanning…") : tr("↻ Rescan")}
     </button>
   </div>
 {/if}
@@ -64,8 +65,8 @@
 {#if activeHintTool}
   <div class="hint-banner">
     <div class="hint-text">
-      <strong>Install {activeHintTool.label}</strong>
-      <code>{activeHintTool.install_hint ?? "Install via your system package manager"}</code>
+      <strong>{tr("Install {label}", { label: activeHintTool.label })}</strong>
+      <code>{(activeHintTool.install_hint && trBackend(activeHintTool.install_hint)) ?? tr("Install via your system package manager")}</code>
     </div>
     <div class="hint-actions">
       {#if activeHintTool.install_hint}
@@ -74,11 +75,11 @@
           class="s-btn-subtle"
           onclick={() => void copyHint(activeHintTool?.install_hint ?? "")}
         >
-          Copy
+          {tr("Copy")}
         </button>
       {/if}
       <button type="button" class="s-btn-subtle" onclick={() => (activeHintTool = null)}>
-        Dismiss
+        {tr("Dismiss")}
       </button>
     </div>
   </div>
@@ -86,20 +87,20 @@
 
 {#if loading && !data}
   <div class="s-card">
-    <div class="s-empty">Scanning system binaries and CLI tools…</div>
+    <div class="s-empty">{tr("Scanning system binaries and CLI tools…")}</div>
   </div>
 {:else if data}
   <div class="s-card">
-    <div class="s-card-title">Core Clients</div>
+    <div class="s-card-title">{tr("Core Clients")}</div>
     {#each data.core_clients as tool (tool.id)}
       <div class="tool-row">
         <span class={["tool-mark", tool.installed ? "ok" : "missing"]}>
           {tool.installed ? "✓" : "×"}
         </span>
         <div class="s-meta">
-          <strong>{tool.label}</strong>
+          <strong>{trBackend(tool.label)}</strong>
           <span class={tool.path ? "mono-sub" : ""}>
-            {tool.installed ? (tool.path ?? "Installed") : "Not installed"}
+            {tool.installed ? (tool.path ?? tr("Installed")) : tr("Not installed")}
           </span>
         </div>
         <div class="tool-badges">
@@ -114,7 +115,7 @@
               class="s-btn-subtle"
               onclick={() => (activeHintTool = tool)}
             >
-              Install…
+              {tr("Install…")}
             </button>
           {/if}
         </div>
@@ -123,16 +124,16 @@
   </div>
 
   <div class="s-card">
-    <div class="s-card-title">Container Orchestration</div>
+    <div class="s-card-title">{tr("Container Orchestration")}</div>
     {#each data.container_clients as tool (tool.id)}
       <div class="tool-row">
         <span class={["tool-mark", tool.installed ? "ok" : "missing"]}>
           {tool.installed ? "✓" : "×"}
         </span>
         <div class="s-meta">
-          <strong>{tool.label}</strong>
+          <strong>{trBackend(tool.label)}</strong>
           <span class={tool.path ? "mono-sub" : ""}>
-            {tool.installed ? (tool.path ?? "Installed") : "Not installed"}
+            {tool.installed ? (tool.path ?? tr("Installed")) : tr("Not installed")}
           </span>
         </div>
         <div class="tool-badges">
@@ -147,7 +148,7 @@
               class="s-btn-subtle"
               onclick={() => (activeHintTool = tool)}
             >
-              Install…
+              {tr("Install…")}
             </button>
           {/if}
         </div>

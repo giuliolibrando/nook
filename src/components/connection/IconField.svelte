@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   import { resolveFaClass } from "../../lib/iconCatalog";
   import IconPicker from "./IconPicker.svelte";
 
@@ -40,8 +41,8 @@
     <input
       type="text"
       class="icon-bare-input"
-      aria-label="Icon"
-      placeholder="Emoji or icon name"
+      aria-label={tr("Icon")}
+      placeholder={tr("Emoji or icon name")}
       value={value ?? ""}
       oninput={(e) => (value = e.currentTarget.value)}
     />
@@ -49,8 +50,8 @@
       <button
         type="button"
         class="icon-clear-btn"
-        title="Clear icon"
-        aria-label="Clear icon"
+        title={tr("Clear icon")}
+        aria-label={tr("Clear icon")}
         onclick={() => (value = null)}
       >
         ×
@@ -60,8 +61,8 @@
   <button
     type="button"
     class={["cm-ico-btn", pickerOpen && "active"]}
-    title="Choose icon"
-    aria-label="Choose icon"
+    title={tr("Choose icon")}
+    aria-label={tr("Choose icon")}
     onclick={() => (pickerOpen = !pickerOpen)}
   >
     <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4">

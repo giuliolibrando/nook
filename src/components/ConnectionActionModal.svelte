@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rich, tr } from "../lib/i18n.svelte";
   import { getSshAgentInfo, readConnectionSessionLogs } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import type { AvailableKeyFileDto, SessionLogsDto } from "../lib/types";
@@ -180,103 +181,103 @@
     >
       {#if modal.kind === "rename"}
         <header class="dlg-head">
-          <h3>Rename Connection</h3>
+          <h3>{tr("Rename Connection")}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <form onsubmit={submitRename} class="dlg-body">
           <label class="fld">
-            <span>New name</span>
+            <span>{tr("New name")}</span>
             <input type="text" bind:value={renameValue} required />
           </label>
           <footer class="dlg-foot">
-            <button type="button" class="btn-sec" onclick={close}>Cancel</button>
+            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
             <button type="submit" class="btn-pri" disabled={busy || !renameValue.trim()}>
-              {busy ? "Renaming…" : "Rename"}
+              {busy ? tr("Renaming…") : tr("Rename")}
             </button>
           </footer>
         </form>
       {:else if modal.kind === "move"}
         <header class="dlg-head">
-          <h3>Move "{conn.name}" to Group</h3>
+          <h3>{tr("Move \"{name}\" to Group", { name: conn.name })}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <form onsubmit={submitMove} class="dlg-body">
           <label class="fld">
-            <span>Destination group</span>
+            <span>{tr("Destination group")}</span>
             <select bind:value={targetGroupId}>
-              <option value="">(Root — Ungrouped)</option>
+              <option value="">{tr("(Root — Ungrouped)")}</option>
               {#each store.groups as g (g.id)}
                 <option value={g.id}>{g.name}</option>
               {/each}
             </select>
           </label>
           <footer class="dlg-foot">
-            <button type="button" class="btn-sec" onclick={close}>Cancel</button>
+            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
             <button type="submit" class="btn-pri" disabled={busy}>
-              {busy ? "Moving…" : "Move"}
+              {busy ? tr("Moving…") : tr("Move")}
             </button>
           </footer>
         </form>
       {:else if modal.kind === "duplicate_range"}
         <header class="dlg-head">
-          <h3>Duplicate as Range</h3>
+          <h3>{tr("Duplicate as Range")}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <form onsubmit={submitRange} class="dlg-body">
-          <p class="hint">Use <code>{"{n}"}</code> where the sequence number should appear.</p>
+          <p class="hint">{#each rich("Use <1>{placeholder}</1> where the sequence number should appear.", { placeholder: "{n}" }) as part}{#if part.tag === 1}<code>{part.text}</code>{:else}{part.text}{/if}{/each}</p>
           <label class="fld">
-            <span>Name template</span>
+            <span>{tr("Name template")}</span>
             <input type="text" bind:value={rangeNameTpl} placeholder="web-{`{n}`}" required />
           </label>
           <label class="fld">
-            <span>Host template</span>
+            <span>{tr("Host template")}</span>
             <input type="text" bind:value={rangeHostTpl} placeholder="10.0.1.{`{n}`}" required />
           </label>
           <div class="two-col">
             <label class="fld">
-              <span>Start</span>
+              <span>{tr("Start")}</span>
               <input type="number" min="0" max="9999" bind:value={rangeStart} required />
             </label>
             <label class="fld">
-              <span>End</span>
+              <span>{tr("End")}</span>
               <input type="number" min="0" max="9999" bind:value={rangeEnd} required />
             </label>
           </div>
           <footer class="dlg-foot">
-            <button type="button" class="btn-sec" onclick={close}>Cancel</button>
+            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
             <button type="submit" class="btn-pri" disabled={busy || rangeStart > rangeEnd}>
-              {busy ? "Creating…" : `Create ${Math.max(0, rangeEnd - rangeStart + 1)} Hosts`}
+              {busy ? tr("Creating…") : tr("Create {count} Hosts", { count: Math.max(0, rangeEnd - rangeStart + 1) })}
             </button>
           </footer>
         </form>
       {:else if modal.kind === "edit_remote_file"}
         <header class="dlg-head">
-          <h3>Edit Remote File — {conn.name}</h3>
+          <h3>{tr("Edit Remote File — {name}", { name: conn.name })}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <form onsubmit={submitEditRemote} class="dlg-body">
-          <p class="hint">Opens the remote file interactively with <code>$EDITOR</code> (fallback: <code>nano</code>).</p>
+          <p class="hint">{#each rich("Opens the remote file interactively with <1>$EDITOR</1> (fallback: <2>nano</2>).") as part}{#if part.tag === 1}<code>{part.text}</code>{:else if part.tag === 2}<code>{part.text}</code>{:else}{part.text}{/if}{/each}</p>
           <label class="fld">
-            <span>Remote file path</span>
+            <span>{tr("Remote file path")}</span>
             <input type="text" bind:value={remoteFilePath} placeholder="/etc/nginx/nginx.conf" required />
           </label>
           <footer class="dlg-foot">
-            <button type="button" class="btn-sec" onclick={close}>Cancel</button>
+            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
             <button type="submit" class="btn-pri" disabled={busy || !remoteFilePath.trim()}>
-              {busy ? "Opening…" : "Open in Terminal"}
+              {busy ? tr("Opening…") : tr("Open in Terminal")}
             </button>
           </footer>
         </form>
       {:else if modal.kind === "setup_key_auth"}
         <header class="dlg-head">
-          <h3>Set Up Key Authentication — {conn.name}</h3>
+          <h3>{tr("Set Up Key Authentication — {name}", { name: conn.name })}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <form onsubmit={submitKeySetup} class="dlg-body">
-          <p class="hint">Installs your SSH public key on <code>{conn.host}</code> using <code>ssh-copy-id</code>.</p>
+          <p class="hint">{#each rich("Installs your SSH public key on <1>{host}</1> using <2>ssh-copy-id</2>.", { host: conn.host }) as part}{#if part.tag === 1}<code>{part.text}</code>{:else if part.tag === 2}<code>{part.text}</code>{:else}{part.text}{/if}{/each}</p>
           {#if availableKeys.length > 0}
             <label class="fld">
-              <span>Detected key in ~/.ssh/</span>
+              <span>{tr("Detected key in ~/.ssh/")}</span>
               <select bind:value={selectedKeyPath}>
                 {#each availableKeys as k (k.path)}
                   <option value={k.path}>{k.name} ({k.path})</option>
@@ -285,31 +286,31 @@
             </label>
           {/if}
           <label class="fld">
-            <span>Key file path</span>
+            <span>{tr("Key file path")}</span>
             <input type="text" bind:value={selectedKeyPath} placeholder="~/.ssh/id_ed25519" required />
           </label>
           <footer class="dlg-foot">
-            <button type="button" class="btn-sec" onclick={close}>Cancel</button>
+            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
             <button type="submit" class="btn-pri" disabled={busy || !selectedKeyPath.trim()}>
-              {busy ? "Launching…" : "Run ssh-copy-id"}
+              {busy ? tr("Launching…") : tr("Run ssh-copy-id")}
             </button>
           </footer>
         </form>
       {:else if modal.kind === "execute_snippet"}
         <header class="dlg-head">
-          <h3>Execute Snippet on {conn.name}</h3>
+          <h3>{tr("Execute Snippet on {name}", { name: conn.name })}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <div class="dlg-body">
           <input
             type="text"
             class="search-inp"
-            placeholder="Filter snippets…"
+            placeholder={tr("Filter snippets…")}
             bind:value={snippetFilter}
           />
           <div class="pick-list">
             {#if filteredSnippets.length === 0}
-              <div class="empty-msg">No snippets available. Add snippets from the Snippets &amp; Scripts panel.</div>
+              <div class="empty-msg">{tr("No snippets available. Add snippets from the Snippets & Scripts panel.")}</div>
             {:else}
               {#each filteredSnippets as snip (snip.id)}
                 <button
@@ -330,42 +331,42 @@
         </div>
       {:else if modal.kind === "run_local_script"}
         <header class="dlg-head">
-          <h3>Run Local Script on {conn.name}</h3>
+          <h3>{tr("Run Local Script on {name}", { name: conn.name })}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <form onsubmit={submitLocalScript} class="dlg-body">
-          <p class="hint">Reads a local shell script and runs it over SSH on <code>{conn.host}</code>.</p>
+          <p class="hint">{#each rich("Reads a local shell script and runs it over SSH on <1>{host}</1>.", { host: conn.host }) as part}{#if part.tag === 1}<code>{part.text}</code>{:else}{part.text}{/if}{/each}</p>
           <label class="fld">
-            <span>Local script path</span>
+            <span>{tr("Local script path")}</span>
             <input type="text" bind:value={localScriptPath} placeholder="/Users/me/scripts/healthcheck.sh" required />
           </label>
           <footer class="dlg-foot">
-            <button type="button" class="btn-sec" onclick={close}>Cancel</button>
+            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
             <button type="submit" class="btn-pri" disabled={busy || !localScriptPath.trim()}>
-              {busy ? "Running…" : "Run Script"}
+              {busy ? tr("Running…") : tr("Run Script")}
             </button>
           </footer>
         </form>
       {:else if modal.kind === "session_log"}
         <header class="dlg-head">
-          <h3>Session Logs — {conn.name}</h3>
+          <h3>{tr("Session Logs — {name}", { name: conn.name })}</h3>
           <button type="button" class="x-btn" onclick={close}>×</button>
         </header>
         <div class="dlg-body">
           {#if logsLoading}
-            <div class="empty-msg">Loading session logs…</div>
+            <div class="empty-msg">{tr("Loading session logs…")}</div>
           {:else if sessionLogs}
             <div class="log-status">
-              <span>Directory: <code>{sessionLogs.log_dir}</code></span>
+              <span>{#each rich("Directory: <1>{log_dir}</1>", { log_dir: sessionLogs.log_dir }) as part}{#if part.tag === 1}<code>{part.text}</code>{:else}{part.text}{/if}{/each}</span>
               <span class={["log-badge", sessionLogs.logging_enabled && "on"]}>
-                {sessionLogs.logging_enabled ? "Logging Enabled" : "Logging Disabled"}
+                {sessionLogs.logging_enabled ? tr("Logging Enabled") : tr("Logging Disabled")}
               </span>
             </div>
             {#if sessionLogs.files.length === 0}
               <div class="empty-msg">
-                No log files found for this connection.
+                {tr("No log files found for this connection.")}
                 {#if !sessionLogs.logging_enabled}
-                  Enable Session Logging in Settings → Local Shell &amp; Logs.
+                  {tr("Enable Session Logging in Settings → Local Shell & Logs.")}
                 {/if}
               </div>
             {:else}
@@ -380,7 +381,7 @@
                   </button>
                 {/each}
               </div>
-              <pre class="log-tail">{sessionLogs.files[selectedLogIdx]?.tail || "(empty log)"}</pre>
+              <pre class="log-tail">{sessionLogs.files[selectedLogIdx]?.tail || tr("(empty log)")}</pre>
             {/if}
           {/if}
           <footer class="dlg-foot">
@@ -392,9 +393,9 @@
                 store.openSettingsTab();
               }}
             >
-              Logging Settings…
+              {tr("Logging Settings…")}
             </button>
-            <button type="button" class="btn-pri" onclick={close}>Close</button>
+            <button type="button" class="btn-pri" onclick={close}>{tr("Close")}</button>
           </footer>
         </div>
       {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatLocale, rich, tr, trBackend } from "../lib/i18n.svelte";
   import { protocolLabel } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, HistoryDto } from "../lib/types";
@@ -48,10 +49,10 @@
       const g = store.groups.find((x) => x.id === gid);
       items.push({
         id: `refresh-${gid}`,
-        title: `Refreshing: ${g?.name ?? "Dynamic folder"}`,
+        title: tr("Refreshing: {name}", { name: g?.name ?? tr("Dynamic folder") }),
         subtitle: g?.cluster
-          ? "Kubernetes Cluster · Running"
-          : g?.is_proxmox ? "Proxmox VE Discovery · Running" : "Dynamic Folder · Running",
+          ? tr("Kubernetes Cluster · Running")
+          : g?.is_proxmox ? tr("Proxmox VE Discovery · Running") : tr("Dynamic Folder · Running"),
         progress: null,
       });
     }
@@ -81,7 +82,7 @@
   function formatTime(iso: string): string {
     try {
       const d = new Date(iso);
-      return d.toLocaleString(undefined, {
+      return d.toLocaleString(formatLocale(), {
         month: "short",
         day: "numeric",
         hour: "2-digit",
@@ -95,7 +96,7 @@
   function formatClock(iso: string): string {
     try {
       const d = new Date(iso);
-      return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+      return d.toLocaleTimeString(formatLocale(), { hour: "2-digit", minute: "2-digit" });
     } catch {
       return "";
     }
@@ -123,8 +124,8 @@
 
   /** How a past session ended: its duration, or why there was none. */
   function outcome(item: HistoryDto): { text: string; failed: boolean } {
-    if (!item.ended_at) return { text: item.successful ? "" : "Not completed", failed: false };
-    if (!item.successful) return { text: item.error_message ?? "Failed", failed: true };
+    if (!item.ended_at) return { text: item.successful ? "" : tr("Not completed"), failed: false };
+    if (!item.successful) return { text: item.error_message ? trBackend(item.error_message) : tr("Failed"), failed: true };
     const secs = Math.max(
       0,
       Math.round((Date.parse(item.ended_at) - Date.parse(item.started_at)) / 1000),
@@ -136,7 +137,7 @@
           ? `${Math.floor(secs / 60)}m`
           : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
     const reason =
-      item.error_message ?? (item.exit_code ? `exit code ${item.exit_code}` : null);
+      item.error_message ?? (item.exit_code ? tr("exit code {exit_code}", { exit_code: item.exit_code }) : null);
     return { text: reason ? `${lasted} · ${reason}` : lasted, failed: false };
   }
 
@@ -150,13 +151,13 @@
 
 <div class="panel">
   <div class="panel-header">
-    <span class="panel-title">Activities</span>
+    <span class="panel-title">{tr("Activities")}</span>
     {#if store.history.length > 0 || store.activityEvents.length > 0}
-      <button class="clear-btn" onclick={() => void clearAll()} title="Clear history and notifications">
+      <button class="clear-btn" onclick={() => void clearAll()} title={tr("Clear history and notifications")}>
         <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.35">
           <path d="M3 4.5h10M6 4.5V3.1a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.5l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <span>Clear</span>
+        <span>{tr("Clear")}</span>
       </button>
     {/if}
   </div>
@@ -165,14 +166,14 @@
     <!-- 1. ACTIVE SESSIONS -->
     <section class="act-section">
       <button class="sec-head" onclick={() => (secSessions = !secSessions)}>
-        <span>Active Sessions ({liveSessions.length})</span>
+        <span>{tr("Active Sessions ({count})", { count: liveSessions.length })}</span>
         <svg class={["sec-chev", !secSessions && "closed"]} viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
           <path d="M2.8 4.2 6 7.8l3.2-3.6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
       {#if secSessions}
         {#if liveSessions.length === 0}
-          <div class="muted-note">No active sessions.</div>
+          <div class="muted-note">{tr("No active sessions.")}</div>
         {:else}
           <div class="items">
             {#each liveSessions as tab (tab.id)}
@@ -196,8 +197,8 @@
                 <div class="card-actions">
                   <button
                     class="act-ico"
-                    title="Focus session"
-                    aria-label={`Focus ${tab.title}`}
+                    title={tr("Focus session")}
+                    aria-label={tr("Focus {title}", { title: tab.title })}
                     onclick={() => store.focusTab(tab.id)}
                   >
                     <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -206,8 +207,8 @@
                   </button>
                   <button
                     class="act-ico danger"
-                    title="Close session"
-                    aria-label={`Close ${tab.title}`}
+                    title={tr("Close session")}
+                    aria-label={tr("Close {title}", { title: tab.title })}
                     onclick={() => void store.closeTab(tab.id)}
                   >
                     ×
@@ -223,14 +224,14 @@
     <!-- 2. TUNNELS & PORT FORWARDS -->
     <section class="act-section">
       <button class="sec-head" onclick={() => (secTunnels = !secTunnels)}>
-        <span>Tunnels &amp; Port Forwards ({activeTunnels.length})</span>
+        <span>{tr("Tunnels & Port Forwards ({count})", { count: activeTunnels.length })}</span>
         <svg class={["sec-chev", !secTunnels && "closed"]} viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
           <path d="M2.8 4.2 6 7.8l3.2-3.6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
       {#if secTunnels}
         {#if activeTunnels.length === 0}
-          <div class="muted-note">No active tunnels.</div>
+          <div class="muted-note">{tr("No active tunnels.")}</div>
         {:else}
           <div class="items">
             {#each activeTunnels as tab (tab.id)}
@@ -241,21 +242,21 @@
                   </svg>
                   <div class="row-text">
                     <span class="row-name">{tab.title}</span>
-                    <span class="row-sub">SSH Tunnel · <strong class="ok-txt">Active</strong></span>
+                    <span class="row-sub">{#each rich("SSH Tunnel · <1>Active</1>") as part}{#if part.tag === 1}<strong class="ok-txt">{part.text}</strong>{:else}{part.text}{/if}{/each}</span>
                   </div>
                 </button>
                 <div class="card-actions">
                   <button
                     class="act-ico"
-                    title="Inspect tunnel"
+                    title={tr("Inspect tunnel")}
                     onclick={() => store.selectTab(tab.id)}
                   >
                     ×
                   </button>
                   <button
                     class="stop-sq"
-                    title="Stop tunnel"
-                    aria-label={`Stop ${tab.title}`}
+                    title={tr("Stop tunnel")}
+                    aria-label={tr("Stop {title}", { title: tab.title })}
                     onclick={() => void store.closeTab(tab.id)}
                   ></button>
                 </div>
@@ -269,14 +270,14 @@
     <!-- 3. BACKGROUND TASKS -->
     <section class="act-section">
       <button class="sec-head" onclick={() => (secTasks = !secTasks)}>
-        <span>Background Tasks ({activeBgTasks.length})</span>
+        <span>{tr("Background Tasks ({count})", { count: activeBgTasks.length })}</span>
         <svg class={["sec-chev", !secTasks && "closed"]} viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
           <path d="M2.8 4.2 6 7.8l3.2-3.6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
       {#if secTasks}
         {#if activeBgTasks.length === 0}
-          <div class="muted-note">No background tasks running.</div>
+          <div class="muted-note">{tr("No background tasks running.")}</div>
         {:else}
           <div class="items">
             {#each activeBgTasks as task (task.id)}
@@ -306,21 +307,21 @@
     <!-- 4. RECENT HISTORY -->
     <section class="act-section">
       <button class="sec-head" onclick={() => (secHistory = !secHistory)}>
-        <span>Recent History ({store.history.length})</span>
+        <span>{tr("Recent History ({count})", { count: store.history.length })}</span>
         <svg class={["sec-chev", !secHistory && "closed"]} viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
           <path d="M2.8 4.2 6 7.8l3.2-3.6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
       {#if secHistory}
         {#if store.history.length === 0}
-          <div class="muted-note">Connections you launch will appear here.</div>
+          <div class="muted-note">{tr("Connections you launch will appear here.")}</div>
         {:else}
           <div class="history-list">
             {#each store.history as item (item.id)}
               <button
                 class="history-row"
                 onclick={() => void reconnectHistory(item)}
-                title="Click to reconnect"
+                title={tr("Click to reconnect")}
               >
                 <div class="row-text">
                   <span class="row-name">{item.connection_name}</span>
@@ -344,14 +345,14 @@
     <!-- 5. APP NOTIFICATIONS -->
     <section class="act-section">
       <button class="sec-head" onclick={() => (secAlerts = !secAlerts)}>
-        <span>App Notifications ({store.activityEvents.length})</span>
+        <span>{tr("App Notifications ({count})", { count: store.activityEvents.length })}</span>
         <svg class={["sec-chev", !secAlerts && "closed"]} viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
           <path d="M2.8 4.2 6 7.8l3.2-3.6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
       {#if secAlerts}
         {#if store.activityEvents.length === 0}
-          <div class="muted-note">No app notifications yet.</div>
+          <div class="muted-note">{tr("No app notifications yet.")}</div>
         {:else}
           <div class="alerts-card">
             {#each store.activityEvents.slice(0, 10) as evt (evt.id)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { store } from "../lib/stores.svelte";
 
@@ -44,8 +45,8 @@
 
   <button
     class="icon-btn"
-    title="Toggle Sidebar (F9)"
-    aria-label="Toggle Sidebar"
+    title={tr("Toggle Sidebar (F9)")}
+    aria-label={tr("Toggle Sidebar")}
     onclick={() => {
       if (store.settingsOpen) {
         store.settingsOpen = false;
@@ -187,25 +188,25 @@
         <span class="tab-title">{tab.title}</span>
 
         {#if tab.activityAlert}
-          <span class="activity-mark" title="Reported by the activity monitor"></span>
+          <span class="activity-mark" title={tr("Reported by the activity monitor")}></span>
         {/if}
         {#if tab.broadcast}
-          <span class="tab-badge broadcast" title="Broadcast Input enabled">BC</span>
+          <span class="tab-badge broadcast" title={tr("Broadcast Input enabled")}>BC</span>
         {/if}
         {#if tab.recording}
-          <span class="tab-badge rec" title="Recording output">●</span>
+          <span class="tab-badge rec" title={tr("Recording output")}>●</span>
         {/if}
         {#if store.shareModeOf(tab) !== "none"}
           <span
             class="tab-badge share"
-            title={store.shareModeOf(tab) === "read_write" ? "Shared (Read-Write)" : "Shared (Read-Only)"}
+            title={store.shareModeOf(tab) === "read_write" ? tr("Shared (Read-Write)") : tr("Shared (Read-Only)")}
           >
             {store.shareModeOf(tab) === "read_write" ? "RW" : "RO"}
           </span>
         {/if}
 
         {#if tab.pinned}
-          <span class="pin-mark" title="Pinned tab (right-click to unpin)">
+          <span class="pin-mark" title={tr("Pinned tab (right-click to unpin)")}>
             <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5">
               <path d="m9.8 2.5 3.7 3.7-1.6 1.6-1.1-.4-2.5 2.5.4 1.8-1.3 1.3-2.3-2.3-2.6 2.6-.7-.7 2.6-2.6-2.3-2.3 1.3-1.3 1.8.4 2.5-2.5-.4-1.1 1.6-1.6Z" stroke-linejoin="round" />
             </svg>
@@ -213,8 +214,8 @@
         {:else}
           <button
             class="tab-close"
-            title="Close Tab"
-            aria-label={`Close ${tab.title}`}
+            title={tr("Close Tab")}
+            aria-label={tr("Close {title}", { title: tab.title })}
             onclick={(e) => {
               e.stopPropagation();
               void store.closeTab(tab.id);
@@ -232,8 +233,8 @@
   <div class="tab-strip-controls">
     <button
       class="icon-btn add-tab-btn"
-      title="New Local Shell"
-      aria-label="New Local Shell"
+      title={tr("New Local Shell")}
+      aria-label={tr("New Local Shell")}
       onclick={() => void store.openLocalShell()}
     >
       <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -246,8 +247,8 @@
         <button
           type="button"
           class={["icon-btn tab-list-btn", tabMenuOpen && "active"]}
-          title={`All open tabs (${store.tabs.length})`}
-          aria-label="List all open tabs"
+          title={tr("All open tabs ({count})", { count: store.tabs.length })}
+          aria-label={tr("List all open tabs")}
           aria-expanded={tabMenuOpen}
           onclick={(e) => {
             e.stopPropagation();
@@ -296,7 +297,7 @@
                   <button
                     type="button"
                     class="tab-menu-close"
-                    aria-label={`Close ${t.title}`}
+                    aria-label={tr("Close {title}", { title: t.title })}
                     onclick={(e) => {
                       e.stopPropagation();
                       void store.closeTab(t.id);
@@ -318,8 +319,8 @@
   <div class="right-controls">
     <button
       class={["icon-btn", store.splitMode === "right" && "active"]}
-      title={store.withShortcut("Split Right", "win.split-vertical")}
-      aria-label="Split Right"
+      title={store.withShortcut(tr("Split Right"), "win.split-vertical")}
+      aria-label={tr("Split Right")}
       onclick={() => store.toggleSplit("right")}
     >
       <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -329,8 +330,8 @@
     </button>
     <button
       class={["icon-btn", store.splitMode === "down" && "active"]}
-      title={store.withShortcut("Split Down", "win.split-horizontal")}
-      aria-label="Split Down"
+      title={store.withShortcut(tr("Split Down"), "win.split-horizontal")}
+      aria-label={tr("Split Down")}
       onclick={() => store.toggleSplit("down")}
     >
       <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -343,8 +344,8 @@
       <span class="win-sep" aria-hidden="true"></span>
       <button
         class="icon-btn win-btn"
-        title="Minimize"
-        aria-label="Minimize window"
+        title={tr("Minimize")}
+        aria-label={tr("Minimize window")}
         onclick={() => void windowAction("minimize")}
       >
         <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -353,8 +354,8 @@
       </button>
       <button
         class="icon-btn win-btn"
-        title="Maximize / Restore"
-        aria-label="Maximize or restore window"
+        title={tr("Maximize / Restore")}
+        aria-label={tr("Maximize or restore window")}
         onclick={() => void windowAction("maximize")}
       >
         <svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4">
@@ -363,8 +364,8 @@
       </button>
       <button
         class="icon-btn win-btn win-close"
-        title="Close"
-        aria-label="Close window"
+        title={tr("Close")}
+        aria-label={tr("Close window")}
         onclick={() => void windowAction("close")}
       >
         <svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6">

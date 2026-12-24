@@ -1653,6 +1653,19 @@ fn reset_all_keybindings_cmd(app: tauri::AppHandle) -> Result<Vec<KeybindingGrou
     Ok(groups)
 }
 
+/// Shows the native menu in the language of the interface.
+#[tauri::command]
+fn translate_menu_cmd(
+    app: tauri::AppHandle,
+    texts: std::collections::HashMap<String, String>,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    app_menu::translate(&app, &texts).map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, texts);
+    Ok(())
+}
+
 /// Only macOS has a native menu.
 fn show_shortcuts_in_menu(app: &tauri::AppHandle, groups: &[KeybindingGroupDto]) {
     #[cfg(target_os = "macos")]
@@ -2359,6 +2372,7 @@ pub fn run() {
             remove_ssh_agent_key_cmd,
             list_keybindings_cmd,
             set_keybinding_override_cmd,
+            translate_menu_cmd,
             reset_all_keybindings_cmd,
             reset_monitoring_overrides_cmd,
             get_cloud_sync_status_cmd,

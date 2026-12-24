@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rich, tr } from "../../lib/i18n.svelte";
   import { onMount } from "svelte";
   import {
     addSshAgentKey,
@@ -143,11 +144,11 @@
       if (profileNeedsUnlock(prof.backend_type) && !prof.unlocked) {
         const unlocked = await store.promptUnlockVaultProfile(prof);
         if (unlocked) {
-          store.showToast(`"${prof.name}" connected and unlocked`);
+          store.showToast(tr("\"{name}\" connected and unlocked", { name: prof.name }));
         }
       } else {
         await store.loadVaultStatus();
-        store.showToast(`"${prof.name}" is ready`);
+        store.showToast(tr("\"{name}\" is ready", { name: prof.name }));
       }
     } finally {
       testingProfileId = null;
@@ -180,7 +181,7 @@
     agentBusy = true;
     try {
       agentInfo = await startSshAgent();
-      store.showToast("SSH agent started");
+      store.showToast(tr("SSH agent started"));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -195,7 +196,7 @@
       agentInfo = await addSshAgentKey(path);
       customKeyPath = "";
       showAddKeyInput = false;
-      store.showToast("SSH key loaded into agent");
+      store.showToast(tr("SSH key loaded into agent"));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -207,7 +208,7 @@
     agentBusy = true;
     try {
       agentInfo = await removeSshAgentKey(path);
-      store.showToast("SSH key removed from agent");
+      store.showToast(tr("SSH key removed from agent"));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -218,16 +219,16 @@
 
 <div class="sec-head">
   <div>
-    <h3>Secrets &amp; SSH Agent</h3>
-    <p class="sec-sub">Encryption, credential storage, and SSH agent configuration</p>
+    <h3>{tr("Secrets & SSH Agent")}</h3>
+    <p class="sec-sub">{tr("Encryption, credential storage, and SSH agent configuration")}</p>
   </div>
 </div>
 
 <div class="s-card">
-  <div class="s-card-title">Secret Backend</div>
+  <div class="s-card-title">{tr("Secret Backend")}</div>
 
   <div class="primary-block">
-    <strong class="primary-label">Primary Backend</strong>
+    <strong class="primary-label">{tr("Primary Backend")}</strong>
     <div class="primary-select-wrap">
       <svg class="primary-select-ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
         <circle cx="7.2" cy="7.2" r="4.6" />
@@ -235,39 +236,39 @@
       </svg>
       <select
         class="primary-select"
-        aria-label="Primary Backend"
+        aria-label={tr("Primary Backend")}
         bind:value={vaultDraft.preferred_backend}
         onchange={() => void saveVault()}
       >
         <option value="macos_keychain">macOS Keychain</option>
-        <option value="libsecret">Linux Secret Service (libsecret)</option>
-        <option value="encrypted_file">Encrypted File (local)</option>
-        <option value="portable_encrypted_file">Portable Encrypted File</option>
-        <option value="kdbx_file">KeePass (.kdbx file)</option>
+        <option value="libsecret">{tr("Linux Secret Service (libsecret)")}</option>
+        <option value="encrypted_file">{tr("Encrypted File (local)")}</option>
+        <option value="portable_encrypted_file">{tr("Portable Encrypted File")}</option>
+        <option value="kdbx_file">{tr("KeePass (.kdbx file)")}</option>
         <option value="keepassxc">KeePassXC</option>
-        <option value="bitwarden">Bitwarden CLI (bw)</option>
-        <option value="onepassword">1Password CLI (op)</option>
-        <option value="pass">pass (Unix Password Store)</option>
-        <option value="passbolt">Passbolt CLI</option>
-        <option value="proton_pass">Proton Pass CLI</option>
+        <option value="bitwarden">{tr("Bitwarden CLI (bw)")}</option>
+        <option value="onepassword">{tr("1Password CLI (op)")}</option>
+        <option value="pass">{tr("pass (Unix Password Store)")}</option>
+        <option value="passbolt">{tr("Passbolt CLI")}</option>
+        <option value="proton_pass">{tr("Proton Pass CLI")}</option>
       </select>
       <svg class="primary-select-chev" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6">
         <path d="M2.8 4.4 6 7.6l3.2-3.2" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </div>
     <p class="primary-desc">
-      Choose the default secure storage for your secrets, SSH keys, and credentials.
+      {tr("Choose the default secure storage for your secrets, SSH keys, and credentials.")}
     </p>
   </div>
 
   <div class="s-row">
     <div class="s-meta">
-      <strong>Also read from encrypted file</strong>
-      <span>Look for passwords in fallback stores if the primary backend has no match</span>
+      <strong>{tr("Also read from encrypted file")}</strong>
+      <span>{tr("Look for passwords in fallback stores if the primary backend has no match")}</span>
     </div>
     <ToggleSwitch
       bind:checked={vaultDraft.enable_fallback}
-      ariaLabel="Enable fallback chain"
+      ariaLabel={tr("Enable fallback chain")}
       onchange={() => void saveVault()}
     />
   </div>
@@ -275,8 +276,8 @@
   {#if vaultDraft.preferred_backend === "kdbx_file" || vaultDraft.preferred_backend === "keepassxc"}
     <div class="s-row">
       <div class="s-meta">
-        <strong>KeePass database (.kdbx)</strong>
-        <span>Absolute path to your KDBX database file</span>
+        <strong>{tr("KeePass database (.kdbx)")}</strong>
+        <span>{tr("Absolute path to your KDBX database file")}</span>
       </div>
       <input
         type="text"
@@ -290,8 +291,8 @@
   {:else if vaultDraft.preferred_backend === "bitwarden"}
     <div class="s-row">
       <div class="s-meta">
-        <strong>Bitwarden server URL</strong>
-        <span>Leave empty for bitwarden.com or enter your self-hosted URL</span>
+        <strong>{tr("Bitwarden server URL")}</strong>
+        <span>{tr("Leave empty for bitwarden.com or enter your self-hosted URL")}</span>
       </div>
       <input
         type="text"
@@ -305,8 +306,8 @@
   {:else if vaultDraft.preferred_backend === "pass"}
     <div class="s-row">
       <div class="s-meta">
-        <strong>Password store directory</strong>
-        <span>Defaults to ~/.password-store</span>
+        <strong>{tr("Password store directory")}</strong>
+        <span>{tr("Defaults to ~/.password-store")}</span>
       </div>
       <input
         type="text"
@@ -322,11 +323,11 @@
   {#if backendNeedsUnlock}
     <div class="s-row unlock-inline">
       <div class="s-meta">
-        <strong>Session Unlock</strong>
+        <strong>{tr("Session Unlock")}</strong>
         <span>
           {selectedBackendUnlocked
-            ? "Unlocked in memory for this Nook session"
-            : "Enter master password or token to unlock"}
+            ? tr("Unlocked in memory for this Nook session")
+            : tr("Enter master password or token to unlock")}
         </span>
       </div>
       <div class="inline-controls">
@@ -334,8 +335,8 @@
           type="password"
           class="s-input compact-input"
           placeholder={vaultDraft.preferred_backend === "onepassword"
-            ? "Service token…"
-            : "Master password…"}
+            ? tr("Service token…")
+            : tr("Master password…")}
           bind:value={unlockSecret}
           onkeydown={(e) => {
             if (e.key === "Enter") {
@@ -350,7 +351,7 @@
           disabled={unlockBusy || !unlockSecret}
           onclick={() => void handleUnlock()}
         >
-          {unlockBusy ? "…" : "Unlock"}
+          {unlockBusy ? "…" : tr("Unlock")}
         </button>
         {#if selectedBackendUnlocked}
           <button
@@ -359,7 +360,7 @@
             disabled={unlockBusy}
             onclick={() => void handleLock()}
           >
-            Lock
+            {tr("Lock")}
           </button>
         {/if}
       </div>
@@ -371,11 +372,11 @@
 <div class="s-card">
   <div class="s-row profiles-card-head">
     <div class="s-meta">
-      <strong>Backends &amp; Profiles</strong>
+      <strong>{tr("Backends & Profiles")}</strong>
       <span>
         {store.vaultStatus
-          ? `${store.vaultStatus.backend_profiles.length} configured · ${installedManagers.length} system managers detected`
-          : "Configure multiple vaults (Bitwarden, Vaultwarden, KeePass…)"}
+          ? tr("{count} configured · {detected} system managers detected", { count: store.vaultStatus.backend_profiles.length, detected: installedManagers.length })
+          : tr("Configure multiple vaults (Bitwarden, Vaultwarden, KeePass…)")}
       </span>
     </div>
     <button
@@ -383,7 +384,7 @@
       class="s-btn-primary"
       onclick={openNewProfileWizard}
     >
-      + Add Backend
+      {tr("+ Add Backend")}
     </button>
   </div>
 
@@ -391,14 +392,14 @@
     <div class="profiles-table-wrap">
       <div class="profiles-table">
         <div class="pt-head">
-          <span>Name</span>
-          <span>Type</span>
-          <span class="pt-actions-col">Actions</span>
+          <span>{tr("Name")}</span>
+          <span>{tr("Type")}</span>
+          <span class="pt-actions-col">{tr("Actions")}</span>
         </div>
 
         {#if store.vaultStatus.backend_profiles.length === 0}
           <div class="pt-empty">
-            No named backend profiles yet. Click <strong>+ Add Backend</strong> to configure one.
+            {#each rich("No named backend profiles yet. Click <1>+ Add Backend</1> to configure one.") as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
           </div>
         {:else}
           {#each store.vaultStatus.backend_profiles as prof (prof.id)}
@@ -441,7 +442,7 @@
                     <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
                       <path d="M11.2 2.6a1.6 1.6 0 0 1 2.2 2.2L5.6 12.6l-3 .8.8-3 7.8-7.8Z" />
                     </svg>
-                    <span>Edit</span>
+                    <span>{tr("Edit")}</span>
                   </button>
                   <button
                     type="button"
@@ -452,7 +453,7 @@
                     <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M3 4.5h10M6 4.5V3.1a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.5l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" />
                     </svg>
-                    <span>Delete</span>
+                    <span>{tr("Delete")}</span>
                   </button>
                   <button
                     type="button"
@@ -463,7 +464,7 @@
                     <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M3.2 8.4 6.5 11.6 12.8 4.6" />
                     </svg>
-                    <span>{testingProfileId === prof.id ? "Testing…" : "Test"}</span>
+                    <span>{testingProfileId === prof.id ? tr("Testing…") : tr("Test")}</span>
                   </button>
                 </div>
               </div>
@@ -474,16 +475,16 @@
     </div>
 
     <div class="detected-section">
-      <div class="sub-section-head">Detected System Password Managers</div>
+      <div class="sub-section-head">{tr("Detected System Password Managers")}</div>
       {#if installedManagers.length === 0}
-        <div class="detected-empty">No external CLI password managers detected on this system.</div>
+        <div class="detected-empty">{tr("No external CLI password managers detected on this system.")}</div>
       {:else}
         {#each installedManagers as mgr (mgr.id)}
           <div class="detected-row">
             <div class="detected-meta">
               <strong>{mgr.name}</strong>
             </div>
-            <span class="version-badge">{mgr.version ?? "Available"}</span>
+            <span class="version-badge">{mgr.version ?? tr("Available")}</span>
           </div>
         {/each}
       {/if}
@@ -492,29 +493,29 @@
 </div>
 
 <div class="s-card">
-  <div class="s-card-title">SSH Agent Status</div>
+  <div class="s-card-title">{tr("SSH Agent Status")}</div>
 
   <div class="s-row">
     <div class="s-meta">
-      <strong>Status</strong>
+      <strong>{tr("Status")}</strong>
     </div>
     <span class={["status-pill", agentInfo?.running && "ready"]}>
-      {agentInfo?.running ? "Running" : "Stopped"}
+      {agentInfo?.running ? tr("Running") : tr("Stopped")}
     </span>
   </div>
 
   <div class="s-row">
     <div class="s-meta">
-      <strong>Socket</strong>
+      <strong>{tr("Socket")}</strong>
     </div>
     <span class="socket-val">
-      {agentInfo?.socket_path ?? "No agent socket detected"}
+      {agentInfo?.socket_path ?? tr("No agent socket detected")}
     </span>
   </div>
 
   <div class="s-row">
     <div class="s-meta">
-      <strong>Controls</strong>
+      <strong>{tr("Controls")}</strong>
     </div>
     <div class="inline-controls">
       <button
@@ -523,12 +524,12 @@
         disabled={agentBusy || Boolean(agentInfo?.running)}
         onclick={() => void handleStartAgent()}
       >
-        {agentInfo?.running ? "Agent Running" : "▷ Start Agent"}
+        {agentInfo?.running ? tr("Agent Running") : tr("▷ Start Agent")}
       </button>
       <button
         type="button"
         class="s-btn-icon"
-        title="Refresh SSH Agent status"
+        title={tr("Refresh SSH Agent status")}
         disabled={agentBusy}
         onclick={() => void refreshAgent()}
       >
@@ -539,16 +540,16 @@
 </div>
 
 <div class="s-card">
-  <div class="s-card-title">Custom Socket</div>
+  <div class="s-card-title">{tr("Custom Socket")}</div>
   <div class="s-row">
     <div class="s-meta">
-      <strong>Custom SSH Agent Socket Path</strong>
-      <span>Used by every SSH, SFTP, and tunnel session</span>
+      <strong>{tr("Custom SSH Agent Socket Path")}</strong>
+      <span>{tr("Used by every SSH, SFTP, and tunnel session")}</span>
     </div>
     <input
       type="text"
       class="s-input"
-      placeholder="System default"
+      placeholder={tr("System default")}
       value={draft.ssh_agent_socket ?? ""}
       oninput={(e) => (draft.ssh_agent_socket = e.currentTarget.value)}
       onblur={() => {
@@ -561,13 +562,13 @@
 
 <div class="s-card">
   <div class="s-card-header-bar">
-    <div class="s-card-title">Loaded Keys</div>
+    <div class="s-card-title">{tr("Loaded Keys")}</div>
     <button
       type="button"
       class="s-btn-subtle"
       onclick={() => (showAddKeyInput = !showAddKeyInput)}
     >
-      + Add Key
+      {tr("+ Add Key")}
     </button>
   </div>
 
@@ -585,7 +586,7 @@
         disabled={agentBusy || !customKeyPath.trim()}
         onclick={() => void handleAddKey(customKeyPath)}
       >
-        Load
+        {tr("Load")}
       </button>
     </div>
   {/if}
@@ -593,8 +594,8 @@
   {#if !agentInfo || agentInfo.loaded_keys.length === 0}
     <div class="s-row">
       <div class="s-meta">
-        <strong>No keys loaded</strong>
-        <span>Add keys using ssh-add or the + button below</span>
+        <strong>{tr("No keys loaded")}</strong>
+        <span>{tr("Add keys using ssh-add or the + button below")}</span>
       </div>
     </div>
   {:else}
@@ -602,7 +603,7 @@
       <div class="s-row">
         <div class="s-meta">
           <strong>{key.comment || key.key_type}</strong>
-          <span class="mono-text">{key.key_type} {key.bits}-bit · {key.fingerprint}</span>
+          <span class="mono-text">{tr("{key_type} {bits}-bit · {fingerprint}", { key_type: key.key_type, bits: key.bits, fingerprint: key.fingerprint })}</span>
         </div>
         {#if key.comment.startsWith("/") || key.comment.startsWith("~")}
           <button
@@ -611,7 +612,7 @@
             disabled={agentBusy}
             onclick={() => void handleRemoveKey(key.comment)}
           >
-            Unload
+            {tr("Unload")}
           </button>
         {/if}
       </div>
@@ -620,9 +621,9 @@
 </div>
 
 <div class="s-card">
-  <div class="s-card-title">Available Key Files (found in ~/.ssh/)</div>
+  <div class="s-card-title">{tr("Available Key Files (found in ~/.ssh/)")}</div>
   {#if !agentInfo || agentInfo.available_keys.length === 0}
-    <div class="s-empty">No private key files found in ~/.ssh/</div>
+    <div class="s-empty">{tr("No private key files found in ~/.ssh/")}</div>
   {:else}
     {#each agentInfo.available_keys as keyfile (keyfile.path)}
       <div class="s-row">
@@ -633,7 +634,7 @@
         <button
           type="button"
           class="s-btn-icon"
-          title="Load key into SSH agent"
+          title={tr("Load key into SSH agent")}
           disabled={agentBusy}
           onclick={() => void handleAddKey(keyfile.path)}
         >

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trBackend } from "./lib/i18n.svelte";
   import { protocolLabel } from "./lib/protocol";
   import { onMount } from "svelte";
   import TitleBar from "./components/TitleBar.svelte";
@@ -424,7 +425,7 @@
   {#each configProblems as problem (problem)}
     <div class="config-problem" role="alert">
       <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
-      <span>{problem}</span>
+      <span>{trBackend(problem)}</span>
     </div>
   {/each}
 
@@ -499,7 +500,7 @@
             {#if store.splitMode !== "none" && paneSlot(tab.id) !== "hidden"}
               <div
                 class={["pane-bar", store.secondaryTabId && "draggable"]}
-                title={store.secondaryTabId ? "Drag header to swap panes" : undefined}
+                title={store.secondaryTabId ? tr("Drag header to swap panes") : undefined}
                 onpointerdown={(e) => {
                   const s = paneSlot(tab.id);
                   if (s === "primary" || s === "secondary") {
@@ -518,7 +519,7 @@
                   {#if paneSlot(tab.id) === "primary"}
                     <button
                       class="pane-close"
-                      title="Close Pane"
+                      title={tr("Close Pane")}
                       onclick={(e) => {
                         e.stopPropagation();
                         store.closePrimarySplitPane();
@@ -529,7 +530,7 @@
                   {:else if paneSlot(tab.id) === "secondary"}
                     <button
                       class="pane-close"
-                      title="Close Split View"
+                      title={tr("Close Split View")}
                       onclick={(e) => {
                         e.stopPropagation();
                         store.closeSplit();
@@ -589,9 +590,9 @@
           <div class="pane-bar">
             <span class="pane-title">
               <span class="pane-dot blue"></span>
-              Drag a connection
+              {tr("Drag a connection")}
             </span>
-            <button class="pane-close" title="Close Split View" onclick={() => store.closeSplit()}>
+            <button class="pane-close" title={tr("Close Split View")} onclick={() => store.closeSplit()}>
               ×
             </button>
           </div>
@@ -647,9 +648,9 @@
               </svg>
             </div>
 
-            <h3 class="es-title">Drag a connection here</h3>
+            <h3 class="es-title">{tr("Drag a connection here")}</h3>
             <p class="es-sub">
-              Select a session from the list on the left and drag it into this panel to open it.
+              {tr("Select a session from the list on the left and drag it into this panel to open it.")}
             </p>
 
             <div class="es-box">
@@ -658,7 +659,7 @@
                   <rect x="2.2" y="2.2" width="7.2" height="7.2" rx="1.4" />
                   <rect x="6.6" y="6.6" width="7.2" height="7.2" rx="1.4" fill="var(--bg-app)" />
                 </svg>
-                <span>Or double-click a connection to open it</span>
+                <span>{tr("Or double-click a connection to open it")}</span>
               </div>
               <div class="split-actions">
                 <button
@@ -672,7 +673,7 @@
                   <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
                     <path d="M9.2 1.8 3.6 8.9h4.1L6.8 14.2l5.6-7.1H8.3l.9-5.3Z" />
                   </svg>
-                  <span>Quick Connect</span>
+                  <span>{tr("Quick Connect")}</span>
                 </button>
                 <button
                   type="button"
@@ -685,7 +686,7 @@
                   <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="m3.5 5 3.2 3-3.2 3M8.2 11h4.3" />
                   </svg>
-                  <span>Local Shell</span>
+                  <span>{tr("Local Shell")}</span>
                 </button>
               </div>
             </div>

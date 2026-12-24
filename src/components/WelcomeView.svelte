@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trn } from "../lib/i18n.svelte";
   import { onMount } from "svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
   import { store } from "../lib/stores.svelte";
@@ -23,16 +24,16 @@
     const ms = Date.parse(iso);
     if (Number.isNaN(ms)) return "";
     const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-    if (diffSec < 60) return "Just now";
+    if (diffSec < 60) return tr("Just now");
     const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin}m ago`;
+    if (diffMin < 60) return tr("{diffMin}m ago", { diffMin });
     const diffHr = Math.floor(diffMin / 60);
-    if (diffHr < 24) return `${diffHr}h ago`;
+    if (diffHr < 24) return tr("{diffHr}h ago", { diffHr });
     const diffDays = Math.floor(diffHr / 24);
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 30) return `${diffDays} days ago`;
+    if (diffDays === 1) return tr("Yesterday");
+    if (diffDays < 30) return tr("{diffDays} days ago", { diffDays });
     const diffMonths = Math.floor(diffDays / 30);
-    return `${diffMonths}mo ago`;
+    return tr("{diffMonths}mo ago", { diffMonths });
   }
 
   const recentItems = $derived.by((): RecentItem[] => {
@@ -48,7 +49,7 @@
       const protoLabel = rawProto === "zerotrust" ? "CUSTOM" : rawProto.toUpperCase();
       const hostLabel = (conn?.host ?? h.host ?? "").trim();
       const subtitle = isLocal
-        ? "Local shell"
+        ? tr("Local shell")
         : hostLabel
           ? `${hostLabel} · ${protoLabel}`
           : protoLabel;
@@ -76,15 +77,15 @@
   function layoutSubtitle(layout: WorkspaceLayout, count: number): string {
     const label =
       layout === "dual_horizontal"
-        ? "Dual Horizontal Split"
+        ? tr("Dual Horizontal Split")
         : layout === "triple_horizontal"
-          ? "Triple Horizontal Split"
+          ? tr("Triple Horizontal Split")
           : layout === "grid_2x2"
-            ? "2x2 Grid Layout"
+            ? tr("2x2 Grid Layout")
             : layout === "custom"
-              ? "Custom Layout"
-              : "Split Stack Layout";
-    return `${label} · ${count} pane${count === 1 ? "" : "s"}`;
+              ? tr("Custom Layout")
+              : tr("Split Stack Layout");
+    return trn(count, "{label} · {n} pane", "{label} · {n} panes", { label });
   }
 
   function openRecent(item: RecentItem): void {
@@ -100,7 +101,7 @@
 
 <section class="welcome">
   <div class="welcome-inner">
-    <h2 class="page-heading">Welcome</h2>
+    <h2 class="page-heading">{tr("Welcome")}</h2>
 
     <div class="hero-card">
       <div class="hero-glow-left"></div>
@@ -120,7 +121,7 @@
 
         <div class="hero-copy">
           <h1>Nook</h1>
-          <p>Every server, right where it belongs.</p>
+          <p>{tr("Every server, right where it belongs.")}</p>
         </div>
       </div>
     </div>
@@ -134,21 +135,21 @@
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
           <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
         </svg>
-        <span>New Connection</span>
+        <span>{tr("New Connection")}</span>
       </button>
 
       <button type="button" class="action-btn" onclick={() => (store.quickConnectOpen = true)}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
           <path d="M8.8 2 4 8.8h4L7.2 14 12 7.2H8L8.8 2Z" />
         </svg>
-        <span>Quick Connect</span>
+        <span>{tr("Quick Connect")}</span>
       </button>
 
       <button type="button" class="action-btn" onclick={() => void store.openLocalShell()}>
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3.5 5 6.8 8 3.5 11M8.2 11h4.3" />
         </svg>
-        <span>Local Shell</span>
+        <span>{tr("Local Shell")}</span>
       </button>
 
       <button
@@ -159,20 +160,20 @@
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M8 2.8v7.2M5.2 7.6 8 10.4l2.8-2.8M3 12.6h10" />
         </svg>
-        <span>Import</span>
+        <span>{tr("Import")}</span>
       </button>
     </div>
 
     <div class="cards-grid">
       <div class="info-card">
         <div class="card-header">
-          <h3>Recent Connections</h3>
-          <p>Quickly reconnect to recently accessed hosts</p>
+          <h3>{tr("Recent Connections")}</h3>
+          <p>{tr("Quickly reconnect to recently accessed hosts")}</p>
         </div>
 
         {#if recentItems.length === 0}
           <div class="empty-card">
-            No recent connections yet. Double-click any host in Connections to get started.
+            {tr("No recent connections yet. Double-click any host in Connections to get started.")}
           </div>
         {:else}
           <div class="card-list">
@@ -212,17 +213,17 @@
 
       <div class="info-card">
         <div class="card-header">
-          <h3>Favorites</h3>
-          <p>Starred connections and workspaces</p>
+          <h3>{tr("Favorites")}</h3>
+          <p>{tr("Starred connections and workspaces")}</p>
         </div>
 
         {#if favoriteConnections.length === 0 && favoriteWorkspaces.length === 0}
           <div class="empty-card">
-            No favorites yet. Right-click a connection or workspace and add it to Favorites to pin it here.
+            {tr("No favorites yet. Right-click a connection or workspace and add it to Favorites to pin it here.")}
           </div>
         {:else}
           {#if favoriteConnections.length > 0}
-            <div class="fav-subhead">Connections</div>
+            <div class="fav-subhead">{tr("Connections")}</div>
             <div class="card-list">
               {#each favoriteConnections as conn (conn.id)}
                 <button
@@ -247,7 +248,7 @@
           {/if}
 
           {#if favoriteWorkspaces.length > 0}
-            <div class={["fav-subhead", favoriteConnections.length > 0 && "spaced"]}>Workspaces</div>
+            <div class={["fav-subhead", favoriteConnections.length > 0 && "spaced"]}>{tr("Workspaces")}</div>
             <div class="card-list">
               {#each favoriteWorkspaces as ws (ws.id)}
                 <button

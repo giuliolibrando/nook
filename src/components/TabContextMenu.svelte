@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, ConnectionDto } from "../lib/types";
 
@@ -101,7 +102,7 @@
       <svg class={["ico", tab.pinned && "accent-on"]} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
         <path d="m9.8 2.5 3.7 3.7-1.6 1.6-1.1-.4-2.5 2.5.4 1.8-1.3 1.3-2.3-2.3-2.6 2.6-.7-.7 2.6-2.6-2.3-2.3 1.3-1.3 1.8.4 2.5-2.5-.4-1.1 1.6-1.6Z" stroke-linejoin="round" />
       </svg>
-      <span class="lbl">{tab.pinned ? "Unpin Tab" : "Pin Tab"}</span>
+      <span class="lbl">{tab.pinned ? tr("Unpin Tab") : tr("Pin Tab")}</span>
     </button>
 
     <button
@@ -117,7 +118,7 @@
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
         <path d="M5.5 3h5M5.5 13h5M8 3v10" stroke-linecap="round" />
       </svg>
-      <span class="lbl">Rename Tab…</span>
+      <span class="lbl">{tr("Rename Tab…")}</span>
     </button>
 
     {#if tab.kind === "terminal"}
@@ -135,7 +136,7 @@
           <path d="M13 8a5 5 0 1 1-1.35-3.42" />
           <path d="M13 2.8v2.6h-2.6" />
         </svg>
-        <span class="lbl">Reconnect</span>
+        <span class="lbl">{tr("Reconnect")}</span>
         <span class="kbd">{store.shortcutLabel("win.reconnect-pane")}</span>
       </button>
     {/if}
@@ -153,7 +154,7 @@
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
         <path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h2.8l1.3 1.5h4.9a1.3 1.3 0 0 1 1.3 1.3v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.3Z" />
       </svg>
-      <span class="lbl">Set Group…</span>
+      <span class="lbl">{tr("Set Group…")}</span>
       {#if tab.tabGroup}
         <span class="grp-dot" style="background: {tab.tabGroup.color}"></span>
       {/if}
@@ -174,7 +175,7 @@
           <rect x="2" y="2.6" width="12" height="10.8" rx="1.6" />
           <path d="M8 2.6v10.8" />
         </svg>
-        <span class="lbl">Split Pane</span>
+        <span class="lbl">{tr("Split Pane")}</span>
         <span class="arrow">›</span>
       </button>
 
@@ -193,7 +194,7 @@
               store.splitWithTab(id, "right");
             }}
           >
-            <span class="lbl">Split Right</span>
+            <span class="lbl">{tr("Split Right")}</span>
             <span class="kbd">{store.shortcutLabel("win.split-vertical")}</span>
           </button>
 
@@ -206,13 +207,13 @@
               store.splitWithTab(id, "down");
             }}
           >
-            <span class="lbl">Split Down</span>
+            <span class="lbl">{tr("Split Down")}</span>
             <span class="kbd">{store.shortcutLabel("win.split-horizontal")}</span>
           </button>
 
           {#if otherTabs.length > 0}
             <div class="ctx-sep"></div>
-            <div class="sub-header">Split with Other Tab</div>
+            <div class="sub-header">{tr("Split with Other Tab")}</div>
             {#each otherTabs.slice(0, 6) as other (other.id)}
               <button
                 type="button"
@@ -239,7 +240,7 @@
                 store.closeSplit();
               }}
             >
-              <span class="lbl">Close Split View</span>
+              <span class="lbl">{tr("Close Split View")}</span>
             </button>
           {/if}
         </div>
@@ -264,9 +265,9 @@
         <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
         <path d="M5.4 5.4a3.7 3.7 0 0 0 0 5.2M10.6 5.4a3.7 3.7 0 0 1 0 5.2M3.4 3.4a6.5 6.5 0 0 0 0 9.2M12.6 3.4a6.5 6.5 0 0 1 0 9.2" stroke-linecap="round" />
       </svg>
-      <span class="lbl">{isWorkspace ? "Broadcast Command" : "Broadcast Input"}</span>
+      <span class="lbl">{isWorkspace ? tr("Broadcast Command") : tr("Broadcast Input")}</span>
       {#if tab.broadcast}
-        <span class="active-tag">ON</span>
+        <span class="active-tag">{tr("ON")}</span>
       {/if}
     </button>
 
@@ -285,7 +286,7 @@
         <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
           <path d="M1.8 8.5h2.7l1.6-4.1 2.4 7.2 1.8-4.1h3.9" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <span class="lbl">Activity Monitor</span>
+        <span class="lbl">{tr("Activity Monitor")}</span>
         <span class="arrow">›</span>
       </button>
 
@@ -296,9 +297,9 @@
           onmouseleave={scheduleClearSub}
         >
           {#each [
-            { id: "off", label: "Off" },
-            { id: "activity", label: "Notify on Activity" },
-            { id: "silence", label: "Notify on Silence" },
+            { id: "off", label: tr("Off") },
+            { id: "activity", label: tr("Notify on Activity") },
+            { id: "silence", label: tr("Notify on Silence") },
           ] as const as mode (mode.id)}
             <button
               type="button"
@@ -338,7 +339,7 @@
             <circle cx="12" cy="12.5" r="1.7" />
             <path d="m5.5 7.1 5-2.7M5.5 8.9l5 2.7" />
           </svg>
-          <span class="lbl">{isWorkspace ? "Share with AI" : "Share Session"}</span>
+          <span class="lbl">{isWorkspace ? tr("Share with AI") : tr("Share Session")}</span>
           <span class="arrow">›</span>
         </button>
 
@@ -361,9 +362,9 @@
                 <path d="M1.8 8s2.3-4.2 6.2-4.2S14.2 8 14.2 8s-2.3 4.2-6.2 4.2S1.8 8 1.8 8Z" />
                 <circle cx="8" cy="8" r="1.7" />
               </svg>
-              <span class="lbl">{isWorkspace ? "Share All Windows" : "Share Session"} (Read-Only)</span>
+              <span class="lbl">{isWorkspace ? tr("Share All Windows (Read-Only)") : tr("Share Session (Read-Only)")}</span>
               {#if shareMode === "read_only"}
-                <span class="active-tag">ON</span>
+                <span class="active-tag">{tr("ON")}</span>
               {/if}
             </button>
 
@@ -380,9 +381,9 @@
                 <circle cx="6" cy="5.5" r="2.2" />
                 <path d="M2.2 13a3.8 3.8 0 0 1 7.6 0M10.4 4.2a1.8 1.8 0 0 1 0 3.4M11.6 13a3.2 3.2 0 0 0-1.4-2.6" stroke-linecap="round" />
               </svg>
-              <span class="lbl">{isWorkspace ? "Share All Windows" : "Share Session"} (Read-Write)</span>
+              <span class="lbl">{isWorkspace ? tr("Share All Windows (Read-Write)") : tr("Share Session (Read-Write)")}</span>
               {#if shareMode === "read_write"}
-                <span class="active-tag">ON</span>
+                <span class="active-tag">{tr("ON")}</span>
               {/if}
             </button>
 
@@ -399,7 +400,7 @@
                 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
                   <rect x="4" y="4" width="8" height="8" rx="1.4" />
                 </svg>
-                <span class="lbl">Stop Sharing</span>
+                <span class="lbl">{tr("Stop Sharing")}</span>
               </button>
             {/if}
 
@@ -410,13 +411,13 @@
                 onclick={() => {
                   const ref = tab.sessionId ?? tab.id;
                   close();
-                  void store.copyText("session ID", ref);
+                  void store.copyText(tr("session ID"), ref);
                 }}
               >
                 <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
                   <path d="M6.6 9.4a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-1 1M9.4 6.6a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l1-1" stroke-linecap="round" />
                 </svg>
-                <span class="lbl">Copy Session ID</span>
+                <span class="lbl">{tr("Copy Session ID")}</span>
               </button>
             {/if}
 
@@ -433,7 +434,7 @@
                 <path d="M8 2.2 13 4.3v3.5c0 3-2.1 5.2-5 6.2-2.9-1-5-3.2-5-6.2V4.3L8 2.2Z" stroke-linejoin="round" />
                 <path d="m6 8.2 1.4 1.4L10.3 6.7" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
-              <span class="lbl">Manage Access…</span>
+              <span class="lbl">{tr("Manage Access…")}</span>
             </button>
           </div>
         {/if}
@@ -458,7 +459,7 @@
           <rect x="5.3" y="5.3" width="8" height="8" rx="1.4" />
           <path d="M10.7 5.3V3.8A1.3 1.3 0 0 0 9.4 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.6a1.3 1.3 0 0 0 1.3 1.3h1.5" />
         </svg>
-        <span class="lbl">Duplicate Tab</span>
+        <span class="lbl">{tr("Duplicate Tab")}</span>
         <span class="arrow">›</span>
       </button>
 
@@ -477,7 +478,7 @@
               void store.duplicateTab(target);
             }}
           >
-            <span class="lbl">Duplicate Tab</span>
+            <span class="lbl">{tr("Duplicate Tab")}</span>
           </button>
 
           <button
@@ -490,7 +491,7 @@
               if (target) store.openDuplicateWizardModal(target);
             }}
           >
-            <span class="lbl">Duplicate via Wizard…</span>
+            <span class="lbl">{tr("Duplicate via Wizard…")}</span>
           </button>
         </div>
       {/if}
@@ -513,7 +514,7 @@
             stroke-linejoin="round"
           />
         </svg>
-        <span class="lbl">Tools</span>
+        <span class="lbl">{tr("Tools")}</span>
         <span class="arrow">›</span>
       </button>
 
@@ -533,7 +534,7 @@
               if (target) void store.openSftpBrowser(target);
             }}
           >
-            <span class="lbl">Open SFTP</span>
+            <span class="lbl">{tr("Open SFTP")}</span>
           </button>
 
           <button
@@ -546,7 +547,7 @@
               if (target) store.openConnectionActionModal("edit_remote_file", target);
             }}
           >
-            <span class="lbl">Edit Remote File…</span>
+            <span class="lbl">{tr("Edit Remote File…")}</span>
           </button>
 
           <button
@@ -554,10 +555,10 @@
             class="ctx-item"
             onclick={() => {
               close();
-              store.showToast("TFTP server helper: run via Local Shell or Snippets");
+              store.showToast(tr("TFTP server helper: run via Local Shell or Snippets"));
             }}
           >
-            <span class="lbl">Start TFTP Server</span>
+            <span class="lbl">{tr("Start TFTP Server")}</span>
           </button>
         </div>
       {/if}
@@ -579,7 +580,7 @@
           <path d="M3.5 2.5h6l3 3v8h-9v-11Z" stroke-linejoin="round" />
           <path d="M5.7 7.5h4.6M5.7 10h3.2" stroke-linecap="round" />
         </svg>
-        <span class="lbl">Session &amp; Output</span>
+        <span class="lbl">{tr("Session & Output")}</span>
         <span class="arrow">›</span>
       </button>
 
@@ -598,7 +599,7 @@
               store.saveTabOutput(id);
             }}
           >
-            <span class="lbl">Save Output…</span>
+            <span class="lbl">{tr("Save Output…")}</span>
           </button>
 
           <button
@@ -610,7 +611,7 @@
               store.toggleTabRecording(id);
             }}
           >
-            <span class="lbl">{tab.recording ? "Stop Recording & Save…" : "Record Script…"}</span>
+            <span class="lbl">{tab.recording ? tr("Stop Recording & Save…") : tr("Record Script…")}</span>
             {#if tab.recording}
               <span class="rec-tag">REC</span>
             {/if}
@@ -625,7 +626,7 @@
               store.tabActionModal = { kind: "terminal_theme", tab: target };
             }}
           >
-            <span class="lbl">Terminal Theme…</span>
+            <span class="lbl">{tr("Terminal Theme…")}</span>
           </button>
         </div>
       {/if}
@@ -646,7 +647,7 @@
           <rect x="3.2" y="3.5" width="9.6" height="10.5" rx="1.4" />
           <path d="M5.8 3.5V2.6A1 1 0 0 1 6.8 1.6h2.4a1 1 0 0 1 1 1v.9" />
         </svg>
-        <span class="lbl">Copy</span>
+        <span class="lbl">{tr("Copy")}</span>
         <span class="arrow">›</span>
       </button>
 
@@ -666,7 +667,7 @@
                 void store.copyTabSelection(id);
               }}
             >
-              <span class="lbl">Copy Selection</span>
+              <span class="lbl">{tr("Copy Selection")}</span>
             </button>
           {/if}
 
@@ -677,10 +678,10 @@
               onclick={() => {
                 const host = conn.host;
                 close();
-                void store.copyText("host", host);
+                void store.copyText(tr("host"), host);
               }}
             >
-              <span class="lbl">Copy Host / IP</span>
+              <span class="lbl">{tr("Copy Host / IP")}</span>
             </button>
             <button
               type="button"
@@ -688,10 +689,10 @@
               onclick={() => {
                 const hp = `${conn.host}:${conn.port}`;
                 close();
-                void store.copyText("host:port", hp);
+                void store.copyText(tr("host:port"), hp);
               }}
             >
-              <span class="lbl">Copy Host:Port</span>
+              <span class="lbl">{tr("Copy Host:Port")}</span>
             </button>
             <button
               type="button"
@@ -702,7 +703,7 @@
                 void store.copyConnectionPassword(target);
               }}
             >
-              <span class="lbl">Copy Password</span>
+              <span class="lbl">{tr("Copy Password")}</span>
             </button>
             <button
               type="button"
@@ -713,7 +714,7 @@
                 void store.copyConnectionCommand(target);
               }}
             >
-              <span class="lbl">Copy Connection Command</span>
+              <span class="lbl">{tr("Copy Connection Command")}</span>
             </button>
           {/if}
 
@@ -723,10 +724,10 @@
             onclick={() => {
               const title = tab.title;
               close();
-              void store.copyText("tab title", title);
+              void store.copyText(tr("tab title"), title);
             }}
           >
-            <span class="lbl">Copy Tab Title</span>
+            <span class="lbl">{tr("Copy Tab Title")}</span>
           </button>
         </div>
       {/if}
@@ -750,7 +751,7 @@
         <circle cx="8" cy="8" r="2.2" />
         <path d="M8 2.3v1.3M8 12.4v1.3M2.3 8h1.3M12.4 8h1.3M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1" stroke-linecap="round" />
       </svg>
-      <span class="lbl">Edit Connection…</span>
+      <span class="lbl">{tr("Edit Connection…")}</span>
       <span class="kbd">{store.shortcutLabel("win.edit-connection")}</span>
     </button>
 
@@ -766,7 +767,7 @@
           void store.closeTabsToSide(id, "left");
         }}
       >
-        <span class="lbl">Close Tabs to the Left</span>
+        <span class="lbl">{tr("Close Tabs to the Left")}</span>
       </button>
       <button
         type="button"
@@ -778,7 +779,7 @@
           void store.closeTabsToSide(id, "right");
         }}
       >
-        <span class="lbl">Close Tabs to the Right</span>
+        <span class="lbl">{tr("Close Tabs to the Right")}</span>
       </button>
       <button
         type="button"
@@ -790,7 +791,7 @@
           void store.closeOtherTabs(id);
         }}
       >
-        <span class="lbl">Close Other Tabs</span>
+        <span class="lbl">{tr("Close Other Tabs")}</span>
       </button>
     {/if}
 
@@ -808,7 +809,7 @@
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
         <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" stroke-linecap="round" />
       </svg>
-      <span class="lbl">Close Tab</span>
+      <span class="lbl">{tr("Close Tab")}</span>
       <span class="kbd">{store.shortcutLabel("win.close-tab")}</span>
     </button>
   </div>

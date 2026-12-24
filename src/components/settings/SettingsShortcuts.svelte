@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   import { onMount } from "svelte";
   import {
     resetAllKeybindings,
@@ -49,7 +50,7 @@
     }
     try {
       store.keybindings = await setKeybindingOverride(action, accel);
-      store.showToast("Shortcut updated");
+      store.showToast(tr("Shortcut updated"));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -63,7 +64,7 @@
     }
     try {
       store.keybindings = await setKeybindingOverride(action, null);
-      store.showToast("Shortcut reset to default");
+      store.showToast(tr("Shortcut reset to default"));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -72,7 +73,7 @@
   async function resetAll(): Promise<void> {
     try {
       store.keybindings = await resetAllKeybindings();
-      store.showToast("All keybindings reset to defaults");
+      store.showToast(tr("All keybindings reset to defaults"));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -85,22 +86,22 @@
 
 <div class="sec-head">
   <div>
-    <h3>Shortcuts</h3>
-    <p class="sec-sub">Keyboard shortcuts of the app and of the sessions</p>
+    <h3>{tr("Shortcuts")}</h3>
+    <p class="sec-sub">{tr("Keyboard shortcuts of the app and of the sessions")}</p>
   </div>
 </div>
 
 <div class="s-card">
-  <div class="s-card-title">Sessions</div>
+  <div class="s-card-title">{tr("Sessions")}</div>
 
   <div class="s-row">
     <div class="s-meta">
-      <strong>Send control shortcuts to the session</strong>
-      <span>While a terminal or a remote desktop has the focus, Ctrl+F, Ctrl+P, Ctrl+N and similar keys reach the session. Turn this off to let the shortcuts below act there too.</span>
+      <strong>{tr("Send control shortcuts to the session")}</strong>
+      <span>{tr("While a terminal or a remote desktop has the focus, Ctrl+F, Ctrl+P, Ctrl+N and similar keys reach the session. Turn this off to let the shortcuts below act there too.")}</span>
     </div>
     <ToggleSwitch
       bind:checked={draft.ui_terminal_passthrough_ctrl}
-      ariaLabel="Send control shortcuts to the session"
+      ariaLabel={tr("Send control shortcuts to the session")}
       onchange={oncommit}
     />
   </div>
@@ -108,16 +109,16 @@
 
 <div class="s-card">
   <div class="s-card-header-bar">
-    <div class="s-card-title">Keybindings</div>
+    <div class="s-card-title">{tr("Keybindings")}</div>
     {#if hasAnyOverride}
       <button type="button" class="s-btn-subtle" onclick={() => void resetAll()}>
-        Reset All
+        {tr("Reset All")}
       </button>
     {/if}
   </div>
 
   {#if loading}
-    <div class="s-empty">Loading keybindings…</div>
+    <div class="s-empty">{tr("Loading keybindings…")}</div>
   {:else}
     <div class="kb-accordion-list">
       {#each store.keybindings as group (group.id)}
@@ -162,8 +163,8 @@
               {/if}
             </span>
             <span class="kb-group-text">
-              <strong>{group.label}</strong>
-              <span>{group.subtitle}</span>
+              <strong>{tr(group.label)}</strong>
+              <span>{tr(group.subtitle)}</span>
             </span>
             <svg class="kb-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
               <path d="m4.5 6.5 3.5 3.5 3.5-3.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -174,7 +175,7 @@
             <div class="kb-items">
               {#each group.items as item (item.action)}
                 <div class="kb-item">
-                  <span class="kb-item-label">{item.label}</span>
+                  <span class="kb-item-label">{tr(item.label)}</span>
                   <div class="kb-item-actions">
                     <button
                       type="button"
@@ -188,14 +189,14 @@
                       onkeydown={(e) => void handleRecordKeydown(e, item.action)}
                     >
                       {recordingAction === item.action
-                        ? "Press keys… (Esc)"
-                        : formatAccel(item.current_accel, isMac) || "Not set"}
+                        ? tr("Press keys… (Esc)")
+                        : formatAccel(item.current_accel, isMac) || tr("Not set")}
                     </button>
                     {#if item.is_overridden}
                       <button
                         type="button"
                         class="kb-reset"
-                        title="Reset to default"
+                        title={tr("Reset to default")}
                         onclick={() => void resetBinding(item.action, item.default_accel)}
                       >
                         ↺

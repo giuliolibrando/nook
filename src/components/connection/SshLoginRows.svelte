@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   import { getSshAgentInfo } from "../../lib/api";
   import type { ClusterDto } from "../../lib/types";
   import NumberStepper from "../settings/NumberStepper.svelte";
@@ -17,7 +18,7 @@
     login = $bindable(),
     password = $bindable(),
     keepsPassword,
-    hostPlaceholder = "hostname or IP",
+    hostPlaceholder = tr("hostname or IP"),
   }: Props = $props();
 
   let keyFiles = $state<string[]>([]);
@@ -30,39 +31,39 @@
 </script>
 
 <div class="cm-row line">
-  <strong>Host</strong>
+  <strong>{tr("Host")}</strong>
   <input
     type="text"
     class="cm-input grow"
-    aria-label="Host"
+    aria-label={tr("Host")}
     placeholder={hostPlaceholder}
     bind:value={login.host}
   />
-  <strong class="inner">Port</strong>
-  <NumberStepper bind:value={login.port} min={1} max={65535} ariaLabel="SSH Port" />
-  <span class="hint">SSH Port</span>
+  <strong class="inner">{tr("Port")}</strong>
+  <NumberStepper bind:value={login.port} min={1} max={65535} ariaLabel={tr("SSH Port")} />
+  <span class="hint">{tr("SSH Port")}</span>
 </div>
 <div class="cm-row line">
-  <strong>Username</strong>
+  <strong>{tr("Username")}</strong>
   <input
     type="text"
     class="cm-input grow"
-    aria-label="Username"
+    aria-label={tr("Username")}
     placeholder="username"
     value={login.username ?? ""}
     oninput={(e) => (login.username = e.currentTarget.value)}
   />
-  <select class="cm-select auth" aria-label="SSH login with" bind:value={login.auth}>
-    <option value="key">SSH Key</option>
-    <option value="password">Password</option>
-    <option value="agent">SSH Agent</option>
+  <select class="cm-select auth" aria-label={tr("SSH login with")} bind:value={login.auth}>
+    <option value="key">{tr("SSH Key")}</option>
+    <option value="password">{tr("Password")}</option>
+    <option value="agent">{tr("SSH Agent")}</option>
   </select>
   {#if login.auth === "key"}
     <input
       type="text"
       class="cm-input cred"
-      aria-label="SSH key file"
-      placeholder="default keys"
+      aria-label={tr("SSH key file")}
+      placeholder={tr("default keys")}
       list="ssh-key-files"
       value={login.key_path ?? ""}
       oninput={(e) => (login.key_path = e.currentTarget.value)}
@@ -76,7 +77,7 @@
     <input
       type="password"
       class="cm-input cred"
-      aria-label="SSH password"
+      aria-label={tr("SSH password")}
       autocomplete="off"
       placeholder={keepsPassword ? "unchanged" : "password"}
       bind:value={password}

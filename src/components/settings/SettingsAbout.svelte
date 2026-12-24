@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatLocale, tr } from "../../lib/i18n.svelte";
   import { store } from "../../lib/stores.svelte";
   import ToggleSwitch from "./ToggleSwitch.svelte";
 
@@ -8,7 +9,7 @@
 
   let { appVersion }: Props = $props();
 
-  const channelLabel = $derived(store.releaseChannel === "beta" ? "Beta" : "Stable");
+  const channelLabel = $derived(store.releaseChannel === "beta" ? tr("Beta") : tr("Stable"));
 
   const formattedLastChecked = $derived.by(() => {
     const ts = store.lastUpdateCheckAt;
@@ -21,8 +22,8 @@
       d.getDate() === now.getDate();
     const hh = String(d.getHours()).padStart(2, "0");
     const mm = String(d.getMinutes()).padStart(2, "0");
-    if (sameDay) return `Today at ${hh}:${mm}`;
-    return `${d.toLocaleDateString()} at ${hh}:${mm}`;
+    if (sameDay) return tr("Today at {hh}:{mm}", { hh, mm });
+    return tr("{date} at {hh}:{mm}", { date: d.toLocaleDateString(formatLocale()), hh, mm });
   });
 
   const changelogUrl = $derived(
@@ -34,14 +35,14 @@
 
 <div class="sec-head">
   <div>
-    <h3>About &amp; Updates</h3>
-    <p class="sec-sub">Check for updates, view release details, and project credits</p>
+    <h3>{tr("About & Updates")}</h3>
+    <p class="sec-sub">{tr("Check for updates, view release details, and project credits")}</p>
   </div>
 </div>
 
 <!-- App Update Card -->
 <div class="s-card">
-  <div class="s-card-title">App Update</div>
+  <div class="s-card-title">{tr("App Update")}</div>
 
   <div class="about-block">
     <div class="app-identity-row">
@@ -59,7 +60,7 @@
         </div>
         <div class="app-meta">
           <strong>Nook</strong>
-          <span>Version {appVersion} ({channelLabel})</span>
+          <span>{tr("Version {appVersion} ({channelLabel})", { appVersion, channelLabel })}</span>
         </div>
       </div>
 
@@ -69,7 +70,7 @@
         disabled={store.checkingUpdate}
         onclick={() => void store.checkForUpdates(false)}
       >
-        {store.checkingUpdate ? "Checking…" : "Check for Updates"}
+        {store.checkingUpdate ? tr("Checking…") : tr("Check for Updates")}
       </button>
     </div>
 
@@ -82,9 +83,9 @@
           </svg>
         </span>
         <div class="status-copy">
-          <strong>Update available: v{store.updateCheck.latest_version}</strong>
+          <strong>{tr("Update available: v{latest_version}", { latest_version: store.updateCheck.latest_version })}</strong>
           {#if formattedLastChecked}
-            <span>Last checked: {formattedLastChecked}</span>
+            <span>{tr("Last checked: {formattedLastChecked}", { formattedLastChecked })}</span>
           {/if}
         </div>
         <button
@@ -93,7 +94,7 @@
           onclick={() =>
             store.updateCheck && void store.openReleaseUrl(store.updateCheck.release_url)}
         >
-          Download Release
+          {tr("Download Release")}
         </button>
       </div>
     {:else if store.updateCheck}
@@ -105,9 +106,9 @@
           </svg>
         </span>
         <div class="status-copy">
-          <strong>Nook is up to date</strong>
+          <strong>{tr("Nook is up to date")}</strong>
           {#if formattedLastChecked}
-            <span>Last checked: {formattedLastChecked}</span>
+            <span>{tr("Last checked: {formattedLastChecked}", { formattedLastChecked })}</span>
           {/if}
         </div>
       </div>
@@ -120,7 +121,7 @@
           </svg>
         </span>
         <div class="status-copy">
-          <strong>Could not check for updates</strong>
+          <strong>{tr("Could not check for updates")}</strong>
           <span>{store.updateCheckError}</span>
         </div>
       </div>
@@ -133,23 +134,23 @@
           </svg>
         </span>
         <div class="status-copy">
-          <strong>Ready to check for updates</strong>
-          <span>Click "Check for Updates" to check GitHub Releases for a newer version</span>
+          <strong>{tr("Ready to check for updates")}</strong>
+          <span>{tr("Click \"Check for Updates\" to check GitHub Releases for a newer version")}</span>
         </div>
       </div>
     {/if}
 
     <div class="update-pref-row">
-      <span class="pref-label">Check for updates on startup</span>
+      <span class="pref-label">{tr("Check for updates on startup")}</span>
       <ToggleSwitch
         checked={store.checkUpdatesOnStartup}
-        ariaLabel="Check for updates on startup"
+        ariaLabel={tr("Check for updates on startup")}
         onchange={(val) => store.setCheckUpdatesOnStartup(val)}
       />
     </div>
 
     <div class="channel-row">
-      <label class="pref-label" for="about-release-channel">Release Channel:</label>
+      <label class="pref-label" for="about-release-channel">{tr("Release Channel:")}</label>
       <select
         id="about-release-channel"
         class="s-select channel-select"
@@ -159,8 +160,8 @@
             (e.currentTarget as HTMLSelectElement).value === "beta" ? "beta" : "stable",
           )}
       >
-        <option value="stable">Stable</option>
-        <option value="beta">Beta</option>
+        <option value="stable">{tr("Stable")}</option>
+        <option value="beta">{tr("Beta")}</option>
       </select>
     </div>
   </div>
@@ -168,14 +169,13 @@
 
 <!-- Release Notes Card -->
 <div class="s-card">
-  <div class="s-card-title">Release Notes (v{appVersion})</div>
+  <div class="s-card-title">{tr("Release Notes (v{appVersion})", { appVersion })}</div>
   <div class="about-block">
     {#if store.updateCheck?.current_notes}
       <pre class="notes-text">{store.updateCheck.current_notes}</pre>
     {:else}
       <p class="notes-hint">
-        The notes of this version are on its release page. They also appear here after a check for
-        updates.
+        {tr("The notes of this version are on its release page. They also appear here after a check for updates.")}
       </p>
     {/if}
     <div>
@@ -188,7 +188,7 @@
           <path d="M6.5 3.5H3.8A1.3 1.3 0 0 0 2.5 4.8v7.4a1.3 1.3 0 0 0 1.3 1.3h7.4a1.3 1.3 0 0 0 1.3-1.3V9.5" />
           <path d="M9.2 2.5h4.3v4.3M13.5 2.5 7.5 8.5" />
         </svg>
-        <span>View Full Changelog on GitHub</span>
+        <span>{tr("View Full Changelog on GitHub")}</span>
       </button>
     </div>
   </div>
@@ -196,14 +196,14 @@
 
 <!-- Credits Card -->
 <div class="s-card">
-  <div class="s-card-title">Credits</div>
+  <div class="s-card-title">{tr("Credits")}</div>
   <div class="about-block credits-block">
     <p class="credit-line">
-      <span class="credit-key">Development:</span>
+      <span class="credit-key">{tr("Development:")}</span>
       <strong>Giulio Librando</strong>
     </p>
     <p class="credit-line">
-      <span class="credit-key">Open Source Acknowledgements:</span>
+      <span class="credit-key">{tr("Open Source Acknowledgements:")}</span>
       <strong>RustConn, Svelte, Tauri 2</strong>
     </p>
     <div class="credits-links">
@@ -217,7 +217,7 @@
             d="M8 1.5a6.5 6.5 0 0 0-2.05 12.67c.32.06.44-.14.44-.31v-1.1c-1.8.39-2.18-.77-2.18-.77-.3-.75-.72-.95-.72-.95-.59-.4.04-.39.04-.39.65.05 1 .67 1 .67.58 1 1.52.71 1.9.54.06-.42.23-.71.41-.87-1.44-.16-2.95-.72-2.95-3.2 0-.71.25-1.29.67-1.74-.07-.17-.29-.83.06-1.72 0 0 .55-.18 1.79.66a6.2 6.2 0 0 1 3.26 0c1.24-.84 1.79-.66 1.79-.66.35.9.13 1.55.06 1.72.42.45.67 1.03.67 1.74 0 2.49-1.52 3.04-2.96 3.2.23.2.44.6.44 1.21v1.79c0 .17.12.37.45.31A6.5 6.5 0 0 0 8 1.5Z"
           />
         </svg>
-        <span>GitHub Repository</span>
+        <span>{tr("GitHub Repository")}</span>
       </button>
 
       <button
@@ -229,7 +229,7 @@
           <rect x="3" y="2" width="10" height="12" rx="1.5" />
           <path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3.2" />
         </svg>
-        <span>Documentation</span>
+        <span>{tr("Documentation")}</span>
       </button>
 
       <button
@@ -242,7 +242,7 @@
           <path d="M8 2.5v11M4.5 13.5h7M3 5.5h10" />
           <path d="m3 5.5-1.5 3.2h3L3 5.5ZM13 5.5l-1.5 3.2h3L13 5.5Z" />
         </svg>
-        <span>License (GPL 3.0)</span>
+        <span>{tr("License (GPL 3.0)")}</span>
       </button>
     </div>
   </div>

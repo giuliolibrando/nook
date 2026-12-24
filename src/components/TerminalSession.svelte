@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trBackend } from "../lib/i18n.svelte";
   import TerminalView from "./TerminalView.svelte";
   import { store } from "../lib/stores.svelte";
   import type { AppTab } from "../lib/types";
@@ -23,26 +24,26 @@
 {:else}
   <div class={["session-state", !visible && "hidden"]}>
     {#if tab.status === "exited"}
-      <strong>Could not connect to {tab.title}</strong>
+      <strong>{tr("Could not connect to {title}", { title: tab.title })}</strong>
       {#if tab.error}
-        <pre class="reason" role="alert">{tab.error}</pre>
+        <pre class="reason" role="alert">{trBackend(tab.error)}</pre>
       {/if}
       <div class="actions">
         <button type="button" class="primary" onclick={() => void store.reconnectTab(tab.id)}>
-          Retry
+          {tr("Retry")}
         </button>
         {#if connection}
           <button type="button" onclick={() => store.openEditConnectionModal(connection)}>
-            Edit Connection
+            {tr("Edit Connection")}
           </button>
         {/if}
-        <button type="button" onclick={() => void store.closeTab(tab.id, true)}>Close</button>
+        <button type="button" onclick={() => void store.closeTab(tab.id, true)}>{tr("Close")}</button>
       </div>
     {:else}
       <span class="spinner" aria-hidden="true"></span>
-      <span role="status">Connecting to {tab.title}…</span>
+      <span role="status">{tr("Connecting to {title}…", { title: tab.title })}</span>
       <div class="actions">
-        <button type="button" onclick={() => void store.closeTab(tab.id, true)}>Cancel</button>
+        <button type="button" onclick={() => void store.closeTab(tab.id, true)}>{tr("Cancel")}</button>
       </div>
     {/if}
   </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   import {
     EMOJI_CATALOG,
     FA_BRAND_CATALOG,
@@ -125,7 +126,7 @@
     <i class="fa-solid fa-magnifying-glass ip-search-ico" aria-hidden="true"></i>
     <input
       type="text"
-      placeholder="Search icons (Font Awesome, emojis)..."
+      placeholder={tr("Search icons (Font Awesome, emojis)...")}
       bind:value={query}
       oninput={() => (visibleLimit = PAGE_SIZE)}
       onkeydown={(e) => {
@@ -139,7 +140,7 @@
       <button
         type="button"
         class="ip-clear-q"
-        aria-label="Clear search"
+        aria-label={tr("Clear search")}
         onclick={() => {
           query = "";
           visibleLimit = PAGE_SIZE;
@@ -156,28 +157,28 @@
       class={["ip-tab", filter === "all" && "active"]}
       onclick={() => setFilter("all")}
     >
-      All
+      {tr("All")}
     </button>
     <button
       type="button"
       class={["ip-tab", filter === "icons" && "active"]}
       onclick={() => setFilter("icons")}
     >
-      Font Awesome
+      {tr("Font Awesome")}
     </button>
     <button
       type="button"
       class={["ip-tab", filter === "emojis" && "active"]}
       onclick={() => setFilter("emojis")}
     >
-      Emojis
+      {tr("Emojis")}
     </button>
     <button
       type="button"
       class={["ip-tab", filter === "brands" && "active"]}
       onclick={() => setFilter("brands")}
     >
-      Brands
+      {tr("Brands")}
     </button>
   </div>
 
@@ -185,16 +186,16 @@
     <div class="ip-sec-head">
       <span class="ip-sec-label">
         {filter === "emojis"
-          ? "Emojis"
+          ? tr("Emojis")
           : filter === "brands"
             ? "Font Awesome Brands"
-            : "Font Awesome / Icons"}
+            : tr("Font Awesome / Icons")}
       </span>
       <span class="ip-count">{filtered.length}</span>
     </div>
 
     {#if visibleEntries.length === 0}
-      <div class="ip-empty">No matching icons.</div>
+      <div class="ip-empty">{tr("No matching icons.")}</div>
     {:else}
       <div class="ip-grid">
         {#each visibleEntries as entry (entry.id)}
@@ -220,13 +221,13 @@
           class="ip-more-btn"
           onclick={() => (visibleLimit += PAGE_SIZE * 2)}
         >
-          Show more ({remainingCount} remaining)
+          {tr("Show more ({remainingCount} remaining)", { remainingCount })}
         </button>
       {/if}
     {/if}
 
     {#if !query.trim() && filter === "all"}
-      <div class="ip-sec-label ip-sec-sep">Recent &amp; Popular</div>
+      <div class="ip-sec-label ip-sec-sep">{tr("Recent & Popular")}</div>
       <div class="ip-grid">
         {#each recentAndPopular as entry (`pop-${entry.id}`)}
           <button

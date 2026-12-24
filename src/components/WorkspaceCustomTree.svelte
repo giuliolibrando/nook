@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { protocolLabel } from "../lib/protocol";
   import Self from "./WorkspaceCustomTree.svelte";
   import TerminalSession from "./TerminalSession.svelte";
@@ -62,7 +63,7 @@
     >
       <div
         class="ws-pane-bar"
-        title="Drag header to swap pane position"
+        title={tr("Drag header to swap pane position")}
         onpointerdown={(e) => onstartDrag(leafPane.paneId, leafPane.tab.title, e)}
       >
         <span class="ws-pane-title">
@@ -76,8 +77,8 @@
             <span
               class="ws-share-tag"
               title={leafPane.tab.shareMode === "read_write"
-                ? "Shared with the AI assistant (Read-Write)"
-                : "Shared with the AI assistant (Read-Only)"}
+                ? tr("Shared with the AI assistant (Read-Write)")
+                : tr("Shared with the AI assistant (Read-Only)")}
             >
               AI {leafPane.tab.shareMode === "read_write" ? "RW" : "RO"}
             </span>
@@ -87,8 +88,8 @@
               type="button"
               class={["ws-bc-pill", leafPane.tab.broadcast && "on"]}
               title={leafPane.tab.broadcast
-                ? "Included in Broadcast Command (click to exclude this terminal)"
-                : "Excluded from Broadcast Command (click to include)"}
+                ? tr("Included in Broadcast Command (click to exclude this terminal)")
+                : tr("Excluded from Broadcast Command (click to include)")}
               onclick={(e) => {
                 e.stopPropagation();
                 store.toggleWorkspacePaneBroadcast(workspaceTab.id, leafPane.paneId);
@@ -126,7 +127,7 @@
     </div>
   {:else}
     <div class="ws-pane empty-leaf">
-      <div class="ws-pane-placeholder">Empty pane</div>
+      <div class="ws-pane-placeholder">{tr("Empty pane")}</div>
     </div>
   {/if}
 {:else}

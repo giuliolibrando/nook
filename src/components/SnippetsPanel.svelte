@@ -1,9 +1,15 @@
 <script lang="ts">
+  import { rich, tr, trn } from "../lib/i18n.svelte";
   import { onDestroy } from "svelte";
   import { store } from "../lib/stores.svelte";
   import type { ScriptDto, SnippetDto } from "../lib/types";
 
   const DEFAULT_FOLDER = "General";
+
+  function folderLabel(folder: string): string {
+    return folder === DEFAULT_FOLDER ? tr("General") : folder;
+  }
+
   const STORAGE_KEY = "nook.snippetFolders";
   const SCRIPT_STORAGE_KEY = "nook.scriptFolders";
 
@@ -43,19 +49,19 @@
     bash: {
       label: "Bash (.sh)",
       ext: ".sh",
-      placeholder: "e.g. backup.sh",
+      get placeholder() { return tr("e.g. backup.sh"); },
       template: "#!/usr/bin/env bash\nset -euo pipefail\n\n",
     },
     python: {
       label: "Python (.py)",
       ext: ".py",
-      placeholder: "e.g. check_hosts.py",
+      get placeholder() { return tr("e.g. check_hosts.py"); },
       template: "#!/usr/bin/env python3\n\n",
     },
     ansible: {
       label: "Ansible (.yml)",
       ext: ".yml",
-      placeholder: "e.g. deploy.yml",
+      get placeholder() { return tr("e.g. deploy.yml"); },
       template:
         "---\n- name: Playbook\n  hosts: all\n  tasks:\n    - name: Ping\n      ansible.builtin.ping:\n",
     },
@@ -117,7 +123,7 @@
       case "ansible":
         return "Ansible";
       default:
-        return "Script";
+        return tr("Script");
     }
   }
 
@@ -252,30 +258,18 @@
 
   function expandScript(): void {
     store.expandedScript = {
-      get name() {
-        return scriptIdInput;
-      },
+      get name() { return scriptIdInput; },
       set name(value) {
         scriptIdInput = value;
       },
-      get content() {
-        return scriptContentInput;
-      },
+      get content() { return scriptContentInput; },
       set content(value) {
         scriptContentInput = value;
       },
-      get isNew() {
-        return editingScriptId === null;
-      },
-      get busy() {
-        return scriptBusy;
-      },
-      get placeholder() {
-        return SCRIPT_TEMPLATES[scriptTypeInput].template;
-      },
-      get namePlaceholder() {
-        return SCRIPT_TEMPLATES[scriptTypeInput].placeholder;
-      },
+      get isNew() { return editingScriptId === null; },
+      get busy() { return scriptBusy; },
+      get placeholder() { return SCRIPT_TEMPLATES[scriptTypeInput].template; },
+      get namePlaceholder() { return SCRIPT_TEMPLATES[scriptTypeInput].placeholder; },
       save: () => void saveScript(),
       cancel: closeScriptEditor,
     };
@@ -377,7 +371,7 @@
       collapsedScriptFolders = { ...collapsedScriptFolders, [trimmed]: false };
       newFolderName = "";
       folderEditorOpen = false;
-      store.showToast(`Folder "${trimmed}" created`);
+      store.showToast(tr("Folder \"{trimmed}\" created", { trimmed }));
       return;
     }
     if (!customFolders.includes(trimmed)) {
@@ -387,7 +381,7 @@
     collapsedFolders = { ...collapsedFolders, [trimmed]: false };
     newFolderName = "";
     folderEditorOpen = false;
-    store.showToast(`Folder "${trimmed}" created`);
+    store.showToast(tr("Folder \"{trimmed}\" created", { trimmed }));
   }
 
   function openFolderMenu(e: MouseEvent, folder: string): void {
@@ -426,7 +420,7 @@
       await store.persistScript({ id: sc.id, content: withScriptCategory(sc.content, nextName) });
     }
     collapsedScriptFolders = { ...collapsedScriptFolders, [nextName]: false };
-    store.showToast(`Folder renamed to "${nextName}"`);
+    store.showToast(tr("Folder renamed to \"{nextName}\"", { nextName }));
   }
 
   async function deleteScriptFolder(folder: string): Promise<void> {
@@ -439,8 +433,8 @@
     }
     store.showToast(
       targets.length > 0
-        ? `Folder "${folder}" deleted (${targets.length} script${targets.length === 1 ? "" : "s"} moved to ${DEFAULT_FOLDER})`
-        : `Folder "${folder}" deleted`,
+        ? trn(targets.length, "Folder \"{folder}\" deleted ({n} script moved to {general})", "Folder \"{folder}\" deleted ({n} scripts moved to {general})", { folder, general: folderLabel(DEFAULT_FOLDER) })
+        : tr("Folder \"{folder}\" deleted", { folder }),
     );
   }
 
@@ -481,7 +475,7 @@
       });
     }
     collapsedFolders = { ...collapsedFolders, [nextName]: false };
-    store.showToast(`Folder renamed to "${nextName}"`);
+    store.showToast(tr("Folder renamed to \"{nextName}\"", { nextName }));
   }
 
   async function deleteFolder(folder: string): Promise<void> {
@@ -510,8 +504,8 @@
     }
     store.showToast(
       targets.length > 0
-        ? `Folder "${folder}" deleted (${targets.length} snippet${targets.length === 1 ? "" : "s"} moved to ${DEFAULT_FOLDER})`
-        : `Folder "${folder}" deleted`,
+        ? trn(targets.length, "Folder \"{folder}\" deleted ({n} snippet moved to {general})", "Folder \"{folder}\" deleted ({n} snippets moved to {general})", { folder, general: folderLabel(DEFAULT_FOLDER) })
+        : tr("Folder \"{folder}\" deleted", { folder }),
     );
   }
 
@@ -554,19 +548,19 @@
 
 <div class="panel">
   <div class="panel-header">
-    <span class="panel-title">Snippets &amp; Scripts</span>
+    <span class="panel-title">{tr("Snippets & Scripts")}</span>
     <div class="header-actions">
       {#if activeTab === "scripts"}
         <button
           type="button"
           class="hdr-btn"
           onclick={() => startNewScript()}
-          title="New Script"
+          title={tr("New Script")}
         >
           <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
           </svg>
-          <span>Script</span>
+          <span>{tr("Script")}</span>
         </button>
         <button
           type="button"
@@ -576,24 +570,24 @@
             scriptEditorOpen = false;
             folderEditorOpen = !folderEditorOpen;
           }}
-          title="New Folder"
+          title={tr("New Folder")}
         >
           <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
             <path d="M2 4.3A1.2 1.2 0 0 1 3.2 3.1h3l1.3 1.3h5.3A1.2 1.2 0 0 1 14 5.6v6.2a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.3Z" />
           </svg>
-          <span>Folder</span>
+          <span>{tr("Folder")}</span>
         </button>
       {:else}
         <button
           type="button"
           class="hdr-btn"
           onclick={() => startNew()}
-          title="New Snippet"
+          title={tr("New Snippet")}
         >
           <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
           </svg>
-          <span>Snippet</span>
+          <span>{tr("Snippet")}</span>
         </button>
         <button
           type="button"
@@ -603,18 +597,18 @@
             scriptEditorOpen = false;
             folderEditorOpen = !folderEditorOpen;
           }}
-          title="New Folder"
+          title={tr("New Folder")}
         >
           <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
             <path d="M2 4.3A1.2 1.2 0 0 1 3.2 3.1h3l1.3 1.3h5.3A1.2 1.2 0 0 1 14 5.6v6.2a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.3Z" />
           </svg>
-          <span>Folder</span>
+          <span>{tr("Folder")}</span>
         </button>
       {/if}
     </div>
   </div>
 
-  <div class="tab-switch" role="tablist" aria-label="Library view">
+  <div class="tab-switch" role="tablist" aria-label={tr("Library view")}>
     <button
       type="button"
       role="tab"
@@ -626,7 +620,7 @@
         renamingFolder = null;
       }}
     >
-      Snippets <span class="tab-cnt">{store.snippets.length}</span>
+      {tr("Snippets")} <span class="tab-cnt">{store.snippets.length}</span>
     </button>
     <button
       type="button"
@@ -641,7 +635,7 @@
         void store.loadScripts();
       }}
     >
-      Scripts <span class="tab-cnt">{store.scripts.length}</span>
+      {tr("Scripts")} <span class="tab-cnt">{store.scripts.length}</span>
     </button>
   </div>
 
@@ -649,11 +643,11 @@
     <div class="search-box">
       <input
         type="text"
-        placeholder={activeTab === "scripts" ? "Filter scripts..." : "Filter snippets..."}
+        placeholder={activeTab === "scripts" ? tr("Filter scripts...") : tr("Filter snippets...")}
         bind:value={query}
       />
       {#if query}
-        <button type="button" class="clear-x" aria-label="Clear filter" onclick={() => (query = "")}>
+        <button type="button" class="clear-x" aria-label={tr("Clear filter")} onclick={() => (query = "")}>
           ×
         </button>
       {:else}
@@ -667,32 +661,32 @@
 
   {#if folderEditorOpen}
     <form class="editor folder-form" onsubmit={createFolder}>
-      <span class="field-lbl">New Folder Name</span>
+      <span class="field-lbl">{tr("New Folder Name")}</span>
       <input
         type="text"
-        placeholder="e.g. Docker & Containers"
+        placeholder={tr("e.g. Docker & Containers")}
         bind:value={newFolderName}
         required
       />
       <div class="editor-actions">
         <button type="button" class="btn-ghost" onclick={() => (folderEditorOpen = false)}>
-          Cancel
+          {tr("Cancel")}
         </button>
-        <button type="submit" class="btn-primary">Create</button>
+        <button type="submit" class="btn-primary">{tr("Create")}</button>
       </div>
     </form>
   {/if}
 
   {#if editorOpen}
     <form class="editor" onsubmit={save}>
-      <input type="text" placeholder="Snippet name" bind:value={name} required />
+      <input type="text" placeholder={tr("Snippet name")} bind:value={name} required />
 
-      <span class="field-lbl">Folder / Category</span>
+      <span class="field-lbl">{tr("Folder / Category")}</span>
       {#if creatingInlineFolder}
         <div class="inline-folder-row">
           <input
             type="text"
-            placeholder="New folder name…"
+            placeholder={tr("New folder name…")}
             bind:value={category}
           />
           <button
@@ -700,7 +694,7 @@
             class="btn-ghost sm"
             onclick={() => (creatingInlineFolder = false)}
           >
-            List
+            {tr("List")}
           </button>
         </div>
       {:else}
@@ -721,31 +715,31 @@
               }
             }}
           >
-            <option value="">Select or create folder...</option>
+            <option value="">{tr("Select or create folder...")}</option>
             {#each allFolders as f (f)}
               <option value={f}>{f}</option>
             {/each}
-            <option value="__new__">+ Create new folder…</option>
+            <option value="__new__">{tr("+ Create new folder…")}</option>
           </select>
         </div>
       {/if}
 
       <textarea
         rows="3"
-        placeholder="Command to send (e.g. docker ps -a)"
+        placeholder={tr("Command to send (e.g. docker ps -a)")}
         bind:value={command}
         required
       ></textarea>
-      <input type="text" placeholder="Description (optional)" bind:value={description} />
-      <input type="text" placeholder="Tags, separated by commas (optional)" bind:value={tagsInput} />
+      <input type="text" placeholder={tr("Description (optional)")} bind:value={description} />
+      <input type="text" placeholder={tr("Tags, separated by commas (optional)")} bind:value={tagsInput} />
       <label class="confirm-lbl">
         <input type="checkbox" bind:checked={confirmBeforeRun} />
-        Ask before running
+        {tr("Ask before running")}
       </label>
       <div class="editor-actions">
-        <button type="button" class="btn-ghost" onclick={() => (editorOpen = false)}>Cancel</button>
+        <button type="button" class="btn-ghost" onclick={() => (editorOpen = false)}>{tr("Cancel")}</button>
         <button type="submit" class="btn-primary" disabled={busy}>
-          {editingId ? "Update" : "Save"}
+          {editingId ? tr("Update") : tr("Save")}
         </button>
       </div>
     </form>
@@ -759,8 +753,8 @@
         }}
       >
         {#if !editingScriptId}
-          <span class="field-lbl">Type</span>
-          <div class="script-type-row" role="radiogroup" aria-label="Script type">
+          <span class="field-lbl">{tr("Type")}</span>
+          <div class="script-type-row" role="radiogroup" aria-label={tr("Script type")}>
             {#each (["bash", "python", "ansible"] as const) as t (t)}
               <button
                 type="button"
@@ -774,7 +768,7 @@
             {/each}
           </div>
         {/if}
-        <span class="field-lbl">Script Name</span>
+        <span class="field-lbl">{tr("Script Name")}</span>
         <input
           type="text"
           placeholder={SCRIPT_TEMPLATES[scriptTypeInput].placeholder}
@@ -782,10 +776,10 @@
           disabled={editingScriptId !== null}
           required
         />
-        <span class="field-lbl">Folder / Category (optional)</span>
+        <span class="field-lbl">{tr("Folder / Category (optional)")}</span>
         <input
           type="text"
-          placeholder="e.g. Backups & Maintenance"
+          placeholder={tr("e.g. Backups & Maintenance")}
           list="nook-script-folders"
           bind:value={scriptCategoryInput}
         />
@@ -795,12 +789,12 @@
           {/each}
         </datalist>
         <div class="source-head">
-          <span class="field-lbl">Script Source</span>
+          <span class="field-lbl">{tr("Script Source")}</span>
           <button
             type="button"
             class="mini-btn"
-            title="Expand editor"
-            aria-label="Expand editor"
+            title={tr("Expand editor")}
+            aria-label={tr("Expand editor")}
             onclick={expandScript}
           >
             <svg viewBox="0 0 16 16" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -816,10 +810,10 @@
         ></textarea>
         <div class="editor-actions">
           <button type="button" class="btn-ghost" onclick={closeScriptEditor}>
-            Cancel
+            {tr("Cancel")}
           </button>
           <button type="submit" class="btn-primary" disabled={scriptBusy}>
-            {editingScriptId ? "Update" : "Save"}
+            {editingScriptId ? tr("Update") : tr("Save")}
           </button>
         </div>
       </form>
@@ -829,9 +823,9 @@
       {#if groupedScriptFolders.length === 0}
         <div class="empty">
           {#if query}
-            No matching scripts.
+            {tr("No matching scripts.")}
           {:else}
-            No saved scripts yet. Click <strong>+ Script</strong> to create Bash (<code>.sh</code>), Python (<code>.py</code>), or Ansible (<code>.yml</code>) scripts.
+            {#each rich("No saved scripts yet. Click <1>+ Script</1> to create Bash (<2>.sh</2>), Python (<3>.py</3>), or Ansible (<4>.yml</4>) scripts.") as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else if part.tag === 2}<code>{part.text}</code>{:else if part.tag === 3}<code>{part.text}</code>{:else if part.tag === 4}<code>{part.text}</code>{:else}{part.text}{/if}{/each}
           {/if}
         </div>
       {:else}
@@ -851,7 +845,7 @@
                 <input
                   type="text"
                   class="folder-rename-input"
-                  placeholder="Folder name…"
+                  placeholder={tr("Folder name…")}
                   bind:value={renameFolderValue}
                   onblur={() => void commitRenameFolder()}
                   onkeydown={(e) => {
@@ -876,7 +870,7 @@
                 <svg class="folder-ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
                   <path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3.2l1.4 1.5h5A1.2 1.2 0 0 1 14 5.7v6.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z" />
                 </svg>
-                <span class="folder-name">{group.folder}</span>
+                <span class="folder-name">{folderLabel(group.folder)}</span>
                 <span class="folder-count">{group.items.length}</span>
               </button>
             {/if}
@@ -889,7 +883,7 @@
                     class="empty-folder-add"
                     onclick={() => startNewScript(group.folder)}
                   >
-                    + Add script to {group.folder}
+                    {tr("+ Add script to {folder}", { folder: folderLabel(group.folder) })}
                   </button>
                 {:else}
                   {#each group.items as sc (sc.id)}
@@ -901,9 +895,9 @@
                             type="button"
                             class="mini-btn run"
                             title={sc.kind === "ansible"
-                              ? "Run Ansible playbook in Local Shell"
-                              : "Run script in active terminal"}
-                            aria-label={`Run ${sc.id}`}
+                              ? tr("Run Ansible playbook in Local Shell")
+                              : tr("Run script in active terminal")}
+                            aria-label={tr("Run {id}", { id: sc.id })}
                             onclick={() => void store.runScriptInActiveTerminal(sc)}
                           >
                             <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
@@ -913,8 +907,8 @@
                           <button
                             type="button"
                             class="mini-btn"
-                            title="Edit script"
-                            aria-label={`Edit ${sc.id}`}
+                            title={tr("Edit script")}
+                            aria-label={tr("Edit {id}", { id: sc.id })}
                             onclick={() => startEditScript(sc)}
                           >
                             <svg viewBox="0 0 16 16" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
@@ -924,8 +918,8 @@
                           <button
                             type="button"
                             class="mini-btn danger"
-                            title="Delete script"
-                            aria-label={`Delete ${sc.id}`}
+                            title={tr("Delete script")}
+                            aria-label={tr("Delete {id}", { id: sc.id })}
                             onclick={() => void store.removeScript(sc.id)}
                           >
                             <svg viewBox="0 0 16 16" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
@@ -949,9 +943,9 @@
     {#if groupedFolders.length === 0}
       <div class="empty">
         {#if query}
-          No matching snippets.
+          {tr("No matching snippets.")}
         {:else}
-          No saved snippets yet. Click <strong>+ Snippet</strong> to create reusable commands for your terminals.
+          {#each rich("No saved snippets yet. Click <1>+ Snippet</1> to create reusable commands for your terminals.") as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
         {/if}
       </div>
     {:else}
@@ -971,7 +965,7 @@
               <input
                 type="text"
                 class="folder-rename-input"
-                placeholder="Folder name…"
+                placeholder={tr("Folder name…")}
                 bind:value={renameFolderValue}
                 onblur={() => void commitRenameFolder()}
                 onkeydown={(e) => {
@@ -995,7 +989,7 @@
               <svg class="folder-ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
                 <path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3.2l1.4 1.5h5A1.2 1.2 0 0 1 14 5.7v6.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z" />
               </svg>
-              <span class="folder-name">{group.folder}</span>
+              <span class="folder-name">{folderLabel(group.folder)}</span>
               <span class="folder-count">{group.items.length}</span>
             </button>
           {/if}
@@ -1008,7 +1002,7 @@
                   class="empty-folder-add"
                   onclick={() => startNew(group.folder)}
                 >
-                  + Add snippet to {group.folder}
+                  {tr("+ Add snippet to {folder}", { folder: folderLabel(group.folder) })}
                 </button>
               {:else}
                 {#each group.items as s (s.id)}
@@ -1019,8 +1013,8 @@
                         <button
                           type="button"
                           class="mini-btn run"
-                          title="Run in active terminal (sends Enter)"
-                          aria-label={`Run ${s.name}`}
+                          title={tr("Run in active terminal (sends Enter)")}
+                          aria-label={tr("Run {name}", { name: s.name })}
                           onclick={() => void store.runSnippetInActiveTerminal(s, true)}
                         >
                           <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
@@ -1030,8 +1024,8 @@
                         <button
                           type="button"
                           class="mini-btn"
-                          title="Paste into active terminal (no Enter)"
-                          aria-label={`Paste ${s.name}`}
+                          title={tr("Paste into active terminal (no Enter)")}
+                          aria-label={tr("Paste {name}", { name: s.name })}
                           onclick={() => void store.runSnippetInActiveTerminal(s, false)}
                         >
                           <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
@@ -1043,8 +1037,8 @@
                         <button
                           type="button"
                           class="mini-btn"
-                          title="Edit snippet"
-                          aria-label={`Edit ${s.name}`}
+                          title={tr("Edit snippet")}
+                          aria-label={tr("Edit {name}", { name: s.name })}
                           onclick={() => startEdit(s)}
                         >
                           <svg viewBox="0 0 16 16" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
@@ -1054,8 +1048,8 @@
                         <button
                           type="button"
                           class="mini-btn danger"
-                          title="Delete snippet"
-                          aria-label={`Delete ${s.name}`}
+                          title={tr("Delete snippet")}
+                          aria-label={tr("Delete {name}", { name: s.name })}
                           onclick={() => void store.removeSnippet(s.id)}
                         >
                           <svg viewBox="0 0 16 16" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
@@ -1098,7 +1092,7 @@
         <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
           <path d="M5.5 3h5M5.5 13h5M8 3v10" stroke-linecap="round" />
         </svg>
-        <span class="ctx-lbl">Rename…</span>
+        <span class="ctx-lbl">{tr("Rename…")}</span>
       </button>
 
       <div class="ctx-sep"></div>
@@ -1114,7 +1108,7 @@
         <svg class="ctx-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 4.5h10M6 4.5V3.1a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.5l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" />
         </svg>
-        <span class="ctx-lbl">Delete</span>
+        <span class="ctx-lbl">{tr("Delete")}</span>
       </button>
     </div>
   {/if}

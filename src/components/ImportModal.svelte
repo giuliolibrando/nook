@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trBackend } from "../lib/i18n.svelte";
   import { listImportSources, pickImportFile } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import type { ImportAppliedDto, ImportSourceDto } from "../lib/types";
@@ -17,12 +18,12 @@
   const reportCounts = $derived<[string, number][]>(
     report
       ? [
-          ["Connections imported", report.imported_count],
-          ["Already here", report.skipped_duplicates],
-          ["Entries skipped", report.skipped_entries],
-          ["Passwords not imported", report.passwords_not_imported],
-          ["Warnings", report.warning_count],
-          ["Errors", report.error_count],
+          [tr("Connections imported"), report.imported_count],
+          [tr("Already here"), report.skipped_duplicates],
+          [tr("Entries skipped"), report.skipped_entries],
+          [tr("Passwords not imported"), report.passwords_not_imported],
+          [tr("Warnings"), report.warning_count],
+          [tr("Errors"), report.error_count],
         ]
       : [],
   );
@@ -73,7 +74,7 @@
     const src = selectedSource;
     if (!src || busy) return;
     if (!src.available) {
-      store.showToast(`${src.name} was not detected automatically on this system`, "error");
+      store.showToast(tr("{name} was not detected automatically on this system", { name: src.name }), "error");
       return;
     }
 
@@ -84,7 +85,7 @@
         if (manualPathOpen && manualPath.trim()) {
           chosenPath = manualPath.trim();
         } else {
-          chosenPath = await pickImportFile(`Import from ${src.name}`, src.extensions);
+          chosenPath = await pickImportFile(tr("Import from {name}", { name: src.name }), src.extensions);
           if (!chosenPath) {
             busy = false;
             return;
@@ -146,14 +147,14 @@
     <div class="imp-modal" onclick={(e) => e.stopPropagation()}>
       <header class="imp-header">
         <div>
-          <h2>{report ? "Import Result" : "Import Connections"}</h2>
+          <h2>{report ? tr("Import Result") : tr("Import Connections")}</h2>
           <p>
             {report
-              ? "Some of the data in the source was not imported or needs attention"
-              : "Choose the source from which to import connections"}
+              ? tr("Some of the data in the source was not imported or needs attention")
+              : tr("Choose the source from which to import connections")}
           </p>
         </div>
-        <button type="button" class="imp-x" aria-label="Close" onclick={close}>×</button>
+        <button type="button" class="imp-x" aria-label={tr("Close")} onclick={close}>×</button>
       </header>
 
       {#if report}
@@ -168,15 +169,14 @@
           </dl>
           {#if report.passwords_not_imported > 0}
             <p class="report-note">
-              Passwords in the source are not stored. These connections ask for the password; to
-              save one, edit the connection and enter it.
+              {tr("Passwords in the source are not stored. These connections ask for the password; to save one, edit the connection and enter it.")}
             </p>
           {/if}
           {#if report.issues.length > 0}
-            <div class="section-caption">Details</div>
+            <div class="section-caption">{tr("Details")}</div>
             <ul class="report-issues">
               {#each report.issues as issue, index (index)}
-                <li>{issue}</li>
+                <li>{trBackend(issue)}</li>
               {/each}
             </ul>
           {/if}
@@ -184,7 +184,7 @@
         <footer class="imp-footer">
           <div class="foot-left"></div>
           <div class="foot-right">
-            <button type="button" class="btn-import" onclick={close}>Done</button>
+            <button type="button" class="btn-import" onclick={close}>{tr("Done")}</button>
           </div>
         </footer>
       {:else}
@@ -196,15 +196,15 @@
           <input
             bind:this={searchEl}
             type="text"
-            placeholder="Search import sources..."
+            placeholder={tr("Search import sources...")}
             bind:value={query}
-            aria-label="Search import sources"
+            aria-label={tr("Search import sources")}
           />
           {#if query}
             <button
               type="button"
               class="clear-btn"
-              aria-label="Clear search"
+              aria-label={tr("Clear search")}
               onclick={() => {
                 query = "";
                 searchEl?.focus();
@@ -216,12 +216,12 @@
         </div>
 
         <div class="imp-body">
-          <div class="section-caption">Select Import Source</div>
+          <div class="section-caption">{tr("Select Import Source")}</div>
 
           {#if loading}
-            <div class="empty-msg">Scanning available import sources…</div>
+            <div class="empty-msg">{tr("Scanning available import sources…")}</div>
           {:else if filteredSources.length === 0}
-            <div class="empty-msg">No import sources match "{query}"</div>
+            <div class="empty-msg">{tr("No import sources match \"{query}\"", { query })}</div>
           {:else}
             <div class="source-list">
               {#each filteredSources as src (src.id)}
@@ -268,12 +268,12 @@
                   </span>
 
                   <span class="src-meta">
-                    <strong>{src.name}</strong>
-                    <span>{src.description}</span>
+                    <strong>{trBackend(src.name)}</strong>
+                    <span>{trBackend(src.description)}</span>
                   </span>
 
                   <span class={["src-badge", src.available ? "available" : "missing"]}>
-                    {src.available ? "Available" : "Not Found"}
+                    {src.available ? tr("Available") : tr("Not Found")}
                   </span>
                 </button>
               {/each}
@@ -284,7 +284,7 @@
             <div class="manual-row">
               <input
                 type="text"
-                placeholder="/path/to/export-file…"
+                placeholder={tr("/path/to/export-file…")}
                 bind:value={manualPath}
                 onkeydown={(e) => {
                   if (e.key === "Enter") {
@@ -305,13 +305,13 @@
                 class="path-toggle"
                 onclick={() => (manualPathOpen = !manualPathOpen)}
               >
-                {manualPathOpen ? "Use OS file dialog" : "Enter path manually…"}
+                {manualPathOpen ? tr("Use OS file dialog") : tr("Enter path manually…")}
               </button>
             {/if}
           </div>
 
           <div class="foot-right">
-            <button type="button" class="btn-cancel" onclick={close}>Cancel</button>
+            <button type="button" class="btn-cancel" onclick={close}>{tr("Cancel")}</button>
             <button
               type="button"
               class="btn-import"
@@ -319,11 +319,11 @@
               onclick={() => void executeSelected()}
             >
               {#if busy}
-                Importing…
+                {tr("Importing…")}
               {:else if selectedSource?.requires_file}
-                Import File…
+                {tr("Import File…")}
               {:else}
-                Import Now
+                {tr("Import Now")}
               {/if}
             </button>
           </div>

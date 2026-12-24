@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
 
   interface ProtocolCard {
@@ -19,27 +20,27 @@
   const SECTIONS: ProtocolSection[] = [
     {
       id: "secure-shell",
-      title: "SECURE SHELL",
+      get title() { return tr("SECURE SHELL"); },
       cols: 3,
       items: [
         {
           id: "ssh",
           label: "SSH",
-          subtitle: "Secure remote shell",
+          get subtitle() { return tr("Secure remote shell"); },
           defaultPort: 22,
           keywords: "ssh secure shell linux unix terminal",
         },
         {
           id: "sftp",
           label: "SFTP",
-          subtitle: "File transfer",
+          get subtitle() { return tr("File transfer"); },
           defaultPort: 22,
           keywords: "sftp file transfer browser upload download",
         },
         {
           id: "mosh",
           label: "MOSH",
-          subtitle: "Mobile shell",
+          get subtitle() { return tr("Mobile shell"); },
           defaultPort: 22,
           keywords: "mosh mobile shell roaming udp",
         },
@@ -47,27 +48,27 @@
     },
     {
       id: "remote-desktop",
-      title: "REMOTE DESKTOP & WEB",
+      get title() { return tr("REMOTE DESKTOP & WEB"); },
       cols: 3,
       items: [
         {
           id: "rdp",
           label: "RDP",
-          subtitle: "Windows desktop",
+          get subtitle() { return tr("Windows desktop"); },
           defaultPort: 3389,
           keywords: "rdp windows remote desktop ironrdp freerdp",
         },
         {
           id: "vnc",
           label: "VNC",
-          subtitle: "Screen sharing",
+          get subtitle() { return tr("Screen sharing"); },
           defaultPort: 5900,
           keywords: "vnc screen sharing rfb remote desktop",
         },
         {
           id: "web",
-          label: "Web",
-          subtitle: "Browser URL",
+          get label() { return tr("Web"); },
+          get subtitle() { return tr("Browser URL"); },
           defaultPort: 443,
           keywords: "web browser url http https bookmark ui dashboard",
         },
@@ -75,34 +76,34 @@
     },
     {
       id: "terminal-shell",
-      title: "TERMINAL & SHELL",
+      get title() { return tr("TERMINAL & SHELL"); },
       cols: 4,
       items: [
         {
           id: "telnet",
           label: "Telnet",
-          subtitle: "Unencrypted",
+          get subtitle() { return tr("Unencrypted"); },
           defaultPort: 23,
           keywords: "telnet legacy switch router network",
         },
         {
           id: "winrm",
           label: "WinRM",
-          subtitle: "Windows PowerShell",
+          get subtitle() { return tr("Windows PowerShell"); },
           defaultPort: 5985,
           keywords: "winrm windows powershell remote",
         },
         {
           id: "serial",
-          label: "Serial",
-          subtitle: "Console port",
+          get label() { return tr("Serial"); },
+          get subtitle() { return tr("Console port"); },
           defaultPort: 0,
           keywords: "serial console port tty usb uart com",
         },
         {
           id: "zerotrust",
-          label: "Custom Command",
-          subtitle: "Run any CLI tool",
+          get label() { return tr("Custom Command"); },
+          get subtitle() { return tr("Run any CLI tool"); },
           defaultPort: 22,
           keywords: "custom command cli script exec generic",
         },
@@ -110,27 +111,27 @@
     },
     {
       id: "infrastructure",
-      title: "INFRASTRUCTURE",
+      get title() { return tr("INFRASTRUCTURE"); },
       cols: 3,
       items: [
         {
           id: "kubernetes",
           label: "Kubernetes",
-          subtitle: "Cluster & pods",
+          get subtitle() { return tr("Cluster & pods"); },
           defaultPort: 6443,
           keywords: "kubernetes k8s kubectl pod container cluster",
         },
         {
           id: "proxmox",
           label: "Proxmox VE",
-          subtitle: "VMs and containers",
+          get subtitle() { return tr("VMs and containers"); },
           defaultPort: 22,
           keywords: "proxmox pve vm lxc container hypervisor dynamic folder",
         },
         {
           id: "script",
-          label: "Dynamic Script",
-          subtitle: "From a command",
+          get label() { return tr("Dynamic Script"); },
+          get subtitle() { return tr("From a command"); },
           defaultPort: 0,
           keywords: "dynamic script folder inventory json command discovery ansible",
         },
@@ -224,10 +225,10 @@
     <div class="picker-modal" onclick={(e) => e.stopPropagation()}>
       <header class="picker-header">
         <div>
-          <h2>New Connection</h2>
-          <p>Choose a protocol or integration to get started</p>
+          <h2>{tr("New Connection")}</h2>
+          <p>{tr("Choose a protocol or integration to get started")}</p>
         </div>
-        <button type="button" class="close-btn" aria-label="Close" onclick={close}>
+        <button type="button" class="close-btn" aria-label={tr("Close")} onclick={close}>
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
             <path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round" />
           </svg>
@@ -242,15 +243,15 @@
         <input
           bind:this={inputEl}
           type="text"
-          placeholder="Filter protocols..."
+          placeholder={tr("Filter protocols...")}
           bind:value={query}
-          aria-label="Filter protocols"
+          aria-label={tr("Filter protocols")}
         />
         {#if query}
           <button
             type="button"
             class="clear-btn"
-            aria-label="Clear filter"
+            aria-label={tr("Clear filter")}
             onclick={() => {
               query = "";
               inputEl?.focus();
@@ -263,7 +264,7 @@
 
       <div class="picker-body">
         {#if visibleSections.length === 0}
-          <div class="no-match">No protocols match "{query}"</div>
+          <div class="no-match">{tr("No protocols match \"{query}\"", { query })}</div>
         {:else}
           {#each visibleSections as section (section.id)}
             <div class="proto-section">
@@ -369,10 +370,10 @@
             <circle cx="6" cy="5" r="1.5" fill="var(--bg-surface)" />
             <circle cx="10.5" cy="11" r="1.5" fill="var(--bg-surface)" />
           </svg>
-          Advanced…
+          {tr("Advanced…")}
         </button>
 
-        <span class="footer-hint">↑↓ navigate · ↵ select · Esc to close</span>
+        <span class="footer-hint">{tr("↑↓ navigate · ↵ select · Esc to close")}</span>
       </footer>
     </div>
   </div>

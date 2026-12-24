@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { LANGUAGES, rich, SYSTEM_LANGUAGE, tr } from "../lib/i18n.svelte";
   import { onDestroy, onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { listTerminalThemes, pickDirectory } from "../lib/api";
@@ -35,10 +36,10 @@
   ];
 
   const THEME_CARDS = [
-    { value: "system", label: "System" },
-    { value: "light", label: "Light" },
-    { value: "dark", label: "Dark" },
-    { value: "light_dark", label: "Slate Dark" },
+    { value: "system", get label() { return tr("System"); } },
+    { value: "light", get label() { return tr("Light"); } },
+    { value: "dark", get label() { return tr("Dark"); } },
+    { value: "light_dark", get label() { return tr("Slate Dark"); } },
   ] as const;
 
   let activeSection = $state<SectionId>("general");
@@ -146,7 +147,7 @@
 
   async function browseScreenshotDir(): Promise<void> {
     try {
-      const picked = await pickDirectory("Choose screenshot directory");
+      const picked = await pickDirectory(tr("Choose screenshot directory"));
       if (picked) {
         draft.ui_screenshot_directory = picked;
         await commitSettings();
@@ -211,9 +212,9 @@
     const cmd = "RUST_LOG=debug nook";
     try {
       await navigator.clipboard.writeText(cmd);
-      store.showToast("Debug launch command copied");
+      store.showToast(tr("Debug launch command copied"));
     } catch {
-      store.showToast("Unable to copy command", "error");
+      store.showToast(tr("Unable to copy command"), "error");
     }
   }
 </script>
@@ -228,9 +229,9 @@
         </svg>
         <input
           type="text"
-          placeholder="Search settings..."
+          placeholder={tr("Search settings...")}
           bind:value={searchQuery}
-          aria-label="Search settings"
+          aria-label={tr("Search settings")}
           onkeydown={(e) => {
             if (e.key === "Enter") openFirstMatch();
           }}
@@ -239,7 +240,7 @@
           <button
             type="button"
             class="clear-search"
-            aria-label="Clear search"
+            aria-label={tr("Clear search")}
             onclick={() => (searchQuery = "")}
           >
             ×
@@ -247,7 +248,7 @@
         {/if}
       </div>
 
-      <nav class="nav-list" aria-label="Settings sections">
+      <nav class="nav-list" aria-label={tr("Settings sections")}>
         {#each filteredNav as item (item.id)}
           <button
             type="button"
@@ -260,18 +261,18 @@
           {#each item.entries as entry}
             <button type="button" class="nav-hit" onclick={() => reveal(entry)}>
               <span class="nav-hit-label">
-                {#each markMatches(entry.label, searchQuery) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+                {#each markMatches(tr(entry.label), searchQuery) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
               </span>
               {#if entry.card !== entry.label}
                 <span class="nav-hit-card">
-                  {#each markMatches(entry.card, searchQuery) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+                  {#each markMatches(tr(entry.card), searchQuery) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
                 </span>
               {/if}
             </button>
           {/each}
         {/each}
         {#if filteredNav.length === 0}
-          <div class="nav-empty">No matching settings</div>
+          <div class="nav-empty">{tr("No matching settings")}</div>
         {/if}
       </nav>
     </div>
@@ -282,19 +283,41 @@
       {#if activeSection === "general"}
         <div class="sec-head">
           <div>
-            <h3>General &amp; Appearance</h3>
-            <p class="sec-sub">Theme, sidebar layout, startup behavior, workspaces, and AI assistants</p>
+            <h3>{tr("General & Appearance")}</h3>
+            <p class="sec-sub">{tr("Theme, sidebar layout, startup behavior, workspaces, and AI assistants")}</p>
+          </div>
+        </div>
+
+        <div class="s-card">
+          <div class="s-card-title">{tr("Language")}</div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>{tr("Language")}</strong>
+              <span>{tr("Language of the menus, the windows, and the messages of Nook")}</span>
+            </div>
+            <select
+              class="s-select"
+              aria-label={tr("Language")}
+              bind:value={draft.ui_language}
+              onchange={() => void commitSettings()}
+            >
+              <option value={SYSTEM_LANGUAGE}>{tr("Same as the system")}</option>
+              {#each LANGUAGES as language (language.id)}
+                <option value={language.id}>{language.name}</option>
+              {/each}
+            </select>
           </div>
         </div>
 
         <div class="s-card theme-card">
-          <div class="s-card-title">Theme</div>
+          <div class="s-card-title">{tr("Theme")}</div>
 
           <div class="s-row theme-row">
             <div class="s-meta">
-              <strong>Theme</strong>
+              <strong>{tr("Theme")}</strong>
             </div>
-            <div class="theme-cards" role="radiogroup" aria-label="Theme">
+            <div class="theme-cards" role="radiogroup" aria-label={tr("Theme")}>
               {#each THEME_CARDS as opt (opt.value)}
                 <button
                   type="button"
@@ -362,8 +385,8 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Accent color</strong>
-              <span>Primary color for buttons, highlights, and interactive elements</span>
+              <strong>{tr("Accent color")}</strong>
+              <span>{tr("Primary color for buttons, highlights, and interactive elements")}</span>
             </div>
             <AccentColorPicker
               bind:value={draft.ui_accent_color}
@@ -373,24 +396,24 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Compact interface</strong>
-              <span>Reduce header bar, tab bar, and toolbar height for a denser layout</span>
+              <strong>{tr("Compact interface")}</strong>
+              <span>{tr("Reduce header bar, tab bar, and toolbar height for a denser layout")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.ui_compact_ui}
-              ariaLabel="Compact interface"
+              ariaLabel={tr("Compact interface")}
               onchange={() => void commitSettings()}
             />
           </div>
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Sidebar Layout</div>
+          <div class="s-card-title">{tr("Sidebar Layout")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Sidebar width</strong>
-              <span>Width of the connection sidebar in pixels</span>
+              <strong>{tr("Sidebar width")}</strong>
+              <span>{tr("Width of the connection sidebar in pixels")}</span>
             </div>
             <NumberStepper
               bind:value={draft.ui_sidebar_width}
@@ -403,8 +426,8 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Sidebar row spacing</strong>
-              <span>Vertical space above and below each connection row</span>
+              <strong>{tr("Sidebar row spacing")}</strong>
+              <span>{tr("Vertical space above and below each connection row")}</span>
             </div>
             <NumberStepper
               bind:value={draft.ui_sidebar_row_margin}
@@ -416,141 +439,140 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Sidebar text size</strong>
+              <strong>{tr("Sidebar text size")}</strong>
             </div>
             <select
               class="s-select"
               bind:value={draft.ui_sidebar_font_size}
               onchange={() => void commitSettings()}
             >
-              <option value="small">Small</option>
-              <option value="medium">Medium</option>
-              <option value="large">Large</option>
+              <option value="small">{tr("Small")}</option>
+              <option value="medium">{tr("Medium")}</option>
+              <option value="large">{tr("Large")}</option>
             </select>
           </div>
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Tabs &amp; Startup</div>
+          <div class="s-card-title">{tr("Tabs & Startup")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Double-click always opens new session</strong>
-              <span>Start a second session instead of focusing an already-open tab</span>
+              <strong>{tr("Double-click always opens new session")}</strong>
+              <span>{tr("Start a second session instead of focusing an already-open tab")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.ui_double_click_opens_new_session}
-              ariaLabel="Double-click opens new session"
+              ariaLabel={tr("Double-click opens new session")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Show directional tab-close items</strong>
-              <span>Add 'Close to the Left' and 'Close to the Right' to the tab menu</span>
+              <strong>{tr("Show directional tab-close items")}</strong>
+              <span>{tr("Add 'Close to the Left' and 'Close to the Right' to the tab menu")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.ui_show_directional_tab_close}
-              ariaLabel="Show directional tab-close items"
+              ariaLabel={tr("Show directional tab-close items")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Auto-hide sidebar on connect</strong>
-              <span>Collapse the sidebar when opening a session and reveal it when all close</span>
+              <strong>{tr("Auto-hide sidebar on connect")}</strong>
+              <span>{tr("Collapse the sidebar when opening a session and reveal it when all close")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.ui_auto_hide_sidebar_on_connect}
-              ariaLabel="Auto-hide sidebar on connect"
+              ariaLabel={tr("Auto-hide sidebar on connect")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>On startup</strong>
-              <span>Action to perform when the application starts</span>
+              <strong>{tr("On startup")}</strong>
+              <span>{tr("Action to perform when the application starts")}</span>
             </div>
             <select
               class="s-select"
               bind:value={draft.ui_startup_action}
               onchange={() => void commitSettings()}
             >
-              <option value="none">Do Nothing</option>
-              <option value="local_shell">Open Local Shell</option>
+              <option value="none">{tr("Do Nothing")}</option>
+              <option value="local_shell">{tr("Open Local Shell")}</option>
             </select>
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Show Welcome tab</strong>
-              <span>Display Welcome tab when no session opens at startup</span>
+              <strong>{tr("Show Welcome tab")}</strong>
+              <span>{tr("Display Welcome tab when no session opens at startup")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.ui_show_welcome_on_startup}
-              ariaLabel="Show Welcome tab"
+              ariaLabel={tr("Show Welcome tab")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Session Restore</strong>
-              <span>Restore previous connections on startup</span>
+              <strong>{tr("Session Restore")}</strong>
+              <span>{tr("Restore previous connections on startup")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.ui_session_restore_enabled}
-              ariaLabel="Session Restore"
+              ariaLabel={tr("Session Restore")}
               onchange={() => void commitSettings()}
             />
           </div>
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Workspaces</div>
+          <div class="s-card-title">{tr("Workspaces")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Show monitoring bar</strong>
-              <span>Display the live CPU, RAM, and Load bar inside workspace split panes</span>
+              <strong>{tr("Show monitoring bar")}</strong>
+              <span>{tr("Display the live CPU, RAM, and Load bar inside workspace split panes")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.ui_workspace_show_monitoring_bar}
-              ariaLabel="Show monitoring bar in workspaces"
+              ariaLabel={tr("Show monitoring bar in workspaces")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Hide sidebar when a workspace opens</strong>
-              <span>Give the whole window to its panes; Toggle Sidebar brings the sidebar back</span>
+              <strong>{tr("Hide sidebar when a workspace opens")}</strong>
+              <span>{tr("Give the whole window to its panes; Toggle Sidebar brings the sidebar back")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.ui_workspace_hide_sidebar_on_open}
-              ariaLabel="Hide sidebar when a workspace opens"
+              ariaLabel={tr("Hide sidebar when a workspace opens")}
               onchange={() => void commitSettings()}
             />
           </div>
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">AI Assistants</div>
+          <div class="s-card-title">{tr("AI Assistants")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Share with AI (MCP)</strong>
+              <strong>{tr("Share with AI (MCP)")}</strong>
               <span>
-                Let an AI assistant reach the terminals you share with it. Turning this off stops
-                every share and closes the MCP connection.
+                {tr("Let an AI assistant reach the terminals you share with it. Turning this off stops every share and closes the MCP connection.")}
               </span>
             </div>
             <ToggleSwitch
               bind:checked={draft.ai_sharing_enabled}
-              ariaLabel="Share with AI (MCP)"
+              ariaLabel={tr("Share with AI (MCP)")}
               onchange={() => void commitSettings()}
             />
           </div>
@@ -558,17 +580,17 @@
       {:else if activeSection === "terminal"}
         <div class="sec-head">
           <div>
-            <h3>Terminal &amp; Shell</h3>
-            <p class="sec-sub">Font, color theme, cursor, clipboard behavior, and local shell</p>
+            <h3>{tr("Terminal & Shell")}</h3>
+            <p class="sec-sub">{tr("Font, color theme, cursor, clipboard behavior, and local shell")}</p>
           </div>
         </div>
 
         <div class="s-card theme-card">
-          <div class="s-card-title">Font &amp; Colors</div>
+          <div class="s-card-title">{tr("Font & Colors")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Family</strong>
+              <strong>{tr("Family")}</strong>
             </div>
             <FontFamilySelect
               bind:value={draft.terminal_font_family}
@@ -579,7 +601,7 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Size</strong>
+              <strong>{tr("Size")}</strong>
             </div>
             <NumberStepper
               bind:value={draft.terminal_font_size}
@@ -591,7 +613,7 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Theme</strong>
+              <strong>{tr("Theme")}</strong>
             </div>
             <select
               class="s-select"
@@ -599,25 +621,25 @@
               onchange={() => void commitSettings()}
             >
               {#each terminalThemes as theme (theme)}
-                <option value={theme}>{theme}</option>
+                <option value={theme}>{tr(theme)}</option>
               {/each}
             </select>
           </div>
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Cursor &amp; Scrollback</div>
+          <div class="s-card-title">{tr("Cursor & Scrollback")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Shape</strong>
+              <strong>{tr("Shape")}</strong>
             </div>
             <SegmentedControl
               bind:value={draft.terminal_cursor_shape}
               options={[
-                { value: "Block", label: "Block" },
+                { value: "Block", label: tr("Block") },
                 { value: "IBeam", label: "IBeam" },
-                { value: "Underline", label: "Underline" },
+                { value: "Underline", label: tr("Underline") },
               ]}
               onchange={() => void commitSettings()}
             />
@@ -625,14 +647,14 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Blink</strong>
+              <strong>{tr("Blink")}</strong>
             </div>
             <SegmentedControl
               bind:value={draft.terminal_cursor_blink}
               options={[
-                { value: "On", label: "On" },
-                { value: "Off", label: "Off" },
-                { value: "System", label: "System" },
+                { value: "On", label: tr("On") },
+                { value: "Off", label: tr("Off") },
+                { value: "System", label: tr("System") },
               ]}
               onchange={() => void commitSettings()}
             />
@@ -640,8 +662,8 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>History</strong>
-              <span>Number of lines to keep in scrollback</span>
+              <strong>{tr("History")}</strong>
+              <span>{tr("Number of lines to keep in scrollback")}</span>
             </div>
             <NumberStepper
               bind:value={draft.terminal_scrollback_lines}
@@ -655,82 +677,82 @@
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Interaction &amp; Session</div>
+          <div class="s-card-title">{tr("Interaction & Session")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Copy on select</strong>
-              <span>Automatically copy selected text to clipboard</span>
+              <strong>{tr("Copy on select")}</strong>
+              <span>{tr("Automatically copy selected text to clipboard")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.terminal_copy_on_select}
-              ariaLabel="Copy on select"
+              ariaLabel={tr("Copy on select")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Right-click pastes</strong>
-              <span>Paste the clipboard on right-click instead of showing the menu</span>
+              <strong>{tr("Right-click pastes")}</strong>
+              <span>{tr("Paste the clipboard on right-click instead of showing the menu")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.terminal_right_click_pastes}
-              ariaLabel="Right-click pastes"
+              ariaLabel={tr("Right-click pastes")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Confirm multi-line paste</strong>
-              <span>Show a preview and ask before pasting text that spans multiple lines</span>
+              <strong>{tr("Confirm multi-line paste")}</strong>
+              <span>{tr("Show a preview and ask before pasting text that spans multiple lines")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.terminal_confirm_multiline_paste}
-              ariaLabel="Confirm multi-line paste"
+              ariaLabel={tr("Confirm multi-line paste")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Close tab on clean exit</strong>
-              <span>Automatically close the tab when the session exits normally</span>
+              <strong>{tr("Close tab on clean exit")}</strong>
+              <span>{tr("Automatically close the tab when the session exits normally")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.terminal_close_on_clean_exit}
-              ariaLabel="Close tab on clean exit"
+              ariaLabel={tr("Close tab on clean exit")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Option as Meta key</strong>
-              <span>Send Escape prefix instead of composed characters (for vim/emacs)</span>
+              <strong>{tr("Option as Meta key")}</strong>
+              <span>{tr("Send Escape prefix instead of composed characters (for vim/emacs)")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.terminal_option_is_meta}
-              ariaLabel="Option as Meta key"
+              ariaLabel={tr("Option as Meta key")}
               onchange={() => void commitSettings()}
             />
           </div>
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Local Shell</div>
-          <p class="s-card-desc">Custom command for the local shell tab</p>
+          <div class="s-card-title">{tr("Local Shell")}</div>
+          <p class="s-card-desc">{tr("Custom command for the local shell tab")}</p>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Command</strong>
-              <span>e.g. fish, bash --norc, neofetch &amp;&amp; bash</span>
+              <strong>{tr("Command")}</strong>
+              <span>{tr("e.g. fish, bash --norc, neofetch && bash")}</span>
             </div>
             <input
               type="text"
               class="s-input"
-              placeholder="Default system shell"
+              placeholder={tr("Default system shell")}
               bind:value={draft.terminal_local_shell_command}
               onblur={() => void commitSettings()}
             />
@@ -738,18 +760,18 @@
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Screenshots</div>
+          <div class="s-card-title">{tr("Screenshots")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Screenshot directory</strong>
-              <span>Leave empty to save on Desktop</span>
+              <strong>{tr("Screenshot directory")}</strong>
+              <span>{tr("Leave empty to save on Desktop")}</span>
             </div>
             <div class="path-picker-row">
               <input
                 type="text"
                 class="s-input"
-                placeholder="Desktop (default)"
+                placeholder={tr("Desktop (default)")}
                 bind:value={draft.ui_screenshot_directory}
                 onblur={() => void commitSettings()}
               />
@@ -758,7 +780,7 @@
                 class="s-btn-subtle"
                 onclick={() => void browseScreenshotDir()}
               >
-                Browse…
+                {tr("Browse…")}
               </button>
             </div>
           </div>
@@ -766,30 +788,30 @@
       {:else if activeSection === "logging"}
         <div class="sec-head">
           <div>
-            <h3>Logging &amp; Diagnostics</h3>
-            <p class="sec-sub">Session log files, retention, regex highlights, and debug info</p>
+            <h3>{tr("Logging & Diagnostics")}</h3>
+            <p class="sec-sub">{tr("Session log files, retention, regex highlights, and debug info")}</p>
           </div>
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Session Logging</div>
+          <div class="s-card-title">{tr("Session Logging")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Enable session logging</strong>
-              <span>Record terminal activity to log files</span>
+              <strong>{tr("Enable session logging")}</strong>
+              <span>{tr("Record terminal activity to log files")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.logging_enabled}
-              ariaLabel="Enable session logging"
+              ariaLabel={tr("Enable session logging")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Log directory</strong>
-              <span>Relative to config dir or absolute path</span>
+              <strong>{tr("Log directory")}</strong>
+              <span>{tr("Relative to config dir or absolute path")}</span>
             </div>
             <input
               type="text"
@@ -801,8 +823,8 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Retention (days)</strong>
-              <span>Automatically remove session logs older than this</span>
+              <strong>{tr("Retention (days)")}</strong>
+              <span>{tr("Automatically remove session logs older than this")}</span>
             </div>
             <NumberStepper
               bind:value={draft.logging_retention_days}
@@ -814,12 +836,12 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Log timestamps</strong>
-              <span>Prepend ISO timestamps to session log lines</span>
+              <strong>{tr("Log timestamps")}</strong>
+              <span>{tr("Prepend ISO timestamps to session log lines")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.terminal_log_timestamps}
-              ariaLabel="Log timestamps"
+              ariaLabel={tr("Log timestamps")}
               onchange={() => void commitSettings()}
             />
           </div>
@@ -828,26 +850,26 @@
         <div class="s-card">
           <div class="s-card-header-bar">
             <div>
-              <div class="s-card-title no-pad">Highlight Rules</div>
-              <p class="s-card-desc no-pad">Global regex-based text highlighting rules</p>
+              <div class="s-card-title no-pad">{tr("Highlight Rules")}</div>
+              <p class="s-card-desc no-pad">{tr("Global regex-based text highlighting rules")}</p>
             </div>
             <button
               type="button"
               class="s-btn-subtle"
               onclick={() => (addingRule = !addingRule)}
             >
-              + Add Rule
+              {tr("+ Add Rule")}
             </button>
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Highlight ERROR, WARNING, CRITICAL and FATAL</strong>
-              <span>Built-in rules that colour common log levels. Turn off to use only your own rules.</span>
+              <strong>{tr("Highlight ERROR, WARNING, CRITICAL and FATAL")}</strong>
+              <span>{tr("Built-in rules that colour common log levels. Turn off to use only your own rules.")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.highlight_builtin_enabled}
-              ariaLabel="Built-in log level highlights"
+              ariaLabel={tr("Built-in log level highlights")}
               onchange={() => void commitSettings()}
             />
           </div>
@@ -857,29 +879,29 @@
               <input
                 type="text"
                 class="s-input rule-field"
-                placeholder="Rule name (e.g. Timeout)"
+                placeholder={tr("Rule name (e.g. Timeout)")}
                 bind:value={newRuleName}
               />
               <input
                 type="text"
                 class="s-input rule-field"
-                placeholder="Regex (e.g. (?i)timeout|refused)"
+                placeholder={tr("Regex (e.g. (?i)timeout|refused)")}
                 bind:value={newRulePattern}
               />
-              <input type="color" class="color-pick" bind:value={newRuleFg} title="Text color" />
+              <input type="color" class="color-pick" bind:value={newRuleFg} title={tr("Text color")} />
               <button
                 type="button"
                 class="s-btn-primary"
                 disabled={!newRuleName.trim() || !newRulePattern.trim()}
                 onclick={addHighlightRule}
               >
-                Add
+                {tr("Add")}
               </button>
             </div>
           {/if}
 
           {#if draft.highlight_rules.length === 0}
-            <div class="rules-empty">No highlight rules</div>
+            <div class="rules-empty">{tr("No highlight rules")}</div>
           {:else}
             {#each draft.highlight_rules as rule (rule.id)}
               <div class="s-row">
@@ -895,13 +917,13 @@
                 <div class="rule-actions">
                   <ToggleSwitch
                     checked={rule.enabled}
-                    ariaLabel={`Enable ${rule.name}`}
+                    ariaLabel={tr("Enable {name}", { name: rule.name })}
                     onchange={(val) => toggleHighlightRule(rule.id, val)}
                   />
                   <button
                     type="button"
                     class="s-btn-icon"
-                    title="Delete rule"
+                    title={tr("Delete rule")}
                     onclick={() => removeHighlightRule(rule.id)}
                   >
                     ×
@@ -913,34 +935,34 @@
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Diagnostics</div>
+          <div class="s-card-title">{tr("Diagnostics")}</div>
           <div class="diag-block">
             <div class="diag-row">
-              <code>RUST_LOG=debug nook</code>
+              <code>{"RUST_LOG=debug nook"}</code>
               <button type="button" class="s-btn-subtle" onclick={() => void copyDebugCommand()}>
-                Copy
+                {tr("Copy")}
               </button>
             </div>
             <div class="diag-meta">
-              Config dir: <code>{draft.config_dir || "(default)"}</code>
+              {#each rich("Config dir: <1>{config_dir}</1>", { config_dir: draft.config_dir || "(default)" }) as part}{#if part.tag === 1}<code>{part.text}</code>{:else}{part.text}{/if}{/each}
             </div>
           </div>
         </div>
       {:else if activeSection === "network"}
         <div class="sec-head">
           <div>
-            <h3>Network &amp; Clients</h3>
-            <p class="sec-sub">Global jump hosts, pre-connect checks, and detected CLI tools</p>
+            <h3>{tr("Network & Clients")}</h3>
+            <p class="sec-sub">{tr("Global jump hosts, pre-connect checks, and detected CLI tools")}</p>
           </div>
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Network</div>
+          <div class="s-card-title">{tr("Network")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Global Jump Host</strong>
-              <span>Reach every inheriting connection through this one</span>
+              <strong>{tr("Global Jump Host")}</strong>
+              <span>{tr("Reach every inheriting connection through this one")}</span>
             </div>
             <select
               class="s-select"
@@ -950,7 +972,7 @@
                 void commitSettings();
               }}
             >
-              <option value="">(None)</option>
+              <option value="">{tr("(None)")}</option>
               {#each sshConnections as conn (conn.id)}
                 <option value={conn.id}>{conn.name} ({conn.host})</option>
               {/each}
@@ -959,8 +981,8 @@
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Global ProxyJump</strong>
-              <span>Direct ProxyJump configuration string or SSH directive</span>
+              <strong>{tr("Global ProxyJump")}</strong>
+              <span>{tr("Direct ProxyJump configuration string or SSH directive")}</span>
             </div>
             <input
               type="text"
@@ -974,24 +996,24 @@
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">Pre-Connect Checks</div>
+          <div class="s-card-title">{tr("Pre-Connect Checks")}</div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Pre-connect TCP port check</strong>
-              <span>Verify target host reachability before spawning remote clients</span>
+              <strong>{tr("Pre-connect TCP port check")}</strong>
+              <span>{tr("Verify target host reachability before spawning remote clients")}</span>
             </div>
             <ToggleSwitch
               bind:checked={draft.pre_connect_port_check}
-              ariaLabel="Pre-connect TCP port check"
+              ariaLabel={tr("Pre-connect TCP port check")}
               onchange={() => void commitSettings()}
             />
           </div>
 
           <div class="s-row">
             <div class="s-meta">
-              <strong>Port check timeout (seconds)</strong>
-              <span>Maximum time to wait for the TCP probe before failing</span>
+              <strong>{tr("Port check timeout (seconds)")}</strong>
+              <span>{tr("Maximum time to wait for the TCP probe before failing")}</span>
             </div>
             <NumberStepper
               bind:value={draft.port_check_timeout_secs}

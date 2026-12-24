@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { FolderDto } from "../lib/types";
   import IconField from "./connection/IconField.svelte";
@@ -9,17 +10,17 @@
   const TEXTS = {
     proxmox: {
       label: "Proxmox VE",
-      subtitle: "List the VMs and containers of a Proxmox VE host or cluster",
+      get subtitle() { return tr("List the VMs and containers of a Proxmox VE host or cluster"); },
       icon: "fa-solid fa-server",
-      name: "Homelab",
-      second: { id: "protocol", label: "Options" },
+      get name() { return tr("Homelab"); },
+      second: { id: "protocol", get label() { return tr("Options"); } },
     },
     script: {
-      label: "Dynamic Script",
-      subtitle: "Fill a folder with the hosts that a command of yours prints",
+      get label() { return tr("Dynamic Script"); },
+      get subtitle() { return tr("Fill a folder with the hosts that a command of yours prints"); },
       icon: "fa-solid fa-folder",
-      name: "Inventory",
-      second: { id: "variables", label: "Script Output" },
+      get name() { return tr("Inventory"); },
+      second: { id: "variables", get label() { return tr("Script Output"); } },
     },
   } as const;
 
@@ -69,16 +70,16 @@
     try {
       const found = await store.probeFolder(input, typedPassword(input));
       if (found) {
-        const count = `${found.names.length} connection${found.names.length === 1 ? "" : "s"} found`;
+        const count = trn(found.names.length, "{n} connection found", "{n} connections found");
         result = {
           ok: true,
-          status: input.kind === "script" ? "Script finished" : "Connection successful",
-          detail: [count, ...found.warnings].join(" · "),
+          status: input.kind === "script" ? tr("Script finished") : tr("Connection successful"),
+          detail: [count, ...found.warnings.map(trBackend)].join(" · "),
         };
       }
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      result = { ok: false, status: "Failed", detail };
+      result = { ok: false, status: tr("Failed"), detail };
     }
     // Another test, or another folder, meanwhile.
     if (mine !== probeCount) return;
@@ -111,11 +112,11 @@
 
 {#if folder}
   <WizardShell
-    title={`${folder.id ? "Edit" : "New"} ${texts.label}`}
+    title={folder.id ? tr("Edit {label}", { label: texts.label }) : tr("New {label}", { label: texts.label })}
     subtitle={texts.subtitle}
-    sections={[{ id: "basic", label: "Basic" }, texts.second]}
+    sections={[{ id: "basic", label: tr("Basic") }, texts.second]}
     bind:active={section}
-    testLabel={folder.kind === "script" ? "Test Script" : "Test Connection"}
+    testLabel={folder.kind === "script" ? tr("Test Script") : tr("Test Connection")}
     {testing}
     testDisabled={sourceMissing}
     {testResult}
@@ -125,20 +126,20 @@
   >
     {#if section === "basic"}
       <div class="cm-card identity-card">
-        <div class="cm-card-title">Identity</div>
+        <div class="cm-card-title">{tr("Identity")}</div>
         <div class="cm-row">
-          <div class="cm-meta"><strong>Name</strong></div>
+          <div class="cm-meta"><strong>{tr("Name")}</strong></div>
           <input
             bind:this={nameInput}
             type="text"
             class="cm-input lg"
-            aria-label="Name"
+            aria-label={tr("Name")}
             placeholder={texts.name}
             bind:value={folder.name}
           />
         </div>
         <div class="cm-row">
-          <div class="cm-meta"><strong>Icon</strong></div>
+          <div class="cm-meta"><strong>{tr("Icon")}</strong></div>
           <IconField bind:value={folder.icon} bind:pickerOpen={iconPickerOpen} fallback={texts.icon} />
         </div>
       </div>
@@ -150,30 +151,30 @@
       {/if}
 
       <div class="cm-card">
-        <div class="cm-card-title">Organization</div>
+        <div class="cm-card-title">{tr("Organization")}</div>
         <div class="cm-row">
-          <div class="cm-meta"><strong>Group</strong></div>
+          <div class="cm-meta"><strong>{tr("Group")}</strong></div>
           <select
             class="cm-select lg"
-            aria-label="Group"
+            aria-label={tr("Group")}
             value={folder.parent_id ?? ""}
             onchange={(e) => {
               if (folder) folder.parent_id = e.currentTarget.value || null;
             }}
           >
-            <option value="">(Root)</option>
+            <option value="">{tr("(Root)")}</option>
             {#each parents as g (g.id)}
               <option value={g.id}>{g.name}</option>
             {/each}
           </select>
         </div>
         <div class="cm-row">
-          <div class="cm-meta"><strong>Description</strong></div>
+          <div class="cm-meta"><strong>{tr("Description")}</strong></div>
           <input
             type="text"
             class="cm-input lg"
-            aria-label="Description"
-            placeholder="Optional notes"
+            aria-label={tr("Description")}
+            placeholder={tr("Optional notes")}
             value={folder.description ?? ""}
             oninput={(e) => {
               if (folder) folder.description = e.currentTarget.value;
@@ -193,7 +194,7 @@
         class="cm-btn-blue"
         disabled={busy || !folder?.name.trim() || sourceMissing}
       >
-        {busy ? "Saving…" : folder?.id ? "Save" : "Create"}
+        {busy ? tr("Saving…") : folder?.id ? tr("Save") : tr("Create")}
       </button>
     {/snippet}
   </WizardShell>

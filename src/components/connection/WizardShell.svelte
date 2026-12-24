@@ -12,6 +12,7 @@
 </script>
 
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   import type { Snippet } from "svelte";
 
   interface Props {
@@ -36,7 +37,7 @@
     subtitle,
     sections,
     active = $bindable(),
-    testLabel = "Test Connection",
+    testLabel = tr("Test Connection"),
     testing,
     testDisabled,
     testResult,
@@ -56,7 +57,7 @@
         <h2>{title}</h2>
         <p>{subtitle}</p>
       </div>
-      <button type="button" class="cm-x" aria-label="Close" onclick={onclose}>×</button>
+      <button type="button" class="cm-x" aria-label={tr("Close")} onclick={onclose}>×</button>
     </header>
 
     <div class="cm-split">
@@ -113,7 +114,7 @@
             <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
             <path d="M5.4 5.4a3.7 3.7 0 0 0 0 5.2M10.6 5.4a3.7 3.7 0 0 1 0 5.2M3.4 3.4a6.5 6.5 0 0 0 0 9.2M12.6 3.4a6.5 6.5 0 0 1 0 9.2" stroke-linecap="round" />
           </svg>
-          {testing ? "Testing…" : testLabel}
+          {testing ? tr("Testing…") : testLabel}
         </button>
 
         {#if testResult}
@@ -127,7 +128,7 @@
       </div>
 
       <div class="foot-right">
-        <button type="button" class="cm-btn-sec" onclick={onclose}>Cancel</button>
+        <button type="button" class="cm-btn-sec" onclick={onclose}>{tr("Cancel")}</button>
         {@render actions()}
       </div>
     </footer>

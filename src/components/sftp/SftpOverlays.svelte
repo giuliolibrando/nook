@@ -29,7 +29,7 @@
 
   /** `"name"` for one entry, a count for more. */
   export function describeEntries(entries: FileEntryDto[]): string {
-    return entries.length === 1 ? `"${entries[0].name}"` : `${entries.length} items`;
+    return entries.length === 1 ? `"${entries[0].name}"` : trn(entries.length, "{n} item", "{n} items");
   }
 
   export function symbolicToOctal(perms: string): string {
@@ -45,6 +45,7 @@
 </script>
 
 <script lang="ts">
+  import { formatLocale, rich, tr, trn } from "../../lib/i18n.svelte";
   import { dialogs } from "../../lib/dialogs.svelte";
 
   let {
@@ -88,11 +89,11 @@
   function formatBytes(bytes: number, isDir: boolean): string {
     if (isDir) return "—";
     if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB (${bytes.toLocaleString()} bytes)`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB (${tr("{count} bytes", { count: bytes.toLocaleString(formatLocale()) })})`;
     if (bytes < 1024 * 1024 * 1024) {
-      return `${(bytes / (1024 * 1024)).toFixed(2)} MB (${bytes.toLocaleString()} bytes)`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB (${tr("{count} bytes", { count: bytes.toLocaleString(formatLocale()) })})`;
     }
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB (${bytes.toLocaleString()} bytes)`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB (${tr("{count} bytes", { count: bytes.toLocaleString(formatLocale()) })})`;
   }
 
   function octalToBits(octal: string): number {
@@ -132,10 +133,10 @@
     if (
       editorDirty &&
       !(await dialogs.confirm({
-        title: "Discard unsaved changes?",
-        message: `The changes to "${editor.entry.name}" have not been saved.`,
-        confirmLabel: "Discard",
-        cancelLabel: "Keep Editing",
+        title: tr("Discard unsaved changes?"),
+        message: tr("The changes to \"{name}\" have not been saved.", { name: editor.entry.name }),
+        confirmLabel: tr("Discard"),
+        cancelLabel: tr("Keep Editing"),
         danger: true,
       }))
     ) {
@@ -172,27 +173,23 @@
       {#if prompt.kind === "delete"}
         <header class="modal-head">
           <h3>
-            Delete {prompt.entries.length > 1
-              ? `${prompt.entries.length} Items`
+            {prompt.entries.length > 1
+              ? tr("Delete {ctxCount} Items", { ctxCount: prompt.entries.length })
               : prompt.entries[0].is_dir
-                ? "Folder"
-                : "File"}
+                ? tr("Delete Folder")
+                : tr("Delete File")}
           </h3>
-          <button type="button" class="x-btn" aria-label="Close" onclick={() => (prompt = null)}>
+          <button type="button" class="x-btn" aria-label={tr("Close")} onclick={() => (prompt = null)}>
             ×
           </button>
         </header>
         <div class="modal-body">
           <p class="confirm-text">
-            Permanently delete
-            <strong>
-              {prompt.entries.length > 1
-                ? `these ${prompt.entries.length} items`
-                : prompt.entries[0].name}
-            </strong>
-            from the {prompt.side === "local" ? "local filesystem" : "remote server"}?
+            {#each rich(prompt.side === "local" ? "Permanently delete <1>{what}</1> from the local filesystem?" : "Permanently delete <1>{what}</1> from the remote server?", { what: prompt.entries.length > 1
+                ? tr("these {count} items", { count: prompt.entries.length })
+                : prompt.entries[0].name }) as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
             {#if prompt.entries.some((e) => e.is_dir)}
-              Folders are deleted with everything inside them.
+              {tr("Folders are deleted with everything inside them.")}
             {/if}
           </p>
           <div class="path-box">
@@ -200,13 +197,13 @@
               <div>{entry.path}{entry.is_dir ? "/" : ""}</div>
             {/each}
             {#if prompt.entries.length > MAX_LISTED}
-              <div>and {prompt.entries.length - MAX_LISTED} more</div>
+              <div>{tr("and {count} more", { count: prompt.entries.length - MAX_LISTED })}</div>
             {/if}
           </div>
         </div>
         <footer class="modal-foot">
           <button type="button" class="m-btn" disabled={busy} onclick={() => (prompt = null)}>
-            Cancel
+            {tr("Cancel")}
           </button>
           <button
             type="button"
@@ -214,7 +211,7 @@
             disabled={busy}
             onclick={() => prompt && void onSubmitPrompt(prompt)}
           >
-            {busy ? "Deleting…" : "Delete"}
+            {busy ? tr("Deleting…") : tr("Delete")}
           </button>
         </footer>
       {:else}
@@ -229,29 +226,29 @@
           <header class="modal-head">
             <h3>
               {#if prompt.kind === "mkdir"}
-                New {prompt.side === "local" ? "Local" : "Remote"} Folder
+                {prompt.side === "local" ? tr("New Local Folder") : tr("New Remote Folder")}
               {:else if prompt.kind === "rename"}
-                Rename {prompt.entry.is_dir ? "Folder" : "File"}
+                {prompt.entry.is_dir ? tr("Rename Folder") : tr("Rename File")}
               {:else if prompt.side === "remote"}
-                Download to…
+                {tr("Download to…")}
               {:else}
-                Upload to…
+                {tr("Upload to…")}
               {/if}
             </h3>
-            <button type="button" class="x-btn" aria-label="Close" onclick={() => (prompt = null)}>
+            <button type="button" class="x-btn" aria-label={tr("Close")} onclick={() => (prompt = null)}>
               ×
             </button>
           </header>
           <div class="modal-body">
             <label class="field-lbl" for="sftp-prompt-input">
               {#if prompt.kind === "mkdir"}
-                Folder name
+                {tr("Folder name")}
               {:else if prompt.kind === "rename"}
-                New name for <strong>{prompt.entry.name}</strong>
+                {#each rich("New name for <1>{name}</1>", { name: prompt.entry.name }) as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
               {:else if prompt.side === "remote"}
-                Local destination directory for <strong>{describeEntries(prompt.entries)}</strong>
+                {#each rich("Local destination directory for <1>{what}</1>", { what: describeEntries(prompt.entries) }) as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
               {:else}
-                Remote destination directory for <strong>{describeEntries(prompt.entries)}</strong>
+                {#each rich("Remote destination directory for <1>{what}</1>", { what: describeEntries(prompt.entries) }) as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
               {/if}
             </label>
             <input
@@ -265,17 +262,17 @@
           </div>
           <footer class="modal-foot">
             <button type="button" class="m-btn" disabled={busy} onclick={() => (prompt = null)}>
-              Cancel
+              {tr("Cancel")}
             </button>
             <button type="submit" class="m-btn primary" disabled={busy || !prompt.value.trim()}>
               {#if prompt.kind === "mkdir"}
-                Create Folder
+                {tr("Create Folder")}
               {:else if prompt.kind === "rename"}
-                Rename
+                {tr("Rename")}
               {:else if prompt.side === "remote"}
-                Download
+                {tr("Download")}
               {:else}
-                Upload
+                {tr("Upload")}
               {/if}
             </button>
           </footer>
@@ -301,11 +298,11 @@
         }}
       >
         <header class="modal-head">
-          <h3>Permissions (chmod)</h3>
+          <h3>{tr("Permissions (chmod)")}</h3>
           <button
             type="button"
             class="x-btn"
-            aria-label="Close"
+            aria-label={tr("Close")}
             disabled={chmod.saving}
             onclick={() => (chmod = null)}
           >
@@ -316,11 +313,11 @@
           <div class="path-box">{chmod.entry.path}</div>
           <div class="chmod-grid">
             <div class="cg-head"></div>
-            <div class="cg-head">Read</div>
-            <div class="cg-head">Write</div>
-            <div class="cg-head">Execute</div>
+            <div class="cg-head">{tr("Read")}</div>
+            <div class="cg-head">{tr("Write")}</div>
+            <div class="cg-head">{tr("Execute")}</div>
 
-            <div class="cg-role">Owner</div>
+            <div class="cg-role">{tr("Owner")}</div>
             <label class="cg-cell">
               <input
                 type="checkbox"
@@ -343,7 +340,7 @@
               />
             </label>
 
-            <div class="cg-role">Group</div>
+            <div class="cg-role">{tr("Group")}</div>
             <label class="cg-cell">
               <input
                 type="checkbox"
@@ -366,7 +363,7 @@
               />
             </label>
 
-            <div class="cg-role">Other</div>
+            <div class="cg-role">{tr("Other")}</div>
             <label class="cg-cell">
               <input
                 type="checkbox"
@@ -391,7 +388,7 @@
           </div>
 
           <div class="octal-row">
-            <label class="field-lbl" for="chmod-octal">Octal mode</label>
+            <label class="field-lbl" for="chmod-octal">{tr("Octal mode")}</label>
             <div class="octal-inputs">
               <input
                 id="chmod-octal"
@@ -412,10 +409,10 @@
             disabled={chmod.saving}
             onclick={() => (chmod = null)}
           >
-            Cancel
+            {tr("Cancel")}
           </button>
           <button type="submit" class="m-btn primary" disabled={!chmodValid || chmod.saving}>
-            {chmod.saving ? "Applying…" : "Apply Permissions"}
+            {chmod.saving ? tr("Applying…") : tr("Apply Permissions")}
           </button>
         </footer>
       </form>
@@ -433,44 +430,44 @@
   >
     <div class="modal-card" role="dialog" aria-modal="true">
       <header class="modal-head">
-        <h3>Properties</h3>
-        <button type="button" class="x-btn" aria-label="Close" onclick={() => (properties = null)}>
+        <h3>{tr("Properties")}</h3>
+        <button type="button" class="x-btn" aria-label={tr("Close")} onclick={() => (properties = null)}>
           ×
         </button>
       </header>
       <div class="modal-body">
         <dl class="props-list">
-          <dt>Name</dt>
+          <dt>{tr("Name")}</dt>
           <dd>{properties.entry.name}</dd>
 
-          <dt>Location</dt>
-          <dd>{properties.side === "local" ? "Local" : "Remote (SFTP)"}</dd>
+          <dt>{tr("Location")}</dt>
+          <dd>{properties.side === "local" ? tr("Local") : tr("Remote (SFTP)")}</dd>
 
-          <dt>Full Path</dt>
+          <dt>{tr("Full Path")}</dt>
           <dd class="mono break">{properties.entry.path}</dd>
 
-          <dt>Type</dt>
+          <dt>{tr("Type")}</dt>
           <dd>
             {properties.entry.is_symlink
-              ? "Symbolic Link"
+              ? tr("Symbolic Link")
               : properties.entry.is_dir
-                ? "Directory"
-                : "File"}
+                ? tr("Directory")
+                : tr("File")}
           </dd>
 
-          <dt>Size</dt>
+          <dt>{tr("Size")}</dt>
           <dd class="mono">{formatBytes(properties.entry.size, properties.entry.is_dir)}</dd>
 
-          <dt>Modified</dt>
+          <dt>{tr("Modified")}</dt>
           <dd class="mono">{properties.entry.modified || "—"}</dd>
 
-          <dt>Permissions</dt>
+          <dt>{tr("Permissions")}</dt>
           <dd class="mono">
             {properties.entry.permissions} ({symbolicToOctal(properties.entry.permissions)})
           </dd>
 
           {#if properties.entry.owner || properties.entry.group}
-            <dt>Owner / Group</dt>
+            <dt>{tr("Owner / Group")}</dt>
             <dd class="mono">
               {properties.entry.owner || "—"} : {properties.entry.group || "—"}
             </dd>
@@ -483,10 +480,10 @@
           class="m-btn"
           onclick={() => properties && onCopyPath(properties.entry.path)}
         >
-          Copy Path
+          {tr("Copy Path")}
         </button>
         <button type="button" class="m-btn primary" onclick={() => (properties = null)}>
-          Close
+          {tr("Close")}
         </button>
       </footer>
     </div>
@@ -501,14 +498,14 @@
           <span class="ed-pill">{editor.side === "local" ? "LOCAL" : "REMOTE"}</span>
           <h3>{editor.entry.name}</h3>
           {#if editorDirty}
-            <span class="dirty-dot" title="Unsaved changes"></span>
+            <span class="dirty-dot" title={tr("Unsaved changes")}></span>
           {/if}
           <span class="ed-path">{editor.entry.path}</span>
         </div>
         <button
           type="button"
           class="x-btn"
-          aria-label="Close"
+          aria-label={tr("Close")}
           disabled={editor.saving}
           onclick={() => void requestCloseEditor()}
         >
@@ -524,7 +521,7 @@
         ></textarea>
       </div>
       <footer class="modal-foot">
-        <span class="ed-hint">{editorDirty ? "Modified · Ctrl/⌘+S to save" : "Up to date"}</span>
+        <span class="ed-hint">{editorDirty ? tr("Modified · Ctrl/⌘+S to save") : tr("Up to date")}</span>
         <div class="foot-btns">
           <button
             type="button"
@@ -532,7 +529,7 @@
             disabled={editor.saving}
             onclick={() => void requestCloseEditor()}
           >
-            Close
+            {tr("Close")}
           </button>
           <button
             type="button"
@@ -540,7 +537,7 @@
             disabled={editor.saving || !editorDirty}
             onclick={() => editor && void onSaveEditor(editor)}
           >
-            {editor.saving ? "Saving…" : "Save"}
+            {editor.saving ? tr("Saving…") : tr("Save")}
           </button>
         </div>
       </footer>

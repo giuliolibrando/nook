@@ -41,6 +41,7 @@
 - **Monitoring:** CPU, memory, load and network of the host under its terminal, and a mark on background tabs with new output.
 - **Snippets and scripts:** reusable commands with variables, and an optional confirmation before they run.
 - **Recording and logs:** record a terminal session, or keep a log for each connection.
+- **Languages:** English and Italian, following the system or chosen in **Settings → General & Appearance**.
 - **Keyboard:** a command palette (`Cmd/Ctrl+P`) and shortcuts you can change.
 
 ### Security
@@ -97,6 +98,10 @@ npm run tauri dev
 ```
 
 For production builds: `npm run tauri build` (bundles are written to `target/release/bundle/`).
+
+### Translations
+
+The interface is written in English in the sources, and `src/locales/<language>.json` holds its translations. To add a language, copy `it.json`, name it after the language (`fr.json`), and translate the values: Nook finds the file by itself. `npm test` lists the texts that are missing or no longer used.
 
 ## Credits & License
 

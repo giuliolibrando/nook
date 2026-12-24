@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import CustomLayoutNodeEditor from "./CustomLayoutNodeEditor.svelte";
   import {
     collectPaneIds,
@@ -55,8 +56,8 @@
 <div class="cle-wrap">
   <div class="cle-head-row">
     <div>
-      <strong class="cle-title">Custom Layout</strong>
-      <p class="cle-desc">Split, resize, and arrange panes to design your custom terminal layout.</p>
+      <strong class="cle-title">{tr("Custom Layout")}</strong>
+      <p class="cle-desc">{tr("Split, resize, and arrange panes to design your custom terminal layout.")}</p>
     </div>
   </div>
 
@@ -72,7 +73,7 @@
           <rect x="2" y="2.5" width="12" height="11" rx="1.4" />
           <path d="M2 8h12" />
         </svg>
-        <span>Split Horizontally</span>
+        <span>{tr("Split Horizontally")}</span>
       </button>
 
       <button
@@ -85,7 +86,7 @@
           <rect x="2" y="2.5" width="12" height="11" rx="1.4" />
           <path d="M8 2.5v11" />
         </svg>
-        <span>Split Vertically</span>
+        <span>{tr("Split Vertically")}</span>
       </button>
 
       <button
@@ -98,14 +99,14 @@
           <path d="M13 8a5 5 0 1 1-1.4-3.5L13 6" />
           <path d="M13 2.8V6H9.8" />
         </svg>
-        <span>Clear</span>
+        <span>{tr("Clear")}</span>
       </button>
     </div>
 
     <div class="cle-meta">
-      <span>Panes: {paneCount}</span>
+      <span>{tr("Panes: {paneCount}", { paneCount })}</span>
       <span class="cle-sep">|</span>
-      <span>Grid: Custom</span>
+      <span>{tr("Grid: Custom")}</span>
     </div>
   </div>
 
@@ -126,7 +127,7 @@
     <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M6 12h4M6.5 14h3M5.4 9.6A4 4 0 1 1 10.6 9.6c-.6.6-1 1.3-1.1 2.4h-3c-.1-1.1-.5-1.8-1.1-2.4Z" />
     </svg>
-    <span>Click any pane to select it, then split or delete. Drag dividers to resize (5% snap).</span>
+    <span>{tr("Click any pane to select it, then split or delete. Drag dividers to resize (5% snap).")}</span>
   </div>
 </div>
 

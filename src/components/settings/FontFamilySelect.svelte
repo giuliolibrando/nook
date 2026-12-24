@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   interface Props {
     value: string;
     options: string[];
@@ -66,7 +67,7 @@
     <div
       class="fs-menu"
       role="listbox"
-      aria-label="Font family"
+      aria-label={tr("Font family")}
       tabindex="-1"
       onkeydown={(e) => {
         if (e.key === "Escape") open = false;

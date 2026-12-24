@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trBackend } from "../lib/i18n.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
   import {
     checkConnectionSecret,
@@ -264,7 +265,7 @@
               if (clipboardFailureShown) return;
               clipboardFailureShown = true;
               store.showToast(
-                `The remote clipboard was not copied here: ${err instanceof Error ? err.message : String(err)}`,
+                tr("The remote clipboard was not copied here: {error}", { error: err instanceof Error ? err.message : String(err) }),
                 "error",
               );
             },
@@ -299,7 +300,7 @@
           newFingerprint: ev.new_fingerprint,
           oldFingerprint: ev.old_fingerprint,
         };
-        errorMessage = `TLS certificate changed for ${ev.host}:${ev.port}`;
+        errorMessage = tr("TLS certificate changed for {host}:{port}", { host: ev.host, port: ev.port });
         break;
       }
       case "error": {
@@ -310,7 +311,7 @@
         if (reconnectingForResize) break;
         const wasConnected = phase === "connected";
         if (ev.reason && !errorMessage) {
-          errorMessage = ev.reason;
+          errorMessage = trBackend(ev.reason);
         }
         if (firstFrameRefreshTimer) {
           clearTimeout(firstFrameRefreshTimer);
@@ -376,7 +377,7 @@
         handleDesktopEvent,
       );
       if (started.vault_warning) {
-        store.showToast(`Password not saved: ${started.vault_warning}`, "error");
+        store.showToast(tr("Password not saved: {vault_warning}", { vault_warning: trBackend(started.vault_warning) }), "error");
       }
       if (destroyed) {
         // The tab was closed before there was a session to close.
@@ -430,7 +431,7 @@
     if (!sessionId || phase !== "connected") return;
     const { width, height } = desiredViewportResolution();
     void desktopResize(sessionId, width, height, null);
-    store.showToast(`Requested resize to ${width}×${height}`);
+    store.showToast(tr("Requested resize to {width}×{height}", { width, height }));
   }
 
   function canvasCoords(e: MouseEvent): [number, number] {
@@ -554,7 +555,7 @@
     if (!sessionId) return;
     try {
       await desktopCtrlAltDel(sessionId);
-      store.showToast("Sent Ctrl+Alt+Del");
+      store.showToast(tr("Sent Ctrl+Alt+Del"));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -565,15 +566,15 @@
     try {
       const text = await readTextNative();
       if (!text) {
-        store.showToast("Local clipboard is empty");
+        store.showToast(tr("Local clipboard is empty"));
         return;
       }
       if (typeDirectly) {
         await desktopTypeText(sessionId, text);
-        store.showToast(`Typed ${text.length} chars into remote session`);
+        store.showToast(tr("Typed {count} chars into remote session", { count: text.length }));
       } else {
         await desktopClipboardSet(sessionId, text);
-        store.showToast("Synced local clipboard to remote");
+        store.showToast(tr("Synced local clipboard to remote"));
       }
     } catch (err) {
       store.showToast(
@@ -588,7 +589,7 @@
     if (sessionId) {
       await desktopSetViewOnly(sessionId, viewOnly);
     }
-    store.showToast(viewOnly ? "View-only mode enabled" : "Interactive control enabled");
+    store.showToast(viewOnly ? tr("View-only mode enabled") : tr("Interactive control enabled"));
   }
 
   async function toggleFullscreen(): Promise<void> {
@@ -731,95 +732,95 @@
       </span>
       <span class="meta-text">{fbWidth}×{fbHeight}</span>
       {#if rttMs !== null}
-        <span class="meta-text rtt">{rttMs} ms</span>
+        <span class="meta-text rtt">{tr("{rttMs} ms", { rttMs })}</span>
       {/if}
 
       <div class="tb-sep"></div>
 
-      <button class="tb-btn" title="Send Ctrl+Alt+Del" onclick={() => void sendCtrlAltDel()}>
-        Ctrl+Alt+Del
+      <button class="tb-btn" title={tr("Send Ctrl+Alt+Del")} onclick={() => void sendCtrlAltDel()}>
+        {tr("Ctrl+Alt+Del")}
       </button>
 
       <button
         class={["tb-btn", scaleMode === "fit" && "active"]}
-        title="Toggle Fit / 1:1 Scaling"
+        title={tr("Toggle Fit / 1:1 Scaling")}
         onclick={() => (scaleMode = scaleMode === "fit" ? "actual" : "fit")}
       >
-        {scaleMode === "fit" ? "Fit" : "1:1"}
+        {scaleMode === "fit" ? tr("Fit") : "1:1"}
       </button>
 
       <button
         class={["tb-btn", autoResize && "active"]}
-        title="Auto-resize remote desktop with window"
+        title={tr("Auto-resize remote desktop with window")}
         onclick={() => {
           autoResize = !autoResize;
           if (autoResize) fitResolutionNow();
         }}
       >
-        Auto-Resize
+        {tr("Auto-Resize")}
       </button>
 
       <button
         class="tb-btn"
-        title="Sync local clipboard to remote (Shift+Click to auto-type text)"
+        title={tr("Sync local clipboard to remote (Shift+Click to auto-type text)")}
         onclick={(e) => void pushLocalClipboard(e.shiftKey)}
       >
-        Clipboard
+        {tr("Clipboard")}
       </button>
 
       <button
         class={["tb-btn", clipboardSyncEnabled && "active"]}
         title={clipboardSyncEnabled
-          ? "Remote-to-local clipboard sync is ON (click to disable)"
-          : "Remote-to-local clipboard sync is OFF (click to enable)"}
+          ? tr("Remote-to-local clipboard sync is ON (click to disable)")
+          : tr("Remote-to-local clipboard sync is OFF (click to enable)")}
         onclick={() => {
           clipboardSyncEnabled = !clipboardSyncEnabled;
           store.showToast(
             clipboardSyncEnabled
-              ? "Remote clipboard sync enabled"
-              : "Remote clipboard sync disabled",
+              ? tr("Remote clipboard sync enabled")
+              : tr("Remote clipboard sync disabled"),
           );
         }}
       >
-        {clipboardSyncEnabled ? "Clip Sync" : "Clip Off"}
+        {clipboardSyncEnabled ? tr("Clip Sync") : tr("Clip Off")}
       </button>
 
       <button
         class={["tb-btn", viewOnly && "warn"]}
-        title="Toggle View-Only mode"
+        title={tr("Toggle View-Only mode")}
         onclick={() => void toggleViewOnly()}
       >
-        {viewOnly ? "View Only" : "Control"}
+        {viewOnly ? tr("View Only") : tr("Control")}
       </button>
 
       <button
         class="tb-btn"
-        title="Request full screen refresh"
+        title={tr("Request full screen refresh")}
         onclick={() => sessionId && void desktopRefresh(sessionId)}
       >
-        Refresh
+        {tr("Refresh")}
       </button>
 
       <button
         class={["tb-btn", isFullscreen && "active"]}
-        title="Toggle Fullscreen"
+        title={tr("Toggle Fullscreen")}
         onclick={() => void toggleFullscreen()}
       >
-        {isFullscreen ? "Exit FS" : "Fullscreen"}
+        {isFullscreen ? tr("Exit FS") : tr("Fullscreen")}
       </button>
 
       <button
         class={["tb-btn", toolbarPinned && "active"]}
-        title={toolbarPinned ? "Auto-hide toolbar" : "Pin toolbar"}
+        title={toolbarPinned ? tr("Auto-hide toolbar") : tr("Pin toolbar")}
         onclick={() => (toolbarPinned = !toolbarPinned)}
       >
-        {toolbarPinned ? "Pinned" : "Pin"}
+        {toolbarPinned ? tr("Pinned") : tr("Pin")}
       </button>
 
       <div class="tb-sep"></div>
 
-      <button class="tb-btn danger" title="Disconnect session" onclick={() => void disconnect()}>
-        Disconnect
+      <button class="tb-btn danger" title={tr("Disconnect session")} onclick={() => void disconnect()}>
+        {tr("Disconnect")}
       </button>
     </div>
   {/if}
@@ -866,14 +867,14 @@
 
           {#if certMismatch}
             <div class="cert-alert">
-              <strong>TLS Certificate Changed (TOFU)</strong>
-              <p>The server certificate fingerprint differs from the previously trusted key.</p>
+              <strong>{tr("TLS Certificate Changed (TOFU)")}</strong>
+              <p>{tr("The server certificate fingerprint differs from the previously trusted key.")}</p>
               <div class="fp-row">
-                <span>Previous:</span>
+                <span>{tr("Previous:")}</span>
                 <code>{certMismatch.oldFingerprint}</code>
               </div>
               <div class="fp-row">
-                <span>New:</span>
+                <span>{tr("New:")}</span>
                 <code>{certMismatch.newFingerprint}</code>
               </div>
               <button
@@ -881,7 +882,7 @@
                 class="btn warn-btn"
                 onclick={() => void connect(true)}
               >
-                Trust &amp; Reconnect (Ignore Cert)
+                {tr("Trust & Reconnect (Ignore Cert)")}
               </button>
             </div>
           {:else if errorMessage}
@@ -891,18 +892,18 @@
           {#if protocol === "rdp"}
             <div class="field-grid">
               <label class="field">
-                <span>Username</span>
+                <span>{tr("Username")}</span>
                 <input
                   bind:this={usernameInputEl}
                   type="text"
-                  placeholder="Administrator"
+                  placeholder={tr("Administrator")}
                   autocomplete="username"
                   bind:value={username}
                 />
               </label>
 
               <label class="field">
-                <span>Domain (optional)</span>
+                <span>{tr("Domain (optional)")}</span>
                 <input type="text" placeholder="WORKGROUP" bind:value={domain} />
               </label>
             </div>
@@ -911,15 +912,15 @@
           <label class="field">
             <span>
               {vaultHasPassword
-                ? `Password (${vaultBackendLabel ? `stored in ${vaultBackendLabel}` : "one is already set"} — leave empty to use it)`
+                ? tr("Password ({where} — leave empty to use it)", { where: vaultBackendLabel ? tr("stored in {vaultBackendLabel}", { vaultBackendLabel }) : tr("one is already set") })
                 : protocol === "vnc"
-                  ? "Password (leave empty if none)"
-                  : "Password"}
+                  ? tr("Password (leave empty if none)")
+                  : tr("Password")}
             </span>
             <input
               bind:this={passwordInputEl}
               type="password"
-              placeholder={vaultHasPassword ? "Using the saved password" : "Enter password"}
+              placeholder={vaultHasPassword ? tr("Using the saved password") : tr("Enter password")}
               autocomplete="current-password"
               bind:value={password}
             />
@@ -929,21 +930,21 @@
             {#if protocol === "rdp"}
               <label class="check">
                 <input type="checkbox" bind:checked={nlaEnabled} />
-                <span>Enable NLA (CredSSP)</span>
+                <span>{tr("Enable NLA (CredSSP)")}</span>
               </label>
               <label class="check">
                 <input type="checkbox" bind:checked={ignoreCertificate} />
-                <span>Ignore TLS certificate</span>
+                <span>{tr("Ignore TLS certificate")}</span>
               </label>
             {/if}
             <label class="check">
               <input type="checkbox" bind:checked={viewOnly} />
-              <span>View only</span>
+              <span>{tr("View only")}</span>
             </label>
             {#if cfg?.connectionId}
               <label class="check">
                 <input type="checkbox" bind:checked={savePasswordToVault} />
-                <span>Save password to Vault</span>
+                <span>{tr("Save password to Vault")}</span>
               </label>
             {/if}
           </div>
@@ -952,16 +953,16 @@
             <span class="hint">
               {vaultHasPassword
                 ? vaultBackendLabel
-                  ? `Vault ready (${vaultBackendLabel})`
-                  : "Saved password ready"
-                : "Passwords never touch config files"}
+                  ? tr("Vault ready ({vaultBackendLabel})", { vaultBackendLabel })
+                  : tr("Saved password ready")
+                : tr("Passwords never touch config files")}
             </span>
             <div class="card-actions">
               <button type="button" class="btn" onclick={() => void store.closeTab(tab.id)}>
-                Close
+                {tr("Close")}
               </button>
               <button type="submit" class="btn primary">
-                {vaultHasPassword && !password ? "Connect with saved password" : "Connect"}
+                {vaultHasPassword && !password ? tr("Connect with saved password") : tr("Connect")}
               </button>
             </div>
           </div>
@@ -972,28 +973,28 @@
         <div class="status-card">
           <div class="spinner"></div>
           <div class="status-text">
-            <strong>Connecting to {tab.title}…</strong>
+            <strong>{tr("Connecting to {title}…", { title: tab.title })}</strong>
             <span>{protocol.toUpperCase()} · {cfg?.host}:{cfg?.port}</span>
           </div>
-          <button type="button" class="btn" onclick={() => void disconnect()}>Cancel</button>
+          <button type="button" class="btn" onclick={() => void disconnect()}>{tr("Cancel")}</button>
         </div>
       </div>
     {:else if phase === "disconnected"}
       <div class="overlay dimmed">
         <div class="status-card">
           <div class="status-text">
-            <strong>Session Disconnected</strong>
+            <strong>{tr("Session Disconnected")}</strong>
             <span>{errorMessage ?? `${protocol.toUpperCase()} · ${cfg?.host}:${cfg?.port}`}</span>
           </div>
           <div class="card-actions">
             <button type="button" class="btn" onclick={() => (phase = "auth")}>
-              Credentials
+              {tr("Credentials")}
             </button>
             <button type="button" class="btn primary" onclick={() => void connect()}>
-              Reconnect
+              {tr("Reconnect")}
             </button>
             <button type="button" class="btn" onclick={() => void store.closeTab(tab.id)}>
-              Close Tab
+              {tr("Close Tab")}
             </button>
           </div>
         </div>

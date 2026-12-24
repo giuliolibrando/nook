@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { GroupDto } from "../lib/types";
 
@@ -53,7 +54,7 @@
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
         <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
       </svg>
-      <span>New Connection…</span>
+      <span>{tr("New Connection…")}</span>
     </button>
 
     <button
@@ -68,7 +69,7 @@
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
         <path d="M2 4.3A1.2 1.2 0 0 1 3.2 3.1h3l1.3 1.3h5.3A1.2 1.2 0 0 1 14 5.6v6a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.6V4.3Z" />
       </svg>
-      <span>New Sub-Group…</span>
+      <span>{tr("New Sub-Group…")}</span>
     </button>
 
     {#if group.is_dynamic}
@@ -85,7 +86,7 @@
           <path d="M13 8a5 5 0 1 1-1.35-3.42" />
           <path d="M13 2.8v2.6h-2.6" />
         </svg>
-        <span>{group.cluster ? "Refresh Cluster" : group.is_proxmox ? "Refresh Proxmox VE" : "Refresh Dynamic Script"}</span>
+        <span>{group.cluster ? tr("Refresh Cluster") : group.is_proxmox ? tr("Refresh Proxmox VE") : tr("Refresh Dynamic Script")}</span>
       </button>
     {/if}
 
@@ -105,12 +106,12 @@
       </svg>
       <span>
         {group.cluster
-          ? "Edit Cluster…"
+          ? tr("Edit Cluster…")
           : group.is_proxmox
-            ? "Edit Proxmox VE…"
+            ? tr("Edit Proxmox VE…")
             : group.is_dynamic
-              ? "Edit Dynamic Script…"
-              : "Edit Group…"}
+              ? tr("Edit Dynamic Script…")
+              : tr("Edit Group…")}
       </span>
     </button>
 
@@ -130,7 +131,7 @@
           <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
         {/if}
       </svg>
-      <span>{isExpanded ? "Collapse Group" : "Expand Group"}</span>
+      <span>{isExpanded ? tr("Collapse Group") : tr("Expand Group")}</span>
     </button>
 
     <div class="gctx-sep"></div>
@@ -147,7 +148,7 @@
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
         <path d="M3 4.5h10M6.2 4.5V3.1h3.6v1.4M4.8 4.5l.6 8.3h5.2l.6-8.3" />
       </svg>
-      <span>{group.cluster ? "Delete Cluster" : "Delete Group"}</span>
+      <span>{group.cluster ? tr("Delete Cluster") : tr("Delete Group")}</span>
     </button>
   </div>
 {/if}

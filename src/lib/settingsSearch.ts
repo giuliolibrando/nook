@@ -1,3 +1,4 @@
+import { tr } from "./i18n.svelte";
 import type { KeybindingGroupDto } from "./types";
 
 export type SectionId =
@@ -14,9 +15,9 @@ export type SectionId =
 /** A row of the settings, or a card that has no named rows. */
 export interface SettingEntry {
   section: SectionId;
-  /** Title of the card, as the page shows it. */
+  /** Title of the card, in English. */
   card: string;
-  /** Title of the row, as the page shows it; the title of the card for a whole card. */
+  /** Title of the row, in English; the title of the card for a whole card. */
   label: string;
   /** Other words that find it: its description and common synonyms. */
   words: string;
@@ -49,6 +50,7 @@ function card(section: SectionId, title: string, rows: Row[]): SettingEntry[] {
  * `settingsSearch.test.ts` fails when a row of the pages is missing here.
  */
 export const SETTING_ENTRIES: SettingEntry[] = [
+  ...card("general", "Language", [["Language", "translation english italian locale"]]),
   ...card("general", "Theme", [
     ["Theme", "appearance light dark slate system mode color scheme"],
     ["Accent color", "primary colour for buttons, highlights, and interactive elements"],
@@ -214,7 +216,7 @@ export function searchSettings(query: string, groups: KeybindingGroupDto[]): Sec
   const terms = wordsOf(query);
   const entries = terms.length ? [...SETTING_ENTRIES, ...shortcutEntries(groups)] : [];
   return SECTION_IDS.map((id) => {
-    const label = SECTION_LABELS[id];
+    const label = tr(SECTION_LABELS[id]);
     const matches = (text: string): boolean => {
       const words = wordsOf(text);
       return terms.every((t) => words.some((w) => w.startsWith(t)));
@@ -222,9 +224,12 @@ export function searchSettings(query: string, groups: KeybindingGroupDto[]): Sec
     return {
       id,
       label,
-      named: matches(label),
+      named: matches(`${label} ${SECTION_LABELS[id]}`),
       entries: entries.filter(
-        (e) => e.section === id && matches(`${e.label} ${e.card} ${e.words}`),
+        (e) =>
+          e.section === id &&
+          // The English words find it in every language.
+          matches([e.label, e.card, e.words].flatMap((text) => [text, tr(text)]).join(" ")),
       ),
     };
   })
@@ -247,7 +252,8 @@ export function markMatches(label: string, query: string): { text: string; hit: 
 const TITLES = ".s-meta strong, .primary-label, .pref-label, .kb-item-label";
 const CARD_TITLES = ".s-card-title, .danger-title, .kb-group-text strong";
 
-function titled(root: HTMLElement, selector: string, title: string): HTMLElement | null {
+function titled(root: HTMLElement, selector: string, source: string): HTMLElement | null {
+  const title = tr(source);
   const text = (el: Element): string => (el.textContent ?? "").replace(/\s+/g, " ").trim();
   const all = [...root.querySelectorAll<HTMLElement>(selector)];
   return (

@@ -466,18 +466,15 @@ pub(crate) fn execute_importer(
         let native =
             NativeExport::from_file(path).map_err(|e| format!("Native import error: {e}"))?;
         let left_out = [
-            ("template", native.templates.len()),
-            ("cluster", native.clusters.len()),
-            ("global variable", native.variables.len()),
-            ("snippet", native.snippets.len()),
-            ("smart folder", native.smart_folders.len()),
+            ("templates", native.templates.len()),
+            ("clusters", native.clusters.len()),
+            ("global variables", native.variables.len()),
+            ("snippets", native.snippets.len()),
+            ("smart folders", native.smart_folders.len()),
         ]
         .into_iter()
         .filter(|(_, count)| *count > 0)
-        .map(|(kind, count)| {
-            let plural = if count == 1 { "" } else { "s" };
-            format!("{count} {kind}{plural} in the file not imported")
-        })
+        .map(|(kind, count)| format!("Not imported from the file: {kind} ({count})"))
         .collect();
         let result = ImportResult {
             connections: native.connections,
@@ -826,7 +823,7 @@ mod tests {
         let first = import();
         assert_eq!((first.imported_count, first.skipped_duplicates), (1, 1));
         assert_eq!(first.inventory.groups.len(), 2);
-        assert!(first.issues.iter().any(|i| i.contains("1 snippet ")));
+        assert!(first.issues.iter().any(|i| i.contains("snippets (1)")));
 
         // Renamed, moved and with another address: still the same connection.
         conn.name = "Renamed".into();

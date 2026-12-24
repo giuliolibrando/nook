@@ -14,7 +14,8 @@ const PAGES = [settingsView, settingsClientsTools, settingsSecretsAgent, setting
 const NOT_SETTINGS = ["No keys loaded", "Last backup created"];
 
 function titles(pattern: RegExp): string[] {
-  return PAGES.flatMap((page) => [...page.matchAll(pattern)].map((m) => m[1]))
+  return PAGES.map((page) => page.replace(/\{tr\("([^"]+)"(?:, \{[^}]*\})?\)\}/g, "$1"))
+    .flatMap((page) => [...page.matchAll(pattern)].map((m) => m[1]))
     .map((t) => t.replaceAll("&amp;", "&").replace(/\s+/g, " ").trim())
     .map((t) => t.replace(/ \(v\{appVersion\}\)$/, ""))
     .filter((t) => !t.includes("{") && !NOT_SETTINGS.includes(t));

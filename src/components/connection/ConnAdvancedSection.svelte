@@ -27,6 +27,7 @@
 </script>
 
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   import type { ConnectionDetailDto } from "../../lib/types";
   import ToggleSwitch from "../settings/ToggleSwitch.svelte";
 
@@ -49,12 +50,12 @@
 </script>
 
 <div class="cm-sec-head">
-  <h4>Advanced Options</h4>
-  <p>Theme overrides, monitoring, recording, and connection behavior</p>
+  <h4>{tr("Advanced Options")}</h4>
+  <p>{tr("Theme overrides, monitoring, recording, and connection behavior")}</p>
 </div>
 
 <div class="cm-card">
-  <div class="cm-card-title">Appearance &amp; Monitoring</div>
+  <div class="cm-card-title">{tr("Appearance & Monitoring")}</div>
 
   <button
     type="button"
@@ -62,8 +63,8 @@
     onclick={() => (openAcc = openAcc === "theme" ? null : "theme")}
   >
     <div class="cm-meta">
-      <strong>Terminal Theme</strong>
-      <span>Override terminal colors for this connection</span>
+      <strong>{tr("Terminal Theme")}</strong>
+      <span>{tr("Override terminal colors for this connection")}</span>
     </div>
     <span class="acc-chev">{openAcc === "theme" ? "⌃" : "⌄"}</span>
   </button>
@@ -71,7 +72,7 @@
   {#if openAcc === "theme"}
     <div class="acc-body grid-3">
       <label class="mini-fld">
-        <span>Background</span>
+        <span>{tr("Background")}</span>
         <input
           type="text"
           class="cm-input full"
@@ -81,7 +82,7 @@
         />
       </label>
       <label class="mini-fld">
-        <span>Foreground</span>
+        <span>{tr("Foreground")}</span>
         <input
           type="text"
           class="cm-input full"
@@ -91,7 +92,7 @@
         />
       </label>
       <label class="mini-fld">
-        <span>Cursor</span>
+        <span>{tr("Cursor")}</span>
         <input
           type="text"
           class="cm-input full"
@@ -105,26 +106,26 @@
 
   <div class="cm-row">
     <div class="cm-meta">
-      <strong>Enable Monitoring</strong>
-      <span>Collect CPU, RAM, disk and network metrics via SSH</span>
+      <strong>{tr("Enable Monitoring")}</strong>
+      <span>{tr("Collect CPU, RAM, disk and network metrics via SSH")}</span>
     </div>
     <select class="cm-select" bind:value={draft.monitoring_override}>
-      <option value="inherit">Use global settings…</option>
-      <option value="enabled">Always enable</option>
-      <option value="disabled">Always disable</option>
+      <option value="inherit">{tr("Use global settings…")}</option>
+      <option value="enabled">{tr("Always enable")}</option>
+      <option value="disabled">{tr("Always disable")}</option>
     </select>
   </div>
 </div>
 
 <div class="cm-card">
-  <div class="cm-card-title">Connection Behavior</div>
+  <div class="cm-card-title">{tr("Connection Behavior")}</div>
 
   <div class="cm-row">
     <div class="cm-meta">
-      <strong>Skip port check before connecting</strong>
-      <span>Bypass TCP probe of the host. Useful for low-bandwidth links or hosts only reachable via a gateway.</span>
+      <strong>{tr("Skip port check before connecting")}</strong>
+      <span>{tr("Bypass TCP probe of the host. Useful for low-bandwidth links or hosts only reachable via a gateway.")}</span>
     </div>
-    <ToggleSwitch bind:checked={draft.skip_port_check} ariaLabel="Skip port check before connecting" />
+    <ToggleSwitch bind:checked={draft.skip_port_check} ariaLabel={tr("Skip port check before connecting")} />
   </div>
 
   <button
@@ -133,8 +134,8 @@
     onclick={() => (openAcc = openAcc === "highlight" ? null : "highlight")}
   >
     <div class="cm-meta">
-      <strong>Highlight Rules</strong>
-      <span>Regex-based text highlighting for this connection ({draft.highlight_rules.length})</span>
+      <strong>{tr("Highlight Rules")}</strong>
+      <span>{tr("Regex-based text highlighting for this connection ({count})", { count: draft.highlight_rules.length })}</span>
     </div>
     <span class="acc-chev">{openAcc === "highlight" ? "⌃" : "⌄"}</span>
   </button>
@@ -165,10 +166,10 @@
           addHighlight();
         }}
       >
-        <input type="text" class="cm-input flex-1" placeholder="Name" bind:value={pending.name} />
-        <input type="text" class="cm-input flex-1" placeholder="Regex pattern" bind:value={pending.pattern} />
+        <input type="text" class="cm-input flex-1" placeholder={tr("Name")} bind:value={pending.name} />
+        <input type="text" class="cm-input flex-1" placeholder={tr("Regex pattern")} bind:value={pending.pattern} />
         <input type="color" class="color-sq" bind:value={pending.color} />
-        <button type="button" class="cm-btn-blue" onclick={addHighlight}>Add</button>
+        <button type="button" class="cm-btn-blue" onclick={addHighlight}>{tr("Add")}</button>
       </div>
     </div>
   {/if}

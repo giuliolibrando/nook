@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   interface Props {
     value: string;
     onchange?: (hex: string) => void;
@@ -7,13 +8,13 @@
   let { value = $bindable("#2f6df6"), onchange }: Props = $props();
 
   const PRESETS = [
-    { hex: "#2f6df6", name: "Blue" },
-    { hex: "#9b59d6", name: "Purple" },
-    { hex: "#e64980", name: "Pink" },
-    { hex: "#ef4444", name: "Red" },
-    { hex: "#f97316", name: "Orange" },
-    { hex: "#f5b942", name: "Amber" },
-    { hex: "#22c55e", name: "Green" },
+    { hex: "#2f6df6", get name() { return tr("Blue"); } },
+    { hex: "#9b59d6", get name() { return tr("Purple"); } },
+    { hex: "#e64980", get name() { return tr("Pink"); } },
+    { hex: "#ef4444", get name() { return tr("Red"); } },
+    { hex: "#f97316", get name() { return tr("Orange"); } },
+    { hex: "#f5b942", get name() { return tr("Amber"); } },
+    { hex: "#22c55e", get name() { return tr("Green"); } },
   ] as const;
 
   const DEFAULT_PALETTE = [
@@ -270,7 +271,7 @@
 <svelte:window onpointerdown={handleWindowPointerDown} />
 
 <div class="accent-picker" bind:this={rootEl}>
-  <div class="swatch-row" role="radiogroup" aria-label="Accent color">
+  <div class="swatch-row" role="radiogroup" aria-label={tr("Accent color")}>
     {#each PRESETS as preset (preset.hex)}
       <button
         type="button"
@@ -298,8 +299,8 @@
         type="button"
         role="radio"
         aria-checked={normalizedValue === effectiveCustomColor}
-        aria-label={`Custom ${effectiveCustomColor.toUpperCase()}`}
-        title={`Custom (${effectiveCustomColor.toUpperCase()})`}
+        aria-label={tr("Custom {effectiveCustomColor}", { effectiveCustomColor: effectiveCustomColor.toUpperCase() })}
+        title={tr("Custom ({effectiveCustomColor})", { effectiveCustomColor: effectiveCustomColor.toUpperCase() })}
         class={["swatch-dot", normalizedValue === effectiveCustomColor && "selected"]}
         style={`background: ${effectiveCustomColor};`}
         onclick={() => {
@@ -318,9 +319,9 @@
     <button
       type="button"
       class={["swatch-dot wheel-btn", open && "selected"]}
-      aria-label="Custom accent color"
+      aria-label={tr("Custom accent color")}
       aria-expanded={open}
-      title="Custom color picker"
+      title={tr("Custom color picker")}
       onclick={() => (open = !open)}
     >
       <span class="wheel-inner"></span>
@@ -331,7 +332,7 @@
     <div
       class="cp-popover"
       role="dialog"
-      aria-label="Custom accent color picker"
+      aria-label={tr("Custom accent color picker")}
       tabindex="-1"
       onkeydown={(e) => {
         if (e.key === "Escape") open = false;
@@ -340,7 +341,7 @@
       <div
         class="cp-sv"
         role="slider"
-        aria-label="Color saturation and brightness"
+        aria-label={tr("Color saturation and brightness")}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(sat * 100)}
@@ -360,7 +361,7 @@
       <div
         class="cp-hue"
         role="slider"
-        aria-label="Color hue"
+        aria-label={tr("Color hue")}
         aria-valuemin={0}
         aria-valuemax={360}
         aria-valuenow={Math.round(hue)}
@@ -375,8 +376,8 @@
         <button
           type="button"
           class="cp-icon-btn"
-          title="Pick color"
-          aria-label="Pick color"
+          title={tr("Pick color")}
+          aria-label={tr("Pick color")}
           onclick={() => void pickWithEyedropper()}
         >
           <i class="fa-solid fa-eye-dropper" aria-hidden="true"></i>
@@ -399,8 +400,8 @@
         <button
           type="button"
           class="cp-icon-btn"
-          title="Save as custom accent color"
-          aria-label="Save as custom accent color"
+          title={tr("Save as custom accent color")}
+          aria-label={tr("Save as custom accent color")}
           onclick={saveCurrentCustomSwatch}
         >
           +
@@ -447,7 +448,7 @@
             class={["cp-mini-swatch", normalizedValue === swatch.toLowerCase() && "active"]}
             style={`background: ${swatch};`}
             title={swatch.toUpperCase()}
-            aria-label={`Select ${swatch}`}
+            aria-label={tr("Select {swatch}", { swatch })}
             onclick={() => {
               syncFromHex(swatch);
               applyColor(swatch, true, true);

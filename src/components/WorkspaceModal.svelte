@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trn } from "../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { protocolLabel } from "../lib/protocol";
   import CustomLayoutEditor from "./CustomLayoutEditor.svelte";
@@ -16,26 +17,26 @@
   const LAYOUTS: LayoutDef[] = [
     {
       id: "dual_horizontal",
-      title: "Dual Horizontal Split",
-      desc: "Two stacked horizontal terminal panes split evenly",
+      get title() { return tr("Dual Horizontal Split"); },
+      get desc() { return tr("Two stacked horizontal terminal panes split evenly"); },
       maxHosts: 2,
     },
     {
       id: "triple_horizontal",
-      title: "Triple Horizontal Split",
-      desc: "Horizontal multi-pane layout with three stacked panes",
+      get title() { return tr("Triple Horizontal Split"); },
+      get desc() { return tr("Horizontal multi-pane layout with three stacked panes"); },
       maxHosts: 3,
     },
     {
       id: "grid_2x2",
-      title: "2x2 Grid Layout",
-      desc: "Four terminal panes arranged in a 2x2 grid",
+      get title() { return tr("2x2 Grid Layout"); },
+      get desc() { return tr("Four terminal panes arranged in a 2x2 grid"); },
       maxHosts: 4,
     },
     {
       id: "split_stack",
-      title: "Split Stack Layout",
-      desc: "Stacked terminal layout with primary and secondary views",
+      get title() { return tr("Split Stack Layout"); },
+      get desc() { return tr("Stacked terminal layout with primary and secondary views"); },
       maxHosts: 3,
     },
   ];
@@ -83,8 +84,8 @@
     layout === "custom"
       ? {
           id: "custom" as const,
-          title: "Custom Layout",
-          desc: "Custom split layout",
+          title: tr("Custom Layout"),
+          desc: tr("Custom split layout"),
           maxHosts: countCustomPanes(customLayout),
         }
       : (LAYOUTS.find((l) => l.id === layout) ?? LAYOUTS[0]),
@@ -142,7 +143,7 @@
   });
 
   function groupLabel(conn: ConnectionDto): string {
-    return conn.group_id ? (groupPathMap.get(conn.group_id) ?? "Ungrouped") : "Ungrouped";
+    return conn.group_id ? (groupPathMap.get(conn.group_id) ?? tr("Ungrouped")) : tr("Ungrouped");
   }
 
   function toggleHost(id: string): void {
@@ -152,7 +153,7 @@
     }
     if (selectedCount >= activeLayout.maxHosts) {
       store.showToast(
-        `${activeLayout.title} supports up to ${activeLayout.maxHosts} hosts`,
+        tr("{title} supports up to {maxHosts} hosts", { title: activeLayout.title, maxHosts: activeLayout.maxHosts }),
         "error",
       );
       return;
@@ -203,11 +204,11 @@
       onclick={(e) => e.stopPropagation()}
     >
       <div class="wm-header">
-        <h3 id="wm-title">{editing ? "Edit Workspace" : "New Workspace"}</h3>
+        <h3 id="wm-title">{editing ? tr("Edit Workspace") : tr("New Workspace")}</h3>
         <button
           type="button"
           class="wm-close"
-          aria-label="Close"
+          aria-label={tr("Close")}
           onclick={() => store.closeWorkspaceModal()}
         >
           ×
@@ -217,10 +218,10 @@
       {#if step === 1}
         <div class="wm-body">
           <label class="wm-name-field">
-            <span>Workspace Name</span>
+            <span>{tr("Workspace Name")}</span>
             <input
               type="text"
-              placeholder="e.g., Development Cluster"
+              placeholder={tr("e.g., Development Cluster")}
               bind:value={name}
               required
               onkeydown={(e) => {
@@ -235,7 +236,7 @@
           {#if layout === "custom"}
             <CustomLayoutEditor bind:root={customLayout} />
           {:else}
-            <div class="wm-grid" role="radiogroup" aria-label="Workspace layout">
+            <div class="wm-grid" role="radiogroup" aria-label={tr("Workspace layout")}>
               {#each LAYOUTS as item (item.id)}
                 <button
                   type="button"
@@ -288,9 +289,9 @@
                 }}
               >
                 <span class="custom-plus" aria-hidden="true">+</span>
-                <strong class="wm-card-title">Create Custom Workspace</strong>
+                <strong class="wm-card-title">{tr("Create Custom Workspace")}</strong>
                 <span class="wm-card-desc">
-                  Build a multi-window layout with split panes and server groups from scratch
+                  {tr("Build a multi-window layout with split panes and server groups from scratch")}
                 </span>
               </button>
             </div>
@@ -298,10 +299,10 @@
         </div>
 
         <div class="wm-footer">
-          <span class="wm-step">Step 1 of 2</span>
+          <span class="wm-step">{tr("Step 1 of 2")}</span>
           <div class="wm-actions">
             <button type="button" class="wm-btn" onclick={() => store.closeWorkspaceModal()}>
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -309,19 +310,19 @@
               disabled={!name.trim()}
               onclick={goToStep2}
             >
-              Next: Configure Hosts
+              {tr("Next: Configure Hosts")}
             </button>
           </div>
         </div>
       {:else}
         <div class="wm-body">
-          <div class="wm-hosts-head">Configure Hosts</div>
+          <div class="wm-hosts-head">{tr("Configure Hosts")}</div>
 
           {#if missingCount > 0}
             <p class="wm-missing" role="alert">
               {missingCount === 1
-                ? "A connection of this workspace no longer exists. Select another host for its pane."
-                : `${missingCount} connections of this workspace no longer exist. Select other hosts for their panes.`}
+                ? tr("A connection of this workspace no longer exists. Select another host for its pane.")
+                : tr("{missingCount} connections of this workspace no longer exist. Select other hosts for their panes.", { missingCount })}
             </p>
           {/if}
 
@@ -331,18 +332,18 @@
                 <circle cx="7.2" cy="7.2" r="4.6" />
                 <path d="M10.8 10.8 14 14" stroke-linecap="round" />
               </svg>
-              <input type="text" placeholder="Search hosts..." bind:value={hostQuery} />
+              <input type="text" placeholder={tr("Search hosts...")} bind:value={hostQuery} />
             </div>
 
-            <select class="wm-select" aria-label="Filter by group" bind:value={groupFilter}>
-              <option value="all">Filters: All Groups</option>
+            <select class="wm-select" aria-label={tr("Filter by group")} bind:value={groupFilter}>
+              <option value="all">{tr("Filters: All Groups")}</option>
               {#each availableGroups as g (g)}
                 <option value={g}>{g}</option>
               {/each}
             </select>
 
-            <select class="wm-select" aria-label="Filter by tag" bind:value={tagFilter}>
-              <option value="all">Tags: All</option>
+            <select class="wm-select" aria-label={tr("Filter by tag")} bind:value={tagFilter}>
+              <option value="all">{tr("Tags: All")}</option>
               {#each availableTags as t (t)}
                 <option value={t}>{t}</option>
               {/each}
@@ -351,18 +352,18 @@
 
           <div class="wm-table-wrap">
             <div class="wm-table-head">
-              <span>Select</span>
-              <span>Host Name / Alias</span>
-              <span>Group</span>
-              <span>IP Address / Domain</span>
-              <span>Tags</span>
+              <span>{tr("Select")}</span>
+              <span>{tr("Host Name / Alias")}</span>
+              <span>{tr("Group")}</span>
+              <span>{tr("IP Address / Domain")}</span>
+              <span>{tr("Tags")}</span>
             </div>
             <div class="wm-table-body">
               {#if filteredConnections.length === 0}
                 <div class="wm-table-empty">
                   {store.connections.length === 0
-                    ? "No connections configured yet. Add hosts in Connections first."
-                    : "No matching hosts found."}
+                    ? tr("No connections configured yet. Add hosts in Connections first.")
+                    : tr("No matching hosts found.")}
                 </div>
               {:else}
                 {#each filteredConnections as conn (conn.id)}
@@ -402,18 +403,18 @@
           </div>
 
           <div class="wm-summary">
-            {selectedCount} of {activeLayout.maxHosts} host{selectedCount === 1 ? "" : "s"} selected for {activeLayout.title} workspace
+            {trn(selectedCount, "{n} of {maxHosts} host selected for {title} workspace", "{n} of {maxHosts} hosts selected for {title} workspace", { maxHosts: activeLayout.maxHosts, title: activeLayout.title })}
           </div>
         </div>
 
         <div class="wm-footer">
-          <span class="wm-step">Step 2 of 2</span>
+          <span class="wm-step">{tr("Step 2 of 2")}</span>
           <div class="wm-actions">
             <button type="button" class="wm-btn" onclick={() => store.closeWorkspaceModal()}>
-              Cancel
+              {tr("Cancel")}
             </button>
             <button type="button" class="wm-btn" onclick={() => (step = 1)}>
-              Back
+              {tr("Back")}
             </button>
             <button
               type="button"
@@ -421,7 +422,7 @@
               disabled={missingCount > 0 || selectedCount !== activeLayout.maxHosts}
               onclick={finish}
             >
-              {editing ? "Save Workspace" : "Create Workspace"}
+              {editing ? tr("Save Workspace") : tr("Create Workspace")}
             </button>
           </div>
         </div>

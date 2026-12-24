@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trBackend } from "../lib/i18n.svelte";
   import { protocolLabel } from "../lib/protocol";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
@@ -143,7 +144,7 @@
       class="tree-row group-row"
       onclick={() => store.toggleGroup(node.group.id)}
       title={node.group.dynamic_last_error
-        ? `${node.group.name} — Last refresh error: ${node.group.dynamic_last_error}`
+        ? tr("{name} — Last refresh error: {dynamic_last_error}", { name: node.group.name, dynamic_last_error: trBackend(node.group.dynamic_last_error) })
         : node.group.cluster?.environment
           ? `${node.group.name} — ${node.group.cluster.environment}`
           : (node.group.description ?? node.group.name)}
@@ -200,8 +201,8 @@
     {#if node.group.is_dynamic}
       <button
         class={["refresh-btn", isRefreshing && "spinning"]}
-        title={isRefreshing ? "Refreshing…" : node.group.cluster ? "Refresh cluster" : "Refresh dynamic folder"}
-        aria-label={`Refresh ${node.group.name}`}
+        title={isRefreshing ? tr("Refreshing…") : node.group.cluster ? tr("Refresh cluster") : tr("Refresh dynamic folder")}
+        aria-label={tr("Refresh {name}", { name: node.group.name })}
         disabled={isRefreshing}
         onclick={(e) => {
           e.stopPropagation();
@@ -258,8 +259,8 @@
           store.contextMenu = { x: e.clientX, y: e.clientY, connection: conn };
         }}
         title={isPod(conn)
-          ? `${conn.name} (${conn.description ?? "Unknown"})\nDouble-click to choose a container and connect`
-          : `${conn.name} — ${protocolLabel(conn.protocol)} (${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port})\nDouble-click to connect · Right-click for options · Drag to move`}
+          ? tr("{name} ({description})\nDouble-click to choose a container and connect", { name: conn.name, description: conn.description ?? tr("Unknown") })
+          : `${conn.name} — ${protocolLabel(conn.protocol)} (${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port})\n${tr("Double-click to connect · Right-click for options · Drag to move")}`}
       >
         <span class="row-icon">
           <ConnectionIcon {conn} />
@@ -271,22 +272,22 @@
         {/if}
 
         {#if conn.is_pinned}
-          <span class="fav-star" title="Favorite">★</span>
+          <span class="fav-star" title={tr("Favorite")}>★</span>
         {/if}
 
         {#if activeIds.has(conn.id)}
-          <span class="live-dot" title="Connected"></span>
+          <span class="live-dot" title={tr("Connected")}></span>
         {:else if store.onlineCheckMap[conn.id] === "online"}
-          <span class="online-ring-dot" title="Reachable (not connected)"></span>
+          <span class="online-ring-dot" title={tr("Reachable (not connected)")}></span>
         {:else if store.onlineCheckMap[conn.id] === "offline"}
-          <span class="offline-dot" title="Offline"></span>
+          <span class="offline-dot" title={tr("Offline")}></span>
         {:else if store.onlineCheckMap[conn.id] === "checking"}
-          <span class="checking-dot" title="Checking…"></span>
+          <span class="checking-dot" title={tr("Checking…")}></span>
         {/if}
 
         <span class="row-trailing">
           {#if effectiveSharedIds.has(conn.id)}
-            <span class="shared-indicator" data-shared-indicator="true" title="Session shared">
+            <span class="shared-indicator" data-shared-indicator="true" title={tr("Session shared")}>
               <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3">
                 <rect x="2" y="4" width="12" height="8" rx="1.2" />
                 <path d="M4.5 7h1M7.5 7h1M10.5 7h1M5 9.5h6" stroke-linecap="round" />

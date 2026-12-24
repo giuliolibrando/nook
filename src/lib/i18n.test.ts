@@ -1,0 +1,168 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  LANGUAGES,
+  menuTexts,
+  resolveLanguage,
+  rich,
+  setLanguage,
+  tr,
+  trBackend,
+  trn,
+} from "./i18n.svelte";
+import { SECTION_LABELS, SETTING_ENTRIES } from "./settingsSearch";
+import { DEFAULT_KEYBINDINGS } from "./shortcuts";
+
+interface Catalog {
+  ui: Record<string, string | Record<string, string>>;
+  backend: Record<string, string>;
+}
+
+const catalogs = Object.entries(
+  import.meta.glob<Catalog>("../locales/*.json", { eager: true, import: "default" }),
+);
+const pages = import.meta.glob<string>(["../**/*.svelte", "../**/*.ts", "!../**/*.test.ts"], {
+  eager: true,
+  query: "?raw",
+  import: "default",
+});
+const backend = import.meta.glob<string>(
+  ["../../src-tauri/src/**/*.rs", "!../../src-tauri/src/**/*_tests.rs"],
+  { eager: true, query: "?raw", import: "default" },
+);
+
+/** The parts of the engine whose errors reach the user as they are. */
+const engine = import.meta.glob<string>(
+  "../../crates/rustconn-core/src/{host_check,dynamic_folder,proxmox,models/dynamic_folder}.rs",
+  { eager: true, query: "?raw", import: "default" },
+);
+
+const STRING = String.raw`"(?:[^"\\]|\\.)*"`;
+
+/** Texts that the interface passes to `tr` from data. */
+const FROM_DATA = [
+  ...Object.values(SECTION_LABELS),
+  ...SETTING_ENTRIES.flatMap((e) => [e.card, e.label, e.words]),
+  ...DEFAULT_KEYBINDINGS.flatMap((g) => [g.label, g.subtitle, ...g.items.map((i) => i.label)]),
+  ...Object.keys(menuTexts()),
+  "Follow System",
+  "Dark",
+  "Light",
+];
+
+function usedTexts(): { single: Set<string>; counted: Set<string> } {
+  const single = new Set(FROM_DATA);
+  const counted = new Set<string>();
+  for (const [path, source] of Object.entries(pages)) {
+    if (path.endsWith("i18n.svelte.ts")) continue;
+    for (const call of source.matchAll(new RegExp(String.raw`\b(?:tr|rich)\(([^"()]*(?:\?|:)?\s*${STRING}(?:\s*:\s*${STRING})?)`, "g"))) {
+      for (const [text] of call[1].matchAll(new RegExp(STRING, "g"))) single.add(JSON.parse(text));
+    }
+    for (const call of source.matchAll(
+      new RegExp(String.raw`\btrn\(\s*[^"]*?,\s*(${STRING}),\s*${STRING}`, "g"),
+    )) {
+      counted.add(JSON.parse(call[1]));
+    }
+  }
+  return { single, counted };
+}
+
+/** The string literals of a Rust source, up to its tests, with `{}` for every value. */
+function rustStrings(source: string): { text: string; before: string }[] {
+  const tests = source.search(/#\[cfg\(test\)\]\nmod \w+ \{/);
+  const code = tests < 0 ? source : source.slice(0, tests);
+  const token =
+    /\/\/.*|\/\*[\s\S]*?\*\/|\bb?r(#*)"[\s\S]*?"\1|'(?:\\(?:x..|u\{\w+\}|.)|[^'\\])'|"((?:[^"\\]|\\[\s\S])*)"/g;
+  return [...code.matchAll(token)]
+    .filter((m) => m[2] !== undefined)
+    .map((m) => ({
+      text: m[2]
+        .replace(/\\\n\s*/g, "")
+        .replace(/\\n/g, "\n")
+        .replace(/\\(["'\\])/g, "$1")
+        .replace(/(?<!\{)\{[^{}]*\}/g, "{}")
+        .replaceAll("{{", "{")
+        .replaceAll("}}", "}"),
+      before: code.slice(Math.max(0, m.index - 60), m.index),
+    }));
+}
+
+/** Errors that hold no words to translate, or that only an assistant or a developer reads. */
+const NOT_TRANSLATED = [
+  /^[^a-z]*$/i,
+  /lock poisoned/,
+  /^\{\} sh -c|^-J /,
+  /shared terminal|^Terminal (is not|')/,
+  /prompt user for approval/,
+  /panicked|event bridge|command channel|PTY (input|reader) thread/,
+];
+
+const holes = (text: string): string[] =>
+  (text.match(/\{\w+\}|<\/?\d>/g) ?? []).filter((hole) => hole !== "{n}").sort();
+
+afterEach(() => setLanguage("en"));
+
+describe("translations", () => {
+  const used = usedTexts();
+
+  it.each(catalogs)("%s has every text of the interface, and no others", (_, { ui }) => {
+    const texts = Object.keys(ui);
+    expect([...used.single].filter((t) => typeof ui[t] !== "string")).toEqual([]);
+    expect([...used.counted].filter((t) => typeof ui[t] !== "object")).toEqual([]);
+    expect(texts.filter((t) => !used.single.has(t) && !used.counted.has(t))).toEqual([]);
+  });
+
+  it.each(catalogs)("%s keeps the values and the tags of the texts", (_, { ui }) => {
+    const wrong = Object.entries(ui).flatMap(([source, target]) =>
+      (typeof target === "string" ? [target] : Object.values(target)).filter(
+        (text) => !text.trim() || holes(text).join() !== holes(source).join(),
+      ),
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  it.each(catalogs)("%s has every error of the backend, and no others", (_, catalog) => {
+    const strings = Object.values(backend).flatMap(rustStrings);
+    const errors = strings
+      .filter((s) => /(Err\(|\|\w*\| \{?|ok_or\(|refused\()\s*(format!\(\s*)?$/.test(s.before))
+      .map((s) => s.text)
+      .filter((t) => t.replaceAll("{}", "").trim().includes(" "))
+      .filter((t) => !NOT_TRANSLATED.some((pattern) => pattern.test(t)));
+    const texts = new Set([...strings, ...Object.values(engine).flatMap(rustStrings)].map((s) => s.text));
+    expect([...new Set(errors)].filter((t) => !(t in catalog.backend))).toEqual([]);
+    expect(Object.keys(catalog.backend).filter((t) => !texts.has(t))).toEqual([]);
+    const count = (text: string): number => (text.match(/\{\d*\}/g) ?? []).length;
+    expect(Object.entries(catalog.backend).filter(([a, b]) => count(a) !== count(b))).toEqual([]);
+  });
+});
+
+describe("language", () => {
+  it("follows the system when it is not set, and falls back to English", () => {
+    expect(resolveLanguage("system", ["it-IT", "en-US"])).toBe("it");
+    expect(resolveLanguage("system", ["xx-YY", "it"])).toBe("it");
+    expect(resolveLanguage("system", ["xx-YY"])).toBe("en");
+    expect(resolveLanguage("en", ["it-IT"])).toBe("en");
+    expect(resolveLanguage("it_IT.UTF-8".split(".")[0], [])).toBe("it");
+    expect(LANGUAGES.map((l) => l.id)).toContain("it");
+  });
+
+  it("fills in the values, the count and the styled parts", () => {
+    expect(tr("Delete connection \"{name}\"?", { name: "a {b}" })).toBe('Delete connection "a {b}"?');
+    expect(trn(1, "{n} host", "{n} hosts")).toBe("1 host");
+    expect(trn(3, "{n} host", "{n} hosts")).toBe("3 hosts");
+    expect(rich("New name for <1>{name}</1>", { name: "<2>x</2>" })).toEqual([
+      { tag: 0, text: "New name for " },
+      { tag: 1, text: "<2>x</2>" },
+    ]);
+  });
+
+  it("changes at once, also for the messages of the backend", () => {
+    setLanguage("it");
+    expect(tr("Settings")).toBe("Impostazioni");
+    expect(trn(3, "{n} host", "{n} hosts")).toBe("3 host");
+    expect(trBackend("Failed to save groups: Failed to open /x: denied")).toBe(
+      "Impossibile salvare i gruppi: Impossibile aprire /x: denied",
+    );
+    expect(trBackend("ssh: connect to host x port 22")).toBe("ssh: connect to host x port 22");
+    expect(document.documentElement.lang).toBe("it");
+  });
+});

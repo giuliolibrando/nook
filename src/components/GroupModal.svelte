@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { resolveFaClass } from "../lib/iconCatalog";
   import { store } from "../lib/stores.svelte";
   import IconPicker from "./connection/IconPicker.svelte";
@@ -84,25 +85,25 @@
   <div class="backdrop">
     <form class="modal" onsubmit={submit}>
       <div class="modal-header">
-        <h3>{isEdit ? "Edit Group" : "New Group"}</h3>
+        <h3>{isEdit ? tr("Edit Group") : tr("New Group")}</h3>
         <button type="button" class="close-btn" onclick={() => (store.groupModalOpen = false)}>
           ×
         </button>
       </div>
 
       <label class="field">
-        <span>Group name</span>
+        <span>{tr("Group name")}</span>
         <input
           bind:this={inputEl}
           type="text"
-          placeholder="Production"
+          placeholder={tr("Production")}
           bind:value={name}
           required
         />
       </label>
 
       <div class="field">
-        <span>Icon</span>
+        <span>{tr("Icon")}</span>
         <div class="icon-row">
           <div class="icon-input-wrap">
             <span class="icon-preview" aria-hidden="true">
@@ -116,15 +117,15 @@
             </span>
             <input
               type="text"
-              placeholder="Emoji or Font Awesome icon name"
+              placeholder={tr("Emoji or Font Awesome icon name")}
               bind:value={icon}
             />
           </div>
           <button
             type="button"
             class={["picker-btn", iconPickerOpen && "active"]}
-            title="Choose icon"
-            aria-label="Choose group icon"
+            title={tr("Choose icon")}
+            aria-label={tr("Choose group icon")}
             onclick={() => (iconPickerOpen = !iconPickerOpen)}
           >
             <i class="fa-solid fa-grip" aria-hidden="true"></i>
@@ -133,8 +134,8 @@
             <button
               type="button"
               class="picker-btn"
-              title="Reset icon"
-              aria-label="Reset group icon"
+              title={tr("Reset icon")}
+              aria-label={tr("Reset group icon")}
               onclick={() => (icon = "")}
             >
               ×
@@ -156,9 +157,9 @@
       </div>
 
       <label class="field">
-        <span>Parent group</span>
+        <span>{tr("Parent group")}</span>
         <select bind:value={parentId}>
-          <option value="">None (top-level)</option>
+          <option value="">{tr("None (top-level)")}</option>
           {#each parentCandidates as g (g.id)}
             <option value={g.id}>{g.name}</option>
           {/each}
@@ -166,19 +167,19 @@
       </label>
 
       <label class="field">
-        <span>Description</span>
-        <input type="text" placeholder="Optional notes" bind:value={description} />
+        <span>{tr("Description")}</span>
+        <input type="text" placeholder={tr("Optional notes")} bind:value={description} />
       </label>
 
       <div class="modal-footer">
         <button type="button" class="btn" onclick={() => (store.groupModalOpen = false)}>
-          Cancel
+          {tr("Cancel")}
         </button>
         <button type="submit" class="btn primary" disabled={busy || !name.trim()}>
           {#if busy}
-            {isEdit ? "Saving…" : "Creating…"}
+            {isEdit ? tr("Saving…") : tr("Creating…")}
           {:else}
-            {isEdit ? "Save Changes" : "Create Group"}
+            {isEdit ? tr("Save Changes") : tr("Create Group")}
           {/if}
         </button>
       </div>

@@ -74,7 +74,9 @@ import {
   unlockVaultProfile,
   updateGroup,
   writePty,
+  translateMenu,
 } from "./api";
+import { BackendError, currentLanguage, menuTexts, setLanguage, tr, trBackend, trn } from "./i18n.svelte";
 import type {
   ClusterDto,
   ClusterProbeDto,
@@ -300,7 +302,7 @@ class NookStore {
     {
       id: "welcome",
       kind: "welcome",
-      title: "Welcome",
+      get title() { return tr("Welcome"); },
       status: "connected",
     },
   ]);
@@ -384,11 +386,11 @@ class NookStore {
         matchingConns.length > 0 &&
         (!this.settings.ui_session_restore_prompt ||
           (await dialogs.confirm({
-            title: "Restore previous sessions?",
-            message: `Reopen ${matchingConns.length} session${matchingConns.length === 1 ? "" : "s"} from your previous Nook session.`,
+            title: tr("Restore previous sessions?"),
+            message: trn(matchingConns.length, "Reopen {n} session from your previous Nook session.", "Reopen {n} sessions from your previous Nook session."),
             detail: matchingConns.map((c) => c.name).join("\n"),
-            confirmLabel: "Restore",
-            cancelLabel: "Not Now",
+            confirmLabel: tr("Restore"),
+            cancelLabel: tr("Not Now"),
           })));
       if (shouldRestore) {
         this.restoringSessions = true;
@@ -435,11 +437,12 @@ class NookStore {
     this.activityEvents = [entry, ...this.activityEvents].slice(0, 30);
   }
 
-  showToast(message: string, kind: "info" | "error" = "info"): void {
+  showToast(text: string, kind: "info" | "error" = "info"): void {
+    const message = trBackend(text);
     this.toast = { message, kind };
     this.pushActivityEvent(
       message,
-      kind === "error" ? "Error" : "Completed",
+      kind === "error" ? tr("Error") : tr("Completed"),
       kind === "error" ? "error" : "success",
     );
     if (this.toastTimer) {
@@ -467,16 +470,14 @@ class NookStore {
     try {
       return await run();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof BackendError ? err.source : String(err);
       if (!message.startsWith(VAULT_MOVE_BLOCKED)) throw err;
       const ok = await dialogs.confirm({
-        title: "Stored password cannot be moved",
+        title: tr("Stored password cannot be moved"),
         message:
-          "Vault entries are named after the connection and its groups. If you continue, the " +
-          "password stays under the old name and has to be entered again. To keep it, cancel, " +
-          "unlock the vault and repeat the change.",
-        detail: message.slice(VAULT_MOVE_BLOCKED.length),
-        confirmLabel: "Continue without password",
+          tr("Vault entries are named after the connection and its groups. If you continue, the password stays under the old name and has to be entered again. To keep it, cancel, unlock the vault and repeat the change."),
+        detail: trBackend(message.slice(VAULT_MOVE_BLOCKED.length)),
+        confirmLabel: tr("Continue without password"),
         danger: true,
       });
       return ok ? run(true) : null;
@@ -583,7 +584,7 @@ class NookStore {
     if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
     return this.ensureHostKeysTrusted(async () => {
       const found = await check();
-      if (!found) throw new Error("Enter a host first");
+      if (!found) throw new Error(tr("Enter a host first"));
       return found;
     });
   }
@@ -596,7 +597,7 @@ class NookStore {
   ): Promise<ClusterProbeDto | null> {
     if (input.remote) {
       const check = () => checkClusterHostKeys(input);
-      if (!(await this.trustServer(input.jump_host_id, check, "test the cluster"))) return null;
+      if (!(await this.trustServer(input.jump_host_id, check, tr("test the cluster")))) return null;
     }
     return probeCluster(input, password, contextsOnly);
   }
@@ -607,7 +608,7 @@ class NookStore {
       this.clusterReads.delete(saved.group_id);
       this.applyInventory(saved.inventory);
       this.closeConnectionForm();
-      this.showEdited(`${input.id ? "Updated" : "Added"} "${input.name}"`, saved);
+      this.showEdited(input.id ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), saved);
       if (this.expandedGroups[saved.group_id]) {
         void this.refreshDynamicFolderById(saved.group_id);
       }
@@ -668,7 +669,7 @@ class NookStore {
       error: null,
     };
     try {
-      if (!(await this.prepareServer(cluster, `connect to "${conn.name}"`))) {
+      if (!(await this.prepareServer(cluster, tr("connect to \"{name}\"", { name: conn.name })))) {
         if (isCurrent()) this.resolveContainerPrompt(null);
         return await answer;
       }
@@ -704,7 +705,7 @@ class NookStore {
     if (isTauriRuntime()) {
       void saveWorkspacesJson(serialized).catch((err) => {
         this.showToast(
-          `Workspaces not saved: ${err instanceof Error ? err.message : String(err)}`,
+          tr("Workspaces not saved: {error}", { error: err instanceof Error ? err.message : String(err) }),
           "error",
         );
       });
@@ -768,7 +769,7 @@ class NookStore {
       if (snap.warnings.length > 0) {
         this.showToast(snap.warnings[0], "error");
         // "No saved connections" would be wrong: they could not be read.
-        if (snap.connections.length === 0) this.loadError = snap.warnings.join("\n");
+        if (snap.connections.length === 0) this.loadError = snap.warnings.map(trBackend).join("\n");
       }
     } catch (err) {
       this.loadError = err instanceof Error ? err.message : String(err);
@@ -796,7 +797,7 @@ class NookStore {
   async persistScript(input: SaveScriptInput): Promise<boolean> {
     try {
       this.scripts = await saveScript(input);
-      this.showToast(`Saved script "${input.id}"`);
+      this.showToast(tr("Saved script \"{id}\"", { id: input.id }));
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -807,7 +808,7 @@ class NookStore {
   async removeScript(scriptId: string): Promise<void> {
     try {
       this.scripts = await deleteScript(scriptId);
-      this.showToast(`Deleted script "${scriptId}"`);
+      this.showToast(tr("Deleted script \"{scriptId}\"", { scriptId }));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -819,6 +820,26 @@ class NookStore {
     } catch {
       // History is optional.
     }
+  }
+
+  private menuLanguage = "en";
+
+  private applyLanguage(setting: string): void {
+    const titles = (): string[] => [tr("Welcome"), tr("Workspaces"), tr("Local Shell")];
+    const before = titles();
+    setLanguage(setting);
+    const after = titles();
+    const language = currentLanguage();
+    if (language !== this.menuLanguage) {
+      this.menuLanguage = language;
+      void translateMenu(menuTexts()).catch((err) => console.warn("The menu was not translated", err));
+    }
+    if (before.every((title, i) => title === after[i])) return;
+    // The titles of these tabs are kept with the tab, so that the user can rename them.
+    this.tabs = this.tabs.map((t) => {
+      const i = before.indexOf(t.title);
+      return i < 0 ? t : { ...t, title: after[i] };
+    });
   }
 
   applyAppearanceSettings(s: SettingsDto = this.settings): void {
@@ -833,6 +854,7 @@ class NookStore {
       resolvedTheme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
     }
     root.dataset.theme = resolvedTheme;
+    this.applyLanguage(s.ui_language);
     root.dataset.compact = s.ui_compact_ui ? "true" : "false";
     const accent = /^#[0-9a-fA-F]{6}$/.test(s.ui_accent_color ?? "")
       ? s.ui_accent_color
@@ -910,7 +932,7 @@ class NookStore {
   async persistVaultSettings(input: SaveVaultSettingsInput): Promise<boolean> {
     try {
       this.vaultStatus = await saveVaultSettings(input);
-      this.showToast(`Vault backend saved (${this.vaultStatus.preferred_backend_label})`);
+      this.showToast(tr("Vault backend saved ({preferred_backend_label})", { preferred_backend_label: this.vaultStatus.preferred_backend_label }));
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -921,7 +943,7 @@ class NookStore {
   async unlockVault(backend: string, secret: string, remember = false): Promise<boolean> {
     try {
       this.vaultStatus = await unlockVaultBackend(backend, secret, remember);
-      this.showToast(remember ? "Vault unlocked and saved" : "Vault unlocked for this session");
+      this.showToast(remember ? tr("Vault unlocked and saved") : tr("Vault unlocked for this session"));
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -932,7 +954,7 @@ class NookStore {
   async lockVault(backend: string): Promise<void> {
     try {
       this.vaultStatus = await lockVaultBackend(backend);
-      this.showToast("Vault locked");
+      this.showToast(tr("Vault locked"));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -941,7 +963,7 @@ class NookStore {
   async saveVaultProfileById(input: SaveVaultProfileInput): Promise<boolean> {
     try {
       this.vaultStatus = await saveVaultProfile(input);
-      this.showToast(input.id ? `Updated backend "${input.name}"` : `Added backend "${input.name}"`);
+      this.showToast(input.id ? tr("Updated backend \"{name}\"", { name: input.name }) : tr("Added backend \"{name}\"", { name: input.name }));
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -952,7 +974,7 @@ class NookStore {
   async removeVaultProfile(profileId: string, name: string): Promise<boolean> {
     try {
       this.vaultStatus = await deleteVaultProfile(profileId);
-      this.showToast(`Removed backend "${name}"`);
+      this.showToast(tr("Removed backend \"{name}\"", { name }));
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -968,7 +990,7 @@ class NookStore {
     try {
       this.vaultStatus = await unlockVaultProfile(profileId, secret, remember);
       this.showToast(
-        remember ? "Backend profile unlocked and saved" : "Backend profile unlocked for this session",
+        remember ? tr("Backend profile unlocked and saved") : tr("Backend profile unlocked for this session"),
       );
       return true;
     } catch (err) {
@@ -1009,9 +1031,9 @@ class NookStore {
       this.lastUpdateCheckAt = Date.now();
       if (!silent) {
         if (result.update_available) {
-          this.showToast(`New version v${result.latest_version} available`);
+          this.showToast(tr("New version v{latest_version} available", { latest_version: result.latest_version }));
         } else {
-          this.showToast(`Nook v${result.current_version} is up to date`);
+          this.showToast(tr("Nook v{current_version} is up to date", { current_version: result.current_version }));
         }
       }
       return result;
@@ -1038,7 +1060,7 @@ class NookStore {
   async lockVaultProfileById(profileId: string): Promise<void> {
     try {
       this.vaultStatus = await lockVaultProfile(profileId);
-      this.showToast("Backend profile locked");
+      this.showToast(tr("Backend profile locked"));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1067,17 +1089,17 @@ class NookStore {
             );
             await this.loadInventory();
             this.showToast(
-              `${input.id ? "Connection updated" : "Connection created"} · password stored in ${backendLabel}`,
+              tr("{value} · password stored in {backendLabel}", { value: input.id ? tr("Connection updated") : tr("Connection created"), backendLabel }),
             );
           } catch (vaultErr) {
             this.showToast(
-              `Connection saved, but vault failed: ${vaultErr instanceof Error ? vaultErr.message : String(vaultErr)}`,
+              tr("Connection saved, but vault failed: {error}", { error: vaultErr instanceof Error ? vaultErr.message : String(vaultErr) }),
               "error",
             );
           }
         }
       } else {
-        this.showToast(input.id ? "Connection updated" : "Connection created");
+        this.showToast(input.id ? tr("Connection updated") : tr("Connection created"));
       }
 
       this.connectionModalOpen = false;
@@ -1112,12 +1134,14 @@ class NookStore {
             input.domain,
           );
           this.showEdited(
-            `${input.id ? "Updated" : "Saved"} "${input.name}" · password stored in ${backendLabel}`,
+            input.id
+              ? tr("Updated \"{name}\" · password stored in {backendLabel}", { name: input.name, backendLabel })
+              : tr("Saved \"{name}\" · password stored in {backendLabel}", { name: input.name, backendLabel }),
             res,
           );
         } catch (vaultErr) {
           this.showToast(
-            `Saved "${input.name}", but vault store failed: ${vaultErr instanceof Error ? vaultErr.message : String(vaultErr)}`,
+            tr("Saved \"{name}\", but vault store failed: {error}", { name: input.name, error: vaultErr instanceof Error ? vaultErr.message : String(vaultErr) }),
             "error",
           );
         }
@@ -1125,15 +1149,15 @@ class NookStore {
         try {
           const note = await deleteConnectionSecret(res.connection_id);
           await this.loadInventory();
-          this.showToast(`Updated "${input.name}" · ${note ?? "stored password removed"}`);
+          this.showToast(tr("Updated \"{name}\" · {note}", { name: input.name, note: note ? trBackend(note) : tr("stored password removed") }));
         } catch (vaultErr) {
           this.showToast(
-            `Updated "${input.name}", but the stored password was not removed: ${vaultErr instanceof Error ? vaultErr.message : String(vaultErr)}`,
+            tr("Updated \"{name}\", but the stored password was not removed: {error}", { name: input.name, error: vaultErr instanceof Error ? vaultErr.message : String(vaultErr) }),
             "error",
           );
         }
       } else {
-        this.showEdited(input.id ? `Updated "${input.name}"` : `Added "${input.name}"`, res);
+        this.showEdited(input.id ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), res);
       }
 
       this.connectionModalOpen = false;
@@ -1148,9 +1172,9 @@ class NookStore {
   async removeConnection(conn: ConnectionDto, skipConfirm = false): Promise<void> {
     if (!skipConfirm) {
       const ok = await dialogs.confirm({
-        title: `Delete connection "${conn.name}"?`,
-        message: `${conn.host ? `${conn.host} · ` : ""}This action cannot be undone.`,
-        confirmLabel: "Delete",
+        title: tr("Delete connection \"{name}\"?", { name: conn.name }),
+        message: `${conn.host ? `${conn.host} · ` : ""}${tr("This action cannot be undone.")}`,
+        confirmLabel: tr("Delete"),
         danger: true,
       });
       if (!ok) return;
@@ -1161,7 +1185,7 @@ class NookStore {
       if (this.selectedConnectionId === conn.id) {
         this.selectedConnectionId = null;
       }
-      this.showEdited(`Deleted "${conn.name}"`, snap);
+      this.showEdited(tr("Deleted \"{name}\"", { name: conn.name }), snap);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1177,7 +1201,7 @@ class NookStore {
       const snap = await createGroup(name, parentId, description, icon);
       this.applyInventory(snap);
       this.groupModalOpen = false;
-      this.showToast(`Group "${name.trim()}" created`);
+      this.showToast(tr("Group \"{name}\" created", { name: name.trim() }));
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1191,7 +1215,7 @@ class NookStore {
     const cluster = folder?.cluster;
     this.refreshingGroups = { ...this.refreshingGroups, [groupId]: true };
     try {
-      if (folder && !quiet && !(await this.prepareServer(folder, `refresh "${folder.name}"`))) {
+      if (folder && !quiet && !(await this.prepareServer(folder, tr("refresh \"{name}\"", { name: folder.name })))) {
         return;
       }
       const summary = await refreshDynamicFolder(groupId);
@@ -1200,15 +1224,18 @@ class NookStore {
       if (quiet) return;
       this.expandedGroups = { ...this.expandedGroups, [groupId]: true };
       if (cluster && summary.warnings.length > 0) {
-        this.showToast(summary.warnings.join("\n"), "error");
+        this.showToast(summary.warnings.map(trBackend).join("\n"), "error");
         return;
       }
+      const refreshed = { group: summary.group_name, ms: summary.duration_ms };
       this.showToast(
-        `Refreshed "${summary.group_name}": ${summary.discovered_count} ${cluster ? "pod" : "host"}${summary.discovered_count === 1 ? "" : "s"} (${summary.duration_ms} ms)`,
+        cluster
+          ? trn(summary.discovered_count, "Refreshed \"{group}\": {n} pod ({ms} ms)", "Refreshed \"{group}\": {n} pods ({ms} ms)", refreshed)
+          : trn(summary.discovered_count, "Refreshed \"{group}\": {n} host ({ms} ms)", "Refreshed \"{group}\": {n} hosts ({ms} ms)", refreshed),
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      this.noteClusterRead(groupId, message);
+      this.noteClusterRead(groupId, err instanceof BackendError ? err.source : message);
       await this.loadInventory();
       if (!quiet) this.showToast(message, "error");
     } finally {
@@ -1219,7 +1246,7 @@ class NookStore {
   async persistSnippet(input: SaveSnippetInput): Promise<boolean> {
     try {
       this.snippets = await saveSnippet(input);
-      this.showToast(input.id ? "Snippet updated" : "Snippet saved");
+      this.showToast(input.id ? tr("Snippet updated") : tr("Snippet saved"));
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1230,7 +1257,7 @@ class NookStore {
   async removeSnippet(snippetId: string): Promise<void> {
     try {
       this.snippets = await deleteSnippet(snippetId);
-      this.showToast("Snippet deleted");
+      this.showToast(tr("Snippet deleted"));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1275,10 +1302,10 @@ class NookStore {
     if (seen.size === 0) return snippet.command;
 
     const values = await dialogs.input({
-      title: `Run snippet "${snippet.name}"`,
-      message: "Enter a value for each variable.",
+      title: tr("Run snippet \"{name}\"", { name: snippet.name }),
+      message: tr("Enter a value for each variable."),
       fields: Array.from(seen, ([name, initial]) => ({ name, label: name, initial })),
-      confirmLabel: "Continue",
+      confirmLabel: tr("Continue"),
     });
     if (values === null) return null;
     return snippet.command.replace(pattern, (_full, name: string) => values[name] ?? "");
@@ -1292,10 +1319,10 @@ class NookStore {
   ): Promise<boolean> {
     if (!snippet.confirm_before_run) return true;
     return dialogs.confirm({
-      title: `Run snippet "${snippet.name}"?`,
-      message: `This will run on ${targetName}:`,
+      title: tr("Run snippet \"{name}\"?", { name: snippet.name }),
+      message: tr("This will run on {targetName}:", { targetName }),
       detail: command,
-      confirmLabel: "Run",
+      confirmLabel: tr("Run"),
     });
   }
 
@@ -1303,7 +1330,7 @@ class NookStore {
     const target = this.resolveActiveTerminalTarget();
 
     if (!target?.sessionId) {
-      this.showToast("Switch to an active terminal or SSH tab first to run snippets", "error");
+      this.showToast(tr("Switch to an active terminal or SSH tab first to run snippets"), "error");
       return;
     }
 
@@ -1314,7 +1341,7 @@ class NookStore {
     try {
       const payload = execute ? `${resolvedCommand}\r` : resolvedCommand;
       await writePty(target.sessionId, payload);
-      this.showToast(`Sent "${snippet.name}" to ${target.title}`);
+      this.showToast(tr("Sent \"{name}\" to {title}", { name: snippet.name, title: target.title }));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1356,7 +1383,7 @@ class NookStore {
         );
       }
       if (!localTab?.sessionId) {
-        this.showToast("Could not open Local Shell to run Ansible playbook", "error");
+        this.showToast(tr("Could not open Local Shell to run Ansible playbook"), "error");
         return;
       }
 
@@ -1382,8 +1409,8 @@ class NookStore {
         this.focusTab(localTab.id);
         this.showToast(
           activeConn?.host
-            ? `Running Ansible playbook "${script.id}" on ${activeConn.host}`
-            : `Running Ansible playbook "${script.id}"`,
+            ? tr("Running Ansible playbook \"{id}\" on {host}", { id: script.id, host: activeConn.host })
+            : tr("Running Ansible playbook \"{id}\"", { id: script.id }),
         );
       } catch (err) {
         this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1392,7 +1419,7 @@ class NookStore {
     }
 
     if (!target?.sessionId) {
-      this.showToast("Open a terminal or SSH session first to run scripts", "error");
+      this.showToast(tr("Open a terminal or SSH session first to run scripts"), "error");
       return;
     }
 
@@ -1412,7 +1439,7 @@ class NookStore {
       }
       await writePty(target.sessionId, payload);
       this.focusTab(target.id);
-      this.showToast(`Running "${script.id}" in ${target.title}`);
+      this.showToast(tr("Running \"{id}\" in {title}", { id: script.id, title: target.title }));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1422,7 +1449,7 @@ class NookStore {
     try {
       await clearHistory();
       this.history = [];
-      this.showToast("Connection history cleared");
+      this.showToast(tr("Connection history cleared"));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1434,7 +1461,7 @@ class NookStore {
       this.applyAppearanceSettings(this.settings);
       this.forgetSharesWhenOff();
       if (!silent) {
-        this.showToast("Settings saved");
+        this.showToast(tr("Settings saved"));
       }
       return true;
     } catch (err) {
@@ -1449,7 +1476,7 @@ class NookStore {
       this.applyAppearanceSettings(this.settings);
       this.forgetSharesWhenOff();
       await this.loadKeybindings();
-      this.showToast("Preferences reset to factory defaults");
+      this.showToast(tr("Preferences reset to factory defaults"));
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1461,7 +1488,7 @@ class NookStore {
     try {
       const res = await applySshConfigImport();
       this.applyInventory(res.inventory);
-      this.showToast(`Imported ${res.imported_count} hosts from ~/.ssh/config`);
+      this.showToast(tr("Imported {imported_count} hosts from ~/.ssh/config", { imported_count: res.imported_count }));
       return { imported: res.imported_count, skipped: res.skipped_duplicates };
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1478,11 +1505,11 @@ class NookStore {
       const res = await runImportSource(sourceId, filePath);
       this.applyInventory(res.inventory);
       const dupText =
-        res.skipped_duplicates > 0 ? ` (${res.skipped_duplicates} duplicates skipped)` : "";
+        res.skipped_duplicates > 0 ? tr(" ({skipped_duplicates} duplicates skipped)", { skipped_duplicates: res.skipped_duplicates }) : "";
       this.showToast(
         res.imported_count > 0
-          ? `Imported ${res.imported_count} connection${res.imported_count === 1 ? "" : "s"} from ${sourceName}${dupText}`
-          : `No new connections imported from ${sourceName}${dupText}`,
+          ? trn(res.imported_count, "Imported {n} connection from {sourceName}{dupText}", "Imported {n} connections from {sourceName}{dupText}", { sourceName, dupText })
+          : tr("No new connections imported from {sourceName}{dupText}", { sourceName, dupText }),
       );
       return res;
     } catch (err) {
@@ -1529,7 +1556,7 @@ class NookStore {
   async probeFolder(input: FolderDto, password: string | null): Promise<FolderProbeDto | null> {
     if (input.kind === "proxmox") {
       const check = () => checkFolderHostKeys(input);
-      if (!(await this.trustServer(input.jump_host_id, check, `test "${input.host}"`))) return null;
+      if (!(await this.trustServer(input.jump_host_id, check, tr("test \"{host}\"", { host: input.host })))) return null;
     }
     return probeFolder(input, password);
   }
@@ -1539,7 +1566,7 @@ class NookStore {
       const saved = await saveFolder(input, password);
       this.applyInventory(saved.inventory);
       this.folderForm = null;
-      this.showEdited(`${input.id ? "Updated" : "Added"} "${input.name}"`, saved);
+      this.showEdited(input.id ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), saved);
       if (this.expandedGroups[saved.group_id]) {
         void this.refreshDynamicFolderById(saved.group_id);
       }
@@ -1579,7 +1606,7 @@ class NookStore {
       this.applyInventory(snap);
       this.groupModalOpen = false;
       this.editingGroup = null;
-      this.showEdited(`Group "${name.trim()}" updated`, snap);
+      this.showEdited(tr("Group \"{name}\" updated", { name: name.trim() }), snap);
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1590,11 +1617,11 @@ class NookStore {
   async deleteGroupById(group: GroupDto, skipConfirm = false): Promise<void> {
     if (!skipConfirm) {
       const ok = await dialogs.confirm({
-        title: `Delete group "${group.name}"?`,
+        title: tr("Delete group \"{name}\"?", { name: group.name }),
         message: group.cluster
-          ? "Its namespaces and pods leave the sidebar. Nothing changes in the cluster."
-          : "Connections inside will be moved to the parent group.",
-        confirmLabel: "Delete",
+          ? tr("Its namespaces and pods leave the sidebar. Nothing changes in the cluster.")
+          : tr("Connections inside will be moved to the parent group."),
+        confirmLabel: tr("Delete"),
         danger: true,
       });
       if (!ok) return;
@@ -1603,7 +1630,7 @@ class NookStore {
       const snap = await this.editWithPasswords((...force) => deleteGroup(group.id, ...force));
       if (!snap) return;
       this.applyInventory(snap);
-      this.showEdited(`Deleted group "${group.name}"`, snap);
+      this.showEdited(tr("Deleted group \"{name}\"", { name: group.name }), snap);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1624,7 +1651,7 @@ class NookStore {
   openDuplicateWizardModal(conn: ConnectionDto): void {
     this.newConnectionInitialProtocol = null;
     this.duplicateSourceId = conn.id;
-    this.editingConnection = { ...conn, id: "", name: `${conn.name} (Copy)` };
+    this.editingConnection = { ...conn, id: "", name: tr("{name} (Copy)", { name: conn.name }) };
     this.connectionModalOpen = true;
   }
 
@@ -1648,7 +1675,7 @@ class NookStore {
       const snap = await toggleConnectionFavorite(conn.id);
       this.applyInventory(snap);
       this.showToast(
-        conn.is_pinned ? `Removed "${conn.name}" from Favorites` : `Added "${conn.name}" to Favorites`,
+        conn.is_pinned ? tr("Removed \"{name}\" from Favorites", { name: conn.name }) : tr("Added \"{name}\" to Favorites", { name: conn.name }),
       );
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1662,7 +1689,7 @@ class NookStore {
       );
       if (!snap) return false;
       this.applyInventory(snap);
-      this.showEdited(`Renamed to "${newName.trim()}"`, snap);
+      this.showEdited(tr("Renamed to \"{newName}\"", { newName: newName.trim() }), snap);
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1684,7 +1711,7 @@ class NookStore {
       if (targetGroupId) {
         this.expandedGroups = { ...this.expandedGroups, [targetGroupId]: true };
       }
-      this.showEdited(beforeConnectionId ? "Connection reordered" : "Connection moved", snap);
+      this.showEdited(beforeConnectionId ? tr("Connection reordered") : tr("Connection moved"), snap);
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1696,7 +1723,7 @@ class NookStore {
     try {
       const snap = await duplicateConnection(conn.id);
       this.applyInventory(snap);
-      this.showToast(`Duplicated "${conn.name}"`);
+      this.showToast(tr("Duplicated \"{name}\"", { name: conn.name }));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1719,7 +1746,7 @@ class NookStore {
       );
       this.applyInventory(snap);
       const count = Math.max(0, end - start + 1);
-      this.showToast(`Created ${count} connection${count === 1 ? "" : "s"}`);
+      this.showToast(trn(count, "Created {n} connection", "Created {n} connections"));
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1785,8 +1812,8 @@ class NookStore {
           (/Mac/i.test(navigator.platform)
             ? "macOS Keychain"
             : /Win/i.test(navigator.platform)
-              ? "Windows Encrypted Storage"
-              : "System Keyring"),
+              ? tr("Windows Encrypted Storage")
+              : tr("System Keyring")),
         resolve,
       };
     });
@@ -1813,12 +1840,12 @@ class NookStore {
       this.platform === "macos"
         ? "macOS Keychain"
         : this.platform === "windows"
-          ? "Windows Encrypted Storage"
-          : "System Keyring";
+          ? tr("Windows Encrypted Storage")
+          : tr("System Keyring");
     return new Promise<boolean>((resolve) => {
       this.vaultUnlockPrompt = {
         connectionName: prof.name,
-        actionLabel: `test "${prof.name}"`,
+        actionLabel: tr("test \"{name}\"", { name: prof.name }),
         backendLabel: `${prof.backend_label} · ${prof.name}`,
         accountHint,
         backendId: prof.backend_type,
@@ -1835,7 +1862,7 @@ class NookStore {
       if (res.needs_unlock) {
         const unlocked = await this.ensureConnectionVaultUnlocked(
           conn,
-          `copy password for "${conn.name}"`,
+          tr("copy password for \"{name}\"", { name: conn.name }),
         );
         if (!unlocked) return;
         res = await copyConnectionPasswordNative(conn.id);
@@ -1849,13 +1876,13 @@ class NookStore {
   async copyText(label: string, text: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
-      this.showToast(`Copied ${label}`);
+      this.showToast(tr("Copied {label}", { label }));
     } catch {
       try {
         await copyTextNative(text);
-        this.showToast(`Copied ${label}`);
+        this.showToast(tr("Copied {label}", { label }));
       } catch {
-        this.showToast("Unable to write to clipboard", "error");
+        this.showToast(tr("Unable to write to clipboard"), "error");
       }
     }
   }
@@ -1863,7 +1890,7 @@ class NookStore {
   async copyConnectionCommand(conn: ConnectionDto): Promise<void> {
     try {
       const cmd = await getConnectionCommandPreview(conn.id);
-      await this.copyText("connection command", cmd);
+      await this.copyText(tr("connection command"), cmd);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1874,7 +1901,7 @@ class NookStore {
     toolKind: ConnectionToolKind,
     arg: string | null = null,
   ): Promise<boolean> {
-    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return false;
+    if (!(await this.prepareConnection(conn, tr("connect to \"{name}\"", { name: conn.name })))) return false;
     const toolArg = toolKind === "browser_tunnel" ? await this.freeSocksPort() : arg;
     const { started } = await this.openTerminalTab(
       { kind: "tool", connectionId: conn.id, toolKind, arg: toolArg },
@@ -1912,19 +1939,19 @@ class NookStore {
       tabId = await this.openConnection(conn);
       if (!tabId) return;
       if (this.findTab(tabId)?.status === "connecting") {
-        this.showToast(`"${snippet.name}" will run once ${conn.name} is connected`);
+        this.showToast(tr("\"{name}\" will run once {host} is connected", { name: snippet.name, host: conn.name }));
       }
     }
 
     // While the user is still logging in, the command would end up in the password prompt.
     const target = await this.whenConnected(tabId);
     if (!target?.sessionId) {
-      this.showToast(`"${snippet.name}" was not run: ${conn.name} is not connected`, "error");
+      this.showToast(tr("\"{name}\" was not run: {host} is not connected", { name: snippet.name, host: conn.name }), "error");
       return;
     }
     try {
       await writePty(target.sessionId, `${resolvedCommand}\r`);
-      this.showToast(`Sent "${snippet.name}" to ${conn.name}`);
+      this.showToast(tr("Sent \"{name}\" to {host}", { name: snippet.name, host: conn.name }));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -1944,13 +1971,13 @@ class NookStore {
   cycleSortMode(): void {
     if (this.sortMode === "order") {
       this.sortMode = "name-asc";
-      this.showToast("Sorted A → Z");
+      this.showToast(tr("Sorted A → Z"));
     } else if (this.sortMode === "name-asc") {
       this.sortMode = "name-desc";
-      this.showToast("Sorted Z → A");
+      this.showToast(tr("Sorted Z → A"));
     } else {
       this.sortMode = "order";
-      this.showToast("Default order");
+      this.showToast(tr("Default order"));
     }
   }
 
@@ -1958,7 +1985,7 @@ class NookStore {
     const order: ProtocolFilter[] = ["all", "ssh", "rdp", "vnc", "other"];
     const next = order[(order.indexOf(this.protocolFilter) + 1) % order.length];
     this.protocolFilter = next;
-    this.showToast(next === "all" ? "Showing all protocols" : `Filter: ${next.toUpperCase()}`);
+    this.showToast(next === "all" ? tr("Showing all protocols") : tr("Filter: {next}", { next: next.toUpperCase() }));
   }
 
   hasActiveFilters(): boolean {
@@ -2483,7 +2510,7 @@ class NookStore {
     const tab: AppTab = {
       id: "welcome",
       kind: "welcome",
-      title: "Welcome",
+      title: tr("Welcome"),
       status: "connected",
     };
     this.tabs = [tab, ...this.tabs];
@@ -2500,7 +2527,7 @@ class NookStore {
     const tab: AppTab = {
       id: "workspaces-home",
       kind: "workspaces_home",
-      title: "Workspaces",
+      title: tr("Workspaces"),
       status: "connected",
     };
     this.activateNewTab(tab);
@@ -2547,7 +2574,7 @@ class NookStore {
     customLayout?: CustomLayoutNode;
     connectionIds: string[];
   }): WorkspaceDto | null {
-    const trimmed = input.name.trim() || "Untitled Workspace";
+    const trimmed = input.name.trim() || tr("Untitled Workspace");
     const customLayout = input.layout === "custom" ? input.customLayout : undefined;
     if (input.id) {
       const updated = this.workspaces.map((w) =>
@@ -2563,7 +2590,7 @@ class NookStore {
       );
       if (!this.commitWorkspaces(updated)) return null;
       const found = updated.find((w) => w.id === input.id)!;
-      this.showToast(`Workspace "${trimmed}" updated`);
+      this.showToast(tr("Workspace \"{trimmed}\" updated", { trimmed }));
       return found;
     }
     const created: WorkspaceDto = {
@@ -2575,21 +2602,21 @@ class NookStore {
       favorite: false,
     };
     if (!this.commitWorkspaces([...this.workspaces, created])) return null;
-    this.showToast(`Workspace "${trimmed}" created`);
+    this.showToast(tr("Workspace \"{trimmed}\" created", { trimmed }));
     return created;
   }
 
   cloneWorkspace(ws: WorkspaceDto): WorkspaceDto | null {
     const cloned: WorkspaceDto = {
       id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      name: `${ws.name} (Copy)`,
+      name: tr("{name} (Copy)", { name: ws.name }),
       layout: ws.layout,
       customLayout: ws.customLayout ? $state.snapshot(ws.customLayout) : undefined,
       connectionIds: [...ws.connectionIds],
       favorite: false,
     };
     if (!this.commitWorkspaces([...this.workspaces, cloned])) return null;
-    this.showToast(`Cloned workspace "${ws.name}"`);
+    this.showToast(tr("Cloned workspace \"{name}\"", { name: ws.name }));
     return cloned;
   }
 
@@ -2600,15 +2627,15 @@ class NookStore {
     const next = this.workspaces.map((w) => (w.id === id ? { ...w, favorite } : w));
     if (!this.commitWorkspaces(next)) return;
     this.showToast(
-      favorite ? `Added "${target.name}" to favorites` : `Removed "${target.name}" from favorites`,
+      favorite ? tr("Added \"{name}\" to favorites", { name: target.name }) : tr("Removed \"{name}\" from favorites", { name: target.name }),
     );
   }
 
   async requestDeleteWorkspace(ws: WorkspaceDto): Promise<void> {
     const confirmed = await dialogs.confirm({
-      title: `Delete workspace "${ws.name}"?`,
-      message: "Its connections are kept. This cannot be undone.",
-      confirmLabel: "Delete",
+      title: tr("Delete workspace \"{name}\"?", { name: ws.name }),
+      message: tr("Its connections are kept. This cannot be undone."),
+      confirmLabel: tr("Delete"),
       danger: true,
     });
     if (confirmed) this.deleteWorkspace(ws.id);
@@ -2618,7 +2645,7 @@ class NookStore {
     const target = this.workspaces.find((w) => w.id === id);
     if (!this.commitWorkspaces(this.workspaces.filter((w) => w.id !== id))) return;
     if (target) {
-      this.showToast(`Deleted workspace "${target.name}"`);
+      this.showToast(tr("Deleted workspace \"{name}\"", { name: target.name }));
     }
   }
 
@@ -2654,18 +2681,18 @@ class NookStore {
 
     try {
       if (isTauriRuntime()) {
-        const savedPath = await exportTextFile("Export Workspace Layout", filename, json);
+        const savedPath = await exportTextFile(tr("Export Workspace Layout"), filename, json);
         if (savedPath) {
           const shortName = savedPath.split(/[\\/]/).pop() || filename;
-          this.showToast(`Exported "${ws.name}" to ${shortName}`);
+          this.showToast(tr("Exported \"{name}\" to {shortName}", { name: ws.name, shortName }));
         }
       } else {
         this.triggerTextDownload(filename, json);
-        this.showToast(`Exported "${ws.name}" to ${filename}`);
+        this.showToast(tr("Exported \"{name}\" to {filename}", { name: ws.name, filename }));
       }
     } catch (err) {
       this.showToast(
-        err instanceof Error ? `Export failed: ${err.message}` : "Failed to export workspace layout",
+        err instanceof Error ? tr("Export failed: {message}", { message: err.message }) : tr("Failed to export workspace layout"),
         "error",
       );
     }
@@ -2725,7 +2752,7 @@ class NookStore {
       }
       added.push({
         id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: item.name.trim() || "Imported Workspace",
+        name: item.name.trim() || tr("Imported Workspace"),
         layout,
         customLayout: isValidCustomLayout(item.customLayout) ? item.customLayout : undefined,
         connectionIds: ids,
@@ -2733,7 +2760,7 @@ class NookStore {
       });
     }
     if (added.length > 0 && !this.commitWorkspaces([...this.workspaces, ...added])) {
-      throw new Error(this.workspacesError ?? "Workspaces cannot be saved");
+      throw new Error(this.workspacesError ?? tr("Workspaces cannot be saved"));
     }
     return added.length;
   }
@@ -2754,7 +2781,7 @@ class NookStore {
       }
       const shown = `${result.known_hosts_name} ${result.fingerprint}`;
       if (result.status === "unknown" && shown === previous) {
-        throw new Error(`The host key of ${result.known_hosts_name} could not be saved`);
+        throw new Error(tr("The host key of {known_hosts_name} could not be saved", { known_hosts_name: result.known_hosts_name }));
       }
       previous = shown;
       const accepted = await new Promise<boolean>((resolve) => {
@@ -2812,7 +2839,7 @@ class NookStore {
     const byPosition = ws.connectionIds.map((id) => this.connections.find((c) => c.id === id));
     const conns = byPosition.filter((c): c is ConnectionDto => Boolean(c));
     if (conns.length === 0) {
-      this.showToast(`No valid connections found in "${ws.name}"`, "error");
+      this.showToast(tr("No valid connections found in \"{name}\"", { name: ws.name }), "error");
       return;
     }
     // Without the panes of deleted connections, so that the others stay in theirs.
@@ -2825,7 +2852,7 @@ class NookStore {
     }
 
     for (const conn of conns) {
-      if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return;
+      if (!(await this.prepareConnection(conn, tr("connect to \"{name}\"", { name: conn.name })))) return;
     }
 
     const tabId = `workspace-${ws.id}-${Date.now()}`;
@@ -2895,7 +2922,7 @@ class NookStore {
     const missing = byPosition.length - conns.length;
     if (missing > 0) {
       this.showToast(
-        `${missing} connection${missing === 1 ? "" : "s"} of "${ws.name}" no longer exist${missing === 1 ? "s" : ""}; edit the workspace to replace ${missing === 1 ? "it" : "them"}`,
+        trn(missing, "{n} connection of \"{name}\" no longer exists; edit the workspace to replace it", "{n} connections of \"{name}\" no longer exist; edit the workspace to replace them", { name: ws.name }),
         "error",
       );
     }
@@ -2973,7 +3000,7 @@ class NookStore {
   }
 
   async openLocalShell(): Promise<void> {
-    await this.openTerminalTab({ kind: "local" }, { title: "Local Shell", protocol: "local" });
+    await this.openTerminalTab({ kind: "local" }, { title: tr("Local Shell"), protocol: "local" });
   }
 
   /** Opens a connection, or shows its open session. Returns the tab it is in. */
@@ -3005,7 +3032,7 @@ class NookStore {
       return null;
     }
 
-    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return null;
+    if (!(await this.prepareConnection(conn, tr("connect to \"{name}\"", { name: conn.name })))) return null;
 
     if (conn.protocol === "rdp" || conn.protocol === "vnc") {
       const desktopConfig = this.desktopConfigOf(conn, conn.protocol);
@@ -3069,7 +3096,7 @@ class NookStore {
       this.selectTab(existing.id);
       return existing.id;
     }
-    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return null;
+    if (!(await this.prepareConnection(conn, tr("connect to \"{name}\"", { name: conn.name })))) return null;
     const opened = await this.openTerminalTab(
       { kind: "connection", connectionId: conn.id, asSsh: true },
       { title: conn.name, protocol: "ssh" },
@@ -3086,13 +3113,13 @@ class NookStore {
   /** Opens the SFTP browser of a connection, or shows the one that is open. */
   async openSftpBrowser(conn: ConnectionDto): Promise<void> {
     if (this.selectSftpBrowser(conn)) return;
-    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return;
+    if (!(await this.prepareConnection(conn, tr("connect to \"{name}\"", { name: conn.name })))) return;
     // It may have been opened from elsewhere in the meantime.
     if (this.selectSftpBrowser(conn)) return;
     const tab: AppTab = {
       id: `sftp-${conn.id}-${Date.now()}`,
       kind: "sftp",
-      title: `SFTP: ${conn.name}`,
+      title: tr("SFTP: {name}", { name: conn.name }),
       connectionId: conn.id,
       protocol: "sftp",
       commandPreview: `sftp://${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port}`,
@@ -3149,7 +3176,7 @@ class NookStore {
   ): boolean {
     const trimmed = target.trim();
     if (!trimmed) {
-      this.showToast("Enter a hostname or IP address", "error");
+      this.showToast(tr("Enter a hostname or IP address"), "error");
       return false;
     }
 
@@ -3168,7 +3195,7 @@ class NookStore {
     if (hostPort.startsWith("[")) {
       const closeIdx = hostPort.indexOf("]");
       if (closeIdx === -1) {
-        this.showToast("Invalid IPv6 host syntax", "error");
+        this.showToast(tr("Invalid IPv6 host syntax"), "error");
         return false;
       }
       host = hostPort.slice(1, closeIdx);
@@ -3191,7 +3218,7 @@ class NookStore {
     }
 
     if (!host) {
-      this.showToast("Host cannot be empty", "error");
+      this.showToast(tr("Host cannot be empty"), "error");
       return false;
     }
 
@@ -3296,15 +3323,15 @@ class NookStore {
       }
       if (!usesPassword) return { password: null };
       const values = await dialogs.input({
-        title: `Password for ${target}`,
-        message: "Nook does not keep the passwords typed in Quick Connect.",
-        fields: [{ name: "password", label: "Password", secret: true }],
-        confirmLabel: action === "connect" ? "Connect" : "Reconnect",
+        title: tr("Password for {target}", { target }),
+        message: tr("Nook does not keep the passwords typed in Quick Connect."),
+        fields: [{ name: "password", label: tr("Password"), secret: true }],
+        confirmLabel: action === "connect" ? tr("Connect") : tr("Reconnect"),
       });
       return values && { password: values.password || null };
     }
     const conn = this.connections.find((c) => c.id === launch.connectionId);
-    if (conn && !(await this.prepareConnection(conn, `${action} to "${conn.name}"`))) return null;
+    if (conn && !(await this.prepareConnection(conn, action === "connect" ? tr("connect to \"{name}\"", { name: conn.name }) : tr("reconnect to \"{name}\"", { name: conn.name })))) return null;
     return { password: null };
   }
 
@@ -3343,7 +3370,7 @@ class NookStore {
     if (wasShared) this.patchTab(tabId, { shareMode: "none" });
     const started = await this.startSession(tabId, launch, prepared.password);
     if (wasShared) {
-      this.showToast(`"${tab.title}" is no longer shared with the assistant. Share it again if needed.`);
+      this.showToast(tr("\"{title}\" is no longer shared with the assistant. Share it again if needed.", { title: tab.title }));
     }
     if (!started) return false;
     this.focusTab(tabId);
@@ -3363,8 +3390,8 @@ class NookStore {
       .flatMap((t) => [t, ...(t.workspacePanes ?? []).map((p) => p.tab)])
       .flatMap((t) => this.unsavedEdits[t.id] ?? []);
     const losses = [
-      ...(files.length > 0 ? [`Unsaved changes to ${files.join(", ")} will be lost.`] : []),
-      ...(live > 0 ? [`${live} active session${live === 1 ? "" : "s"} will be disconnected.`] : []),
+      ...(files.length > 0 ? [tr("Unsaved changes to {files} will be lost.", { files: files.join(", ") })] : []),
+      ...(live > 0 ? [trn(live, "{n} active session will be disconnected.", "{n} active sessions will be disconnected.")] : []),
     ];
     return losses.length > 0 ? losses.join(" ") : null;
   }
@@ -3389,9 +3416,9 @@ class NookStore {
     const message = this.closingLosses(tabs);
     if (!message) return true;
     return dialogs.confirm({
-      title: tabs.length === 1 ? `Close "${tabs[0].title}"?` : `Close ${tabs.length} tabs?`,
+      title: tabs.length === 1 ? tr("Close \"{title}\"?", { title: tabs[0].title }) : tr("Close {count} tabs?", { count: tabs.length }),
       message,
-      confirmLabel: "Close",
+      confirmLabel: tr("Close"),
       danger: true,
     });
   }
@@ -3404,9 +3431,9 @@ class NookStore {
     const message = this.closingLosses(this.tabs);
     const question = message
       ? dialogs.confirm({
-          title: "Quit Nook?",
+          title: tr("Quit Nook?"),
           message,
-          confirmLabel: "Quit",
+          confirmLabel: tr("Quit"),
           danger: true,
         })
       : Promise.resolve(true);
@@ -3499,7 +3526,7 @@ class NookStore {
         {
           id: "welcome",
           kind: "welcome",
-          title: "Welcome",
+          title: tr("Welcome"),
           status: "connected",
         },
       ];
@@ -3554,18 +3581,18 @@ class NookStore {
       const safeName = tab.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const saved = await this.saveText(
-        "Save Recording",
+        tr("Save Recording"),
         `${safeName}-recording-${stamp}.log`,
         chunks.join(""),
-        `recording for "${tab.title}"`,
+        tr("recording for \"{title}\"", { title: tab.title }),
       );
       if (
         !saved &&
         !(await dialogs.confirm({
-          title: "Discard the recording?",
-          message: `The recording for "${tab.title}" was not saved.`,
-          confirmLabel: "Discard",
-          cancelLabel: "Keep Recording",
+          title: tr("Discard the recording?"),
+          message: tr("The recording for \"{title}\" was not saved.", { title: tab.title }),
+          confirmLabel: tr("Discard"),
+          cancelLabel: tr("Keep Recording"),
           danger: true,
         }))
       ) {
@@ -3600,12 +3627,12 @@ class NookStore {
   ): Promise<boolean> {
     if (!isTauriRuntime()) {
       this.triggerTextDownload(filename, content);
-      this.showToast(`Saved ${what}`);
+      this.showToast(tr("Saved {what}", { what }));
       return true;
     }
     try {
       const path = await exportTextFile(dialogTitle, filename, content);
-      this.showToast(path ? `Saved ${what} to ${path}` : `The ${what} was not saved`);
+      this.showToast(path ? tr("Saved {what} to {path}", { what, path }) : tr("The {what} was not saved", { what }));
       return Boolean(path);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -3633,21 +3660,21 @@ class NookStore {
     const pinned = updated.filter((t) => t.pinned);
     const regular = updated.filter((t) => !t.pinned);
     this.tabs = [...pinned, ...regular];
-    this.showToast(nextPinned ? `Pinned "${target.title}"` : `Unpinned "${target.title}"`);
+    this.showToast(nextPinned ? tr("Pinned \"{title}\"", { title: target.title }) : tr("Unpinned \"{title}\"", { title: target.title }));
   }
 
   renameTab(tabId: string, newTitle: string): void {
     const trimmed = newTitle.trim();
     if (!trimmed) return;
     this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, title: trimmed } : t));
-    this.showToast(`Renamed tab to "${trimmed}"`);
+    this.showToast(tr("Renamed tab to \"{trimmed}\"", { trimmed }));
   }
 
   setTabGroup(tabId: string, group: { name: string; color: string } | null): void {
     this.tabs = this.tabs.map((t) =>
       t.id === tabId ? { ...t, tabGroup: group ?? undefined } : t,
     );
-    this.showToast(group ? `Assigned tab to group "${group.name}"` : "Removed tab group");
+    this.showToast(group ? tr("Assigned tab to group \"{name}\"", { name: group.name }) : tr("Removed tab group"));
   }
 
   toggleTabBroadcast(tabId: string): void {
@@ -3669,8 +3696,8 @@ class NookStore {
       ).length;
       this.showToast(
         next
-          ? `Broadcast Command enabled across ${paneCount} terminal${paneCount === 1 ? "" : "s"} in "${target.title}"`
-          : `Broadcast Command disabled for "${target.title}"`,
+          ? trn(paneCount, "Broadcast Command enabled across {n} terminal in \"{title}\"", "Broadcast Command enabled across {n} terminals in \"{title}\"", { title: target.title })
+          : tr("Broadcast Command disabled for \"{title}\"", { title: target.title }),
       );
       return;
     }
@@ -3678,8 +3705,8 @@ class NookStore {
     const count = this.tabs.filter((t) => t.broadcast).length;
     this.showToast(
       next
-        ? `Broadcast Input enabled (${count} tab${count === 1 ? "" : "s"} active)`
-        : `Removed "${target.title}" from Broadcast Input`,
+        ? trn(count, "Broadcast Input enabled ({n} tab active)", "Broadcast Input enabled ({n} tabs active)")
+        : tr("Removed \"{title}\" from Broadcast Input", { title: target.title }),
     );
   }
 
@@ -3742,10 +3769,10 @@ class NookStore {
     );
     const label =
       mode === "off"
-        ? "Activity Monitor off"
+        ? tr("Activity Monitor off")
         : mode === "activity"
-          ? "New output is reported while this tab is not in view"
-          : `Silence for ${this.settings.activity_silence_timeout_secs} seconds after output is reported while this tab is not in view`;
+          ? tr("New output is reported while this tab is not in view")
+          : tr("Silence for {activity_silence_timeout_secs} seconds after output is reported while this tab is not in view", { activity_silence_timeout_secs: this.settings.activity_silence_timeout_secs });
     this.showToast(label);
   }
 
@@ -3755,8 +3782,8 @@ class NookStore {
     this.patchTab(tab.id, { activityAlert: true });
     this.showToast(
       tab.activityMonitorMode === "silence"
-        ? `"${tab.title}" has gone quiet`
-        : `New output in "${tab.title}"`,
+        ? tr("\"{title}\" has gone quiet", { title: tab.title })
+        : tr("New output in \"{title}\"", { title: tab.title }),
     );
   }
 
@@ -3822,17 +3849,17 @@ class NookStore {
       return;
     }
     if (!target.sessionId && mode !== "none") {
-      this.showToast("This tab has no session to share", "error");
+      this.showToast(tr("This tab has no session to share"), "error");
       return;
     }
     this.patchTab(tabId, { shareMode: mode });
     void this.applyShareMode(tabId, target.shareMode ?? "none");
     if (mode === "none") {
-      this.showToast(`Stopped sharing "${target.title}"`);
+      this.showToast(tr("Stopped sharing \"{title}\"", { title: target.title }));
     } else if (mode === "read_only") {
-      this.showToast(`Sharing "${target.title}" with MCP (Read-Only)`);
+      this.showToast(tr("Sharing \"{title}\" with MCP (Read-Only)", { title: target.title }));
     } else {
-      this.showToast(`Sharing "${target.title}" with MCP (Read & Write)`);
+      this.showToast(tr("Sharing \"{title}\" with MCP (Read & Write)", { title: target.title }));
     }
   }
 
@@ -3840,7 +3867,7 @@ class NookStore {
   private async setWorkspaceShareMode(workspace: AppTab, mode: ShareMode): Promise<void> {
     const terminals = this.terminalPanes(workspace);
     if (terminals.length === 0) {
-      this.showToast(`"${workspace.title}" has no terminal to share`, "error");
+      this.showToast(tr("\"{title}\" has no terminal to share", { title: workspace.title }), "error");
       return;
     }
     for (const t of terminals) this.patchTab(t.id, { shareMode: mode });
@@ -3849,14 +3876,17 @@ class NookStore {
     );
     if (applied.includes(false)) return;
     if (mode === "none") {
-      this.showToast(`Stopped sharing "${workspace.title}"`);
+      this.showToast(tr("Stopped sharing \"{title}\"", { title: workspace.title }));
       return;
     }
     const count = terminals.length;
     const others = (workspace.workspacePanes ?? []).length - count;
     this.showToast(
-      `Sharing ${count} terminal${count === 1 ? "" : "s"} of "${workspace.title}" with MCP (${mode === "read_only" ? "Read-Only" : "Read & Write"})` +
-        (others > 0 ? `; ${others} without a terminal left out` : ""),
+      trn(count, "Sharing {n} terminal of \"{title}\" with MCP ({mode})", "Sharing {n} terminals of \"{title}\" with MCP ({mode})", {
+        title: workspace.title,
+        mode: mode === "read_only" ? tr("Read-Only") : tr("Read & Write"),
+      }) +
+        (others > 0 ? tr("; {others} without a terminal left out", { others }) : ""),
     );
   }
 
@@ -3871,7 +3901,7 @@ class NookStore {
     } else {
       this.recordingBuffers.set(tabId, []);
       this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, recording: true } : t));
-      this.showToast(`Recording session output for "${target.title}"…`);
+      this.showToast(tr("Recording session output for \"{title}\"…", { title: target.title }));
     }
   }
 
@@ -3879,17 +3909,17 @@ class NookStore {
     const target = this.tabs.find((t) => t.id === tabId);
     const handle = this.terminalHandles.get(tabId);
     if (!target || !handle) {
-      this.showToast("No terminal output available to save", "error");
+      this.showToast(tr("No terminal output available to save"), "error");
       return;
     }
     const text = handle.getOutput();
     const safeName = target.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     void this.saveText(
-      "Save Output",
+      tr("Save Output"),
       `${safeName}-output-${stamp}.log`,
       text,
-      `output for "${target.title}"`,
+      tr("output for \"{title}\"", { title: target.title }),
     );
   }
 
@@ -3897,10 +3927,10 @@ class NookStore {
     const handle = this.terminalHandles.get(tabId);
     const sel = handle?.getSelection() ?? "";
     if (!sel) {
-      this.showToast("No text selected in terminal", "error");
+      this.showToast(tr("No text selected in terminal"), "error");
       return;
     }
-    await this.copyText("terminal selection", sel);
+    await this.copyText(tr("terminal selection"), sel);
   }
 
   splitWithTab(tabId: string, mode: "right" | "down", otherTabId?: string): void {
@@ -3958,7 +3988,7 @@ class NookStore {
         status: "connecting",
       });
     } else {
-      this.showToast("This tab cannot be duplicated", "error");
+      this.showToast(tr("This tab cannot be duplicated"), "error");
     }
   }
 

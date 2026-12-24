@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { tick, untrack } from "svelte";
   import { dialogs } from "../lib/dialogs.svelte";
 
@@ -99,7 +100,7 @@
             data-autofocus={request.kind === "confirm" && request.options.danger ? "" : undefined}
             onclick={() => dialogs.cancel()}
           >
-            {(request.kind === "confirm" && request.options.cancelLabel) || "Cancel"}
+            {(request.kind === "confirm" && request.options.cancelLabel) || tr("Cancel")}
           </button>
           <button
             type="submit"

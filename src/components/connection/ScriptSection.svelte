@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../../lib/i18n.svelte";
   import type { FolderDto } from "../../lib/types";
   import NumberStepper from "../settings/NumberStepper.svelte";
 
@@ -23,60 +24,59 @@
   }
 ]`;
 
-  const FIELDS = [
-    ["name, host", "Required"],
-    ["protocol", "ssh when missing; also rdp, vnc, telnet and the others"],
-    ["port, username, description, icon", "As in a connection"],
-    ["group", "A folder, or several with / between them"],
-    ["tags", "A list of words"],
-    ["inherit_credentials", "true to log in with the password and key of the parent group"],
-    ["jump_host", "The name of another entry to go through"],
-  ] as const;
+  const FIELDS = $derived([
+    ["name, host", tr("Required")],
+    ["protocol", tr("ssh when missing; also rdp, vnc, telnet and the others")],
+    ["port, username, description, icon", tr("As in a connection")],
+    ["group", tr("A folder, or several with / between them")],
+    ["tags", tr("A list of words")],
+    ["inherit_credentials", tr("true to log in with the password and key of the parent group")],
+    ["jump_host", tr("The name of another entry to go through")],
+  ]);
 </script>
 
 {#if part === "command"}
   <div class="cm-card">
-    <div class="cm-card-title">Script</div>
+    <div class="cm-card-title">{tr("Script")}</div>
     <p class="cm-card-sub">
-      Runs on this computer at every refresh. The hosts it prints as JSON become the connections of
-      this folder.
+      {tr("Runs on this computer at every refresh. The hosts it prints as JSON become the connections of this folder.")}
     </p>
     <div class="cm-row top">
-      <div class="cm-meta"><strong>Command</strong></div>
+      <div class="cm-meta"><strong>{tr("Command")}</strong></div>
       <textarea
         class="cm-input command"
-        aria-label="Command"
+        aria-label={tr("Command")}
         rows="4"
         spellcheck="false"
         autocapitalize="off"
-        placeholder="python3 ~/scripts/inventory.py"
+        placeholder={tr("python3 ~/scripts/inventory.py")}
         bind:value={folder.script}
       ></textarea>
     </div>
     <div class="cm-row">
-      <div class="cm-meta"><strong>Working Directory</strong></div>
+      <div class="cm-meta"><strong>{tr("Working Directory")}</strong></div>
       <input
         type="text"
         class="cm-input lg"
-        aria-label="Working Directory"
-        placeholder="optional, such as ~/scripts"
+        aria-label={tr("Working Directory")}
+        placeholder={tr("optional, such as ~/scripts")}
         value={folder.working_directory ?? ""}
         oninput={(e) => (folder.working_directory = e.currentTarget.value)}
       />
     </div>
     <div class="cm-row">
-      <div class="cm-meta"><strong>Timeout (seconds)</strong></div>
-      <NumberStepper bind:value={folder.timeout_secs} min={1} max={600} ariaLabel="Timeout" />
+      <div class="cm-meta"><strong>{tr("Timeout (seconds)")}</strong></div>
+      <NumberStepper bind:value={folder.timeout_secs} min={1} max={600} ariaLabel={tr("Timeout")} />
     </div>
   </div>
 {:else}
   <div class="cm-card">
-    <div class="cm-card-title">What the Script Prints</div>
-    <p class="cm-card-sub">A JSON list with one entry for each host, and nothing else.</p>
+    <div class="cm-card-title">{tr("What the Script Prints")}</div>
+    <p class="cm-card-sub">{tr("A JSON list with one entry for each host, and nothing else.")}</p>
     <pre>{EXAMPLE}</pre>
   </div>
   <div class="cm-card">
-    <div class="cm-card-title">Fields</div>
+    <div class="cm-card-title">{tr("Fields")}</div>
     {#each FIELDS as [names, meaning] (names)}
       <div class="cm-row">
         <div class="cm-meta"><strong class="names">{names}</strong></div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
 
   const draft = $derived(store.expandedScript);
@@ -37,12 +38,12 @@
       }}
     >
       <div class="se-header">
-        <h3 id="se-title">{draft.isNew ? "New Script" : draft.name}</h3>
+        <h3 id="se-title">{draft.isNew ? tr("New Script") : draft.name}</h3>
         <button
           type="button"
           class="se-shrink"
-          aria-label="Shrink editor"
-          title="Shrink editor (Esc)"
+          aria-label={tr("Shrink editor")}
+          title={tr("Shrink editor (Esc)")}
           onclick={shrink}
         >
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -53,7 +54,7 @@
 
       {#if draft.isNew}
         <label class="se-name">
-          <span>Script Name</span>
+          <span>{tr("Script Name")}</span>
           <input
             type="text"
             placeholder={draft.namePlaceholder}
@@ -65,7 +66,7 @@
 
       <textarea
         bind:this={source}
-        aria-label="Script Source"
+        aria-label={tr("Script Source")}
         placeholder={draft.placeholder}
         spellcheck="false"
         autocapitalize="off"
@@ -76,9 +77,9 @@
       ></textarea>
 
       <div class="se-footer">
-        <button type="button" class="se-ghost" onclick={() => draft.cancel()}>Cancel</button>
+        <button type="button" class="se-ghost" onclick={() => draft.cancel()}>{tr("Cancel")}</button>
         <button type="submit" class="se-primary" disabled={draft.busy}>
-          {draft.isNew ? "Save" : "Update"}
+          {draft.isNew ? tr("Save") : tr("Update")}
         </button>
       </div>
     </form>

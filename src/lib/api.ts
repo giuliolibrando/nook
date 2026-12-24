@@ -1,4 +1,4 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke as invokeBackend } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ClusterDto,
@@ -55,7 +55,17 @@ import type {
   UpdateCheckDto,
   VaultStatusDto,
 } from "./types";
+import { BackendError, trBackend } from "./i18n.svelte";
 import { DEFAULT_KEYBINDINGS } from "./shortcuts";
+
+/** Calls the backend; its errors come in the language of the interface. */
+async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invokeBackend<T>(command, args);
+  } catch (err) {
+    throw typeof err === "string" ? new BackendError(trBackend(err), err) : err;
+  }
+}
 
 export const DEFAULT_SETTINGS: SettingsDto = {
   config_dir: "",
@@ -930,6 +940,11 @@ export async function removeSshAgentKey(path: string): Promise<SshAgentInfoDto> 
 export async function listKeybindings(): Promise<KeybindingGroupDto[]> {
   if (!isTauriRuntime()) return DEFAULT_KEYBINDINGS;
   return invoke<KeybindingGroupDto[]>("list_keybindings_cmd");
+}
+
+/** Translates the native menu of macOS; the keys are its English texts. */
+export async function translateMenu(texts: Record<string, string>): Promise<void> {
+  if (isTauriRuntime()) await invoke<void>("translate_menu_cmd", { texts });
 }
 
 export async function setKeybindingOverride(
