@@ -15,7 +15,7 @@ use rustconn_core::models::{
     CommandMacro, Connection, ConnectionThemeOverride, CustomProperty, HighlightRule,
     KubernetesConfig, MoshConfig, NetworkMode, PostpendCommand, PropertyType, ProtocolConfig,
     RdpConfig, SerialConfig, SpiceConfig, SshAuthMethod, SshConfig, SshKeySource, TelnetConfig,
-    VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig,
+    VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig, ZeroTrustProviderConfig,
 };
 use rustconn_core::monitoring::MonitoringConfig;
 use rustconn_core::session::LogConfig;
@@ -24,8 +24,9 @@ use rustconn_core::wol::{MacAddress, WolConfig};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::config_write::config_write_lock;
 use crate::extras::HighlightRuleDto;
-use crate::inventory::{InventorySnapshot, load_inventory_with_cm};
+use crate::inventory::{InventorySnapshot, load_inventory_with_cm, refuse_option_as_destination};
 use crate::settings_ext::HostOnlineCheckDto;
 use crate::vault::{
     ensure_backend_profile, native_system_keyring_backend, parse_backend_type,
@@ -373,7 +374,9 @@ pub(crate) fn get_connection_detail_with_cm(
 ) -> Result<ConnectionDetailDto, String> {
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
-    let connections = cm.load_connections().unwrap_or_default();
+    let connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
     let conn = connections
         .iter()
         .find(|c| c.id == target_id)
@@ -472,10 +475,7 @@ pub(crate) fn get_connection_detail_with_cm(
         name: conn.name.clone(),
         icon: conn.icon.clone(),
         protocol: conn.protocol.as_str().to_string(),
-        host: match &conn.protocol_config {
-            ProtocolConfig::Serial(serial) if !serial.device.is_empty() => serial.device.clone(),
-            _ => conn.host.clone(),
-        },
+        host: shown_host(conn),
         port: conn.port,
         network_mode: match conn.network_mode {
             NetworkMode::Direct => "direct".to_string(),
@@ -493,7 +493,7 @@ pub(crate) fn get_connection_detail_with_cm(
         ssh_auth_method: ssh
             .map_or("password", |s| ssh_auth_to_str(&s.auth_method))
             .to_string(),
-        ssh_key_path: ssh.and_then(|s| s.key_path.as_ref().map(|p| p.display().to_string())),
+        ssh_key_path: ssh.and_then(shown_key_path),
         ssh_jump_host_id: ssh.and_then(|s| s.jump_host_id.map(|id| id.to_string())),
         ssh_proxy_jump: ssh.and_then(|s| s.proxy_jump.clone()),
         ssh_proxy_command: ssh.and_then(|s| s.proxy_command.clone()),
@@ -540,11 +540,11 @@ pub(crate) fn get_connection_detail_with_cm(
             .as_ref()
             .map(|t| t.command.clone()),
         output_filter_command: conn.postpend.as_ref().map(|p| {
-            if p.args.is_empty() {
-                p.command.clone()
-            } else {
-                format!("{} {}", p.command, p.args.join(" "))
-            }
+            std::iter::once(&p.command)
+                .chain(&p.args)
+                .map(|word| quote_shell_word(word))
+                .collect::<Vec<_>>()
+                .join(" ")
         }),
         output_filter_enabled: conn.postpend.as_ref().is_some_and(|p| p.enabled),
         theme_bg: conn
@@ -573,16 +573,114 @@ pub(crate) fn get_connection_detail_with_cm(
     })
 }
 
+/// Stores a text field, leaving a value the user did not touch exactly as it was.
+fn apply_text(current: &mut Option<String>, input: Option<&String>) {
+    if current.as_ref() != input {
+        *current = non_empty(input.cloned());
+    }
+}
+
+fn shown_key_path(cfg: &SshConfig) -> Option<String> {
+    let from_source = match &cfg.key_source {
+        SshKeySource::File { path } => Some(path),
+        _ => None,
+    };
+    cfg.key_path
+        .as_ref()
+        .or(from_source)
+        .map(|p| p.display().to_string())
+}
+
+/// Applies the key file of a form. The forms show only a path, so an unchanged one leaves the key
+/// source alone: it can also be an agent key or the key of the group.
+pub(crate) fn apply_key_path(cfg: &mut SshConfig, input: Option<String>) {
+    let input = non_empty(input);
+    if input == non_empty(shown_key_path(cfg)) {
+        return;
+    }
+    cfg.key_path = input.map(PathBuf::from);
+    cfg.key_source = cfg
+        .key_path
+        .clone()
+        .map_or(SshKeySource::Default, |path| SshKeySource::File { path });
+}
+
+/// The inverse of `split_shell_words` for one word.
+fn quote_shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && !word
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\'));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+/// The part of a provider's configuration that says what to connect to.
+fn zero_trust_target(config: &mut ZeroTrustProviderConfig) -> &mut String {
+    match config {
+        ZeroTrustProviderConfig::AwsSsm(c) => &mut c.target,
+        ZeroTrustProviderConfig::GcpIap(c) => &mut c.instance,
+        ZeroTrustProviderConfig::AzureBastion(c) => &mut c.target_resource_id,
+        ZeroTrustProviderConfig::AzureSsh(c) => &mut c.vm_name,
+        ZeroTrustProviderConfig::OciBastion(c) => &mut c.target_resource_id,
+        ZeroTrustProviderConfig::CloudflareAccess(c) => &mut c.hostname,
+        ZeroTrustProviderConfig::Teleport(c) => &mut c.host,
+        ZeroTrustProviderConfig::TailscaleSsh(c) => &mut c.host,
+        ZeroTrustProviderConfig::Boundary(c) => &mut c.target,
+        ZeroTrustProviderConfig::HoopDev(c) => &mut c.connection_name,
+        ZeroTrustProviderConfig::Generic(c) => &mut c.command_template,
+    }
+}
+
+/// What the "Host" field shows: the device, pod, target or command that a launch really uses.
+fn shown_host(conn: &Connection) -> String {
+    let used = match &conn.protocol_config {
+        ProtocolConfig::Serial(serial) => serial.device.clone(),
+        ProtocolConfig::Kubernetes(k8s) if !k8s.use_busybox => k8s.pod.clone().unwrap_or_default(),
+        ProtocolConfig::ZeroTrust(zt) => {
+            std::mem::take(zero_trust_target(&mut zt.provider_config.clone()))
+        }
+        _ => String::new(),
+    };
+    if used.trim().is_empty() {
+        conn.host.clone()
+    } else {
+        used
+    }
+}
+
+/// Applies an edited "Host" field, also to the device, pod, target or command that is launched.
+pub(crate) fn apply_host(conn: &mut Connection, host: &str) -> Result<(), String> {
+    let host = host.trim();
+    let is_busybox =
+        matches!(&conn.protocol_config, ProtocolConfig::Kubernetes(k) if k.use_busybox);
+    if host.is_empty() && !is_busybox {
+        return Err(match &conn.protocol_config {
+            ProtocolConfig::Serial(_) => "Device cannot be empty".to_string(),
+            _ => "Host cannot be empty".to_string(),
+        });
+    }
+    if host == shown_host(conn).trim() {
+        return Ok(());
+    }
+    conn.host = host.to_string();
+    match &mut conn.protocol_config {
+        ProtocolConfig::Serial(serial) => serial.device = host.to_string(),
+        ProtocolConfig::Kubernetes(k8s) if !k8s.use_busybox => k8s.pod = Some(host.to_string()),
+        ProtocolConfig::ZeroTrust(zt) => {
+            *zero_trust_target(&mut zt.provider_config) = host.to_string();
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn apply_ssh_fields(cfg: &mut SshConfig, input: &ConnectionDetailDto) -> Result<(), String> {
     cfg.auth_method = str_to_ssh_auth(&input.ssh_auth_method);
-    if let Some(key) = non_empty(input.ssh_key_path.clone()) {
-        let path = PathBuf::from(key);
-        cfg.key_path = Some(path.clone());
-        cfg.key_source = SshKeySource::File { path };
-    } else {
-        cfg.key_path = None;
-        cfg.key_source = SshKeySource::Default;
-    }
+    apply_key_path(cfg, input.ssh_key_path.clone());
     cfg.jump_host_id = non_empty(input.ssh_jump_host_id.clone())
         .map(|s| Uuid::parse_str(&s))
         .transpose()
@@ -591,16 +689,24 @@ fn apply_ssh_fields(cfg: &mut SshConfig, input: &ConnectionDetailDto) -> Result<
     cfg.proxy_command = non_empty(input.ssh_proxy_command.clone());
     cfg.identities_only = input.ssh_identities_only;
     cfg.use_control_master = input.ssh_use_control_master;
-    cfg.keep_alive_interval =
-        (input.ssh_keep_alive_interval > 0).then_some(input.ssh_keep_alive_interval);
-    cfg.keep_alive_count_max = Some(input.ssh_keep_alive_count_max.clamp(1, 30));
+    if cfg.keep_alive_interval.unwrap_or(0) != input.ssh_keep_alive_interval {
+        cfg.keep_alive_interval =
+            (input.ssh_keep_alive_interval > 0).then_some(input.ssh_keep_alive_interval);
+    }
+    if cfg
+        .keep_alive_count_max
+        .unwrap_or_else(default_keep_alive_count)
+        != input.ssh_keep_alive_count_max
+    {
+        cfg.keep_alive_count_max = Some(input.ssh_keep_alive_count_max.clamp(1, 30));
+    }
     cfg.agent_forwarding = input.ssh_agent_forwarding;
     cfg.waypipe = input.ssh_waypipe;
     cfg.x11_forwarding = input.ssh_x11_forwarding;
     cfg.compression = input.ssh_compression;
     cfg.verbose = input.ssh_verbose;
     cfg.mptcp = input.ssh_mptcp;
-    cfg.startup_command = non_empty(input.ssh_startup_command.clone());
+    apply_text(&mut cfg.startup_command, input.ssh_startup_command.as_ref());
     Ok(())
 }
 
@@ -654,12 +760,14 @@ fn build_detail_protocol_config(input: &ConnectionDetailDto) -> Result<ProtocolC
 }
 
 fn apply_vars_and_logging(conn: &mut Connection, input: &ConnectionDetailDto) {
+    let old_variables = std::mem::take(&mut conn.local_variables);
     conn.local_variables = input
         .local_variables
         .iter()
         .filter(|v| !v.name.trim().is_empty())
         .map(|v| {
             let name = v.name.trim().to_string();
+            let old = old_variables.get(&name);
             (
                 name.clone(),
                 Variable {
@@ -667,8 +775,8 @@ fn apply_vars_and_logging(conn: &mut Connection, input: &ConnectionDetailDto) {
                     value: v.value.clone(),
                     is_secret: v.is_secret,
                     description: non_empty(v.description.clone()),
-                    kdbx_entry_path: None,
-                    vault_entry_name: None,
+                    kdbx_entry_path: old.and_then(|o| o.kdbx_entry_path.clone()),
+                    vault_entry_name: old.and_then(|o| o.vault_entry_name.clone()),
                 },
             )
         })
@@ -685,46 +793,64 @@ fn apply_vars_and_logging(conn: &mut Connection, input: &ConnectionDetailDto) {
         })
         .collect();
 
-    conn.log_config = if input.log_enabled || input.log_input || input.log_output {
-        Some(LogConfig {
-            enabled: input.log_enabled,
-            path_template: if input.log_path_template.trim().is_empty() {
-                default_log_template()
-            } else {
-                input.log_path_template.trim().to_string()
-            },
-            timestamp_format: if input.log_timestamp_format.trim().is_empty() {
-                default_timestamp_fmt()
-            } else {
-                input.log_timestamp_format.trim().to_string()
-            },
-            max_size_mb: input.log_max_size_mb,
-            retention_days: input.log_retention_days,
-            max_files: (input.log_max_files > 0).then_some(input.log_max_files),
-            log_activity: input.log_activity,
-            log_input: input.log_input,
-            log_output: input.log_output,
-            log_timestamps: input.log_timestamps,
-        })
-    } else {
-        None
+    let log = LogConfig {
+        enabled: input.log_enabled,
+        path_template: if input.log_path_template.trim().is_empty() {
+            default_log_template()
+        } else {
+            input.log_path_template.trim().to_string()
+        },
+        timestamp_format: if input.log_timestamp_format.trim().is_empty() {
+            default_timestamp_fmt()
+        } else {
+            input.log_timestamp_format.trim().to_string()
+        },
+        max_size_mb: input.log_max_size_mb,
+        retention_days: input.log_retention_days,
+        max_files: (input.log_max_files > 0).then_some(input.log_max_files),
+        log_activity: input.log_activity,
+        log_input: input.log_input,
+        log_output: input.log_output,
+        log_timestamps: input.log_timestamps,
     };
+    // What the form shows for a connection without settings of its own.
+    let untouched = [LogConfig::default().path_template, default_log_template()]
+        .into_iter()
+        .any(|path_template| {
+            log == LogConfig {
+                path_template,
+                ..LogConfig::default()
+            }
+        });
+    conn.log_config = (conn.log_config.is_some() || !untouched).then_some(log);
 }
 
 fn apply_automation(conn: &mut Connection, input: &ConnectionDetailDto) {
-    conn.automation.username_prompt = non_empty(input.auto_username_prompt.clone());
-    conn.automation.password_prompt = non_empty(input.auto_password_prompt.clone());
+    apply_text(
+        &mut conn.automation.username_prompt,
+        input.auto_username_prompt.as_ref(),
+    );
+    apply_text(
+        &mut conn.automation.password_prompt,
+        input.auto_password_prompt.as_ref(),
+    );
     conn.automation.login_timeout_secs =
         (input.auto_login_timeout_secs > 0).then_some(input.auto_login_timeout_secs);
+    let old_rules = std::mem::take(&mut conn.automation.expect_rules);
     conn.automation.expect_rules = input
         .expect_rules
         .iter()
         .filter(|r| !r.pattern.trim().is_empty())
         .map(|r| {
-            let mut rule = ExpectRule::new(r.pattern.clone(), r.response.clone());
-            if let Ok(uid) = Uuid::parse_str(&r.id) {
-                rule.id = uid;
-            }
+            let id = Uuid::parse_str(&r.id).ok();
+            let mut rule = old_rules
+                .iter()
+                .find(|old| Some(old.id) == id)
+                .cloned()
+                .unwrap_or_else(|| ExpectRule::new(r.pattern.clone(), r.response.clone()));
+            rule.id = id.unwrap_or(rule.id);
+            rule.pattern.clone_from(&r.pattern);
+            rule.response.clone_from(&r.response);
             rule.priority = r.priority;
             rule.enabled = r.enabled;
             rule
@@ -858,39 +984,31 @@ fn apply_automation_and_advanced(
     };
 
     conn.session_recording_enabled = input.session_recording_enabled;
-    conn.activity_monitor_config = match input.activity_mode.trim() {
-        "off" => Some(ActivityMonitorConfig {
-            mode: Some(MonitorMode::Off),
-            quiet_period_secs: None,
-            silence_timeout_secs: None,
-        }),
-        "activity" => Some(ActivityMonitorConfig {
-            mode: Some(MonitorMode::Activity),
-            quiet_period_secs: None,
-            silence_timeout_secs: None,
-        }),
-        "silence" => Some(ActivityMonitorConfig {
-            mode: Some(MonitorMode::Silence),
-            quiet_period_secs: None,
-            silence_timeout_secs: None,
-        }),
-        "command" => Some(ActivityMonitorConfig {
-            mode: Some(MonitorMode::Command),
-            quiet_period_secs: None,
-            silence_timeout_secs: None,
-        }),
+    let mode = match input.activity_mode.trim() {
+        "off" => Some(MonitorMode::Off),
+        "activity" => Some(MonitorMode::Activity),
+        "silence" => Some(MonitorMode::Silence),
+        "command" => Some(MonitorMode::Command),
         _ => None,
     };
+    if mode.is_some() || conn.activity_monitor_config.is_some() {
+        conn.activity_monitor_config
+            .get_or_insert(ActivityMonitorConfig {
+                mode: None,
+                quiet_period_secs: None,
+                silence_timeout_secs: None,
+            })
+            .mode = mode;
+    }
 
-    conn.retry_config = if input.retry_enabled {
-        Some(RetryConfig {
-            enabled: true,
-            max_attempts: input.retry_max_attempts.clamp(1, 20),
-            ..RetryConfig::default()
-        })
-    } else {
-        None
-    };
+    if input.retry_enabled || conn.retry_config.is_some() {
+        let is_new = conn.retry_config.is_none();
+        let retry = conn.retry_config.get_or_insert_with(RetryConfig::default);
+        retry.enabled = input.retry_enabled;
+        if is_new || retry.max_attempts != input.retry_max_attempts {
+            retry.max_attempts = input.retry_max_attempts.clamp(1, 20);
+        }
+    }
 
     apply_network_and_highlights(conn, input)
 }
@@ -901,9 +1019,17 @@ fn apply_network_and_highlights(
 ) -> Result<(), String> {
     conn.skip_port_check = input.skip_port_check;
     conn.knock_sequence = match non_empty(input.port_knock_sequence.clone()) {
-        Some(raw) => Some(
-            KnockSequence::parse(&raw).map_err(|e| format!("Invalid Port Knock sequence: {e}"))?,
-        ),
+        Some(raw) => {
+            let parsed = KnockSequence::parse(&raw)
+                .map_err(|e| format!("Invalid Port Knock sequence: {e}"))?;
+            Some(match conn.knock_sequence.take() {
+                Some(old) => KnockSequence {
+                    knocks: parsed.knocks,
+                    ..old
+                },
+                None => parsed,
+            })
+        }
         None => None,
     };
 
@@ -924,7 +1050,7 @@ fn apply_network_and_highlights(
                 } else {
                     input.wol_port
                 },
-                wait_seconds: 5,
+                wait_seconds: conn.wol_config.as_ref().map_or(5, |old| old.wait_seconds),
             })
         }
         None => None,
@@ -967,7 +1093,6 @@ fn update_existing_protocol_config(
             vnc.view_only = input.view_only;
             vnc.scaling = input.vnc_scaling;
         }
-        ProtocolConfig::Serial(serial) => serial.device = input.host.trim().to_string(),
         _ => {}
     }
     Ok(())
@@ -990,14 +1115,6 @@ pub(crate) fn save_connection_detail_with_cm(
     if name.is_empty() {
         return Err("Connection name cannot be empty".to_string());
     }
-    if host.is_empty() {
-        return Err(if input.protocol.trim().eq_ignore_ascii_case("serial") {
-            "Device cannot be empty".to_string()
-        } else {
-            "Host cannot be empty".to_string()
-        });
-    }
-
     let group_uuid = non_empty(input.group_id.clone())
         .map(|raw| Uuid::parse_str(&raw))
         .transpose()
@@ -1022,6 +1139,7 @@ pub(crate) fn save_connection_detail_with_cm(
         input.secret_backend_off,
     )?;
 
+    let _lock = config_write_lock();
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -1036,7 +1154,6 @@ pub(crate) fn save_connection_detail_with_cm(
 
         existing.name = name;
         existing.icon = non_empty(input.icon.clone());
-        existing.host = host;
         existing.port = input.port;
         existing.network_mode = network_mode;
         existing.offer_as_jump_host = input.offer_as_jump_host;
@@ -1048,7 +1165,7 @@ pub(crate) fn save_connection_detail_with_cm(
         existing.secret_backend_off = secret_backend_off;
         existing.group_id = group_uuid;
         existing.tags = tags;
-        existing.description = non_empty(input.description.clone());
+        apply_text(&mut existing.description, input.description.as_ref());
         existing.updated_at = Utc::now();
 
         let new_proto_cfg = build_detail_protocol_config(&input)?;
@@ -1057,18 +1174,33 @@ pub(crate) fn save_connection_detail_with_cm(
             update_existing_protocol_config(&mut existing.protocol_config, &input)?;
         } else {
             existing.protocol = new_proto;
-            existing.protocol_config = new_proto_cfg;
+            // SSH and SFTP share their settings, including the ones the form does not show.
+            existing.protocol_config = match (&mut existing.protocol_config, new_proto_cfg) {
+                (ProtocolConfig::Ssh(cfg), ProtocolConfig::Sftp(_)) => {
+                    apply_ssh_fields(cfg, &input)?;
+                    ProtocolConfig::Sftp(std::mem::take(cfg))
+                }
+                (ProtocolConfig::Sftp(cfg), ProtocolConfig::Ssh(_)) => {
+                    apply_ssh_fields(cfg, &input)?;
+                    ProtocolConfig::Ssh(std::mem::take(cfg))
+                }
+                (_, new) => new,
+            };
         }
+        apply_host(existing, &host)?;
+        refuse_option_as_destination(&existing.host, existing.username.as_deref())?;
 
         apply_automation_and_advanced(existing, &input)?;
         target_id
     } else {
         let proto_cfg = build_detail_protocol_config(&input)?;
-        let mut conn = Connection::new(name, host, input.port, proto_cfg);
+        let mut conn = Connection::new(name, host.clone(), input.port, proto_cfg);
+        apply_host(&mut conn, &host)?;
         conn.icon = non_empty(input.icon.clone());
         conn.network_mode = network_mode;
         conn.offer_as_jump_host = input.offer_as_jump_host;
         conn.username = non_empty(input.username.clone());
+        refuse_option_as_destination(&conn.host, conn.username.as_deref())?;
         conn.domain = non_empty(input.domain.clone());
         conn.password_source = parse_password_source(&input.password_source, &conn.password_source);
         conn.secret_backend = secret_backend;
@@ -1135,6 +1267,347 @@ pub(crate) async fn test_host_port(host: &str, port: u16) -> Result<HostOnlineCh
                 port,
                 message: err.to_string(),
             })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rustconn_core::activity_monitor::{ActivityMonitorConfig, MonitorMode};
+    use rustconn_core::automation::{ConnectionTask, ExpectRule, KeySequence, TaskCondition};
+    use rustconn_core::connection::RetryConfig;
+    use rustconn_core::connection::knock::{KnockSequence, SpaConfig};
+    use rustconn_core::models::{
+        AwsSsmConfig, CommandMacro, Connection, ConnectionThemeOverride, CustomProperty,
+        ElevatedCredentials, GenericZeroTrustConfig, HighlightRule, KubernetesConfig, MoshConfig,
+        NetworkMode, PasswordSource, PostpendCommand, PropertyType, ProtocolConfig, RdpConfig,
+        SerialConfig, SpiceConfig, SshAuthMethod, SshConfig, SshKeySource, TelnetConfig,
+        VaultEntryRef, VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig, ZeroTrustProvider,
+        ZeroTrustProviderConfig,
+    };
+    use rustconn_core::monitoring::MonitoringConfig;
+    use rustconn_core::session::LogConfig;
+    use rustconn_core::variables::Variable;
+    use rustconn_core::wol::{MacAddress, WolConfig};
+    use uuid::Uuid;
+
+    use super::{get_connection_detail_with_cm, quote_shell_word, save_connection_detail_with_cm};
+    use crate::e2e_crud_tests::TempConfigDir;
+    use crate::inventory::resolve_connection_launch_with_cm;
+
+    fn ssh_with_key(key_source: SshKeySource) -> SshConfig {
+        SshConfig {
+            auth_method: SshAuthMethod::PublicKey,
+            key_path: match &key_source {
+                SshKeySource::File { path } => Some(path.clone()),
+                _ => None,
+            },
+            key_source,
+            agent_key_fingerprint: Some("SHA256:example".into()),
+            custom_options: [("Ciphers".to_string(), "aes256-ctr".to_string())].into(),
+            startup_command: Some("tmux attach ".into()),
+            jump_host_id: Some(Uuid::new_v4()),
+            ssh_agent_socket: Some("/tmp/agent.sock".into()),
+            pkcs11_provider: Some("/usr/lib/pkcs11.so".into()),
+            keep_alive_interval: Some(0),
+            keep_alive_count_max: None,
+            remote_path: Some("/srv".into()),
+            elevated: Some(ElevatedCredentials {
+                enabled: true,
+                custom_prompts: vec!["Password for".into()],
+                delay_ms: 70,
+            }),
+            ..SshConfig::default()
+        }
+    }
+
+    fn generic(command: &str) -> ProtocolConfig {
+        ProtocolConfig::ZeroTrust(ZeroTrustConfig {
+            provider: ZeroTrustProvider::Generic,
+            provider_config: ZeroTrustProviderConfig::Generic(GenericZeroTrustConfig {
+                command_template: command.into(),
+            }),
+            custom_args: vec!["--extra".into()],
+        })
+    }
+
+    fn protocol_configs() -> Vec<ProtocolConfig> {
+        let agent = SshKeySource::Agent {
+            fingerprint: "SHA256:example".into(),
+            comment: "laptop".into(),
+        };
+        let file = SshKeySource::File {
+            path: "/keys/id".into(),
+        };
+        vec![
+            ProtocolConfig::Ssh(ssh_with_key(SshKeySource::Inherit)),
+            ProtocolConfig::Ssh(ssh_with_key(agent)),
+            ProtocolConfig::Ssh(ssh_with_key(file)),
+            ProtocolConfig::Sftp(ssh_with_key(SshKeySource::Inherit)),
+            ProtocolConfig::Rdp(RdpConfig {
+                gateway: None,
+                ..RdpConfig::default()
+            }),
+            ProtocolConfig::Vnc(VncConfig::default()),
+            ProtocolConfig::Spice(SpiceConfig {
+                skip_cert_verify: true,
+                ..SpiceConfig::default()
+            }),
+            ProtocolConfig::Telnet(TelnetConfig::default()),
+            ProtocolConfig::Mosh(MoshConfig::default()),
+            ProtocolConfig::Serial(SerialConfig {
+                device: "/dev/ttyUSB7".into(),
+                ..SerialConfig::default()
+            }),
+            ProtocolConfig::Kubernetes(KubernetesConfig {
+                namespace: Some("prod".into()),
+                pod: Some("web-0".into()),
+                custom_args: vec!["--v=2".into()],
+                ..KubernetesConfig::default()
+            }),
+            ProtocolConfig::Kubernetes(KubernetesConfig {
+                use_busybox: true,
+                ..KubernetesConfig::default()
+            }),
+            generic("ssh box"),
+            ProtocolConfig::ZeroTrust(ZeroTrustConfig {
+                provider: ZeroTrustProvider::AwsSsm,
+                provider_config: ZeroTrustProviderConfig::AwsSsm(AwsSsmConfig {
+                    target: "i-0123".into(),
+                    profile: "ops".into(),
+                    region: Some("eu-west-1".into()),
+                }),
+                custom_args: Vec::new(),
+            }),
+            ProtocolConfig::WinRm(WinRmConfig::default()),
+            ProtocolConfig::Web(WebConfig::default()),
+        ]
+    }
+
+    /// A connection where every field that the editor shows, or could disturb, is set.
+    #[expect(clippy::too_many_lines, reason = "test fixture sets every field")]
+    fn full_connection(config: ProtocolConfig) -> Connection {
+        let mut c = Connection::new("Full".into(), "label.example".into(), 2222, config);
+        c.description = Some("Two\nlines \n".into());
+        c.username = Some("ops".into());
+        c.domain = Some("EXAMPLE".into());
+        c.group_id = Some(Uuid::new_v4());
+        c.tags = vec!["a".into(), "b c".into()];
+        c.automation.expect_rules = vec![ExpectRule {
+            timeout_ms: Some(1500),
+            one_shot: false,
+            delay_ms: Some(20),
+            priority: 4,
+            enabled: false,
+            ..ExpectRule::new("user: ".to_string(), "ops\n".to_string())
+        }];
+        c.automation.post_login_scripts = vec!["uptime".into()];
+        c.automation.auto_scripts = vec!["df -h".into()];
+        c.automation.username_prompt = Some("login: ".into());
+        c.automation.password_prompt = Some("Password: ".into());
+        c.automation.login_timeout_secs = Some(12);
+        c.automation.command_macros = vec![CommandMacro {
+            name: "Logs".into(),
+            command: "journalctl -f".into(),
+            keybind: Some("Ctrl+L".into()),
+            send_newline: false,
+        }];
+        c.sort_order = 3;
+        c.password_source = PasswordSource::Variable("PW".into());
+        c.secret_backend = Some(Uuid::new_v4());
+        c.secret_backend_off = true;
+        c.vault_entry = Some(VaultEntryRef {
+            id: "1".into(),
+            name: "entry".into(),
+        });
+        c.network_mode = NetworkMode::Direct;
+        c.fallback_jump_host_ids = vec![Uuid::new_v4()];
+        c.offer_as_jump_host = false;
+        c.custom_properties = vec![CustomProperty {
+            name: "Runbook".into(),
+            value: " https://docs.example ".into(),
+            property_type: PropertyType::Url,
+        }];
+        c.pre_connect_task = Some(ConnectionTask {
+            condition: TaskCondition {
+                only_first_in_folder: true,
+                only_last_in_folder: false,
+            },
+            timeout_ms: Some(900),
+            abort_on_failure: false,
+            ..ConnectionTask::new_pre_connect("echo pre")
+        });
+        c.post_disconnect_task = Some(ConnectionTask::new_post_disconnect("echo post"));
+        c.wol_config = Some(WolConfig {
+            mac_address: MacAddress::parse("AA:BB:CC:DD:EE:FF").expect("mac"),
+            broadcast_address: "192.0.2.255".into(),
+            port: 7,
+            wait_seconds: 40,
+        });
+        c.local_variables = [(
+            "TOKEN".to_string(),
+            Variable {
+                name: "TOKEN".into(),
+                value: "v".into(),
+                is_secret: true,
+                description: Some("d".into()),
+                kdbx_entry_path: Some("Root/token".into()),
+                vault_entry_name: Some("token".into()),
+            },
+        )]
+        .into();
+        c.log_config = Some(LogConfig {
+            enabled: false,
+            path_template: "/logs/${connection_name}.log".into(),
+            timestamp_format: "%H:%M".into(),
+            max_size_mb: 3,
+            retention_days: 4,
+            max_files: Some(5),
+            log_activity: false,
+            log_input: false,
+            log_output: false,
+            log_timestamps: true,
+        });
+        c.key_sequence = Some(KeySequence::parse("{ENTER}").expect("keys"));
+        c.remember_window_position = true;
+        c.skip_port_check = true;
+        c.is_pinned = true;
+        c.pin_order = 2;
+        c.icon = Some("server".into());
+        c.monitoring_config = Some(MonitoringConfig {
+            enabled: None,
+            interval_secs: Some(9),
+        });
+        c.activity_monitor_config = Some(ActivityMonitorConfig {
+            mode: Some(MonitorMode::Silence),
+            quiet_period_secs: Some(11),
+            silence_timeout_secs: Some(22),
+        });
+        c.theme_override = Some(ConnectionThemeOverride {
+            background: Some("#000000".into()),
+            foreground: None,
+            cursor: Some("#ffffff".into()),
+        });
+        c.session_recording_enabled = true;
+        c.highlight_rules = vec![HighlightRule {
+            id: Uuid::new_v4(),
+            name: "Errors".into(),
+            pattern: "ERROR".into(),
+            foreground_color: Some("#ff0000".into()),
+            background_color: None,
+            enabled: false,
+        }];
+        c.is_dynamic = true;
+        c.retry_config = Some(RetryConfig {
+            enabled: false,
+            max_attempts: 30,
+            initial_delay_ms: 10,
+            max_delay_ms: 20,
+            backoff_multiplier: 1.5,
+        });
+        c.knock_sequence = Some(KnockSequence {
+            delay_ms: 77,
+            settle_ms: 88,
+            ..KnockSequence::parse("7000, 8000/udp").expect("knock")
+        });
+        c.spa_config = Some(SpaConfig::default());
+        c.postpend = Some(PostpendCommand {
+            command: "grep".into(),
+            args: ["-v", "foo bar", "it's", r"a\b", ""]
+                .map(String::from)
+                .into(),
+            enabled: false,
+        });
+        c.sync_origin_id = Some(Uuid::new_v4());
+        c
+    }
+
+    #[test]
+    fn saving_an_unchanged_connection_changes_nothing() {
+        let tmp = TempConfigDir::new("conn-edit");
+        let cm = &tmp.cm;
+        for config in protocol_configs() {
+            for conn in [
+                full_connection(config.clone()),
+                Connection::new("Plain".into(), "host.example".into(), 22, config),
+            ] {
+                cm.save_connections(std::slice::from_ref(&conn))
+                    .expect("save");
+                let before = cm.load_connections().expect("load").remove(0);
+                let detail = get_connection_detail_with_cm(cm, &conn.id.to_string()).expect("get");
+                save_connection_detail_with_cm(cm, detail).expect("save unchanged");
+                let mut after = cm.load_connections().expect("load").remove(0);
+                after.updated_at = before.updated_at;
+                assert_eq!(
+                    serde_json::to_value(&after).expect("json"),
+                    serde_json::to_value(&before).expect("json"),
+                    "{:?}",
+                    conn.protocol
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_edited_command_target_or_pod_is_what_runs() {
+        let tmp = TempConfigDir::new("conn-edit");
+        let cm = &tmp.cm;
+        for config in protocol_configs() {
+            if !matches!(
+                &config,
+                ProtocolConfig::ZeroTrust(_) | ProtocolConfig::Kubernetes(_)
+            ) || matches!(&config, ProtocolConfig::Kubernetes(k) if k.use_busybox)
+            {
+                continue;
+            }
+            // Imported connections of these kinds have no host.
+            let conn = Connection::new("C".into(), String::new(), 0, config);
+            let id = conn.id.to_string();
+            cm.save_connections(&[conn]).expect("save");
+            let mut detail = get_connection_detail_with_cm(cm, &id).expect("get");
+            detail.host = "edited-value".into();
+            save_connection_detail_with_cm(cm, detail).expect("edit");
+            let launch = resolve_connection_launch_with_cm(cm, &id).expect("launch");
+            assert!(
+                launch.args.iter().any(|a| a.contains("edited-value")),
+                "{:?}",
+                launch.args
+            );
+        }
+    }
+
+    #[test]
+    fn a_host_or_username_that_is_an_option_is_refused() {
+        let tmp = TempConfigDir::new("conn-option");
+        let cm = &tmp.cm;
+        let ssh = || ProtocolConfig::Ssh(SshConfig::default());
+        let conn = Connection::new("C".into(), "host.example".into(), 22, ssh());
+        cm.save_connections(std::slice::from_ref(&conn))
+            .expect("save");
+        let detail = || get_connection_detail_with_cm(cm, &conn.id.to_string()).expect("get");
+
+        let mut bad_host = detail();
+        bad_host.host = "-oProxyCommand=true".into();
+        assert!(save_connection_detail_with_cm(cm, bad_host).is_err());
+        let mut bad_user = detail();
+        bad_user.username = Some("-oProxyCommand=true".into());
+        bad_user.id = None;
+        assert!(save_connection_detail_with_cm(cm, bad_user).is_err());
+
+        // One that is already in the file does not start.
+        let stored = Connection::new("S".into(), "-oProxyCommand=true".into(), 22, ssh());
+        let id = stored.id.to_string();
+        cm.save_connections(&[stored]).expect("save");
+        assert!(resolve_connection_launch_with_cm(cm, &id).is_err());
+    }
+
+    #[test]
+    fn quoted_words_split_back() {
+        for word in ["grep", "foo bar", "it's", r"C:\x", "", "\"q\"", "$HOME"] {
+            assert_eq!(
+                crate::pty::split_shell_words(&quote_shell_word(word)),
+                [word]
+            );
         }
     }
 }

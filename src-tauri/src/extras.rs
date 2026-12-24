@@ -12,11 +12,12 @@ use rustconn_core::config::{
     TabTitleFormat, clamp_sidebar_width,
 };
 use rustconn_core::import::{ImportSource, SshConfigImporter};
-use rustconn_core::models::{ConnectionGroup, HighlightRule, Snippet};
+use rustconn_core::models::{HighlightRule, Snippet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::inventory::{InventorySnapshot, load_inventory};
+use crate::config_write::config_write_lock;
+use crate::inventory::InventorySnapshot;
 
 /// Serializable snippet DTO for the Snippets & Scripts sidebar panel.
 #[derive(Debug, Clone, Serialize)]
@@ -370,6 +371,14 @@ pub(crate) struct ImportPreviewDto {
 pub(crate) struct ImportAppliedDto {
     pub(crate) imported_count: usize,
     pub(crate) skipped_duplicates: usize,
+    /// Passwords found in the source. They are not stored: those connections ask for theirs.
+    pub(crate) passwords_not_imported: usize,
+    /// Entries of the source that could not be read as a connection.
+    pub(crate) skipped_entries: usize,
+    pub(crate) warning_count: usize,
+    pub(crate) error_count: usize,
+    /// One line for each thing that was left out or needs attention.
+    pub(crate) issues: Vec<String>,
     pub(crate) inventory: InventorySnapshot,
 }
 
@@ -908,6 +917,7 @@ pub(crate) fn save_settings_with_cm(
     cm: &ConfigManager,
     input: SettingsDto,
 ) -> Result<SettingsDto, String> {
+    let _lock = config_write_lock();
     let mut current = cm
         .load_settings()
         .map_err(|e| format!("Settings could not be read: {e}"))?;
@@ -996,71 +1006,7 @@ pub(crate) fn preview_ssh_config_import() -> Result<ImportPreviewDto, String> {
 
 /// Imports non-duplicate SSH hosts from `~/.ssh/config` into an "SSH Config Import" group.
 pub(crate) fn apply_ssh_config_import() -> Result<ImportAppliedDto, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    let mut existing_conns = cm
-        .load_connections()
-        .map_err(|e| format!("Failed to load connections: {e}"))?;
-    let mut existing_groups = cm
-        .load_groups()
-        .map_err(|e| format!("Failed to load groups: {e}"))?;
-
-    let existing_keys: HashSet<(String, String, u16)> = existing_conns
-        .iter()
-        .map(|c| (c.name.to_lowercase(), c.host.to_lowercase(), c.port))
-        .collect();
-
-    let importer = SshConfigImporter::new();
-    let result = importer
-        .import()
-        .map_err(|e| format!("SSH config import error: {e}"))?;
-
-    let mut to_add = Vec::new();
-    let mut skipped_duplicates = 0usize;
-    for conn in result.connections {
-        if existing_keys.contains(&(
-            conn.name.to_lowercase(),
-            conn.host.to_lowercase(),
-            conn.port,
-        )) {
-            skipped_duplicates += 1;
-        } else {
-            to_add.push(conn);
-        }
-    }
-
-    let imported_count = to_add.len();
-    if imported_count > 0 {
-        let group_id = if let Some(existing_group) = existing_groups
-            .iter()
-            .find(|g| g.name.eq_ignore_ascii_case("SSH Config Import"))
-        {
-            existing_group.id
-        } else {
-            let mut g = ConnectionGroup::new("SSH Config Import".to_string());
-            g.expanded = true;
-            let id = g.id;
-            existing_groups.push(g);
-            cm.save_groups(&existing_groups)
-                .map_err(|e| format!("Failed to save groups: {e}"))?;
-            id
-        };
-
-        for mut conn in to_add {
-            if conn.group_id.is_none() {
-                conn.group_id = Some(group_id);
-            }
-            existing_conns.push(conn);
-        }
-
-        cm.save_connections(&existing_conns)
-            .map_err(|e| format!("Failed to save imported connections: {e}"))?;
-    }
-
-    Ok(ImportAppliedDto {
-        imported_count,
-        skipped_duplicates,
-        inventory: load_inventory()?,
-    })
+    crate::importers::run_import_source("ssh_config_auto", None)
 }
 
 /// Serializable script DTO for the Snippets & Scripts sidebar panel
@@ -1078,6 +1024,9 @@ pub(crate) struct ScriptDto {
 pub(crate) struct SaveScriptInput {
     pub(crate) id: String,
     pub(crate) content: String,
+    /// The script is new: one that has this name already is not replaced.
+    #[serde(default)]
+    pub(crate) create: bool,
 }
 
 fn script_kind_for_path(path: &Path) -> Option<&'static str> {
@@ -1185,8 +1134,22 @@ pub(crate) fn save_script_with_cm(
     let dir = cm.config_dir().join("scripts");
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create scripts directory: {e}"))?;
     let path = dir.join(&filename);
-    fs::write(&path, &input.content)
-        .map_err(|e| format!("Failed to save script '{filename}': {e}"))?;
+    let mut options = fs::OpenOptions::new();
+    if input.create {
+        options.write(true).create_new(true);
+    } else {
+        options.write(true).create(true).truncate(true);
+    }
+    options
+        .open(&path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, input.content.as_bytes()))
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("A script named '{filename}' already exists. Choose another name")
+            } else {
+                format!("Failed to save script '{filename}': {e}")
+            }
+        })?;
 
     #[cfg(unix)]
     if matches!(

@@ -27,7 +27,11 @@ use tauri::ipc::Channel;
 use uuid::Uuid;
 
 use crate::JumpHops;
-use crate::inventory::{InventorySnapshot, build_jump_launch_context, load_inventory_with_cm};
+use crate::config_write::config_write_lock;
+use crate::inventory::{
+    InventorySnapshot, build_jump_launch_context, load_inventory_with_cm,
+    refuse_option_as_destination,
+};
 use crate::jump_proxy::nested_proxy_command;
 use crate::vault::VaultState;
 
@@ -153,6 +157,7 @@ impl MonitoringManager {
 
         let username = resolve_effective_username(&conn, &groups)
             .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
+        refuse_option_as_destination(&conn.host, username.as_deref())?;
         let identity_file =
             resolve_ssh_key_path(&conn, &groups).map(|p| p.to_string_lossy().into_owned());
         let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network);
@@ -386,6 +391,7 @@ pub(crate) fn create_dynamic_group_with_cm(
         other => return Err(format!("Unsupported dynamic folder source: {other}")),
     };
 
+    let _lock = config_write_lock();
     let mut groups = cm
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
@@ -421,23 +427,23 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
     group_id: &str,
 ) -> Result<DynamicRefreshSummaryDto, String> {
     let base_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
-    let mut groups = cm
+    let groups = cm
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
-    let mut connections = cm
+    let connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
     let settings = cm
         .load_settings()
         .unwrap_or_else(|_| AppSettings::default());
 
-    let group_idx = groups
+    let group = groups
         .iter()
-        .position(|g| g.id == base_id)
+        .find(|g| g.id == base_id)
         .ok_or_else(|| format!("Group not found: {group_id}"))?;
 
-    let group_name = groups[group_idx].name.clone();
-    let cfg = groups[group_idx]
+    let group_name = group.name.clone();
+    let cfg = group
         .dynamic_folder
         .clone()
         .ok_or_else(|| format!("Group '{group_name}' is not a dynamic folder"))?;
@@ -465,21 +471,12 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
         Ok(res) => res,
         Err(err) => {
             let msg = err.to_string();
-            if let Some(ref mut df) = groups[group_idx].dynamic_folder {
-                df.last_error = Some(msg.clone());
-            }
-            let _ = cm.save_groups(&groups);
+            record_refresh_error(cm, base_id, &msg);
             return Err(msg);
         }
     };
 
-    let (discovered_count, removed_count) =
-        apply_dynamic_refresh_plan(base_id, &cfg, &result, &mut groups, &mut connections);
-
-    cm.save_groups(&groups)
-        .map_err(|e| format!("Failed to save groups: {e}"))?;
-    cm.save_connections(&connections)
-        .map_err(|e| format!("Failed to save connections: {e}"))?;
+    let (discovered_count, removed_count) = save_refresh_result(cm, base_id, &group_name, &result)?;
 
     let inventory = load_inventory_with_cm(cm)?;
     let duration_ms = u64::try_from(result.duration.as_millis()).unwrap_or(u64::MAX);
@@ -492,6 +489,49 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
         warnings: result.warnings,
         inventory,
     })
+}
+
+fn record_refresh_error(cm: &ConfigManager, base_id: Uuid, message: &str) {
+    let _lock = config_write_lock();
+    let Ok(mut groups) = cm.load_groups() else {
+        return;
+    };
+    if let Some(folder) = groups
+        .iter_mut()
+        .find(|g| g.id == base_id)
+        .and_then(|g| g.dynamic_folder.as_mut())
+    {
+        folder.last_error = Some(message.to_string());
+        let _ = cm.save_groups(&groups);
+    }
+}
+
+/// Applies a finished discovery to the files as they are now: they can have changed while it ran.
+fn save_refresh_result(
+    cm: &ConfigManager,
+    base_id: Uuid,
+    group_name: &str,
+    result: &rustconn_core::models::DynamicFolderResult,
+) -> Result<(usize, usize), String> {
+    let _lock = config_write_lock();
+    let mut groups = cm
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
+    let mut connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    let cfg = groups
+        .iter()
+        .find(|g| g.id == base_id)
+        .and_then(|g| g.dynamic_folder.clone())
+        .ok_or_else(|| format!("Group '{group_name}' was removed while it was refreshing"))?;
+
+    let counts = apply_dynamic_refresh_plan(base_id, &cfg, result, &mut groups, &mut connections);
+    cm.save_groups(&groups)
+        .map_err(|e| format!("Failed to save groups: {e}"))?;
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save connections: {e}"))?;
+    Ok(counts)
 }
 
 fn apply_dynamic_refresh_plan(

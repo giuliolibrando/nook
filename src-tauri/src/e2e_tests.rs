@@ -170,7 +170,10 @@ fn import_sources_and_file_importers_work() {
         "name,host,port,protocol,username\nWeb01,10.1.0.10,22,ssh,deploy\nWin01,10.1.0.20,3389,rdp,Administrator\n",
     )
     .unwrap();
-    let (_, csv_conns, _) = execute_importer("csv_file", Some(&csv_path)).unwrap();
+    let csv_conns = execute_importer("csv_file", Some(&csv_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(csv_conns.len(), 2);
 
     // 2. SSH config import
@@ -180,7 +183,10 @@ fn import_sources_and_file_importers_work() {
         "Host prod-app\n  HostName 10.2.0.15\n  User ubuntu\n  Port 2202\n",
     )
     .unwrap();
-    let (_, ssh_conns, _) = execute_importer("ssh_config_file", Some(&ssh_cfg_path)).unwrap();
+    let ssh_conns = execute_importer("ssh_config_file", Some(&ssh_cfg_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(ssh_conns.len(), 1);
     assert_eq!(ssh_conns[0].host, "10.2.0.15");
     assert_eq!(ssh_conns[0].port, 2202);
@@ -192,7 +198,10 @@ fn import_sources_and_file_importers_work() {
         "full address:s:10.3.0.40:3390\nusername:s:alice\n",
     )
     .unwrap();
-    let (_, rdp_conns, _) = execute_importer("rdp_file", Some(&rdp_path)).unwrap();
+    let rdp_conns = execute_importer("rdp_file", Some(&rdp_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(rdp_conns.len(), 1);
     assert_eq!(rdp_conns[0].host, "10.3.0.40");
     assert_eq!(rdp_conns[0].port, 3390);
@@ -206,8 +215,11 @@ fn import_sources_and_file_importers_work() {
     native.groups.push(grp);
     native.connections.push(conn);
     native.to_file(&rcn_path).unwrap();
-    let (rcn_groups, rcn_conns, _) = execute_importer("rustconn_native", Some(&rcn_path)).unwrap();
-    assert_eq!(rcn_groups.len(), 1);
+    let rcn = execute_importer("rustconn_native", Some(&rcn_path))
+        .unwrap()
+        .result;
+    let rcn_conns = rcn.connections;
+    assert_eq!(rcn.groups.len(), 1);
     assert_eq!(rcn_conns.len(), 1);
     assert_eq!(rcn_conns[0].name, "Node1");
 
@@ -243,7 +255,7 @@ fn backup_and_restore_archive_roundtrip_isolated() {
     let restored_dir = dir.join("restored");
     let cm_restored = ConfigManager::with_config_dir(restored_dir);
     let restored_files = cm_restored.restore_from_archive(&archive_path).unwrap();
-    assert!(restored_files >= 2);
+    assert!(restored_files.files >= 2);
     let loaded_conns = cm_restored.load_connections().unwrap();
     let loaded_groups = cm_restored.load_groups().unwrap();
     assert_eq!(loaded_conns.len(), 1);

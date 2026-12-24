@@ -20,6 +20,7 @@ use rustconn_core::protocol::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::config_write::config_write_lock;
 use crate::vault::{parse_password_source, password_source_to_str};
 
 /// Lightweight group DTO sent to the frontend tree.
@@ -359,15 +360,13 @@ pub(crate) fn save_connection_with_cm(
     if name.is_empty() {
         return Err("Connection name cannot be empty".to_string());
     }
-    if host.is_empty() {
-        return Err("Host cannot be empty".to_string());
-    }
 
     let group_uuid = match non_empty(input.group_id.clone()) {
         Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid group ID: {e}"))?),
         None => None,
     };
 
+    let _lock = config_write_lock();
     let mut connections = config_manager
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -388,7 +387,6 @@ pub(crate) fn save_connection_with_cm(
             .ok_or_else(|| format!("Connection not found: {raw_id}"))?;
 
         existing.name = name;
-        existing.host = host;
         existing.port = input.port;
         existing.username = non_empty(input.username.clone());
         existing.domain = non_empty(input.domain.clone());
@@ -405,14 +403,7 @@ pub(crate) fn save_connection_with_cm(
         if existing.protocol == new_proto {
             match &mut existing.protocol_config {
                 ProtocolConfig::Ssh(ssh_cfg) | ProtocolConfig::Sftp(ssh_cfg) => {
-                    if let Some(key) = non_empty(input.ssh_key_path.clone()) {
-                        let path = PathBuf::from(key);
-                        ssh_cfg.key_path = Some(path.clone());
-                        ssh_cfg.key_source = SshKeySource::File { path };
-                    } else {
-                        ssh_cfg.key_path = None;
-                        ssh_cfg.key_source = SshKeySource::Default;
-                    }
+                    crate::conn_detail::apply_key_path(ssh_cfg, input.ssh_key_path.clone());
                     ssh_cfg.proxy_jump = non_empty(input.ssh_proxy_jump);
                     ssh_cfg.startup_command = non_empty(input.ssh_startup_command);
                 }
@@ -431,10 +422,14 @@ pub(crate) fn save_connection_with_cm(
             existing.protocol = new_proto;
             existing.protocol_config = new_proto_cfg;
         }
+        crate::conn_detail::apply_host(existing, &host)?;
+        refuse_option_as_destination(&existing.host, existing.username.as_deref())?;
     } else {
         let proto_cfg = build_protocol_config(&input);
-        let mut conn = Connection::new(name, host, input.port, proto_cfg);
+        let mut conn = Connection::new(name, host.clone(), input.port, proto_cfg);
+        crate::conn_detail::apply_host(&mut conn, &host)?;
         conn.username = non_empty(input.username);
+        refuse_option_as_destination(&conn.host, conn.username.as_deref())?;
         conn.domain = non_empty(input.domain);
         conn.group_id = group_uuid;
         conn.tags = tags;
@@ -509,6 +504,7 @@ pub(crate) fn create_group_with_cm(
         None => None,
     };
 
+    let _lock = config_write_lock();
     let mut groups = config_manager
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
@@ -531,6 +527,7 @@ pub(crate) fn create_group_with_cm(
 pub(crate) fn set_group_expanded(group_id: &str, expanded: bool) -> Result<(), String> {
     let target_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let _lock = config_write_lock();
     let mut groups = cm
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
@@ -735,6 +732,7 @@ pub(crate) fn toggle_connection_favorite_with_cm(
 ) -> Result<InventorySnapshot, String> {
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let _lock = config_write_lock();
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -795,6 +793,7 @@ pub(crate) fn duplicate_connection_with_cm(
 ) -> Result<InventorySnapshot, String> {
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let _lock = config_write_lock();
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -853,6 +852,7 @@ pub(crate) fn duplicate_connection_range_with_cm(
 
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let _lock = config_write_lock();
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -878,6 +878,7 @@ pub(crate) fn duplicate_connection_range_with_cm(
         } else {
             host_tpl.to_string()
         };
+        refuse_option_as_destination(&clone.host, None)?;
         clone.is_dynamic = false;
         clone.created_at = now;
         clone.updated_at = now;
@@ -1086,6 +1087,21 @@ pub(crate) fn resolve_connection_tool_launch_with_cm(
     }
 }
 
+/// Refuses a host or username that `ssh` and the other clients would read as an option, such as
+/// `-oProxyCommand=…`.
+pub(crate) fn refuse_option_as_destination(
+    host: &str,
+    username: Option<&str>,
+) -> Result<(), String> {
+    if host.trim_start().starts_with('-') {
+        return Err("Host cannot start with \"-\"".to_string());
+    }
+    if username.is_some_and(|u| u.trim_start().starts_with('-')) {
+        return Err("Username cannot start with \"-\"".to_string());
+    }
+    Ok(())
+}
+
 /// Walks the group hierarchy to find an inherited username when the connection sets none.
 fn resolve_username(connection: &Connection, groups: &[ConnectionGroup]) -> Option<String> {
     if let Some(ref user) = connection.username
@@ -1181,6 +1197,7 @@ fn resolve_connection_launch_internal(
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
     let effective_user = resolve_username(connection, &groups);
+    refuse_option_as_destination(&connection.host, effective_user.as_deref())?;
     let history_entry = ConnectionHistoryEntry::new(
         connection.id,
         connection.name.clone(),
@@ -1494,7 +1511,10 @@ fn build_ssh_launch(
     // have no TTY (no prompt, `top: failed tty get`, Ctrl+C kills SSH).
     if let Some(cmd) = startup_cmd {
         if !args.iter().any(|a| a == "-t" || a == "-tt") && args.len() >= 2 {
-            let dest_idx = args.len() - 2;
+            let mut dest_idx = args.len() - 2;
+            if dest_idx > 0 && args[dest_idx - 1] == "--" {
+                dest_idx -= 1;
+            }
             args.insert(dest_idx, "-t".to_string());
         }
         // For user-authored (non-dynamic) startup commands that do not already `exec`,
@@ -1571,6 +1591,7 @@ pub(crate) fn parse_quick_connect(target: &str) -> Result<LaunchCommand, String>
     if host.is_empty() {
         return Err("Host cannot be empty".to_string());
     }
+    refuse_option_as_destination(&host, user.as_deref())?;
 
     let (program, args, effective_port, supports_ssh_askpass) = match scheme {
         "telnet" => {

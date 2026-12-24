@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   BackupArchiveResultDto,
+  RestoreArchiveResultDto,
   ClientsToolsDto,
   CloudSyncStatusDto,
   ConnectionDetailDto,
@@ -828,8 +829,8 @@ export async function backupSettingsArchive(
   return invoke<BackupArchiveResultDto>("backup_settings_archive_cmd", { destPath });
 }
 
-export async function restoreSettingsArchive(srcPath: string): Promise<number> {
-  return invoke<number>("restore_settings_archive_cmd", { srcPath });
+export async function restoreSettingsArchive(srcPath: string): Promise<RestoreArchiveResultDto> {
+  return invoke<RestoreArchiveResultDto>("restore_settings_archive_cmd", { srcPath });
 }
 
 export async function resetAllSettings(): Promise<SettingsDto> {

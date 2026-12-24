@@ -252,7 +252,7 @@
     const cat = scriptCategoryInput.trim();
     const content = withScriptCategory(scriptContentInput, cat || null);
     scriptBusy = true;
-    const ok = await store.persistScript({ id, content });
+    const ok = await store.persistScript({ id, content, create: !editingScriptId });
     scriptBusy = false;
     if (ok) {
       if (cat) {

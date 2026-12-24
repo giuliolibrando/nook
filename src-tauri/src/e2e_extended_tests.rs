@@ -430,7 +430,10 @@ fn remaining_importers_and_deduplication_work() {
         "hosts.ini",
         "[webservers]\nweb1 ansible_host=10.50.0.10 ansible_user=ubuntu ansible_port=2222\n",
     );
-    let (_, ansible_conns, _) = execute_importer("ansible_file", Some(&ansible_path)).unwrap();
+    let ansible_conns = execute_importer("ansible_file", Some(&ansible_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(ansible_conns.len(), 1);
     assert_eq!(ansible_conns[0].host, "10.50.0.10");
 
@@ -439,7 +442,10 @@ fn remaining_importers_and_deduplication_work() {
         "asbru.yml",
         "uuid-1:\n  _is_group: 0\n  name: AsbruBox\n  ip: 10.50.0.20\n  port: 22\n  method: SSH\n  user: ops\n",
     );
-    let (_, asbru_conns, _) = execute_importer("asbru_file", Some(&asbru_path)).unwrap();
+    let asbru_conns = execute_importer("asbru_file", Some(&asbru_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(asbru_conns.len(), 1);
     assert_eq!(asbru_conns[0].host, "10.50.0.20");
 
@@ -448,7 +454,10 @@ fn remaining_importers_and_deduplication_work() {
         "sessions.mxtsessions",
         "[Bookmarks]\nSubRep=\nImgNum=42\nMobaHost=#109#0%10.50.0.30%22%root%%-1%-1%%%%%0%0%0%%%-1%0%0%0%%1080%%0%0%1#MobaFont%10%0%0%-1%15%236,236,236%30,30,30%180,180,192%0%-1%0%%xterm%-1%-1%_Std_Colors_0_%80%24%0%1%-1%<none>%%0%0%-1#0# #-1\n",
     );
-    let (_, moba_conns, _) = execute_importer("mobaxterm_file", Some(&moba_path)).unwrap();
+    let moba_conns = execute_importer("mobaxterm_file", Some(&moba_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(moba_conns.len(), 1);
     assert_eq!(moba_conns[0].host, "10.50.0.30");
 
@@ -460,7 +469,10 @@ fn remaining_importers_and_deduplication_work() {
   <Node Name="RemoteWin" Type="Connection" Protocol="RDP" Hostname="10.50.0.40" Port="3389" Username="admin" />
 </Connections>"#,
     );
-    let (_, mremote_conns, _) = execute_importer("mremoteng_file", Some(&mremote_path)).unwrap();
+    let mremote_conns = execute_importer("mremoteng_file", Some(&mremote_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(mremote_conns.len(), 1);
     assert_eq!(mremote_conns[0].host, "10.50.0.40");
 
@@ -469,7 +481,10 @@ fn remaining_importers_and_deduplication_work() {
         "putty.reg",
         "Windows Registry Editor Version 5.00\n\n[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\PuttyNode]\n\"HostName\"=\"10.50.0.50\"\n\"PortNumber\"=dword:00000016\n\"UserName\"=\"pi\"\n\"Protocol\"=\"ssh\"\n",
     );
-    let (_, putty_conns, _) = execute_importer("putty_file", Some(&putty_path)).unwrap();
+    let putty_conns = execute_importer("putty_file", Some(&putty_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(putty_conns.len(), 1);
     assert_eq!(putty_conns[0].host, "10.50.0.50");
 
@@ -486,7 +501,10 @@ fn remaining_importers_and_deduplication_work() {
   </RoyalSSHConnection>
 </RTSZDocument>"#,
     );
-    let (_, rts_conns, _) = execute_importer("royalts_file", Some(&rts_path)).unwrap();
+    let rts_conns = execute_importer("royalts_file", Some(&rts_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(rts_conns.len(), 1);
     assert_eq!(rts_conns[0].host, "10.50.0.60");
 
@@ -495,7 +513,10 @@ fn remaining_importers_and_deduplication_work() {
         "rdm.json",
         r#"{"Connections":[{"Name":"RdmHost","ConnectionType":"SSHShell","Host":"10.50.0.70","Port":22}]}"#,
     );
-    let (_, rdm_conns, _) = execute_importer("rdm_file", Some(&rdm_path)).unwrap();
+    let rdm_conns = execute_importer("rdm_file", Some(&rdm_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(rdm_conns.len(), 1);
     assert_eq!(rdm_conns[0].host, "10.50.0.70");
 
@@ -504,7 +525,10 @@ fn remaining_importers_and_deduplication_work() {
         "SecureNode.ini",
         "S:\"Hostname\"=10.50.0.80\nD:\"[SSH2] Port\"=00000016\nS:\"Protocol Name\"=SSH2\nS:\"Username\"=netops\n",
     );
-    let (_, scrt_conns, _) = execute_importer("securecrt_file", Some(&scrt_path)).unwrap();
+    let scrt_conns = execute_importer("securecrt_file", Some(&scrt_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(scrt_conns.len(), 1);
     assert_eq!(scrt_conns[0].host, "10.50.0.80");
 
@@ -513,7 +537,10 @@ fn remaining_importers_and_deduplication_work() {
         "vm.vv",
         "[virt-viewer]\ntype=spice\nhost=10.50.0.90\nport=5901\ntitle=SpiceVM\n",
     );
-    let (_, vv_conns, _) = execute_importer("vv_file", Some(&vv_path)).unwrap();
+    let vv_conns = execute_importer("vv_file", Some(&vv_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(vv_conns.len(), 1);
     assert_eq!(vv_conns[0].host, "10.50.0.90");
 
@@ -522,7 +549,10 @@ fn remaining_importers_and_deduplication_work() {
         "domain.xml",
         r"<domain type='kvm'><name>KvmGuest</name><devices><graphics type='vnc' port='5905' listen='10.50.0.95'/></devices></domain>",
     );
-    let (_, lv_conns, _) = execute_importer("libvirt_file", Some(&libvirt_path)).unwrap();
+    let lv_conns = execute_importer("libvirt_file", Some(&libvirt_path))
+        .unwrap()
+        .result
+        .connections;
     assert_eq!(lv_conns.len(), 1);
     assert_eq!(lv_conns[0].port, 5905);
 

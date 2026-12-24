@@ -95,6 +95,8 @@ export interface ScriptDto {
 export interface SaveScriptInput {
   id: string;
   content: string;
+  /** The script is new: one that has this name already is not replaced. */
+  create?: boolean;
 }
 
 export interface HistoryDto {
@@ -310,6 +312,12 @@ export interface BackupArchiveResultDto {
   files_count: number;
 }
 
+export interface RestoreArchiveResultDto {
+  files_count: number;
+  /** The archive with the files as they were before, unless there were none. */
+  previous_path: string | null;
+}
+
 export interface HostOnlineCheckDto {
   online: boolean;
   latency_ms: number;
@@ -458,6 +466,13 @@ export interface ImportPreviewDto {
 export interface ImportAppliedDto {
   imported_count: number;
   skipped_duplicates: number;
+  /** Passwords found in the source. They are not stored: those connections ask for theirs. */
+  passwords_not_imported: number;
+  skipped_entries: number;
+  warning_count: number;
+  error_count: number;
+  /** One line for each thing that was left out or needs attention. */
+  issues: string[];
   inventory: InventorySnapshot;
 }
 

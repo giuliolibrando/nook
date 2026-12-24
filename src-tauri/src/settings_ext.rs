@@ -20,7 +20,9 @@ use rustconn_core::sync::SyncMode;
 use rustconn_core::terminal_themes::TerminalTheme;
 use serde::{Deserialize, Serialize};
 
+use crate::config_write::config_write_lock;
 use crate::extras::{SettingsDto, load_settings_with_cm};
+use crate::{LOG_DATE, session_log_dir, session_log_path};
 
 /// One detected external binary or CLI tool.
 #[derive(Debug, Clone, Serialize)]
@@ -112,6 +114,14 @@ pub(crate) struct CloudSyncStatusDto {
 pub(crate) struct BackupArchiveResultDto {
     pub(crate) path: String,
     pub(crate) files_count: u32,
+}
+
+/// Result of restoring a backup archive.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct RestoreArchiveResultDto {
+    pub(crate) files_count: u32,
+    /// The archive with the files as they were before, unless there were none.
+    pub(crate) previous_path: Option<String>,
 }
 
 fn info_to_dto(id: &str, label: &str, info: ClientInfo) -> DetectedToolDto {
@@ -351,6 +361,7 @@ pub(crate) fn set_keybinding_override_with_cm(
     action: &str,
     accel: Option<String>,
 ) -> Result<Vec<KeybindingGroupDto>, String> {
+    let _lock = config_write_lock();
     let mut settings = cm
         .load_settings()
         .map_err(|e| format!("Settings could not be read: {e}"))?;
@@ -381,6 +392,7 @@ pub(crate) fn reset_all_keybindings() -> Result<Vec<KeybindingGroupDto>, String>
 pub(crate) fn reset_all_keybindings_with_cm(
     cm: &ConfigManager,
 ) -> Result<Vec<KeybindingGroupDto>, String> {
+    let _lock = config_write_lock();
     let mut settings = cm
         .load_settings()
         .map_err(|e| format!("Settings could not be read: {e}"))?;
@@ -397,6 +409,7 @@ pub(crate) fn reset_monitoring_overrides() -> Result<usize, String> {
 }
 
 pub(crate) fn reset_monitoring_overrides_with_cm(cm: &ConfigManager) -> Result<usize, String> {
+    let _lock = config_write_lock();
     let mut conns = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -511,7 +524,7 @@ fn default_backup_path() -> PathBuf {
 }
 
 /// Restores configuration files from a ZIP backup archive.
-pub(crate) fn restore_settings_archive(src_path: &str) -> Result<u32, String> {
+pub(crate) fn restore_settings_archive(src_path: &str) -> Result<RestoreArchiveResultDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     restore_settings_archive_with_cm(&cm, src_path)
 }
@@ -570,24 +583,43 @@ pub(crate) fn save_workspaces_json_with_cm(cm: &ConfigManager, json: &str) -> Re
 pub(crate) fn restore_settings_archive_with_cm(
     cm: &ConfigManager,
     src_path: &str,
-) -> Result<u32, String> {
+) -> Result<RestoreArchiveResultDto, String> {
     let src = Path::new(src_path.trim());
     if !src.is_file() {
         return Err(format!("Backup archive not found: {}", src.display()));
     }
-    cm.restore_from_archive(src)
-        .map_err(|e| format!("Restore failed: {e}"))
+    let _lock = config_write_lock();
+    let restored = cm
+        .restore_from_archive(src)
+        .map_err(|e| format!("Nothing was restored: {e}"))?;
+    Ok(RestoreArchiveResultDto {
+        files_count: restored.files,
+        previous_path: restored.previous.map(|p| p.display().to_string()),
+    })
 }
 
-/// Resets `AppSettings` in `config.toml` back to factory defaults.
+/// Resets the preferences in `config.toml` to factory defaults.
+///
+/// Data that only happens to be stored with them is kept: the vault backends, without which saved
+/// passwords are not found, global variables, smart folders and tunnels.
 pub(crate) fn reset_all_settings() -> Result<SettingsDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     reset_all_settings_with_cm(&cm)
 }
 
 pub(crate) fn reset_all_settings_with_cm(cm: &ConfigManager) -> Result<SettingsDto, String> {
-    let defaults = AppSettings::default();
-    cm.save_settings(&defaults)
+    let _lock = config_write_lock();
+    let current = cm
+        .load_settings()
+        .map_err(|e| format!("Settings could not be read: {e}"))?;
+    let reset = AppSettings {
+        secrets: current.secrets,
+        global_variables: current.global_variables,
+        smart_folders: current.smart_folders,
+        standalone_tunnels: current.standalone_tunnels,
+        ..AppSettings::default()
+    };
+    cm.save_settings(&reset)
         .map_err(|e| format!("Failed to reset settings: {e}"))?;
     Ok(load_settings_with_cm(cm))
 }
@@ -733,6 +765,36 @@ pub(crate) struct SessionLogsDto {
     pub(crate) files: Vec<SessionLogFileDto>,
 }
 
+/// The files that `pattern` names, with a date in place of [`LOG_DATE`] in the file name.
+fn session_logs_of(pattern: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(name)) = (pattern.parent(), pattern.file_name()) else {
+        return Vec::new();
+    };
+    let name = name.to_string_lossy();
+    let Some((prefix, suffix)) = name.split_once(LOG_DATE) else {
+        return if pattern.is_file() {
+            vec![pattern.to_path_buf()]
+        } else {
+            Vec::new()
+        };
+    };
+    let is_match = |file: &str| {
+        file.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .and_then(|date| date.get(..10))
+            .is_some_and(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok())
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(is_match))
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .collect()
+}
+
 /// Reads recent session log files matching a connection from RustConn's log directory.
 pub(crate) fn read_connection_session_logs(connection_id: &str) -> Result<SessionLogsDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
@@ -754,58 +816,36 @@ pub(crate) fn read_connection_session_logs_with_cm(
         .find(|c| c.id == target_uuid)
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
-    let log_dir = if settings.logging.log_directory.is_absolute() {
-        settings.logging.log_directory
-    } else {
-        cm.config_dir().join(settings.logging.log_directory)
-    };
-
-    let name_needle = conn
-        .name
-        .to_lowercase()
-        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
-    let host_needle = conn.host.to_lowercase();
-    let id_needle = conn.id.to_string().to_lowercase();
+    let log_dir = session_log_dir(cm, &settings);
+    let mut matched = session_logs_of(&session_log_path(&log_dir, None, &conn.name, LOG_DATE));
+    if let Some(log) = &conn.log_config {
+        let own = Some(log.path_template.as_str());
+        matched.extend(session_logs_of(&session_log_path(
+            &log_dir, own, &conn.name, LOG_DATE,
+        )));
+    }
+    matched.sort();
+    matched.dedup();
+    matched.reverse();
+    matched.truncate(15);
 
     let mut files = Vec::new();
-    if log_dir.is_dir()
-        && let Ok(entries) = std::fs::read_dir(&log_dir)
-    {
-        let mut matched: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_file())
-            .filter(|p| {
-                let fname = p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                (!name_needle.is_empty() && fname.contains(&name_needle))
-                    || (!host_needle.is_empty() && fname.contains(&host_needle))
-                    || fname.contains(&id_needle)
-            })
-            .collect();
-        matched.sort();
-        matched.reverse();
-        matched.truncate(15);
-
-        for path in matched {
-            let size_bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
-            let content = std::fs::read_to_string(&path).unwrap_or_default();
-            let lines: Vec<&str> = content.lines().collect();
-            let start = lines.len().saturating_sub(120);
-            let tail = lines[start..].join("\n");
-            let filename = path.file_name().map_or_else(
-                || path.display().to_string(),
-                |n| n.to_string_lossy().to_string(),
-            );
-            files.push(SessionLogFileDto {
-                filename,
-                path: path.display().to_string(),
-                size_bytes,
-                tail,
-            });
-        }
+    for path in matched {
+        let size_bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+        let content = std::fs::read_to_string(&path).unwrap_or_default();
+        let lines: Vec<&str> = content.lines().collect();
+        let start = lines.len().saturating_sub(120);
+        let tail = lines[start..].join("\n");
+        let filename = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().to_string(),
+        );
+        files.push(SessionLogFileDto {
+            filename,
+            path: path.display().to_string(),
+            size_bytes,
+            tail,
+        });
     }
 
     Ok(SessionLogsDto {
@@ -1032,7 +1072,7 @@ mod update_version_tests {
 
         let restored = restore_settings_archive_with_cm(&cm_b, &archive.display().to_string())
             .expect("restore");
-        assert!(restored >= 1);
+        assert!(restored.files_count >= 1);
         assert_eq!(
             load_workspaces_json_with_cm(&cm_b)
                 .expect("restored")
@@ -1043,6 +1083,95 @@ mod update_version_tests {
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
         let _ = std::fs::remove_file(&archive);
+    }
+
+    #[test]
+    fn a_connection_shows_only_its_own_logs() {
+        use rustconn_core::models::{Connection, ProtocolConfig, SshConfig};
+        use rustconn_core::session::LogConfig;
+
+        let tmp = crate::e2e_crud_tests::TempConfigDir::new("logs");
+        let ssh = |name: &str, host: &str| {
+            Connection::new(
+                name.to_string(),
+                host.to_string(),
+                22,
+                ProtocolConfig::Ssh(SshConfig::default()),
+            )
+        };
+        let web = ssh("web", "192.0.2.1");
+        let mut own = ssh("own", "192.0.2.2");
+        own.log_config = Some(LogConfig::new("own/${connection_name}-${date}.txt"));
+        tmp.cm
+            .save_connections(&[web.clone(), own.clone()])
+            .expect("save");
+
+        let logs = crate::session_log_dir(&tmp.cm, &tmp.cm.load_settings().expect("settings"));
+        std::fs::create_dir_all(logs.join("own")).expect("logs");
+        for name in [
+            "web_2026-01-02_10-00-00.log",
+            "web_prod_2026-01-02_10-00-00.log",
+            "web_2_2026-01-02_10-00-00.log",
+            "my_web_2026-01-02_10-00-00.log",
+            "192.0.2.10_2026-01-02_10-00-00.log",
+            "own/own-2026-01-02_10-00-00.txt",
+        ] {
+            std::fs::write(logs.join(name), "line").expect("log");
+        }
+
+        let shown = |id: uuid::Uuid| {
+            super::read_connection_session_logs_with_cm(&tmp.cm, &id.to_string())
+                .expect("read")
+                .files
+                .into_iter()
+                .map(|f| f.filename)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(web.id), ["web_2026-01-02_10-00-00.log"]);
+        assert_eq!(shown(own.id), ["own-2026-01-02_10-00-00.txt"]);
+    }
+
+    #[test]
+    fn a_home_relative_log_directory_is_expanded() {
+        use rustconn_core::config::AppSettings;
+
+        let tmp = crate::e2e_crud_tests::TempConfigDir::new("logs-home");
+        let mut settings = AppSettings::default();
+        settings.logging.log_directory = "~/example-logs".into();
+        let home = dirs::home_dir().expect("home");
+        assert_eq!(
+            crate::session_log_dir(&tmp.cm, &settings),
+            home.join("example-logs")
+        );
+    }
+
+    #[test]
+    fn a_reset_keeps_vaults_and_global_variables() {
+        use rustconn_core::config::{AppSettings, SecretBackendProfile, SecretBackendType};
+        use rustconn_core::variables::Variable;
+
+        let tmp = crate::e2e_crud_tests::TempConfigDir::new("reset");
+        let mut settings = AppSettings::default();
+        settings.terminal.font_size += 5;
+        settings.secrets.preferred_backend = SecretBackendType::KdbxFile;
+        settings.secrets.kdbx_path = Some("/vaults/example.kdbx".into());
+        settings.secrets.backend_profiles = vec![SecretBackendProfile::new(
+            "Example".to_string(),
+            SecretBackendType::KdbxFile,
+            tmp.cm.config_dir(),
+        )];
+        settings.global_variables = vec![Variable::new("ENV", "test")];
+        tmp.cm.save_settings(&settings).expect("save");
+
+        super::reset_all_settings_with_cm(&tmp.cm).expect("reset");
+
+        let after = tmp.cm.load_settings().expect("load");
+        let default = AppSettings::default();
+        assert_eq!(after.terminal.font_size, default.terminal.font_size);
+        assert_eq!(after.secrets.preferred_backend, SecretBackendType::KdbxFile);
+        assert_eq!(after.secrets.kdbx_path, settings.secrets.kdbx_path);
+        assert_eq!(after.secrets.backend_profiles.len(), 1);
+        assert_eq!(after.global_variables.len(), 1);
     }
 
     /// Runs every action that saves settings or workspaces and ignores what they return.

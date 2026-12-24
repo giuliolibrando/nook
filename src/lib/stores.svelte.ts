@@ -75,6 +75,7 @@ import type {
   GroupDto,
   GroupTreeNode,
   HistoryDto,
+  ImportAppliedDto,
   InventorySnapshot,
   SessionLaunch,
   SpawnedSession,
@@ -155,6 +156,8 @@ class NookStore {
   loadError = $state<string | null>(null);
   /** What went wrong before the window opened, such as a failed import from RustConn. */
   startupProblem = $state<string | null>(null);
+  /** Set once a backup was restored: settings are not saved until the app starts again. */
+  restartNotice = $state<string | null>(null);
   /** Why the settings files could not be read. Nothing is saved over them while this is set. */
   settingsError = $state<string | null>(null);
   /** Why `workspaces.json` could not be read. Nothing is saved over it while this is set. */
@@ -1147,7 +1150,7 @@ class NookStore {
     try {
       this.settings = await resetAllSettings();
       this.applyAppearanceSettings(this.settings);
-      this.showToast("All preferences reset to factory defaults");
+      this.showToast("Preferences reset to factory defaults");
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1171,7 +1174,7 @@ class NookStore {
     sourceId: string,
     sourceName: string,
     filePath: string | null = null,
-  ): Promise<boolean> {
+  ): Promise<ImportAppliedDto | null> {
     try {
       const res = await runImportSource(sourceId, filePath);
       this.applyInventory(res.inventory);
@@ -1182,10 +1185,10 @@ class NookStore {
           ? `Imported ${res.imported_count} connection${res.imported_count === 1 ? "" : "s"} from ${sourceName}${dupText}`
           : `No new connections imported from ${sourceName}${dupText}`,
       );
-      return true;
+      return res;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
-      return false;
+      return null;
     }
   }
 

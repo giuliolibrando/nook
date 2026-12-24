@@ -109,6 +109,10 @@ impl Protocol for SshProtocol {
         } else {
             connection.host.clone()
         };
+        // Without it, `ssh` would read such a destination as an option.
+        if destination.starts_with('-') {
+            cmd.push("--".to_string());
+        }
         cmd.push(destination);
 
         // Append startup command after destination — SSH executes it on the
@@ -202,6 +206,17 @@ mod tests {
         };
         let connection = create_ssh_connection(config);
         assert!(protocol.validate_connection(&connection).is_err());
+    }
+
+    #[test]
+    fn a_destination_is_never_read_as_an_option() {
+        let mut connection = create_ssh_connection(SshConfig {
+            startup_command: Some("htop".to_string()),
+            ..Default::default()
+        });
+        connection.host = "-oProxyCommand=true".to_string();
+        let cmd = SshProtocol::new().build_command(&connection).unwrap();
+        assert!(cmd.ends_with(&["--", "-oProxyCommand=true", "htop"].map(String::from)));
     }
 
     #[test]

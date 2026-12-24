@@ -203,6 +203,8 @@ vi.mock("../lib/api", async (importOriginal) => {
     getSshAgentInfo: mocked.getSshAgentInfo,
     getCloudSyncStatus: mocked.getCloudSyncStatus,
     backupSettingsArchive: mocked.backupSettingsArchive,
+    pickImportFile: vi.fn(),
+    restoreSettingsArchive: vi.fn(),
     resetAllSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
     moveConnection: mocked.moveConnection,
     onPtyData: mocked.onPtyData,
@@ -249,7 +251,13 @@ vi.mock("../lib/api", async (importOriginal) => {
   };
 });
 
-import { createEmptyConnectionDetail, DEFAULT_SETTINGS } from "../lib/api";
+import {
+  createEmptyConnectionDetail,
+  DEFAULT_SETTINGS,
+  pickImportFile,
+  restoreSettingsArchive,
+} from "../lib/api";
+import { dialogs } from "../lib/dialogs.svelte";
 import { store } from "../lib/stores.svelte";
 import TerminalView from "./TerminalView.svelte";
 import TreeNode from "./TreeNode.svelte";
@@ -369,6 +377,31 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     // Clicking Reset All to Defaults shows confirmation step before executing
     await fireEvent.click(screen.getByRole("button", { name: /Reset All to Defaults/i }));
     expect(screen.getByRole("button", { name: /Confirm Reset/i })).toBeTruthy();
+  });
+
+  it("SettingsOps restores a backup only after confirmation and asks for a restart", async () => {
+    vi.mocked(pickImportFile).mockResolvedValue("/tmp/backup.zip");
+    vi.mocked(restoreSettingsArchive).mockResolvedValue({
+      files_count: 3,
+      previous_path: "/tmp/before-restore.zip",
+    });
+    const draft: SettingsDto = { ...DEFAULT_SETTINGS };
+    render(SettingsOps, { props: { section: "backup", draft, oncommit: vi.fn() } });
+    const button = screen.getByRole("button", { name: /Restore Settings/i });
+
+    await fireEvent.click(button);
+    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
+    dialogs.cancel();
+    await vi.waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    expect(restoreSettingsArchive).not.toHaveBeenCalled();
+    expect(store.restartNotice).toBeNull();
+
+    await fireEvent.click(button);
+    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
+    dialogs.accept();
+    await vi.waitFor(() => expect(store.restartNotice).toContain("/tmp/before-restore.zip"));
+    expect(restoreSettingsArchive).toHaveBeenCalledTimes(1);
+    store.restartNotice = null;
   });
 
   it("ConnAdvancedSection edits theme overrides and adds/removes Highlight Rules", async () => {

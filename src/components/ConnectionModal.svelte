@@ -105,6 +105,16 @@
     PROTOCOLS.find((p) => p.id === draft.protocol.toLowerCase()) ?? PROTOCOLS[0],
   );
   const isSerial = $derived(draft.protocol.toLowerCase() === "serial");
+  const HOST_FIELDS: Record<string, [label: string, placeholder: string]> = {
+    serial: ["Device", "/dev/ttyUSB0 or COM3"],
+    kubernetes: ["Pod", "pod name"],
+    custom: ["Command", "command to run"],
+    zerotrust: ["Command or target", "command to run"],
+    web: ["Host", "https://host.local"],
+  };
+  const hostField = $derived(HOST_FIELDS[draft.protocol.toLowerCase()] ?? ["Host", "hostname or IP"]);
+  // A Kubernetes connection that starts a temporary pod has none to name.
+  const hostMissing = $derived(draft.protocol !== "kubernetes" && !draft.host.trim());
   const isSshLike = $derived(["ssh", "sftp"].includes(draft.protocol.toLowerCase()));
   const jumpHostCandidates = $derived(
     store.connections.filter(
@@ -425,20 +435,13 @@
           initialSecretBackend =
             detail.secret_backend && !detail.secret_backend_off ? detail.secret_backend : null;
         })
-        .catch(() => {
-          draft = {
-            ...createEmptyConnectionDetail(editing.protocol, editing.port),
-            id: editing.id,
-            name: editing.name,
-            icon: editing.icon,
-            host: editing.host,
-            username: editing.username,
-            domain: editing.domain,
-            group_id: editing.group_id,
-            tags: [...editing.tags],
-            description: editing.description,
-            password_source: editing.password_source || "prompt",
-          };
+        .catch((err: unknown) => {
+          // Saving a partly filled form would erase the settings it could not load.
+          store.showToast(
+            `Could not open "${editing.name}": ${err instanceof Error ? err.message : String(err)}`,
+            "error",
+          );
+          close();
         })
         .finally(() => {
           loadingDetail = false;
@@ -676,7 +679,7 @@
 
   async function submit(e: Event): Promise<void> {
     e.preventDefault();
-    if (!draft.name.trim() || !draft.host.trim() || busy) return;
+    if (!draft.name.trim() || hostMissing || busy) return;
     commitTagInput();
     busy = true;
     const newSecret = vaultPasswordDirty && vaultPassword.length > 0 ? vaultPassword : undefined;
@@ -922,17 +925,13 @@
               <div class="cm-card-title">Connection</div>
 
               <div class="cm-row">
-                <div class="cm-meta"><strong>{isSerial ? "Device" : "Host"}</strong></div>
+                <div class="cm-meta"><strong>{hostField[0]}</strong></div>
                 <input
                   type="text"
                   class="cm-input lg"
-                  placeholder={isSerial
-                    ? "/dev/ttyUSB0 or COM3"
-                    : draft.protocol === "web"
-                      ? "https://host.local"
-                      : "hostname or IP"}
+                  placeholder={hostField[1]}
                   bind:value={draft.host}
-                  required
+                  required={draft.protocol !== "kubernetes"}
                 />
               </div>
 
@@ -1741,7 +1740,7 @@
           <button
             type="submit"
             class="cm-btn-blue save-btn"
-            disabled={busy || !draft.name.trim() || !draft.host.trim()}
+            disabled={busy || !draft.name.trim() || hostMissing}
           >
             {busy ? "Saving…" : "Save"}
           </button>

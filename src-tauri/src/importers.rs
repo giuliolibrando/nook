@@ -1,6 +1,6 @@
 //! Multi-source connection importer and native OS file picker backed by `rustconn-core`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -8,15 +8,17 @@ use rustconn_core::config::ConfigManager;
 use rustconn_core::export::NativeExport;
 use rustconn_core::import::{
     AnsibleInventoryImporter, AsbruImporter, CsvImporter, ImportResult, ImportSource,
-    LibvirtXmlImporter, MRemoteNgImporter, MobaXtermImporter, PuttyImporter, RdmImporter,
-    RdpFileImporter, RemminaImporter, RoyalTsImporter, SecureCrtImporter, SshConfigImporter,
-    VirtViewerImporter,
+    ImportWarning, LibvirtXmlImporter, MRemoteNgImporter, MobaXtermImporter, PuttyImporter,
+    RdmImporter, RdpFileImporter, RemminaImporter, RoyalTsImporter, SecureCrtImporter,
+    SshConfigImporter, VirtViewerImporter,
 };
-use rustconn_core::models::{Connection, ConnectionGroup};
+use rustconn_core::models::{Connection, ConnectionGroup, PasswordSource};
 use serde::Serialize;
+use uuid::Uuid;
 
+use crate::config_write::config_write_lock;
 use crate::extras::ImportAppliedDto;
-use crate::inventory::load_inventory_with_cm;
+use crate::inventory::{load_inventory_with_cm, refuse_option_as_destination};
 
 /// Metadata for one import source card in the Import Connections modal.
 #[derive(Debug, Clone, Serialize)]
@@ -440,10 +442,17 @@ pub(crate) fn save_text_file(
     Ok(Some(path))
 }
 
+/// What an importer read, before it is merged into the configuration.
+pub(crate) struct ImportedFile {
+    pub(crate) result: ImportResult,
+    /// The kinds of data in the file that Nook does not import, as text for the user.
+    pub(crate) left_out: Vec<String>,
+}
+
 pub(crate) fn execute_importer(
     source_id: &str,
     file_path: Option<&Path>,
-) -> Result<(Vec<ConnectionGroup>, Vec<Connection>, &'static str), String> {
+) -> Result<ImportedFile, String> {
     let require_path = || -> Result<&Path, String> {
         let p = file_path.ok_or_else(|| "Please choose a file to import".to_string())?;
         if !p.is_file() {
@@ -456,10 +465,29 @@ pub(crate) fn execute_importer(
         let path = require_path()?;
         let native =
             NativeExport::from_file(path).map_err(|e| format!("Native import error: {e}"))?;
-        return Ok((native.groups, native.connections, "RustConn Native Import"));
+        let left_out = [
+            ("template", native.templates.len()),
+            ("cluster", native.clusters.len()),
+            ("global variable", native.variables.len()),
+            ("snippet", native.snippets.len()),
+            ("smart folder", native.smart_folders.len()),
+        ]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(kind, count)| {
+            let plural = if count == 1 { "" } else { "s" };
+            format!("{count} {kind}{plural} in the file not imported")
+        })
+        .collect();
+        let result = ImportResult {
+            connections: native.connections,
+            groups: native.groups,
+            ..ImportResult::default()
+        };
+        return Ok(ImportedFile { result, left_out });
     }
 
-    let res: ImportResult = match source_id {
+    let result: ImportResult = match source_id {
         "ansible_auto" => AnsibleInventoryImporter::new().import(),
         "ansible_file" => AnsibleInventoryImporter::new().import_from_path(require_path()?),
         "asbru_auto" => AsbruImporter::new().import(),
@@ -481,7 +509,16 @@ pub(crate) fn execute_importer(
     }
     .map_err(|e| format!("Import failed: {e}"))?;
 
-    let fallback_group = match source_id {
+    Ok(ImportedFile {
+        result,
+        left_out: Vec::new(),
+    })
+}
+
+/// The group that receives the connections the source has in no group.
+fn fallback_group_name(source_id: &str) -> &'static str {
+    match source_id {
+        "rustconn_native" => "RustConn Native Import",
         "ansible_auto" | "ansible_file" => "Ansible Import",
         "asbru_auto" | "asbru_file" => "Asbru-CM Import",
         "csv_file" => "CSV Import",
@@ -497,9 +534,7 @@ pub(crate) fn execute_importer(
         "vv_file" => "Virt-Viewer Import",
         "libvirt_file" => "Libvirt Import",
         _ => "Imported Connections",
-    };
-
-    Ok((res.groups, res.connections, fallback_group))
+    }
 }
 
 /// Runs the selected importer and merges non-duplicate connections/groups into RustConn config.
@@ -511,6 +546,144 @@ pub(crate) fn run_import_source(
     run_import_source_with_cm(&cm, source_id, file_path)
 }
 
+/// Finds the group each imported group stands for: the one with its id, else the one at the same
+/// place in the tree. The others are returned to be added.
+fn match_groups(
+    imported: Vec<ConnectionGroup>,
+    existing: &[ConnectionGroup],
+) -> (HashMap<Uuid, Uuid>, Vec<ConnectionGroup>) {
+    let mut final_ids = HashMap::new();
+    let mut new_groups: Vec<ConnectionGroup> = Vec::new();
+    let mut pending = imported;
+    while !pending.is_empty() {
+        let pending_ids: HashSet<Uuid> = pending.iter().map(|g| g.id).collect();
+        let is_ready = |g: &ConnectionGroup| g.parent_id.is_none_or(|p| !pending_ids.contains(&p));
+        let (mut ready, waiting): (Vec<_>, Vec<_>) = pending.into_iter().partition(is_ready);
+        pending = waiting;
+        if ready.is_empty() {
+            // Groups inside each other, in a damaged file: one of them goes to the top.
+            let mut group = pending.remove(0);
+            group.parent_id = None;
+            ready.push(group);
+        }
+        for mut group in ready {
+            if final_ids.contains_key(&group.id) {
+                continue;
+            }
+            group.parent_id = group.parent_id.and_then(|p| {
+                let is_known = || existing.iter().any(|g| g.id == p);
+                final_ids
+                    .get(&p)
+                    .copied()
+                    .or_else(|| is_known().then_some(p))
+            });
+            let same = existing.iter().find(|g| g.id == group.id).or_else(|| {
+                existing.iter().find(|g| {
+                    g.parent_id == group.parent_id
+                        && g.name.trim().to_lowercase() == group.name.trim().to_lowercase()
+                })
+            });
+            if let Some(same) = same {
+                final_ids.insert(group.id, same.id);
+            } else {
+                final_ids.insert(group.id, group.id);
+                new_groups.push(group);
+            }
+        }
+    }
+    (final_ids, new_groups)
+}
+
+/// Keeps the groups that hold one of `connections`, at any depth.
+fn keep_used_groups(groups: &mut Vec<ConnectionGroup>, connections: &[Connection]) {
+    let mut used = HashSet::new();
+    for conn in connections {
+        let mut current = conn.group_id;
+        while let Some(id) = current.filter(|id| used.insert(*id)) {
+            current = groups.iter().find(|g| g.id == id).and_then(|g| g.parent_id);
+        }
+    }
+    groups.retain(|g| used.contains(&g.id));
+}
+
+fn point_to(ids: &mut [Uuid], final_ids: &HashMap<Uuid, Uuid>) {
+    for id in ids {
+        *id = final_ids.get(id).copied().unwrap_or(*id);
+    }
+}
+
+/// Points jump hosts that were skipped at the connection they are a duplicate of, and warns about
+/// those that are nowhere.
+fn link_jump_hosts(
+    result: &mut ImportResult,
+    final_ids: &HashMap<Uuid, Uuid>,
+    existing: &[Connection],
+) {
+    for group in &mut result.groups {
+        point_to(group.ssh_jump_host_id.as_mut_slice(), final_ids);
+        point_to(&mut group.ssh_fallback_jump_host_ids, final_ids);
+    }
+    let known: HashSet<Uuid> = existing
+        .iter()
+        .chain(&result.connections)
+        .map(|c| c.id)
+        .collect();
+    let mut warnings = Vec::new();
+    for conn in &mut result.connections {
+        point_to(&mut conn.fallback_jump_host_ids, final_ids);
+        let Some(jump) = conn.jump_host_id() else {
+            continue;
+        };
+        let jump = final_ids.get(&jump).copied().unwrap_or(jump);
+        conn.set_jump_host_id(jump);
+        if !known.contains(&jump) {
+            warnings.push(ImportWarning::JumpHostMissing {
+                connection_name: conn.name.clone(),
+            });
+        }
+    }
+    result.warnings.extend(warnings);
+}
+
+/// Makes the connections whose password was in the source ask for it, and returns how many
+/// passwords are left out. Nothing stores them, so they would be looked up in vain.
+fn ask_for_passwords(result: &mut ImportResult) -> usize {
+    let mut left_out = 0;
+    for conn in &mut result.connections {
+        let Some(credentials) = result.credentials.get(&conn.id) else {
+            continue;
+        };
+        if conn.password_source == PasswordSource::Vault {
+            conn.password_source = PasswordSource::Prompt;
+        }
+        left_out += usize::from(credentials.password.is_some());
+    }
+    left_out
+}
+
+/// Gives the connections without a group the one of their source, creating it when needed.
+fn put_in_fallback_group(result: &mut ImportResult, source_id: &str, existing: &[ConnectionGroup]) {
+    if result.connections.iter().all(|c| c.group_id.is_some()) {
+        return;
+    }
+    let name = fallback_group_name(source_id);
+    let same = existing
+        .iter()
+        .chain(&result.groups)
+        .find(|g| g.name.eq_ignore_ascii_case(name))
+        .map(|g| g.id);
+    let id = same.unwrap_or_else(|| {
+        let mut group = ConnectionGroup::new(name.to_string());
+        group.expanded = true;
+        let id = group.id;
+        result.groups.push(group);
+        id
+    });
+    for conn in &mut result.connections {
+        conn.group_id.get_or_insert(id);
+    }
+}
+
 pub(crate) fn run_import_source_with_cm(
     cm: &ConfigManager,
     source_id: &str,
@@ -520,9 +693,21 @@ pub(crate) fn run_import_source_with_cm(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(Path::new);
-    let (imported_groups, imported_conns, fallback_group_name) =
-        execute_importer(source_id, path_opt)?;
+    let ImportedFile {
+        mut result,
+        left_out,
+    } = execute_importer(source_id, path_opt)?;
+    let mut issues = left_out;
+    let mut error_count = result.errors.len();
+    issues.extend(result.errors.iter().map(ToString::to_string));
+    issues.extend(
+        result
+            .skipped
+            .iter()
+            .map(|s| format!("Skipped {}: {}", s.identifier, s.reason)),
+    );
 
+    let _lock = config_write_lock();
     let mut existing_conns = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -530,76 +715,184 @@ pub(crate) fn run_import_source_with_cm(
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
 
-    let existing_group_ids: HashSet<_> = existing_groups.iter().map(|g| g.id).collect();
-    let mut groups_changed = false;
-    for g in imported_groups {
-        if !existing_group_ids.contains(&g.id) {
-            existing_groups.push(g);
-            groups_changed = true;
-        }
-    }
-
-    let existing_keys: HashSet<(String, String, u16)> = existing_conns
-        .iter()
-        .map(|c| (c.name.to_lowercase(), c.host.to_lowercase(), c.port))
-        .collect();
-
-    let mut to_add = Vec::new();
+    // Connections that are already here, by id or by name and address.
+    let key = |c: &Connection| (c.name.to_lowercase(), c.host.to_lowercase(), c.port);
+    let mut by_id: HashMap<Uuid, &Connection> = existing_conns.iter().map(|c| (c.id, c)).collect();
+    let by_key: HashMap<_, Uuid> = existing_conns.iter().map(|c| (key(c), c.id)).collect();
+    let mut final_ids = HashMap::new();
     let mut skipped_duplicates = 0usize;
-    for conn in imported_conns {
-        if existing_keys.contains(&(
-            conn.name.to_lowercase(),
-            conn.host.to_lowercase(),
-            conn.port,
-        )) {
+    let mut to_add: Vec<Connection> = Vec::new();
+    for conn in std::mem::take(&mut result.connections) {
+        if let Some(same) = by_id.remove(&conn.id) {
+            final_ids.insert(conn.id, conn.id);
             skipped_duplicates += 1;
+            if key(same) != key(&conn) {
+                issues.push(format!(
+                    "\"{}\" ({}) not imported: it is already here as \"{}\" ({})",
+                    conn.name, conn.host, same.name, same.host
+                ));
+            }
+        } else if final_ids.contains_key(&conn.id) || to_add.iter().any(|c| c.id == conn.id) {
+            skipped_duplicates += 1;
+        } else if let Some(same) = by_key.get(&key(&conn)) {
+            final_ids.insert(conn.id, *same);
+            skipped_duplicates += 1;
+        } else if let Err(reason) =
+            refuse_option_as_destination(&conn.host, conn.username.as_deref())
+        {
+            error_count += 1;
+            issues.push(format!("\"{}\" not imported: {reason}", conn.name));
         } else {
             to_add.push(conn);
         }
     }
+    result.connections = to_add;
 
-    let imported_count = to_add.len();
-    if imported_count > 0 {
-        let needs_fallback = to_add.iter().any(|c| c.group_id.is_none());
-        let fallback_id = if needs_fallback {
-            if let Some(g) = existing_groups
-                .iter()
-                .find(|g| g.name.eq_ignore_ascii_case(fallback_group_name))
-            {
-                Some(g.id)
-            } else {
-                let mut g = ConnectionGroup::new(fallback_group_name.to_string());
-                g.expanded = true;
-                let id = g.id;
-                existing_groups.push(g);
-                groups_changed = true;
-                Some(id)
-            }
-        } else {
-            None
-        };
+    let (group_ids, new_groups) =
+        match_groups(std::mem::take(&mut result.groups), &existing_groups);
+    for conn in &mut result.connections {
+        conn.group_id = conn.group_id.and_then(|id| {
+            let is_known = || existing_groups.iter().any(|g| g.id == id);
+            group_ids
+                .get(&id)
+                .copied()
+                .or_else(|| is_known().then_some(id))
+        });
+    }
+    result.groups = new_groups;
+    // Only the native format has ids to recognise an empty folder the next time.
+    if source_id != "rustconn_native" {
+        keep_used_groups(&mut result.groups, &result.connections);
+    }
 
-        for mut conn in to_add {
-            if conn.group_id.is_none() {
-                conn.group_id = fallback_id;
-            }
-            existing_conns.push(conn);
-        }
+    link_jump_hosts(&mut result, &final_ids, &existing_conns);
+    let passwords_not_imported = ask_for_passwords(&mut result);
+    issues.extend(result.warnings.iter().map(ToString::to_string));
 
-        if groups_changed {
-            cm.save_groups(&existing_groups)
-                .map_err(|e| format!("Failed to save groups: {e}"))?;
-        }
-        cm.save_connections(&existing_conns)
-            .map_err(|e| format!("Failed to save imported connections: {e}"))?;
-    } else if groups_changed {
+    let imported_count = result.connections.len();
+    put_in_fallback_group(&mut result, source_id, &existing_groups);
+
+    if !result.groups.is_empty() {
+        existing_groups.append(&mut result.groups);
         cm.save_groups(&existing_groups)
             .map_err(|e| format!("Failed to save groups: {e}"))?;
+    }
+    if imported_count > 0 {
+        existing_conns.append(&mut result.connections);
+        cm.save_connections(&existing_conns)
+            .map_err(|e| format!("Failed to save imported connections: {e}"))?;
     }
 
     Ok(ImportAppliedDto {
         imported_count,
         skipped_duplicates,
+        passwords_not_imported,
+        skipped_entries: result.skipped.len(),
+        warning_count: result.warnings.len(),
+        error_count,
+        issues,
         inventory: load_inventory_with_cm(cm)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use rustconn_core::export::NativeExport;
+    use rustconn_core::models::{Connection, ConnectionGroup, PasswordSource, Snippet};
+
+    use super::run_import_source_with_cm;
+    use crate::e2e_crud_tests::TempConfigDir;
+
+    fn ssh(name: &str, host: &str) -> Connection {
+        Connection::new_ssh(name.into(), host.into(), 22)
+    }
+
+    #[test]
+    fn a_native_file_never_creates_a_second_connection_with_the_same_id() {
+        let tmp = TempConfigDir::new("import-native");
+        let group = ConnectionGroup::new("Lab".into());
+        let mut conn = ssh("Node", "192.0.2.1");
+        conn.group_id = Some(group.id);
+        let mut export = NativeExport::new();
+        export.connections = vec![conn.clone(), conn.clone()];
+        export.groups = vec![group, ConnectionGroup::new("Empty".into())];
+        export.snippets = vec![Snippet::new("s".into(), "uptime".into())];
+        let file = tmp.path.join("export.rcn");
+        export.to_file(&file).expect("export");
+        let import = || {
+            run_import_source_with_cm(&tmp.cm, "rustconn_native", file.to_str()).expect("import")
+        };
+
+        let first = import();
+        assert_eq!((first.imported_count, first.skipped_duplicates), (1, 1));
+        assert_eq!(first.inventory.groups.len(), 2);
+        assert!(first.issues.iter().any(|i| i.contains("1 snippet ")));
+
+        // Renamed, moved and with another address: still the same connection.
+        conn.name = "Renamed".into();
+        conn.host = "192.0.2.9".into();
+        tmp.cm.save_connections(&[conn]).expect("save");
+        let second = import();
+        assert_eq!((second.imported_count, second.skipped_duplicates), (0, 2));
+        assert_eq!(second.inventory.connections.len(), 1);
+        assert_eq!(second.inventory.connections[0].name, "Renamed");
+        assert_eq!(second.inventory.groups.len(), 2);
+        assert!(second.issues.iter().any(|i| i.contains("Renamed")));
+    }
+
+    #[test]
+    fn importing_again_adds_no_folder_and_keeps_jump_hosts_linked() {
+        let tmp = TempConfigDir::new("import-again");
+        let file = tmp.path.join("inventory.ini");
+        std::fs::write(&file, "[web]\nweb1 ansible_host=192.0.2.1\n").expect("write");
+        for expected in [1, 0] {
+            let done =
+                run_import_source_with_cm(&tmp.cm, "ansible_file", file.to_str()).expect("import");
+            assert_eq!(done.imported_count, expected);
+        }
+        let groups = tmp.cm.load_groups().expect("groups");
+        assert_eq!(groups.iter().filter(|g| g.name == "web").count(), 1);
+
+        let config = tmp.path.join("config");
+        let jump = "Host jump\n  HostName 192.0.2.2\n";
+        std::fs::write(&config, jump).expect("write");
+        run_import_source_with_cm(&tmp.cm, "ssh_config_file", config.to_str()).expect("import");
+        let app = "Host app\n  HostName 192.0.2.3\n  ProxyJump jump\n";
+        std::fs::write(&config, format!("{jump}{app}")).expect("write");
+        let done =
+            run_import_source_with_cm(&tmp.cm, "ssh_config_file", config.to_str()).expect("import");
+        assert_eq!((done.imported_count, done.skipped_duplicates), (1, 1));
+        let saved = tmp.cm.load_connections().expect("connections");
+        let find = |name: &str| saved.iter().find(|c| c.name == name).expect("found");
+        assert_eq!(find("app").jump_host_id(), Some(find("jump").id));
+    }
+
+    #[test]
+    fn passwords_and_problems_of_an_import_are_reported() {
+        let tmp = TempConfigDir::new("import-report");
+        let file = tmp.path.join("console.vv");
+        std::fs::write(
+            &file,
+            "[virt-viewer]\ntype=vnc\nhost=192.0.2.4\nport=5900\npassword=example\n",
+        )
+        .expect("write");
+        let done = run_import_source_with_cm(&tmp.cm, "vv_file", file.to_str()).expect("import");
+        assert_eq!((done.imported_count, done.passwords_not_imported), (1, 1));
+        let saved = tmp.cm.load_connections().expect("connections");
+        assert_eq!(saved[0].password_source, PasswordSource::Prompt);
+
+        let mut export = NativeExport::new();
+        export.connections = vec![ssh("Bad", "-oProxyCommand=true"), ssh("Good", "192.0.2.5")];
+        let mut orphan = ssh("Orphan", "192.0.2.6");
+        orphan.set_jump_host_id(uuid::Uuid::new_v4());
+        export.connections.push(orphan);
+        let file = tmp.path.join("export.rcn");
+        export.to_file(&file).expect("export");
+        let done =
+            run_import_source_with_cm(&tmp.cm, "rustconn_native", file.to_str()).expect("import");
+        assert_eq!((done.imported_count, done.error_count), (2, 1));
+        assert_eq!(done.warning_count, 1);
+        assert!(done.issues.iter().any(|i| i.contains("Bad")));
+        assert!(done.issues.iter().any(|i| i.contains("Orphan")));
+    }
 }
