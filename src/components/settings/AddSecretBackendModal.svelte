@@ -113,6 +113,7 @@
   let bitwardenServerUrl = $state("");
   let kdbxPath = $state("");
   let passStoreDir = $state("");
+  let portableFilePath = $state("");
   let unlockPassword = $state("");
   let busy = $state(false);
   let errorMsg = $state<string | null>(null);
@@ -124,6 +125,7 @@
       bitwardenServerUrl = profile.bitwarden_server_url ?? "";
       kdbxPath = profile.kdbx_path ?? "";
       passStoreDir = profile.pass_store_dir ?? "";
+      portableFilePath = profile.portable_file_path ?? "";
       step = 2;
     } else {
       selectedType = "bitwarden";
@@ -131,6 +133,7 @@
       bitwardenServerUrl = "";
       kdbxPath = "";
       passStoreDir = "";
+      portableFilePath = "";
       step = 1;
     }
     unlockPassword = "";
@@ -233,6 +236,8 @@
           ? kdbxPath.trim() || null
           : null,
       pass_store_dir: selectedType === "pass" ? passStoreDir.trim() || null : null,
+      portable_file_path:
+        selectedType === "portable_encrypted_file" ? portableFilePath.trim() || null : null,
     };
 
     const ok = await store.saveVaultProfileById(payload);
@@ -407,6 +412,19 @@
             />
             <span class="field-hint">Leave blank to use the default ~/.password-store location.</span>
           </label>
+        {:else if selectedType === "portable_encrypted_file"}
+          <label class="form-field">
+            <span class="field-label">Portable vault file path (.enc)</span>
+            <input
+              type="text"
+              class="field-input"
+              placeholder="~/Sync/nook-vault.enc"
+              bind:value={portableFilePath}
+            />
+            <span class="field-hint">
+              Path to your encrypted vault file (e.g. inside a synced folder). Leave blank to create an isolated vault in the config directory.
+            </span>
+          </label>
         {:else}
           <div class="info-box">
             This provider uses its standard local configuration and does not require an extra endpoint or file path.
@@ -440,6 +458,11 @@
             <div class="summary-row">
               <span class="summary-lbl">Store directory</span>
               <strong class="mono">{passStoreDir.trim() || "~/.password-store"}</strong>
+            </div>
+          {:else if selectedType === "portable_encrypted_file"}
+            <div class="summary-row">
+              <span class="summary-lbl">Vault file</span>
+              <strong class="mono">{portableFilePath.trim() || "Config directory (auto)"}</strong>
             </div>
           {/if}
         </div>

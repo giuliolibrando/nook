@@ -646,6 +646,7 @@ export interface SecretBackendProfileDto {
   kdbx_path?: string | null;
   bitwarden_server_url?: string | null;
   pass_store_dir?: string | null;
+  portable_file_path?: string | null;
   unlocked?: boolean;
 }
 
@@ -656,6 +657,7 @@ export interface SaveVaultProfileInput {
   kdbx_path: string | null;
   bitwarden_server_url: string | null;
   pass_store_dir: string | null;
+  portable_file_path?: string | null;
 }
 
 export interface VaultStatusDto {
