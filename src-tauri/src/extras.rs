@@ -90,6 +90,10 @@ pub(crate) struct SettingsDto {
     pub(crate) ui_screenshot_directory: String,
     #[serde(default)]
     pub(crate) ui_workspace_show_monitoring_bar: bool,
+    #[serde(default)]
+    pub(crate) ui_workspace_hide_sidebar_on_open: bool,
+    #[serde(default = "default_true")]
+    pub(crate) ai_sharing_enabled: bool,
     #[serde(default = "default_language")]
     pub(crate) ui_language: String,
     #[serde(default = "default_renderer")]
@@ -687,6 +691,8 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
             .unwrap_or_else(default_accent_color),
         ui_screenshot_directory: s.ui.screenshot_directory.unwrap_or_default(),
         ui_workspace_show_monitoring_bar: s.ui.workspace_show_monitoring_bar,
+        ui_workspace_hide_sidebar_on_open: s.ui.workspace_hide_sidebar_on_open,
+        ai_sharing_enabled: s.ui.ai_sharing_enabled,
         ui_language: s.ui.language,
         ui_renderer: renderer_to_str(s.ui.renderer).to_string(),
         ui_sidebar_width,
@@ -798,6 +804,8 @@ fn apply_ui_settings(current: &mut AppSettings, input: &SettingsDto) {
         Some(shot_dir.to_string())
     };
     current.ui.workspace_show_monitoring_bar = input.ui_workspace_show_monitoring_bar;
+    current.ui.workspace_hide_sidebar_on_open = input.ui_workspace_hide_sidebar_on_open;
+    current.ui.ai_sharing_enabled = input.ai_sharing_enabled;
     let lang = input.ui_language.trim();
     if !lang.is_empty() {
         current.ui.language = lang.to_string();

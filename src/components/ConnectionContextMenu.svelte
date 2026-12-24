@@ -464,112 +464,114 @@
       </div>
 
       <!-- Share Session > Submenu -->
-      <div
-        class="sub-anchor"
-        onmouseenter={() => openSub("share")}
-        onmouseleave={scheduleClearSub}
-      >
-        <button
-          type="button"
-          class={["ctx-item", activeSubmenu === "share" && "sub-open"]}
-          onclick={() => openSub("share")}
+      {#if store.settings.ai_sharing_enabled}
+        <div
+          class="sub-anchor"
+          onmouseenter={() => openSub("share")}
+          onmouseleave={scheduleClearSub}
         >
-          <svg
-            class={["ico", activeTab.shareMode && activeTab.shareMode !== "none" && "accent-on"]}
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.35"
+          <button
+            type="button"
+            class={["ctx-item", activeSubmenu === "share" && "sub-open"]}
+            onclick={() => openSub("share")}
           >
-            <circle cx="4" cy="8" r="1.7" />
-            <circle cx="12" cy="4" r="1.7" />
-            <circle cx="12" cy="12" r="1.7" />
-            <path d="m5.5 7.2 5-2.4M5.5 8.8l5 2.4" />
-          </svg>
-          <span class="lbl">Share Session</span>
-          <span class="arrow">›</span>
-        </button>
-
-        {#if activeSubmenu === "share"}
-          <div
-            class={["ctx-submenu tools-sub", position.flipLeft && "flip-left"]}
-            onmouseenter={() => openSub("share")}
-            onmouseleave={scheduleClearSub}
-          >
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const id = activeTab.id;
-                const next = activeTab.shareMode === "read_only" ? "none" : "read_only";
-                close();
-                store.setTabShareMode(id, next);
-              }}
+            <svg
+              class={["ico", activeTab.shareMode && activeTab.shareMode !== "none" && "accent-on"]}
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.35"
             >
-              <span class="lbl">Read-Only</span>
-              {#if activeTab.shareMode === "read_only"}
-                <span class="check-mark">✓</span>
-              {/if}
-            </button>
+              <circle cx="4" cy="8" r="1.7" />
+              <circle cx="12" cy="4" r="1.7" />
+              <circle cx="12" cy="12" r="1.7" />
+              <path d="m5.5 7.2 5-2.4M5.5 8.8l5 2.4" />
+            </svg>
+            <span class="lbl">Share Session</span>
+            <span class="arrow">›</span>
+          </button>
 
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const id = activeTab.id;
-                const next = activeTab.shareMode === "read_write" ? "none" : "read_write";
-                close();
-                store.setTabShareMode(id, next);
-              }}
+          {#if activeSubmenu === "share"}
+            <div
+              class={["ctx-submenu tools-sub", position.flipLeft && "flip-left"]}
+              onmouseenter={() => openSub("share")}
+              onmouseleave={scheduleClearSub}
             >
-              <span class="lbl">Read &amp; Write</span>
-              {#if activeTab.shareMode === "read_write"}
-                <span class="check-mark">✓</span>
-              {/if}
-            </button>
-
-            {#if activeTab.shareMode && activeTab.shareMode !== "none"}
               <button
                 type="button"
-                class="ctx-item danger"
+                class="ctx-item"
                 onclick={() => {
                   const id = activeTab.id;
+                  const next = activeTab.shareMode === "read_only" ? "none" : "read_only";
                   close();
-                  store.setTabShareMode(id, "none");
+                  store.setTabShareMode(id, next);
                 }}
               >
-                <span class="lbl">Stop Sharing</span>
+                <span class="lbl">Read-Only</span>
+                {#if activeTab.shareMode === "read_only"}
+                  <span class="check-mark">✓</span>
+                {/if}
               </button>
-            {/if}
 
-            <div class="ctx-sep"></div>
+              <button
+                type="button"
+                class="ctx-item"
+                onclick={() => {
+                  const id = activeTab.id;
+                  const next = activeTab.shareMode === "read_write" ? "none" : "read_write";
+                  close();
+                  store.setTabShareMode(id, next);
+                }}
+              >
+                <span class="lbl">Read &amp; Write</span>
+                {#if activeTab.shareMode === "read_write"}
+                  <span class="check-mark">✓</span>
+                {/if}
+              </button>
 
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const ref = activeTab.sessionId ?? activeTab.id;
-                close();
-                void store.copyText("session ID", ref);
-              }}
-            >
-              <span class="lbl">Copy Session ID</span>
-            </button>
+              {#if activeTab.shareMode && activeTab.shareMode !== "none"}
+                <button
+                  type="button"
+                  class="ctx-item danger"
+                  onclick={() => {
+                    const id = activeTab.id;
+                    close();
+                    store.setTabShareMode(id, "none");
+                  }}
+                >
+                  <span class="lbl">Stop Sharing</span>
+                </button>
+              {/if}
 
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const target = activeTab;
-                close();
-                store.tabActionModal = { kind: "manage_access", tab: target };
-              }}
-            >
-              <span class="lbl">Manage Shared Sessions…</span>
-            </button>
-          </div>
-        {/if}
-      </div>
+              <div class="ctx-sep"></div>
+
+              <button
+                type="button"
+                class="ctx-item"
+                onclick={() => {
+                  const ref = activeTab.sessionId ?? activeTab.id;
+                  close();
+                  void store.copyText("session ID", ref);
+                }}
+              >
+                <span class="lbl">Copy Session ID</span>
+              </button>
+
+              <button
+                type="button"
+                class="ctx-item"
+                onclick={() => {
+                  const target = activeTab;
+                  close();
+                  store.tabActionModal = { kind: "manage_access", tab: target };
+                }}
+              >
+                <span class="lbl">Manage Shared Sessions…</span>
+              </button>
+            </div>
+          {/if}
+        </div>
+      {/if}
     {/if}
 
     <div class="ctx-sep"></div>

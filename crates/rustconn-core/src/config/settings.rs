@@ -1549,6 +1549,12 @@ pub struct UiSettings {
     /// Show the host monitoring bar inside multi-pane workspace terminals (default: false)
     #[serde(default)]
     pub workspace_show_monitoring_bar: bool,
+    /// Hide the sidebar when a workspace opens (default: false)
+    #[serde(default)]
+    pub workspace_hide_sidebar_on_open: bool,
+    /// Let AI assistants reach the terminals the user shares, over MCP (default: true)
+    #[serde(default = "default_true")]
+    pub ai_sharing_enabled: bool,
     /// Which GSK renderer to ask GTK for; applies from the next start.
     #[serde(default)]
     pub renderer: RendererPreference,
@@ -1903,6 +1909,8 @@ impl Default for UiSettings {
             accent_color: None,
             screenshot_directory: None,
             workspace_show_monitoring_bar: false,
+            workspace_hide_sidebar_on_open: false,
+            ai_sharing_enabled: true,
             renderer: RendererPreference::default(),
             language: default_language(),
             remember_window_geometry: true,

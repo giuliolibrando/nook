@@ -674,6 +674,31 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(store.tabs[0].workspaceCustomLayout).toEqual(layout.second);
   });
 
+  it("hides the sidebar when a workspace opens, only when told to", async () => {
+    const api = await import("./api");
+    vi.spyOn(api, "checkConnectionHostKeys").mockResolvedValue({ status: "known" } as never);
+    store.connections = [makeConn({ id: "w1", name: "w1", protocol: "ssh" })];
+    const ws = { id: "ws", name: "Lab", layout: "single", connectionIds: ["w1"] } as never;
+    const open = async () => {
+      store.tabs = [];
+      store.sidebarOpen = true;
+      await store.openWorkspace(ws);
+    };
+    store.settings = { ...api.DEFAULT_SETTINGS };
+    await open();
+    expect(store.sidebarOpen).toBe(true);
+
+    store.settings = { ...api.DEFAULT_SETTINGS, ui_workspace_hide_sidebar_on_open: true };
+    await open();
+    expect(store.sidebarOpen).toBe(false);
+    await store.closeTab(store.tabs[0].id, true);
+    expect(store.sidebarOpen).toBe(true);
+
+    await store.openLocalShell();
+    expect(store.sidebarOpen).toBe(true);
+    store.settings = { ...api.DEFAULT_SETTINGS };
+  });
+
   it("keeps the panes of a workspace in place when one of its connections was deleted", async () => {
     const api = await import("./api");
     vi.spyOn(api, "checkConnectionHostKeys").mockResolvedValue({ status: "known" } as never);

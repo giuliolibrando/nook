@@ -277,6 +277,21 @@ describe("Sharing a workspace with the assistant", () => {
     expect(modes()?.[2]).toBe("read_only");
   });
 
+  it("stops and is out of the menus when turned off in the settings", async () => {
+    store.setTabShareMode("ws", "read_write");
+    await vi.waitFor(() => expect(store.toast?.message).toContain("Sharing 3 terminals"));
+    const before = store.settings;
+    vi.spyOn(api, "saveSettings").mockImplementation(async (s) => s);
+    await store.persistSettings({ ...before, ai_sharing_enabled: false }, true);
+    expect(modes()).toEqual(["none", "none", "none", "none"]);
+
+    render(TabContextMenu);
+    store.tabContextMenu = { x: 0, y: 0, tab: workspace() };
+    expect(await screen.findByText(/Duplicate/)).toBeTruthy();
+    expect(screen.queryByText(/Share/)).toBeNull();
+    store.settings = before;
+  });
+
   it("does not show a window as shared when that failed", async () => {
     mockedApi.setSessionShare.mockRejectedValueOnce(new Error("no such session"));
     store.setTabShareMode("ws", "read_only");

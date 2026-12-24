@@ -606,6 +606,8 @@ fn arb_full_settings() -> impl Strategy<Value = AppSettings> {
                         accent_color: None,
                         screenshot_directory: None,
                         workspace_show_monitoring_bar: false,
+                        workspace_hide_sidebar_on_open: false,
+                        ai_sharing_enabled: true,
                         renderer: rustconn_core::config::RendererPreference::default(),
                         language: String::from("system"),
                         remember_window_geometry,

@@ -38,7 +38,7 @@
       id: "general",
       label: "General & Appearance",
       keywords:
-        "general theme light dark system sidebar width row spacing text size compact double click directional tab close auto hide startup welcome session restore workspace workspaces monitoring bar",
+        "general theme light dark system sidebar width row spacing text size compact double click directional tab close auto hide startup welcome session restore workspace workspaces monitoring bar ai assistant mcp share sharing",
     },
     {
       id: "terminal",
@@ -293,7 +293,7 @@
         <div class="sec-head">
           <div>
             <h3>General &amp; Appearance</h3>
-            <p class="sec-sub">Theme, sidebar layout, startup behavior, and workspaces</p>
+            <p class="sec-sub">Theme, sidebar layout, startup behavior, workspaces, and AI assistants</p>
           </div>
         </div>
 
@@ -530,6 +530,37 @@
             <ToggleSwitch
               bind:checked={draft.ui_workspace_show_monitoring_bar}
               ariaLabel="Show monitoring bar in workspaces"
+              onchange={() => void commitSettings()}
+            />
+          </div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>Hide sidebar when a workspace opens</strong>
+              <span>Give the whole window to its panes; Toggle Sidebar brings the sidebar back</span>
+            </div>
+            <ToggleSwitch
+              bind:checked={draft.ui_workspace_hide_sidebar_on_open}
+              ariaLabel="Hide sidebar when a workspace opens"
+              onchange={() => void commitSettings()}
+            />
+          </div>
+        </div>
+
+        <div class="s-card">
+          <div class="s-card-title">AI Assistants</div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>Share with AI (MCP)</strong>
+              <span>
+                Let an AI assistant reach the terminals you share with it. Turning this off stops
+                every share and closes the MCP connection.
+              </span>
+            </div>
+            <ToggleSwitch
+              bind:checked={draft.ai_sharing_enabled}
+              ariaLabel="Share with AI (MCP)"
               onchange={() => void commitSettings()}
             />
           </div>

@@ -63,6 +63,8 @@ export const DEFAULT_SETTINGS: SettingsDto = {
   ui_accent_color: "#2f6df6",
   ui_screenshot_directory: "",
   ui_workspace_show_monitoring_bar: false,
+  ui_workspace_hide_sidebar_on_open: false,
+  ai_sharing_enabled: true,
   ui_language: "system",
   ui_renderer: "auto",
   ui_sidebar_width: 308,

@@ -2,6 +2,11 @@
   import { store } from "../lib/stores.svelte";
   import type { WorkspaceDto, WorkspaceLayout } from "../lib/types";
 
+  const SHARE_ITEMS = [
+    { mode: "read_only", label: "Share with AI (Read-Only)" },
+    { mode: "read_write", label: "Share with AI (Read-Write)" },
+  ] as const;
+
   let query = $state("");
   let sortAsc = $state<boolean | null>(null);
   let favoritesOnly = $state(false);
@@ -251,10 +256,7 @@
           <span class="wctx-on">ON</span>
         {/if}
       </button>
-      {#each [
-        { mode: "read_only", label: "Share with AI (Read-Only)" },
-        { mode: "read_write", label: "Share with AI (Read-Write)" },
-      ] as const as share (share.mode)}
+      {#each store.settings.ai_sharing_enabled ? SHARE_ITEMS : [] as share (share.mode)}
         <button
           type="button"
           role="menuitem"

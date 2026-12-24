@@ -1201,6 +1201,15 @@ impl PtyManager {
         Ok(())
     }
 
+    /// Stops sharing every session.
+    pub(crate) fn unshare_all(&self) {
+        if let Ok(mut guard) = self.sessions.lock() {
+            for session in guard.values_mut() {
+                session.share = None;
+            }
+        }
+    }
+
     /// Lists all PTY sessions currently shared with MCP clients.
     #[cfg(unix)]
     pub(crate) fn list_shared_sessions(&self) -> Vec<(String, String, String, bool)> {

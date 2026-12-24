@@ -524,6 +524,18 @@ fn ssh_tool_launches_and_command_preview_resolve_cleanly() {
 }
 
 #[test]
+fn ai_sharing_is_on_and_the_sidebar_stays_until_the_user_says_otherwise() {
+    let tmp = TempConfigDir::new("ai-and-sidebar");
+    let mut settings = load_settings_with_cm(&tmp.cm);
+    assert!(settings.ai_sharing_enabled && !settings.ui_workspace_hide_sidebar_on_open);
+    settings.ai_sharing_enabled = false;
+    settings.ui_workspace_hide_sidebar_on_open = true;
+    save_settings_with_cm(&tmp.cm, settings).expect("save settings");
+    let saved = load_settings_with_cm(&tmp.cm);
+    assert!(!saved.ai_sharing_enabled && saved.ui_workspace_hide_sidebar_on_open);
+}
+
+#[test]
 fn snippets_history_settings_and_keybindings_crud_roundtrip() {
     let tmp = TempConfigDir::new("extras");
 

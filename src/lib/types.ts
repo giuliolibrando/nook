@@ -223,6 +223,9 @@ export interface SettingsDto {
   ui_accent_color: string;
   ui_screenshot_directory: string;
   ui_workspace_show_monitoring_bar: boolean;
+  ui_workspace_hide_sidebar_on_open: boolean;
+  /** Whether terminals can be shared with AI assistants over MCP. */
+  ai_sharing_enabled: boolean;
   ui_language: string;
   ui_renderer: "auto" | "gpu" | "software" | string;
   ui_sidebar_width: number;

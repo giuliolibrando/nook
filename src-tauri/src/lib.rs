@@ -417,8 +417,19 @@ fn get_settings() -> Result<SettingsDto, String> {
 
 /// Saves updated application settings.
 #[tauri::command]
-fn save_settings_cmd(input: SettingsDto) -> Result<SettingsDto, String> {
-    save_settings(input)
+fn save_settings_cmd(
+    bridge: State<'_, TerminalShareBridge>,
+    input: SettingsDto,
+) -> Result<SettingsDto, String> {
+    let saved = save_settings(input)?;
+    bridge.set_enabled(saved.ai_sharing_enabled);
+    Ok(saved)
+}
+
+/// Whether AI assistants may reach shared terminals. Settings that cannot be read
+/// may have said no, so they count as no.
+fn ai_sharing_enabled() -> bool {
+    load_settings().is_ok_and(|s| s.ai_sharing_enabled)
 }
 
 /// Previews hosts available in `~/.ssh/config`.
@@ -890,6 +901,9 @@ fn set_session_share_cmd(
     protocol: String,
     mode: String,
 ) -> Result<(), String> {
+    if mode != "none" && !bridge.is_enabled() {
+        return Err("Sharing with AI assistants is turned off in Settings".to_string());
+    }
     if mode != "read_write" {
         bridge.revoke_allow_all(&session_id);
     }
@@ -1669,14 +1683,21 @@ fn backup_settings_archive_cmd(
 
 /// Restores configuration files from a ZIP backup archive.
 #[tauri::command]
-fn restore_settings_archive_cmd(src_path: String) -> Result<RestoreArchiveResultDto, String> {
-    restore_settings_archive(&src_path)
+fn restore_settings_archive_cmd(
+    bridge: State<'_, TerminalShareBridge>,
+    src_path: String,
+) -> Result<RestoreArchiveResultDto, String> {
+    let restored = restore_settings_archive(&src_path)?;
+    bridge.set_enabled(ai_sharing_enabled());
+    Ok(restored)
 }
 
 /// Resets all application settings to factory defaults.
 #[tauri::command]
-fn reset_all_settings_cmd() -> Result<SettingsDto, String> {
-    reset_all_settings()
+fn reset_all_settings_cmd(bridge: State<'_, TerminalShareBridge>) -> Result<SettingsDto, String> {
+    let settings = reset_all_settings()?;
+    bridge.set_enabled(settings.ai_sharing_enabled);
+    Ok(settings)
 }
 
 /// Loads persisted workspaces JSON from `workspaces.json` in the config directory.
@@ -2228,7 +2249,8 @@ pub fn run() {
         .manage(PendingLaunches::default())
         .manage(StartupProblem(startup_problem))
         .setup(move |app| {
-            let share_bridge = TerminalShareBridge::start(app.handle().clone(), pty_for_share);
+            let share_bridge = TerminalShareBridge::new(app.handle().clone(), pty_for_share);
+            share_bridge.set_enabled(ai_sharing_enabled());
             app.manage(share_bridge);
             Ok(())
         })

@@ -3,6 +3,7 @@
 //! (`Allow Once` / `Allow All` / `Deny`) before any agent writes to a terminal.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use serde::Serialize;
@@ -25,12 +26,17 @@ use uuid::Uuid;
 #[cfg(unix)]
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 
+#[cfg(unix)]
+const TURNED_OFF: &str = "Sharing with AI assistants is turned off in Nook's settings";
+
 /// Decision returned by the user from the MCP approval popup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ApprovalDecision {
     AllowOnce,
     AllowAll,
     Deny,
+    /// Sharing was turned off while the request waited.
+    Withdrawn,
 }
 
 /// Payload emitted on the `mcp:approval-request` event for the frontend approval dialog.
@@ -49,64 +55,107 @@ pub(crate) struct McpApprovalRequestEvent {
     pub(crate) session_id: Option<String>,
 }
 
+/// Requests that wait for the user's decision, by request ID.
+type Pending = Arc<Mutex<HashMap<String, mpsc::Sender<ApprovalDecision>>>>;
+
 /// Holds the background `terminal_share` Unix socket server and interactive approval state.
 pub(crate) struct TerminalShareBridge {
     #[cfg(unix)]
-    _server: Option<Server>,
-    pending: Arc<Mutex<HashMap<String, mpsc::Sender<ApprovalDecision>>>>,
+    server: Mutex<Option<Server>>,
+    #[cfg(unix)]
+    app: AppHandle,
+    pty: PtyManager,
+    enabled: Arc<AtomicBool>,
+    pending: Pending,
     allow_all_sessions: Arc<Mutex<HashSet<String>>>,
 }
 
 impl TerminalShareBridge {
-    /// Starts the local MCP terminal sharing socket server (no-op on non-Unix platforms).
-    pub(crate) fn start(app: AppHandle, pty: PtyManager) -> Self {
-        let pending: Arc<Mutex<HashMap<String, mpsc::Sender<ApprovalDecision>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
-        let allow_all_sessions: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
-
-        #[cfg(unix)]
-        let server = {
-            let pending_ref = Arc::clone(&pending);
-            let allow_all_ref = Arc::clone(&allow_all_sessions);
-            match socket_path(None) {
-                Ok(path) => {
-                    let handler = std::sync::Arc::new(move |req: Request, peer: &Peer| {
-                        handle_mcp_request(&app, &pty, &pending_ref, &allow_all_ref, peer, req)
-                    });
-
-                    match Server::start(path.clone(), handler) {
-                        Ok(srv) => {
-                            tracing::info!(
-                                socket = %srv.path().display(),
-                                "MCP terminal share socket server listening"
-                            );
-                            Some(srv)
-                        }
-                        Err(err) => {
-                            tracing::warn!(
-                                %err,
-                                path = %path.display(),
-                                "Could not start MCP terminal share socket server"
-                            );
-                            None
-                        }
-                    }
-                }
-                Err(err) => {
-                    tracing::warn!(%err, "Could not resolve MCP terminal share socket path");
-                    None
-                }
-            }
-        };
-
+    /// A bridge that is off until [`Self::set_enabled`].
+    pub(crate) fn new(app: AppHandle, pty: PtyManager) -> Self {
         #[cfg(not(unix))]
-        let _ = (app, pty);
-
+        let _ = app;
         Self {
             #[cfg(unix)]
-            _server: server,
-            pending,
-            allow_all_sessions,
+            server: Mutex::new(None),
+            #[cfg(unix)]
+            app,
+            pty,
+            enabled: Arc::new(AtomicBool::new(false)),
+            pending: Arc::default(),
+            allow_all_sessions: Arc::default(),
+        }
+    }
+
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::SeqCst)
+    }
+
+    /// Starts or stops the local MCP socket server (there is none on non-Unix
+    /// platforms). Stopping also ends every share and refuses what waits for
+    /// the user, so turning it on again shares nothing by itself.
+    pub(crate) fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::SeqCst);
+        #[cfg(unix)]
+        if let Ok(mut server) = self.server.lock() {
+            if !enabled {
+                *server = None;
+            } else if server.is_none() {
+                *server = self.serve();
+            }
+        }
+        if !enabled {
+            self.pty.unshare_all();
+            if let Ok(mut guard) = self.allow_all_sessions.lock() {
+                guard.clear();
+            }
+            if let Ok(mut guard) = self.pending.lock() {
+                for (_, waiting) in guard.drain() {
+                    let _ = waiting.send(ApprovalDecision::Withdrawn);
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn serve(&self) -> Option<Server> {
+        let path = match socket_path(None) {
+            Ok(path) => path,
+            Err(err) => {
+                tracing::warn!(%err, "Could not resolve MCP terminal share socket path");
+                return None;
+            }
+        };
+        let app = self.app.clone();
+        let pty = self.pty.clone();
+        let enabled = Arc::clone(&self.enabled);
+        let pending = Arc::clone(&self.pending);
+        let allow_all = Arc::clone(&self.allow_all_sessions);
+        let handler = Arc::new(move |req: Request, peer: &Peer| {
+            // A request may have come in just before the switch.
+            if !enabled.load(Ordering::SeqCst) {
+                return Response::Error {
+                    message: TURNED_OFF.to_string(),
+                };
+            }
+            handle_mcp_request(&app, &pty, &pending, &allow_all, peer, req)
+        });
+        match Server::start(path.clone(), handler) {
+            Ok(server) => {
+                tracing::info!(
+                    socket = %server.path().display(),
+                    "MCP terminal share socket server listening"
+                );
+                Some(server)
+            }
+            Err(err) => {
+                tracing::warn!(
+                    %err,
+                    path = %path.display(),
+                    "Could not start MCP terminal share socket server"
+                );
+                None
+            }
         }
     }
 
@@ -141,7 +190,7 @@ impl TerminalShareBridge {
 #[cfg(unix)]
 fn request_user_approval(
     app: &AppHandle,
-    pending: &Arc<Mutex<HashMap<String, mpsc::Sender<ApprovalDecision>>>>,
+    pending: &Pending,
     kind: &str,
     title: String,
     detail: String,
@@ -171,18 +220,24 @@ fn request_user_approval(
         return Err(format!("Failed to prompt user for approval: {err}"));
     }
 
-    if let Ok(decision) = rx.recv_timeout(APPROVAL_TIMEOUT) {
-        Ok(decision)
-    } else {
-        if let Ok(mut guard) = pending.lock() {
-            guard.remove(&request_id);
-        }
-        // Without this the dialog would stay, and its answer would do nothing.
-        if let Err(err) = app.emit("mcp:approval-expired", &request_id) {
-            tracing::warn!(%err, "Could not withdraw an expired approval request");
-        }
-        Err("Approval request timed out".to_string())
+    let decision = rx.recv_timeout(APPROVAL_TIMEOUT);
+    if let Ok(decision) = decision
+        && decision != ApprovalDecision::Withdrawn
+    {
+        return Ok(decision);
     }
+    if let Ok(mut guard) = pending.lock() {
+        guard.remove(&request_id);
+    }
+    // Without this the dialog would stay, and its answer would do nothing.
+    if let Err(err) = app.emit("mcp:approval-expired", &request_id) {
+        tracing::warn!(%err, "Could not withdraw an expired approval request");
+    }
+    Err(if decision.is_ok() {
+        TURNED_OFF.to_string()
+    } else {
+        "Approval request timed out".to_string()
+    })
 }
 
 /// Walks up the parent process chain of the connected `rustconn-cli` MCP process
@@ -248,7 +303,7 @@ fn format_agent_subject(peer: &Peer) -> String {
 fn handle_mcp_request(
     app: &AppHandle,
     pty: &PtyManager,
-    pending: &Arc<Mutex<HashMap<String, mpsc::Sender<ApprovalDecision>>>>,
+    pending: &Pending,
     allow_all_sessions: &Arc<Mutex<HashSet<String>>>,
     peer: &Peer,
     req: Request,
@@ -310,7 +365,7 @@ fn handle_mcp_request(
                             guard.insert(session_id.clone());
                         }
                     }
-                    Ok(ApprovalDecision::Deny) => {
+                    Ok(ApprovalDecision::Deny | ApprovalDecision::Withdrawn) => {
                         return Response::Error {
                             message: "Command denied by user".to_string(),
                         };

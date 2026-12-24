@@ -320,123 +320,125 @@
     </div>
 
     <!-- Share Session > (Matches Mockup 2!) -->
-    <div
-      class="sub-anchor"
-      onmouseenter={() => openSub("share")}
-      onmouseleave={scheduleClearSub}
-    >
-      <button
-        type="button"
-        class={["ctx-item", activeSubmenu === "share" && "sub-open"]}
-        disabled={!isTerminal && !isWorkspace}
-        onclick={() => openSub("share")}
+    {#if store.settings.ai_sharing_enabled}
+      <div
+        class="sub-anchor"
+        onmouseenter={() => openSub("share")}
+        onmouseleave={scheduleClearSub}
       >
-        <svg class={["ico", shareMode !== "none" && "accent-on"]} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-          <circle cx="12" cy="3.5" r="1.7" />
-          <circle cx="4" cy="8" r="1.7" />
-          <circle cx="12" cy="12.5" r="1.7" />
-          <path d="m5.5 7.1 5-2.7M5.5 8.9l5 2.7" />
-        </svg>
-        <span class="lbl">{isWorkspace ? "Share with AI" : "Share Session"}</span>
-        <span class="arrow">›</span>
-      </button>
-
-      {#if activeSubmenu === "share" && (isTerminal || isWorkspace)}
-        <div
-          class={["ctx-submenu wide-sub", position.flipLeft && "flip-left"]}
-          onmouseenter={() => openSub("share")}
-          onmouseleave={scheduleClearSub}
+        <button
+          type="button"
+          class={["ctx-item", activeSubmenu === "share" && "sub-open"]}
+          disabled={!isTerminal && !isWorkspace}
+          onclick={() => openSub("share")}
         >
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const id = tab.id;
-              close();
-              store.setTabShareMode(id, shareMode === "read_only" ? "none" : "read_only");
-            }}
+          <svg class={["ico", shareMode !== "none" && "accent-on"]} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+            <circle cx="12" cy="3.5" r="1.7" />
+            <circle cx="4" cy="8" r="1.7" />
+            <circle cx="12" cy="12.5" r="1.7" />
+            <path d="m5.5 7.1 5-2.7M5.5 8.9l5 2.7" />
+          </svg>
+          <span class="lbl">{isWorkspace ? "Share with AI" : "Share Session"}</span>
+          <span class="arrow">›</span>
+        </button>
+
+        {#if activeSubmenu === "share" && (isTerminal || isWorkspace)}
+          <div
+            class={["ctx-submenu wide-sub", position.flipLeft && "flip-left"]}
+            onmouseenter={() => openSub("share")}
+            onmouseleave={scheduleClearSub}
           >
-            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-              <path d="M1.8 8s2.3-4.2 6.2-4.2S14.2 8 14.2 8s-2.3 4.2-6.2 4.2S1.8 8 1.8 8Z" />
-              <circle cx="8" cy="8" r="1.7" />
-            </svg>
-            <span class="lbl">{isWorkspace ? "Share All Windows" : "Share Session"} (Read-Only)</span>
-            {#if shareMode === "read_only"}
-              <span class="active-tag">ON</span>
-            {/if}
-          </button>
-
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const id = tab.id;
-              close();
-              store.setTabShareMode(id, shareMode === "read_write" ? "none" : "read_write");
-            }}
-          >
-            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-              <circle cx="6" cy="5.5" r="2.2" />
-              <path d="M2.2 13a3.8 3.8 0 0 1 7.6 0M10.4 4.2a1.8 1.8 0 0 1 0 3.4M11.6 13a3.2 3.2 0 0 0-1.4-2.6" stroke-linecap="round" />
-            </svg>
-            <span class="lbl">{isWorkspace ? "Share All Windows" : "Share Session"} (Read-Write)</span>
-            {#if shareMode === "read_write"}
-              <span class="active-tag">ON</span>
-            {/if}
-          </button>
-
-          {#if shareMode !== "none"}
-            <button
-              type="button"
-              class="ctx-item danger"
-              onclick={() => {
-                const id = tab.id;
-                close();
-                store.setTabShareMode(id, "none");
-              }}
-            >
-              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-                <rect x="4" y="4" width="8" height="8" rx="1.4" />
-              </svg>
-              <span class="lbl">Stop Sharing</span>
-            </button>
-          {/if}
-
-          {#if isTerminal}
             <button
               type="button"
               class="ctx-item"
               onclick={() => {
-                const ref = tab.sessionId ?? tab.id;
+                const id = tab.id;
                 close();
-                void store.copyText("session ID", ref);
+                store.setTabShareMode(id, shareMode === "read_only" ? "none" : "read_only");
               }}
             >
               <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-                <path d="M6.6 9.4a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-1 1M9.4 6.6a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l1-1" stroke-linecap="round" />
+                <path d="M1.8 8s2.3-4.2 6.2-4.2S14.2 8 14.2 8s-2.3 4.2-6.2 4.2S1.8 8 1.8 8Z" />
+                <circle cx="8" cy="8" r="1.7" />
               </svg>
-              <span class="lbl">Copy Session ID</span>
+              <span class="lbl">{isWorkspace ? "Share All Windows" : "Share Session"} (Read-Only)</span>
+              {#if shareMode === "read_only"}
+                <span class="active-tag">ON</span>
+              {/if}
             </button>
-          {/if}
 
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const target = tab;
-              close();
-              store.tabActionModal = { kind: "manage_access", tab: target };
-            }}
-          >
-            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-              <path d="M8 2.2 13 4.3v3.5c0 3-2.1 5.2-5 6.2-2.9-1-5-3.2-5-6.2V4.3L8 2.2Z" stroke-linejoin="round" />
-              <path d="m6 8.2 1.4 1.4L10.3 6.7" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-            <span class="lbl">Manage Access…</span>
-          </button>
-        </div>
-      {/if}
-    </div>
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const id = tab.id;
+                close();
+                store.setTabShareMode(id, shareMode === "read_write" ? "none" : "read_write");
+              }}
+            >
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+                <circle cx="6" cy="5.5" r="2.2" />
+                <path d="M2.2 13a3.8 3.8 0 0 1 7.6 0M10.4 4.2a1.8 1.8 0 0 1 0 3.4M11.6 13a3.2 3.2 0 0 0-1.4-2.6" stroke-linecap="round" />
+              </svg>
+              <span class="lbl">{isWorkspace ? "Share All Windows" : "Share Session"} (Read-Write)</span>
+              {#if shareMode === "read_write"}
+                <span class="active-tag">ON</span>
+              {/if}
+            </button>
+
+            {#if shareMode !== "none"}
+              <button
+                type="button"
+                class="ctx-item danger"
+                onclick={() => {
+                  const id = tab.id;
+                  close();
+                  store.setTabShareMode(id, "none");
+                }}
+              >
+                <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+                  <rect x="4" y="4" width="8" height="8" rx="1.4" />
+                </svg>
+                <span class="lbl">Stop Sharing</span>
+              </button>
+            {/if}
+
+            {#if isTerminal}
+              <button
+                type="button"
+                class="ctx-item"
+                onclick={() => {
+                  const ref = tab.sessionId ?? tab.id;
+                  close();
+                  void store.copyText("session ID", ref);
+                }}
+              >
+                <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+                  <path d="M6.6 9.4a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-1 1M9.4 6.6a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l1-1" stroke-linecap="round" />
+                </svg>
+                <span class="lbl">Copy Session ID</span>
+              </button>
+            {/if}
+
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const target = tab;
+                close();
+                store.tabActionModal = { kind: "manage_access", tab: target };
+              }}
+            >
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+                <path d="M8 2.2 13 4.3v3.5c0 3-2.1 5.2-5 6.2-2.9-1-5-3.2-5-6.2V4.3L8 2.2Z" stroke-linejoin="round" />
+                <path d="m6 8.2 1.4 1.4L10.3 6.7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span class="lbl">Manage Access…</span>
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/if}
 
     <div class="ctx-sep"></div>
 

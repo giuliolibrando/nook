@@ -857,6 +857,7 @@ class NookStore {
   async loadSettings(): Promise<void> {
     try {
       this.settings = await getSettings();
+      this.forgetSharesWhenOff();
       this.settingsError = null;
     } catch (err) {
       this.settingsError = err instanceof Error ? err.message : String(err);
@@ -1435,6 +1436,7 @@ class NookStore {
     try {
       this.settings = await saveSettings(next);
       this.applyAppearanceSettings(this.settings);
+      this.forgetSharesWhenOff();
       if (!silent) {
         this.showToast("Settings saved");
       }
@@ -1449,6 +1451,7 @@ class NookStore {
     try {
       this.settings = await resetAllSettings();
       this.applyAppearanceSettings(this.settings);
+      this.forgetSharesWhenOff();
       await this.loadKeybindings();
       this.showToast("Preferences reset to factory defaults");
       return true;
@@ -2465,7 +2468,10 @@ class NookStore {
     } else {
       this.activeTabId = tab.id;
     }
-    if (tab.kind !== "welcome" && this.settings.ui_auto_hide_sidebar_on_connect) {
+    if (
+      (tab.kind !== "welcome" && this.settings.ui_auto_hide_sidebar_on_connect) ||
+      (tab.kind === "workspace" && this.settings.ui_workspace_hide_sidebar_on_open)
+    ) {
       this.sidebarOpen = false;
     }
     this.persistSessionRestoreSnapshot();
@@ -2893,10 +2899,6 @@ class NookStore {
         `${missing} connection${missing === 1 ? "" : "s"} of "${ws.name}" no longer exist${missing === 1 ? "s" : ""}; edit the workspace to replace ${missing === 1 ? "it" : "them"}`,
         "error",
       );
-    }
-
-    if (this.settings.ui_auto_hide_sidebar_on_connect) {
-      this.sidebarOpen = false;
     }
 
     await Promise.all(
@@ -3463,6 +3465,19 @@ class NookStore {
     void this.loadHistory();
   }
 
+  /** Brings back the sidebar that opening a tab hid, once the last such tab is closed. */
+  private revealSidebarAfter(closed: AppTab): void {
+    const left = (homes: AppTab["kind"][]) => this.tabs.some((t) => !homes.includes(t.kind));
+    if (
+      (this.settings.ui_auto_hide_sidebar_on_connect && !left(["welcome"])) ||
+      (closed.kind === "workspace" &&
+        this.settings.ui_workspace_hide_sidebar_on_open &&
+        !left(["welcome", "workspaces_home"]))
+    ) {
+      this.sidebarOpen = true;
+    }
+  }
+
   async closeTab(tabId: string, skipConfirm = false): Promise<void> {
     const tab = this.findTab(tabId);
     if (!tab) return;
@@ -3491,9 +3506,7 @@ class NookStore {
       ];
       this.activeTabId = "welcome";
       this.closeSplit();
-      if (this.settings.ui_auto_hide_sidebar_on_connect) {
-        this.sidebarOpen = true;
-      }
+      this.revealSidebarAfter(tab);
       this.persistSessionRestoreSnapshot();
       return;
     }
@@ -3514,12 +3527,7 @@ class NookStore {
       const fallback = nextTabs.find((t) => t.id !== this.activeTabId);
       this.secondaryTabId = fallback ? fallback.id : null;
     }
-    if (
-      this.settings.ui_auto_hide_sidebar_on_connect &&
-      !nextTabs.some((t) => t.kind !== "welcome")
-    ) {
-      this.sidebarOpen = true;
-    }
+    this.revealSidebarAfter(tab);
     this.persistSessionRestoreSnapshot();
   }
 
@@ -3794,6 +3802,16 @@ class NookStore {
       this.patchTab(tabId, { shareMode: previous });
       this.showToast(err instanceof Error ? err.message : String(err), "error");
       return false;
+    }
+  }
+
+  /** The backend ended every share when sharing was turned off. */
+  private forgetSharesWhenOff(): void {
+    if (this.settings.ai_sharing_enabled) return;
+    for (const tab of this.tabs) {
+      for (const t of [tab, ...(tab.workspacePanes ?? []).map((p) => p.tab)]) {
+        if ((t.shareMode ?? "none") !== "none") this.patchTab(t.id, { shareMode: "none" });
+      }
     }
   }
 
