@@ -1648,6 +1648,10 @@ fn build_ssh_launch(
         if ssh_cfg.proxy_jump.is_none() {
             ssh_cfg.proxy_jump = proxy_jump;
         }
+        // Port 0 of a SOCKS proxy stands for any free one, which `ssh` does not know.
+        ssh_cfg
+            .assign_random_socks_ports(rustconn_core::ssh_tunnel::find_free_port)
+            .map_err(|e| format!("No free port for the SOCKS proxy: {e}"))?;
         if include_startup {
             ssh_cfg
                 .startup_command
@@ -1657,6 +1661,8 @@ fn build_ssh_launch(
                 .map(str::to_string)
         } else {
             ssh_cfg.startup_command = None;
+            // They belong to the terminal, which may already have the ports.
+            ssh_cfg.port_forwards.clear();
             None
         }
     } else {

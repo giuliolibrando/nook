@@ -8,10 +8,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rustconn_core::models::{ConnectionHistoryEntry, ProtocolConfig, RdpClipboardDirection};
+use rustconn_core::models::{
+    ConnectionHistoryEntry, ProtocolConfig, RdpAudioMode, RdpClipboardDirection,
+};
 use rustconn_core::rdp_client::{
-    ClipboardFormatInfo, RdpClient, RdpClientCommand, RdpClientConfig, RdpClientEvent,
-    RdpCommandSender,
+    AudioFormatInfo, ClipboardFormatInfo, RdpClient, RdpClientCommand, RdpClientConfig,
+    RdpClientEvent, RdpCommandSender, SharedFolder,
 };
 use rustconn_core::vnc_client::{
     VncClient, VncClientCommand, VncClientConfig, VncClientEvent, VncCommandSender,
@@ -29,6 +31,8 @@ use crate::vault::VaultState;
 const FRAME_KIND_RECT: u8 = 1;
 /// Binary frame packet header tag: VNC CopyRect blit.
 const FRAME_KIND_COPY_RECT: u8 = 2;
+/// Binary packet header tag: a piece of 16-bit PCM sound.
+const FRAME_KIND_AUDIO: u8 = 3;
 
 /// Input payload from the frontend to launch an embedded RDP or VNC session.
 #[expect(
@@ -109,6 +113,14 @@ pub(crate) enum DesktopEvent {
     },
     Disconnected {
         reason: Option<String>,
+    },
+    /// From 0 to 65535.
+    AudioVolume {
+        left: u16,
+        right: u16,
+    },
+    SharedFolderRejected {
+        name: String,
     },
 }
 
@@ -681,6 +693,21 @@ async fn build_rdp_config(
             cfg.keyboard_layout = rdp_cfg.keyboard_layout;
             cfg.mptcp = rdp_cfg.mptcp;
             cfg.clipboard_direction = rdp_cfg.effective_clipboard_direction();
+            cfg.audio_enabled = rdp_cfg.effective_audio_mode() == RdpAudioMode::Local;
+            cfg.shared_folders = rdp_cfg
+                .shared_folders
+                .iter()
+                .map(|f| {
+                    let path = crate::expand_home(&f.local_path.to_string_lossy());
+                    SharedFolder::new(f.share_name.clone(), path)
+                })
+                .collect();
+            if let Some(gone) = cfg.shared_folders.iter().find(|f| !f.path.is_dir()) {
+                return Err(format!(
+                    "The shared folder '{}' does not exist",
+                    gone.path.display()
+                ));
+            }
         }
         (conn.name, cfg, resolved.history_entry)
     } else {
@@ -800,6 +827,20 @@ fn encode_frame_rect(x: u16, y: u16, w: u16, h: u16, bgra: &[u8]) -> Option<Vec<
 }
 
 /// Encodes a VNC CopyRect blit command into a 16-byte binary packet.
+/// The number of channels, the rate and the samples of a piece of sound. The samples start at byte
+/// 8, where the frontend can read them in place.
+fn encode_audio(format: &AudioFormatInfo, samples: &[u8]) -> Option<Vec<u8>> {
+    if !format.is_pcm() || format.bits_per_sample != 16 || samples.is_empty() {
+        return None;
+    }
+    let channels = u8::try_from(format.channels).ok().filter(|c| *c > 0)?;
+    let mut packet = Vec::with_capacity(8 + samples.len());
+    packet.extend_from_slice(&[FRAME_KIND_AUDIO, channels, 0, 0]);
+    packet.extend_from_slice(&format.samples_per_sec.to_le_bytes());
+    packet.extend_from_slice(samples);
+    Some(packet)
+}
+
 fn encode_copy_rect(dst_x: u16, dst_y: u16, w: u16, h: u16, src_x: u16, src_y: u16) -> Vec<u8> {
     let mut packet = Vec::with_capacity(16);
     packet.push(FRAME_KIND_COPY_RECT);
@@ -826,6 +867,7 @@ fn pump_rdp_events(
     record: &SessionRecord,
 ) {
     let mut last_error: Option<String> = None;
+    let mut audio_format: Option<AudioFormatInfo> = None;
 
     if let Some(rx) = client.event_receiver() {
         while let Ok(event) = rx.recv() {
@@ -927,6 +969,23 @@ fn pump_rdp_events(
                     });
                     break;
                 }
+                RdpClientEvent::AudioFormatChanged(format) => audio_format = Some(format),
+                RdpClientEvent::AudioData { data, .. } => {
+                    if let Some(packet) = audio_format
+                        .as_ref()
+                        .and_then(|format| encode_audio(format, &data))
+                        && on_frame.send(Response::new(packet)).is_err()
+                    {
+                        break;
+                    }
+                }
+                RdpClientEvent::AudioVolume { left, right } => {
+                    let _ = on_event.send(DesktopEvent::AudioVolume { left, right });
+                }
+                RdpClientEvent::AudioClose => audio_format = None,
+                RdpClientEvent::SharedFolderRejected { name } => {
+                    let _ = on_event.send(DesktopEvent::SharedFolderRejected { name });
+                }
                 // Intentionally ignored auxiliary RDP events (explicitly enumerated so new core
                 // variants produce a compile error until reviewed).
                 RdpClientEvent::CursorUpdate { .. }
@@ -943,15 +1002,10 @@ fn pump_rdp_events(
                 | RdpClientEvent::ClipboardFileError { .. }
                 | RdpClientEvent::AuthRequired
                 | RdpClientEvent::ServerMessage(_)
-                | RdpClientEvent::AudioFormatChanged(_)
-                | RdpClientEvent::AudioData { .. }
-                | RdpClientEvent::AudioVolume { .. }
-                | RdpClientEvent::AudioClose
                 | RdpClientEvent::MicrophoneOpened { .. }
                 | RdpClientEvent::MicrophoneClosed
                 | RdpClientEvent::GraphicsModeActive { .. }
                 | RdpClientEvent::FileClipboardUnsupported
-                | RdpClientEvent::SharedFolderRejected { .. }
                 | RdpClientEvent::H264Unavailable { .. }
                 | RdpClientEvent::GfxDecodeFailure { .. }
                 | RdpClientEvent::GfxUnsupportedCodec { .. }
@@ -1056,6 +1110,16 @@ mod tests {
         let pkt = encode_copy_rect(100, 200, 320, 240, 10, 20);
         assert_eq!(pkt.len(), 16);
         assert_eq!(pkt[0], FRAME_KIND_COPY_RECT);
+
+        let sound = AudioFormatInfo::cd_quality();
+        let pkt = encode_audio(&sound, &[1, 2, 3, 4]).expect("PCM");
+        assert_eq!(
+            pkt,
+            [FRAME_KIND_AUDIO, 2, 0, 0, 0x44, 0xac, 0, 0, 1, 2, 3, 4]
+        );
+        assert!(encode_audio(&sound, &[]).is_none());
+
+        let pkt = encode_copy_rect(100, 200, 320, 240, 10, 20);
         assert_eq!(u16::from_le_bytes([pkt[2], pkt[3]]), 100);
         assert_eq!(u16::from_le_bytes([pkt[4], pkt[5]]), 200);
         assert_eq!(u16::from_le_bytes([pkt[6], pkt[7]]), 320);

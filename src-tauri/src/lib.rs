@@ -10,6 +10,7 @@
 
 #[cfg(target_os = "macos")]
 mod app_menu;
+mod auto_reply;
 mod clipboard;
 mod config_migration;
 mod config_write;
@@ -51,6 +52,7 @@ mod web_probe;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use auto_reply::AutoReplies;
 use config_migration::{LegacyDirs, migrate_legacy_rustconn_config};
 use conn_detail::{
     ConnectionDetailDto, SaveConnectionDetailResult, get_connection_detail, test_host_port,
@@ -85,7 +87,7 @@ use pty::{
 };
 use rustconn_core::config::ConfigManager;
 use rustconn_core::ssh_askpass::{self, AskpassSlot};
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use session_record::{PendingLaunches, SessionRecord};
 use settings_ext::{
     BackupArchiveResultDto, ClientsToolsDto, CloudSyncStatusDto, HostOnlineCheckDto,
@@ -751,10 +753,12 @@ async fn launch_connection(
         prepared.inspect_err(|err| record.finish(None, Some(err.clone())))?;
 
     let login = LoginCheck::for_program(&launch.program);
+    let replies = Box::pin(auto_replies(&launch, vault, login)).await;
     pty.spawn(
         app,
         PtyCommand {
             log,
+            replies,
             title: launch.title,
             program: launch.program,
             args: launch.args,
@@ -768,6 +772,38 @@ async fn launch_connection(
         rows,
     )
     .inspect_err(|err| record.finish(None, Some(err.clone())))
+}
+
+/// The automatic replies of a connection. The rules of one that `ssh` opens wait for the end of its
+/// login: the password prompt of a jump host must not get the password of the server.
+async fn auto_replies(
+    launch: &inventory::LaunchCommand,
+    vault: &VaultState,
+    login: LoginCheck,
+) -> Option<AutoReplies> {
+    let (conn, groups, settings) = launch.vault_context.as_ref()?;
+    let password = if AutoReplies::needs_password(conn) {
+        vault
+            .resolve_for_connection(conn, groups, settings)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|c| c.password)
+    } else {
+        None
+    };
+    AutoReplies::new(
+        conn,
+        settings,
+        password.as_ref().map(ExposeSecret::expose_secret),
+        login != LoginCheck::RawMode,
+    )
+}
+
+/// The ready-made automatic replies for a protocol.
+#[tauri::command]
+fn list_reply_templates_cmd(protocol: &str) -> Vec<auto_reply::ReplyTemplateDto> {
+    auto_reply::templates(protocol)
 }
 
 /// Stops a connection that is still being opened, with its pre-connect task.
@@ -861,6 +897,7 @@ async fn spawn_quick_connect(
             cleanup_paths,
             record: record.clone(),
             login,
+            replies: None,
         },
         cols,
         rows,
@@ -2373,6 +2410,7 @@ pub fn run() {
             list_keybindings_cmd,
             set_keybinding_override_cmd,
             translate_menu_cmd,
+            list_reply_templates_cmd,
             reset_all_keybindings_cmd,
             reset_monitoring_overrides_cmd,
             get_cloud_sync_status_cmd,

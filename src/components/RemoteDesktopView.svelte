@@ -24,6 +24,7 @@
     domCodeToRdpScancode,
     domKeyToX11Keysym,
   } from "../lib/keymap";
+  import { RemoteAudio } from "../lib/remoteAudio";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, DesktopEvent } from "../lib/types";
 
@@ -79,6 +80,10 @@
   let isFullscreen = $state(false);
   let hasFrames = $state(false);
   let clipboardSyncEnabled = $state(true);
+  const audio = new RemoteAudio();
+  /** The mute button appears with the first sound. */
+  let hasAudio = $state(false);
+  let muted = $state(false);
   /** The failure is reported once, not for every copy on the remote side. */
   let clipboardFailureShown = false;
 
@@ -162,6 +167,12 @@
     if (buf.byteLength < 12) return;
     const view = new DataView(buf);
     const kind = view.getUint8(0);
+
+    if (kind === 3) {
+      hasAudio = true;
+      audio.play(buf);
+      return;
+    }
 
     if (kind === 1) {
       const x = view.getUint16(2, true);
@@ -303,6 +314,14 @@
         errorMessage = tr("TLS certificate changed for {host}:{port}", { host: ev.host, port: ev.port });
         break;
       }
+      case "audio_volume": {
+        audio.setVolume(Math.max(ev.left, ev.right) / 65535);
+        break;
+      }
+      case "shared_folder_rejected": {
+        store.showToast(tr("The remote computer refused the shared folder “{name}”", { name: ev.name }), "error");
+        break;
+      }
       case "error": {
         errorMessage = ev.message;
         break;
@@ -318,6 +337,8 @@
           firstFrameRefreshTimer = null;
         }
         sessionId = null;
+        audio.close();
+        hasAudio = false;
         displayControlReady = false;
         rttMs = null;
         store.updateTabState(tab.id, { sessionId: undefined, status: "exited" });
@@ -468,6 +489,7 @@
   }
 
   function handleMouseDown(e: MouseEvent): void {
+    audio.resume();
     canvasEl?.focus();
     if (!sessionId || phase !== "connected" || viewOnly) return;
     e.preventDefault();
@@ -695,6 +717,7 @@
 
   onDestroy(() => {
     destroyed = true;
+    audio.close();
     releaseAllModifiers();
     document.removeEventListener("fullscreenchange", handleFullscreenChange);
     window.removeEventListener("blur", releaseAllModifiers);
@@ -784,6 +807,20 @@
       >
         {clipboardSyncEnabled ? tr("Clip Sync") : tr("Clip Off")}
       </button>
+
+      {#if hasAudio}
+        <button
+          class={["tb-btn", !muted && "active"]}
+          title={muted ? tr("Turn the sound on") : tr("Turn the sound off")}
+          onclick={() => {
+            muted = !muted;
+            audio.setMuted(muted);
+            audio.resume();
+          }}
+        >
+          {muted ? tr("Muted") : tr("Sound")}
+        </button>
+      {/if}
 
       <button
         class={["tb-btn", viewOnly && "warn"]}

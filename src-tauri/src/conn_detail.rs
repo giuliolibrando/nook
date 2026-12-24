@@ -13,9 +13,10 @@ use rustconn_core::connection::RetryConfig;
 use rustconn_core::connection::knock::KnockSequence;
 use rustconn_core::models::{
     CommandMacro, Connection, ConnectionThemeOverride, CustomProperty, HighlightRule,
-    KubernetesConfig, MoshConfig, NetworkMode, PostpendCommand, PropertyType, ProtocolConfig,
-    RdpConfig, SerialConfig, SpiceConfig, SshAuthMethod, SshConfig, SshKeySource, TelnetConfig,
-    VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig, ZeroTrustProviderConfig,
+    KubernetesConfig, MoshConfig, NetworkMode, PortForward, PortForwardDirection, PostpendCommand,
+    PropertyType, ProtocolConfig, RdpAudioMode, RdpConfig, SerialConfig, SharedFolder, SpiceConfig,
+    SshAuthMethod, SshConfig, SshKeySource, TelnetConfig, VncConfig, WebConfig, WinRmConfig,
+    ZeroTrustConfig, ZeroTrustProviderConfig,
 };
 use rustconn_core::monitoring::MonitoringConfig;
 use rustconn_core::session::LogConfig;
@@ -69,6 +70,150 @@ pub(crate) struct ExpectRuleDto {
     pub(crate) priority: i32,
     #[serde(default = "default_true")]
     pub(crate) enabled: bool,
+    /// Answers only the first time in a session.
+    #[serde(default = "default_true")]
+    pub(crate) one_shot: bool,
+}
+
+impl From<&ExpectRule> for ExpectRuleDto {
+    fn from(rule: &ExpectRule) -> Self {
+        Self {
+            id: rule.id.to_string(),
+            pattern: rule.pattern.clone(),
+            response: rule.response.clone(),
+            priority: rule.priority,
+            enabled: rule.enabled,
+            one_shot: rule.one_shot,
+        }
+    }
+}
+
+/// A port that an SSH connection forwards (`local`, `remote` or `dynamic`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PortForwardDto {
+    pub(crate) direction: PortForwardDirection,
+    pub(crate) local_port: u16,
+    #[serde(default)]
+    pub(crate) remote_host: String,
+    #[serde(default)]
+    pub(crate) remote_port: u16,
+}
+
+impl From<&PortForward> for PortForwardDto {
+    fn from(forward: &PortForward) -> Self {
+        Self {
+            direction: forward.direction.clone(),
+            local_port: forward.local_port,
+            remote_host: forward.remote_host.clone(),
+            remote_port: forward.remote_port,
+        }
+    }
+}
+
+/// A folder of this computer that an RDP session can use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SharedFolderDto {
+    pub(crate) path: String,
+    /// The name of the drive in the session.
+    pub(crate) name: String,
+}
+
+impl From<&SharedFolder> for SharedFolderDto {
+    fn from(folder: &SharedFolder) -> Self {
+        Self {
+            path: folder.local_path.to_string_lossy().into_owned(),
+            name: folder.share_name.clone(),
+        }
+    }
+}
+
+/// Checks the shared folders of the form.
+fn shared_folders(input: &[SharedFolderDto]) -> Result<Vec<SharedFolder>, String> {
+    let mut folders: Vec<SharedFolder> = Vec::with_capacity(input.len());
+    for dto in input {
+        let path = dto.path.trim();
+        if path.is_empty() {
+            return Err("Choose the folder to share".to_string());
+        }
+        let name = dto.name.trim();
+        let name = if name.is_empty() {
+            std::path::Path::new(path)
+                .file_name()
+                .map_or_else(|| "Nook".to_string(), |n| n.to_string_lossy().into_owned())
+        } else {
+            name.to_string()
+        };
+        if folders
+            .iter()
+            .any(|f| f.share_name.eq_ignore_ascii_case(&name))
+        {
+            return Err(format!("Two shared folders have the name '{name}'"));
+        }
+        folders.push(SharedFolder {
+            local_path: path.into(),
+            share_name: name,
+        });
+    }
+    Ok(folders)
+}
+
+/// The choices of the form that only RDP has.
+fn apply_rdp_fields(rdp: &mut RdpConfig, input: &ConnectionDetailDto) -> Result<(), String> {
+    rdp.ignore_certificate = input.rdp_ignore_cert;
+    rdp.disable_nla = input.rdp_disable_nla;
+    rdp.keyboard_layout = input.rdp_keyboard_layout;
+    rdp.view_only = input.view_only;
+    // Sound left on the server, which the form does not offer, stays as it was.
+    if input.rdp_audio != (rdp.effective_audio_mode() == RdpAudioMode::Local) {
+        rdp.set_audio_mode(if input.rdp_audio {
+            RdpAudioMode::Local
+        } else {
+            RdpAudioMode::None
+        });
+    }
+    rdp.shared_folders = shared_folders(&input.rdp_shared_folders)?;
+    Ok(())
+}
+
+/// Checks the forwarded ports of the form. An unchanged one is kept even if it is odd.
+fn port_forwards(
+    input: &[PortForwardDto],
+    current: &[PortForward],
+) -> Result<Vec<PortForward>, String> {
+    let mut forwards = Vec::with_capacity(input.len());
+    for dto in input {
+        if let Some(same) = current.iter().find(|f| PortForwardDto::from(*f) == *dto) {
+            forwards.push(same.clone());
+            continue;
+        }
+        if dto.local_port == 0 {
+            return Err("Enter the port to listen on".to_string());
+        }
+        let dynamic = dto.direction == PortForwardDirection::Dynamic;
+        let host = dto.remote_host.trim();
+        if !dynamic && (host.is_empty() || dto.remote_port == 0) {
+            return Err(format!(
+                "Enter the destination of the forwarded port {}",
+                dto.local_port
+            ));
+        }
+        if host.contains(|c: char| c.is_whitespace() || c.is_control()) {
+            return Err("Host cannot contain spaces".to_string());
+        }
+        // `ssh` separates the parts with colons.
+        let host = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        };
+        forwards.push(PortForward {
+            direction: dto.direction.clone(),
+            local_port: dto.local_port,
+            remote_host: if dynamic { String::new() } else { host },
+            remote_port: if dynamic { 0 } else { dto.remote_port },
+        });
+    }
+    Ok(forwards)
 }
 
 /// Command macro entry DTO.
@@ -156,6 +301,13 @@ pub(crate) struct ConnectionDetailDto {
     pub(crate) ssh_mptcp: bool,
     #[serde(default)]
     pub(crate) ssh_startup_command: Option<String>,
+    #[serde(default)]
+    pub(crate) ssh_port_forwards: Vec<PortForwardDto>,
+    /// Plays the sound of the remote computer here.
+    #[serde(default)]
+    pub(crate) rdp_audio: bool,
+    #[serde(default)]
+    pub(crate) rdp_shared_folders: Vec<SharedFolderDto>,
     #[serde(default)]
     pub(crate) rdp_ignore_cert: bool,
     #[serde(default)]
@@ -426,13 +578,7 @@ pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
         .automation
         .expect_rules
         .iter()
-        .map(|r| ExpectRuleDto {
-            id: r.id.to_string(),
-            pattern: r.pattern.clone(),
-            response: r.response.clone(),
-            priority: r.priority,
-            enabled: r.enabled,
-        })
+        .map(ExpectRuleDto::from)
         .collect();
 
     let command_macros = conn
@@ -514,11 +660,26 @@ pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
         ssh_verbose: ssh.is_some_and(|s| s.verbose),
         ssh_mptcp: ssh.is_some_and(|s| s.mptcp),
         ssh_startup_command: ssh.and_then(|s| s.startup_command.clone()),
+        ssh_port_forwards: ssh.map_or_else(Vec::new, |s| {
+            s.port_forwards.iter().map(PortForwardDto::from).collect()
+        }),
         rdp_ignore_cert,
         rdp_disable_nla,
         rdp_keyboard_layout: match &conn.protocol_config {
             ProtocolConfig::Rdp(rdp) => rdp.keyboard_layout,
             _ => None,
+        },
+        rdp_audio: matches!(
+            &conn.protocol_config,
+            ProtocolConfig::Rdp(rdp) if rdp.effective_audio_mode() == RdpAudioMode::Local
+        ),
+        rdp_shared_folders: match &conn.protocol_config {
+            ProtocolConfig::Rdp(rdp) => rdp
+                .shared_folders
+                .iter()
+                .map(SharedFolderDto::from)
+                .collect(),
+            _ => Vec::new(),
         },
         view_only,
         vnc_scaling,
@@ -713,18 +874,17 @@ fn apply_ssh_fields(cfg: &mut SshConfig, input: &ConnectionDetailDto) -> Result<
     cfg.verbose = input.ssh_verbose;
     cfg.mptcp = input.ssh_mptcp;
     apply_text(&mut cfg.startup_command, input.ssh_startup_command.as_ref());
+    cfg.port_forwards = port_forwards(&input.ssh_port_forwards, &cfg.port_forwards)?;
     Ok(())
 }
 
 fn build_detail_protocol_config(input: &ConnectionDetailDto) -> Result<ProtocolConfig, String> {
     match input.protocol.trim().to_ascii_lowercase().as_str() {
-        "rdp" => Ok(ProtocolConfig::Rdp(RdpConfig {
-            ignore_certificate: input.rdp_ignore_cert,
-            disable_nla: input.rdp_disable_nla,
-            keyboard_layout: input.rdp_keyboard_layout,
-            view_only: input.view_only,
-            ..RdpConfig::default()
-        })),
+        "rdp" => {
+            let mut rdp = RdpConfig::default();
+            apply_rdp_fields(&mut rdp, input)?;
+            Ok(ProtocolConfig::Rdp(rdp))
+        }
         "vnc" => Ok(ProtocolConfig::Vnc(VncConfig {
             view_only: input.view_only,
             scaling: input.vnc_scaling,
@@ -836,7 +996,7 @@ fn apply_vars_and_logging(conn: &mut Connection, input: &ConnectionDetailDto) {
     conn.log_config = (conn.log_config.is_some() || !untouched).then_some(log);
 }
 
-fn apply_automation(conn: &mut Connection, input: &ConnectionDetailDto) {
+fn apply_automation(conn: &mut Connection, input: &ConnectionDetailDto) -> Result<(), String> {
     apply_text(
         &mut conn.automation.username_prompt,
         input.auto_username_prompt.as_ref(),
@@ -864,9 +1024,12 @@ fn apply_automation(conn: &mut Connection, input: &ConnectionDetailDto) {
             rule.response.clone_from(&r.response);
             rule.priority = r.priority;
             rule.enabled = r.enabled;
-            rule
+            rule.one_shot = r.one_shot;
+            rule.validate_pattern()
+                .map_err(|e| format!("Automatic reply '{}': {e}", r.pattern))?;
+            Ok(rule)
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     conn.automation.auto_scripts = input
         .auto_scripts
         .iter()
@@ -905,6 +1068,7 @@ fn apply_automation(conn: &mut Connection, input: &ConnectionDetailDto) {
             enabled: input.output_filter_enabled,
         }
     });
+    Ok(())
 }
 
 /// Applies the command from the form, keeping the conditions, time limit and failure handling of
@@ -958,7 +1122,7 @@ fn apply_automation_and_advanced(
     input: &ConnectionDetailDto,
 ) -> Result<(), String> {
     apply_vars_and_logging(conn, input);
-    apply_automation(conn, input);
+    apply_automation(conn, input)?;
 
     let bg = non_empty(input.theme_bg.clone());
     let fg = non_empty(input.theme_fg.clone());
@@ -1094,12 +1258,7 @@ fn update_existing_protocol_config(
 ) -> Result<(), String> {
     match proto_cfg {
         ProtocolConfig::Ssh(cfg) | ProtocolConfig::Sftp(cfg) => apply_ssh_fields(cfg, input)?,
-        ProtocolConfig::Rdp(rdp) => {
-            rdp.ignore_certificate = input.rdp_ignore_cert;
-            rdp.disable_nla = input.rdp_disable_nla;
-            rdp.keyboard_layout = input.rdp_keyboard_layout;
-            rdp.view_only = input.view_only;
-        }
+        ProtocolConfig::Rdp(rdp) => apply_rdp_fields(rdp, input)?,
         ProtocolConfig::Vnc(vnc) => {
             vnc.view_only = input.view_only;
             vnc.scaling = input.vnc_scaling;

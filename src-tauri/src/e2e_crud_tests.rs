@@ -7,13 +7,16 @@ use std::fs;
 use std::path::PathBuf;
 
 use rustconn_core::config::ConfigManager;
-use rustconn_core::models::{ConnectionGroup, ConnectionHistoryEntry, ProtocolConfig};
+use rustconn_core::models::{
+    ConnectionGroup, ConnectionHistoryEntry, PortForwardDirection, ProtocolConfig,
+};
 use rustconn_core::sync::SyncMode;
 use uuid::Uuid;
 
 use crate::conn_detail::{
     CommandMacroDto, ConnectionDetailDto, CustomPropDto, ExpectRuleDto, LocalVarDto,
-    get_connection_detail_with_cm, save_connection_copy_with_cm, save_connection_detail_with_cm,
+    PortForwardDto, get_connection_detail_with_cm, save_connection_copy_with_cm,
+    save_connection_detail_with_cm,
 };
 use crate::extras::{
     HighlightRuleDto, SaveSnippetInput, clear_history_with_cm, delete_snippet_with_cm,
@@ -100,6 +103,22 @@ fn sample_full_ssh_detail(name: &str, host: &str, group_id: Option<String>) -> C
         ssh_verbose: false,
         ssh_mptcp: false,
         ssh_startup_command: Some("tmux attach || tmux".to_string()),
+        rdp_audio: false,
+        rdp_shared_folders: Vec::new(),
+        ssh_port_forwards: vec![
+            PortForwardDto {
+                direction: PortForwardDirection::Local,
+                local_port: 8080,
+                remote_host: "::1".to_string(),
+                remote_port: 80,
+            },
+            PortForwardDto {
+                direction: PortForwardDirection::Dynamic,
+                local_port: 1080,
+                remote_host: "ignored".to_string(),
+                remote_port: 1,
+            },
+        ],
         rdp_ignore_cert: false,
         rdp_disable_nla: false,
         rdp_keyboard_layout: None,
@@ -135,6 +154,7 @@ fn sample_full_ssh_detail(name: &str, host: &str, group_id: Option<String>) -> C
             response: "uptime\n".to_string(),
             priority: 10,
             enabled: true,
+            one_shot: false,
         }],
         auto_scripts: vec!["df -h".to_string()],
         command_macros: vec![CommandMacroDto {
@@ -207,6 +227,11 @@ fn connection_detail_six_section_crud_roundtrip() {
     assert!(loaded.log_enabled);
     assert_eq!(loaded.log_max_size_mb, 25);
     assert_eq!(loaded.expect_rules.len(), 1);
+    assert!(!loaded.expect_rules[0].one_shot);
+    let forwards = &loaded.ssh_port_forwards;
+    assert_eq!(forwards.len(), 2);
+    assert_eq!(forwards[0].remote_host, "[::1]", "as `ssh` wants it");
+    assert_eq!((forwards[1].local_port, forwards[1].remote_port), (1080, 0));
     assert_eq!(loaded.auto_scripts, vec!["df -h"]);
     assert_eq!(loaded.command_macros.len(), 1);
     assert_eq!(loaded.pre_connect_command.as_deref(), Some("echo pre"));

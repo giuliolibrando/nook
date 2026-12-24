@@ -15,6 +15,8 @@
   import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
   import ClusterSection from "./connection/ClusterSection.svelte";
   import IconField from "./connection/IconField.svelte";
+  import PortForwards from "./connection/PortForwards.svelte";
+  import SharedFolders from "./connection/SharedFolders.svelte";
   import WizardShell, { type TestResult } from "./connection/WizardShell.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
   import ToggleSwitch from "./settings/ToggleSwitch.svelte";
@@ -1475,6 +1477,10 @@
               <input type="checkbox" class="cm-check" bind:checked={draft.ssh_mptcp} />
             </label>
           </div>
+
+          {#if draft.protocol === "ssh"}
+            <PortForwards bind:draft />
+          {/if}
         {:else if draft.protocol === "rdp" || draft.protocol === "vnc"}
           <div class="cm-card">
             <div class="cm-card-title">{tr("{label} Options", { label: currentProtoInfo.label })}</div>
@@ -1536,7 +1542,21 @@
               </div>
               <ToggleSwitch bind:checked={draft.view_only} />
             </div>
+
+            {#if draft.protocol === "rdp"}
+              <div class="cm-row">
+                <div class="cm-meta">
+                  <strong>{tr("Play Sound")}</strong>
+                  <span>{tr("Hear the remote computer on this one")}</span>
+                </div>
+                <ToggleSwitch bind:checked={draft.rdp_audio} ariaLabel={tr("Play Sound")} />
+              </div>
+            {/if}
           </div>
+
+          {#if draft.protocol === "rdp"}
+            <SharedFolders bind:draft />
+          {/if}
         {:else}
           <div class="cm-card">
             <div class="cm-card-title">{tr("{label} Options", { label: currentProtoInfo.label })}</div>

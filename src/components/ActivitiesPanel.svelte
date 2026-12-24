@@ -18,17 +18,21 @@
     return () => clearInterval(timer);
   });
 
+  /** A tab that only runs a proxy, unlike a terminal that also forwards ports. */
   function isTunnelTab(t: AppTab): boolean {
-    if (t.kind !== "terminal") return false;
-    const preview = t.commandPreview ?? "";
-    return (
-      t.title.startsWith("Tunnel :") ||
-      /\s-[DLR]\s/.test(preview)
-    );
+    return t.kind === "terminal" && t.title.startsWith("Tunnel :");
+  }
+
+  /** The ports that a terminal forwards, such as `-L 8080:db:80`. */
+  function forwardsOf(t: AppTab): string[] {
+    if (t.kind !== "terminal" || !/^(mptcpize run )?ssh\s/.test(t.commandPreview ?? "")) return [];
+    return (t.commandPreview ?? "").match(/(?<=\s)-[DLR] \S+/g) ?? [];
   }
 
   const activeTunnels = $derived(
-    store.sessionTabs().filter((t) => isTunnelTab(t) && t.status !== "exited"),
+    store
+      .sessionTabs()
+      .filter((t) => t.status !== "exited" && (isTunnelTab(t) || forwardsOf(t).length > 0)),
   );
 
   const liveSessions = $derived(
@@ -242,7 +246,7 @@
                   </svg>
                   <div class="row-text">
                     <span class="row-name">{tab.title}</span>
-                    <span class="row-sub">{#each rich("SSH Tunnel · <1>Active</1>") as part}{#if part.tag === 1}<strong class="ok-txt">{part.text}</strong>{:else}{part.text}{/if}{/each}</span>
+                    <span class="row-sub" title={forwardsOf(tab).join("\n")}>{#if isTunnelTab(tab)}{#each rich("SSH Tunnel · <1>Active</1>") as part}{#if part.tag === 1}<strong class="ok-txt">{part.text}</strong>{:else}{part.text}{/if}{/each}{:else}{forwardsOf(tab).join(" · ")}{/if}</span>
                   </div>
                 </button>
                 <div class="card-actions">
@@ -253,12 +257,14 @@
                   >
                     ×
                   </button>
-                  <button
-                    class="stop-sq"
-                    title={tr("Stop tunnel")}
-                    aria-label={tr("Stop {title}", { title: tab.title })}
-                    onclick={() => void store.closeTab(tab.id)}
-                  ></button>
+                  {#if isTunnelTab(tab)}
+                    <button
+                      class="stop-sq"
+                      title={tr("Stop tunnel")}
+                      aria-label={tr("Stop {title}", { title: tab.title })}
+                      onclick={() => void store.closeTab(tab.id)}
+                    ></button>
+                  {/if}
                 </div>
               </div>
             {/each}

@@ -450,6 +450,26 @@ export interface ExpectRuleDto {
   response: string;
   priority: number;
   enabled: boolean;
+  /** Answers only the first time in a session. */
+  one_shot: boolean;
+}
+
+export interface ReplyTemplateDto {
+  id: string;
+  rules: ExpectRuleDto[];
+}
+
+export interface PortForwardDto {
+  direction: "local" | "remote" | "dynamic";
+  local_port: number;
+  remote_host: string;
+  remote_port: number;
+}
+
+export interface SharedFolderDto {
+  path: string;
+  /** The name of the drive in the session. */
+  name: string;
 }
 
 export interface CommandMacroDto {
@@ -492,6 +512,9 @@ export interface ConnectionDetailDto {
   ssh_verbose: boolean;
   ssh_mptcp: boolean;
   ssh_startup_command: string | null;
+  ssh_port_forwards: PortForwardDto[];
+  rdp_audio: boolean;
+  rdp_shared_folders: SharedFolderDto[];
   rdp_ignore_cert: boolean;
   rdp_disable_nla: boolean;
   /** Windows keyboard layout id; `null` means US English. */
@@ -919,7 +942,9 @@ export type DesktopEvent =
       old_fingerprint: string;
     }
   | { type: "error"; message: string }
-  | { type: "disconnected"; reason: string | null };
+  | { type: "disconnected"; reason: string | null }
+  | { type: "audio_volume"; left: number; right: number }
+  | { type: "shared_folder_rejected"; name: string };
 
 export interface DesktopTabConfig {
   connectionId: string | null;

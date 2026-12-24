@@ -19,6 +19,7 @@ use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::auto_reply::{AutoReplies, Reply};
 use crate::session_record::SessionRecord;
 
 /// Optional session log destination attached to a spawned PTY session.
@@ -478,6 +479,8 @@ pub(crate) struct PtyCommand {
     pub(crate) secret_env: Vec<Zeroizing<String>>,
     /// Temporary secret files, removed as soon as they are no longer needed.
     pub(crate) cleanup_paths: Vec<PathBuf>,
+    /// Answers the prompts of the session.
+    pub(crate) replies: Option<AutoReplies>,
     pub(crate) log: Option<PtyLogConfig>,
     pub(crate) record: SessionRecord,
     pub(crate) login: LoginCheck,
@@ -603,7 +606,10 @@ struct PtySession {
     output_buffer: Arc<Mutex<String>>,
     stream_state: Arc<Mutex<PtyStreamState>>,
     share: Option<SharedSessionMeta>,
+    replies: Option<SharedReplies>,
 }
+
+type SharedReplies = Arc<Mutex<AutoReplies>>;
 
 /// Incrementally decodes UTF-8 bytes across arbitrary chunk boundaries, holding back any
 /// trailing incomplete multi-byte UTF-8 sequence in `carry` until the next chunk arrives.
@@ -671,6 +677,7 @@ fn spawn_pty_reader_thread(
     log_config: Option<PtyLogConfig>,
     output_buffer: Arc<Mutex<String>>,
     stream_state: Arc<Mutex<PtyStreamState>>,
+    replies: Option<(PtyManager, SharedReplies)>,
 ) -> Result<(), String> {
     let mut log_writer = log_config.as_ref().and_then(SessionLog::open);
     let log_strip_ansi = log_config.as_ref().is_some_and(|c| c.strip_ansi);
@@ -691,6 +698,12 @@ fn spawn_pty_reader_thread(
                         }
                         let decoded = decode_utf8_streaming(&mut utf8_carry, &stripped);
                         append_shared_text(&output_buffer, &decoded);
+                        if let Some((manager, replies)) = &replies {
+                            let found = replies.lock().map(|mut r| r.feed(&decoded));
+                            for reply in found.unwrap_or_default() {
+                                manager.type_reply(&session_id, reply);
+                            }
+                        }
                         let encoded = BASE64.encode(&buf[..n]);
                         let to_emit = stream_state
                             .lock()
@@ -864,10 +877,12 @@ impl PtyManager {
             env: extra_env,
             secret_env,
             cleanup_paths,
+            replies,
             log: log_config,
             record,
             login,
         } = command;
+        let replies = replies.map(|r| Arc::new(Mutex::new(r)));
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -952,6 +967,7 @@ impl PtyManager {
                     output_buffer: Arc::clone(&output_buffer),
                     stream_state: Arc::clone(&stream_state),
                     share: None,
+                    replies: replies.clone(),
                 },
             );
         }
@@ -972,6 +988,7 @@ impl PtyManager {
             log_config,
             output_buffer,
             stream_state,
+            replies.map(|replies| (self.clone(), replies)),
         )?;
         if login == LoginCheck::None {
             record.mark_ready();
@@ -1014,11 +1031,42 @@ impl PtyManager {
     }
 
     fn mark_ready(&self, session_id: &str) -> bool {
-        self.sessions
-            .lock()
-            .ok()
-            .and_then(|guard| guard.get(session_id).map(|s| s.record.clone()))
-            .is_some_and(|record| record.mark_ready())
+        let session = self.sessions.lock().ok().and_then(|guard| {
+            guard
+                .get(session_id)
+                .map(|s| (s.record.clone(), s.replies.clone()))
+        });
+        let Some((record, replies)) = session else {
+            return false;
+        };
+        let ready = record.mark_ready();
+        if ready && let Some(reply) = replies.and_then(|r| r.lock().ok()?.arm()) {
+            self.type_reply(session_id, reply);
+        }
+        ready
+    }
+
+    /// Types an automatic reply, after its delay.
+    fn type_reply(&self, session_id: &str, reply: Reply) {
+        if reply.delay.is_zero() {
+            if let Err(err) = self.write(session_id, &reply.text) {
+                tracing::debug!(%err, "An automatic reply was not sent");
+            }
+            return;
+        }
+        let manager = self.clone();
+        let session_id = session_id.to_string();
+        let started = std::thread::Builder::new()
+            .name("nook-auto-reply".to_string())
+            .spawn(move || {
+                std::thread::sleep(reply.delay);
+                if let Err(err) = manager.write(&session_id, &reply.text) {
+                    tracing::debug!(%err, "An automatic reply was not sent");
+                }
+            });
+        if let Err(err) = started {
+            tracing::warn!(%err, "An automatic reply was not sent");
+        }
     }
 
     /// Whether the terminal is in raw mode and what it last showed, or `None` once the session is

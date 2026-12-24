@@ -22,7 +22,7 @@
             t.kind === "terminal" &&
             t.connectionId === conn.id &&
             t.status !== "exited" &&
-            (t.title.startsWith("Tunnel :") || /\s-D\s/.test(t.commandPreview ?? "")),
+            t.title.startsWith("Tunnel :"),
         ) ?? null)
       : null,
   );

@@ -4,6 +4,7 @@ import type {
   ClusterDto,
   ClusterProbeDto,
   ContainerDto,
+  ReplyTemplateDto,
   SavedFolderDto,
   BackupArchiveResultDto,
   RestoreArchiveResultDto,
@@ -1114,6 +1115,9 @@ export function createEmptyConnectionDetail(
     ssh_verbose: false,
     ssh_mptcp: false,
     ssh_startup_command: null,
+    ssh_port_forwards: [],
+    rdp_audio: false,
+    rdp_shared_folders: [],
     rdp_ignore_cert: false,
     rdp_disable_nla: false,
     rdp_keyboard_layout: null,
@@ -1247,6 +1251,12 @@ export async function saveTerminalScreenshot(
   pngBase64: string,
 ): Promise<string> {
   return invoke<string>("save_terminal_screenshot_cmd", { filename, pngBase64 });
+}
+
+/** The ready-made automatic replies for a protocol. */
+export async function listReplyTemplates(protocol: string): Promise<ReplyTemplateDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<ReplyTemplateDto[]>("list_reply_templates_cmd", { protocol });
 }
 
 export async function pickDirectory(title: string): Promise<string | null> {

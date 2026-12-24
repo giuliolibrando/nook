@@ -1,17 +1,21 @@
 <script lang="ts">
   import { rich, tr } from "../../lib/i18n.svelte";
   import type { ConnectionDetailDto } from "../../lib/types";
+  import AutoReplies from "./AutoReplies.svelte";
 
   interface Props {
     draft: ConnectionDetailDto;
   }
 
   let { draft = $bindable() }: Props = $props();
+
+  /** Those that open a terminal. */
+  const hasTerminal = $derived(!["sftp", "rdp", "vnc", "spice", "web"].includes(draft.protocol));
 </script>
 
 <div class="cm-sec-head">
   <h4>{tr("Automation")}</h4>
-  <p>{tr("Shell hooks executed before connecting and after disconnecting")}</p>
+  <p>{tr("Tasks around a session, and replies to its prompts")}</p>
 </div>
 
 <div class="cm-card">
@@ -44,6 +48,10 @@
     />
   </label>
 </div>
+
+{#if hasTerminal}
+  <AutoReplies bind:draft />
+{/if}
 
 <style>
   .hook-fld {
