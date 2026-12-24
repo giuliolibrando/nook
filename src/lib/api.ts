@@ -582,8 +582,13 @@ export async function sftpDeleteLocal(path: string): Promise<void> {
   return invoke<void>("sftp_delete_local_cmd", { path });
 }
 
-export async function sftpRenameLocal(oldPath: string, newPath: string): Promise<void> {
-  return invoke<void>("sftp_rename_local_cmd", { oldPath, newPath });
+/** Resolves to `false`, having done nothing, when a file has that name and `overwrite` is not set. */
+export async function sftpRenameLocal(
+  oldPath: string,
+  newPath: string,
+  overwrite: boolean,
+): Promise<boolean> {
+  return invoke<boolean>("sftp_rename_local_cmd", { oldPath, newPath, overwrite });
 }
 
 export async function sftpListRemote(
@@ -593,13 +598,17 @@ export async function sftpListRemote(
   return invoke<DirListingDto>("sftp_list_remote_cmd", { ...browser, path });
 }
 
-/** Copies files and folders into `destDir` on the other side, reporting progress. */
+/**
+ * Copies files and folders into `destDir` on the other side, reporting progress. Without
+ * `overwrite`, nothing is copied when something is already there, and the result says what.
+ */
 export async function sftpTransfer(
   browser: SftpBrowserRef,
   transferId: string,
   direction: SftpDirection,
   items: SftpItem[],
   destDir: string,
+  overwrite: boolean,
   onProgress: (progress: SftpTransferProgressDto) => void,
 ): Promise<SftpTransferResultDto> {
   return invoke<SftpTransferResultDto>("sftp_transfer_cmd", {
@@ -608,6 +617,7 @@ export async function sftpTransfer(
     direction,
     items,
     destDir,
+    overwrite,
     onProgress: new Channel<SftpTransferProgressDto>(onProgress),
   });
 }
@@ -633,12 +643,14 @@ export async function sftpDeleteRemote(
   return invoke<void>("sftp_delete_remote_cmd", { ...browser, items });
 }
 
+/** As `sftpRenameLocal`, on the server. */
 export async function sftpRenameRemote(
   browser: SftpBrowserRef,
   oldPath: string,
   newPath: string,
-): Promise<void> {
-  return invoke<void>("sftp_rename_remote_cmd", { ...browser, oldPath, newPath });
+  overwrite: boolean,
+): Promise<boolean> {
+  return invoke<boolean>("sftp_rename_remote_cmd", { ...browser, oldPath, newPath, overwrite });
 }
 
 export async function sftpReadLocalFile(path: string): Promise<string> {

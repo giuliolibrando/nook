@@ -61,6 +61,9 @@ pub(crate) struct TransferResultDto {
     /// Links and special files inside the folders, which are not copied.
     pub(crate) skipped: usize,
     pub(crate) cancelled: bool,
+    /// What is already at the destination. Unless empty, nothing was copied: the user has to agree
+    /// to overwrite first.
+    pub(crate) conflicts: Vec<String>,
 }
 
 /// One file to copy.
@@ -86,6 +89,8 @@ struct Plan {
     folders: Vec<NewFolder>,
     steps: Vec<Step>,
     skipped: usize,
+    /// The files to replace, and the selected folders that would be merged into another.
+    conflicts: Vec<String>,
 }
 
 fn part_name() -> String {
@@ -183,8 +188,20 @@ async fn plan_download(
     items: &[TransferItem],
     local_dir: &Path,
 ) -> Result<Plan, String> {
-    let mut plan = Plan::default();
+    let mut plan = Plan {
+        conflicts: items
+            .iter()
+            .filter(|item| item.is_dir)
+            .map(|item| local_dir.join(base_name(&item.path)))
+            .filter(|dest| dest.exists())
+            .map(|dest| dest.display().to_string())
+            .collect(),
+        ..Plan::default()
+    };
     let mut add = |source: String, dest: PathBuf, size: u64| {
+        if std::fs::symlink_metadata(&dest).is_ok() {
+            plan.conflicts.push(dest.display().to_string());
+        }
         // A link is followed, as `sftp` does, and stays a link.
         let dest = std::fs::canonicalize(&dest).unwrap_or(dest);
         if dest.is_dir() {
@@ -338,7 +355,11 @@ async fn plan_upload(
         ..Plan::default()
     };
     for folder in local.folders {
-        if !existing.contains_key(&folder.dest) {
+        if existing.contains_key(&folder.dest) {
+            if folder.depth == 0 {
+                plan.conflicts.push(folder.dest);
+            }
+        } else {
             plan.folders.push(NewFolder {
                 path: folder.dest,
                 mode: folder_mode(folder.mode),
@@ -355,7 +376,10 @@ async fn plan_upload(
             Some(entry) if entry.is_dir => {
                 return Err(format!("\"{dest}\" is already a folder on the server"));
             }
-            Some(entry) => octal_of(&entry.permissions).map(|mode| format!("{mode:04o}")),
+            Some(entry) => {
+                plan.conflicts.push(dest.clone());
+                octal_of(&entry.permissions).map(|mode| format!("{mode:04o}"))
+            }
             None => None,
         };
         let parent = dest.rsplit_once('/').map_or("/", |(parent, _)| parent);
@@ -517,7 +541,12 @@ impl<F: FnMut(TransferProgressDto)> Tracker<'_, F> {
 
 /// Copies the selected files and folders into `dest_dir`, reporting progress as it goes.
 ///
-/// A cancelled transfer is not an error: the files copied until then stay.
+/// A cancelled transfer is not an error: the files copied until then stay. Without `overwrite`,
+/// nothing is copied when something is already there, and the result says what.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a field of the request the frontend sends"
+)]
 pub(crate) async fn transfer(
     session: &SftpSession,
     vault: &VaultState,
@@ -525,6 +554,7 @@ pub(crate) async fn transfer(
     direction: Direction,
     items: Vec<TransferItem>,
     dest_dir: &str,
+    overwrite: bool,
     report: impl FnMut(TransferProgressDto) + Send,
 ) -> Result<TransferResultDto, String> {
     let guard = session.start_transfer(transfer_id);
@@ -540,6 +570,9 @@ pub(crate) async fn transfer(
         };
         // Built here to find a name that cannot be copied before anything is.
         script(direction, &plan.steps)?;
+        if !overwrite && !plan.conflicts.is_empty() {
+            return Ok(plan);
+        }
         create_folders(session, vault, direction, &plan.folders).await?;
         Ok::<_, String>(plan)
     };
@@ -550,8 +583,18 @@ pub(crate) async fn transfer(
             files_total: 0,
             skipped: 0,
             cancelled: true,
+            conflicts: Vec::new(),
         }),
     };
+    if !overwrite && !plan.conflicts.is_empty() {
+        return Ok(TransferResultDto {
+            files_done: 0,
+            files_total: plan.steps.len(),
+            skipped: plan.skipped,
+            cancelled: false,
+            conflicts: plan.conflicts,
+        });
+    }
 
     let mut tracker = Tracker {
         direction,
@@ -573,6 +616,7 @@ pub(crate) async fn transfer(
         files_total: plan.steps.len(),
         skipped: plan.skipped,
         cancelled: true,
+        conflicts: Vec::new(),
     };
     let error = match (failure, outcome) {
         (Some(error), _) | (None, Err(ScriptError::Failed(error))) => error,
@@ -766,6 +810,16 @@ mod tests {
             names: &[&str],
             report: impl FnMut(TransferProgressDto) + Send,
         ) -> Result<TransferResultDto, String> {
+            self.run_with(direction, names, true, report).await
+        }
+
+        async fn run_with(
+            &self,
+            direction: Direction,
+            names: &[&str],
+            overwrite: bool,
+            report: impl FnMut(TransferProgressDto) + Send,
+        ) -> Result<TransferResultDto, String> {
             let (from, to) = match direction {
                 Direction::Upload => (&self.local, &self.remote),
                 Direction::Download => (&self.remote, &self.local),
@@ -777,6 +831,7 @@ mod tests {
                 direction,
                 names.iter().map(|name| item(&from.join(name))).collect(),
                 to.to_str().expect("text"),
+                overwrite,
                 report,
             )
             .await
@@ -843,6 +898,69 @@ mod tests {
             let last = reports.last().expect("progress");
             assert_eq!((last.files_done, last.bytes_done), (4, 11));
             assert_eq!(last.bytes_total, 11);
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_is_replaced_until_the_user_agrees() {
+        for direction in BOTH {
+            let Some(f) = Fixture::new() else { return };
+            let (from, to) = match direction {
+                Direction::Upload => (&f.local, &f.remote),
+                Direction::Download => (&f.remote, &f.local),
+            };
+            for dir in [from, to] {
+                fs::create_dir_all(dir.join("dir/sub")).expect("dirs");
+            }
+            for name in ["a", "new", "dir/sub/deep", "dir/new"] {
+                fs::write(from.join(name), "new").expect("write");
+            }
+            for name in ["a", "dir/sub/deep"] {
+                fs::write(to.join(name), "old").expect("write");
+            }
+
+            let selected = ["a", "new", "dir"];
+            let asked = f.run_with(direction, &selected, false, |_| {}).await;
+            let mut asked = asked.expect("a question is not an error");
+            asked.conflicts.sort();
+            let there = ["a", "dir", "dir/sub/deep"].map(|n| to.join(n).display().to_string());
+            assert_eq!(asked.conflicts, there);
+            assert_eq!((asked.files_done, asked.files_total), (0, 4));
+            assert_eq!(names(to), ["a", "dir"]);
+            assert_eq!(names(&to.join("dir")), ["sub"]);
+            assert_eq!(fs::read(to.join("a")).expect("read"), b"old");
+
+            let agreed = f.run_with(direction, &selected, true, |_| {}).await;
+            assert_eq!(agreed.expect("transfer").files_done, 4);
+            for name in ["a", "new", "dir/sub/deep", "dir/new"] {
+                assert_eq!(fs::read(to.join(name)).expect("read"), b"new", "{name}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn renaming_on_the_server_replaces_a_file_only_when_told() {
+        // The second server cannot rename over an existing file.
+        for options in ["", "-P posix-rename"] {
+            let Some(f) = Fixture::with(None, options) else {
+                return;
+            };
+            let rename = async |from: &str, to: &str, overwrite: bool| {
+                let [from, to] = [from, to].map(|n| f.remote.join(n).display().to_string());
+                crate::sftp_browser::rename_remote(&f.session, &f.vault, &from, &to, overwrite)
+                    .await
+            };
+            fs::write(f.remote.join("a"), "a").expect("write");
+            fs::write(f.remote.join("b"), "b").expect("write");
+            fs::create_dir(f.remote.join("dir")).expect("dir");
+
+            assert_eq!(rename("a", "b", false).await, Ok(false));
+            assert_eq!(names(&f.remote), ["a", "b", "dir"]);
+            assert!(rename("a", "dir", true).await.is_err());
+            assert_eq!(rename("a", "b", true).await, Ok(true));
+            assert_eq!(fs::read(f.remote.join("b")).expect("read"), b"a");
+            assert_eq!(rename("b", "c", false).await, Ok(true));
+            assert_eq!(names(&f.remote), ["c", "dir"]);
         }
     }
 

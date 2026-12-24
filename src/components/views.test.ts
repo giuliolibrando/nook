@@ -50,6 +50,7 @@ const mockedApi = vi.hoisted(() => ({
     ],
   }),
   sftpTransfer: vi.fn(),
+  sftpRenameLocal: vi.fn().mockResolvedValue(true),
   sftpCancelTransfer: vi.fn().mockResolvedValue(true),
   sftpClose: vi.fn().mockResolvedValue(undefined),
   sftpDeleteRemote: vi.fn().mockResolvedValue(undefined),
@@ -145,6 +146,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     sftpListLocal: mockedApi.sftpListLocal,
     sftpListRemote: mockedApi.sftpListRemote,
     sftpTransfer: mockedApi.sftpTransfer,
+    sftpRenameLocal: mockedApi.sftpRenameLocal,
     sftpCancelTransfer: mockedApi.sftpCancelTransfer,
     sftpClose: mockedApi.sftpClose,
     sftpDeleteRemote: mockedApi.sftpDeleteRemote,
@@ -159,6 +161,7 @@ vi.mock("../lib/api", async (importOriginal) => {
 
 import App from "../App.svelte";
 import { createEmptyConnectionDetail } from "../lib/api";
+import { dialogs } from "../lib/dialogs.svelte";
 import { store } from "../lib/stores.svelte";
 import ActivityRail from "./ActivityRail.svelte";
 import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
@@ -195,6 +198,7 @@ beforeEach(() => {
     files_total: 1,
     skipped: 0,
     cancelled: false,
+    conflicts: [],
   });
   resetAll();
   if (typeof globalThis.ResizeObserver === "undefined") {
@@ -237,6 +241,7 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
         "upload",
         [{ path: "/tmp/local/report.txt", is_dir: false, size: 512 }],
         "/home/ops",
+        false,
         expect.any(Function),
       );
     });
@@ -291,7 +296,7 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     it("downloads a selection, shows its progress and cancels it", async () => {
       let report: (p: SftpTransferProgressDto) => void = () => {};
       let finish: (r: SftpTransferResultDto) => void = () => {};
-      mockedApi.sftpTransfer.mockImplementation((_browser, _id, _direction, _items, _dir, onProgress) => {
+      mockedApi.sftpTransfer.mockImplementation((_browser, _id, _direction, _items, _dir, _overwrite, onProgress) => {
         report = onProgress;
         return new Promise((resolve) => (finish = resolve));
       });
@@ -330,9 +335,59 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(mockedApi.sftpCancelTransfer).toHaveBeenCalledWith(transferId);
       expect(screen.getByText("Cancelling…")).toBeTruthy();
-      finish({ files_done: 1, files_total: 4, skipped: 0, cancelled: true });
+      finish({ files_done: 1, files_total: 4, skipped: 0, cancelled: true, conflicts: [] });
       await vi.waitFor(() => expect(screen.queryByText("Cancelling…")).toBeNull());
       expect(store.sftpTransferTabs).toEqual([]);
+    });
+
+    const chooseFromMenu = async (row: string, action: string) => {
+      await fireEvent.contextMenu(screen.getByText(row));
+      await fireEvent.click(screen.getByRole("menuitem", { name: action }));
+    };
+    const answerPrompt = async (value: string, button: string) => {
+      await fireEvent.input(document.querySelector("#sftp-prompt-input")!, { target: { value } });
+      await fireEvent.click(screen.getByRole("button", { name: button }));
+    };
+
+    it("asks before overwriting files in a folder that is not shown", async () => {
+      const conflict = {
+        files_done: 0,
+        files_total: 1,
+        skipped: 0,
+        cancelled: false,
+        conflicts: ["/tmp/other/a.txt"],
+      };
+      mockedApi.sftpTransfer.mockResolvedValueOnce(conflict).mockResolvedValueOnce(conflict);
+      await openBrowser();
+      const overwriteFlags = () => mockedApi.sftpTransfer.mock.calls.map((call) => call[5]);
+
+      await chooseFromMenu("a.txt", "Download to...");
+      await answerPrompt("/tmp/other", "Download");
+      await vi.waitFor(() => expect(dialogs.current?.options).toHaveProperty("detail", "/tmp/other/a.txt"));
+      dialogs.cancel();
+      await vi.waitFor(() => expect(screen.queryByText("Preparing…")).toBeNull());
+      expect(overwriteFlags()).toEqual([false]);
+
+      await chooseFromMenu("a.txt", "Download to...");
+      await answerPrompt("/tmp/other", "Download");
+      await vi.waitFor(() => expect(dialogs.current).toBeTruthy());
+      dialogs.accept();
+      await vi.waitFor(() => expect(overwriteFlags()).toEqual([false, false, true]));
+      expect(mockedApi.sftpTransfer.mock.calls[2][4]).toBe("/tmp/other");
+    });
+
+    it("asks before a rename replaces another file", async () => {
+      mockedApi.sftpRenameLocal.mockResolvedValueOnce(false);
+      await openBrowser();
+      await chooseFromMenu("report.txt", "Rename");
+      await answerPrompt("notes.txt", "Rename");
+      await vi.waitFor(() => expect(dialogs.current).toBeTruthy());
+      const [from, to] = ["/tmp/local/report.txt", "/tmp/local/notes.txt"];
+      expect(mockedApi.sftpRenameLocal.mock.calls).toEqual([[from, to, false]]);
+      dialogs.accept();
+      await vi.waitFor(() =>
+        expect(mockedApi.sftpRenameLocal).toHaveBeenLastCalledWith(from, to, true),
+      );
     });
 
     it("asks once before deleting a selection", async () => {

@@ -603,6 +603,8 @@ export interface SftpTransferResultDto {
   files_total: number;
   skipped: number;
   cancelled: boolean;
+  /** What is already at the destination. Unless empty, nothing was copied. */
+  conflicts: string[];
 }
 
 export interface WebTabConfig {

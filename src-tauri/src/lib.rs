@@ -1130,8 +1130,12 @@ fn sftp_delete_local_cmd(path: String) -> Result<(), String> {
 
 /// Renames a local file or directory.
 #[tauri::command]
-fn sftp_rename_local_cmd(old_path: String, new_path: String) -> Result<(), String> {
-    rename_local(&old_path, &new_path)
+fn sftp_rename_local_cmd(
+    old_path: String,
+    new_path: String,
+    overwrite: bool,
+) -> Result<bool, String> {
+    rename_local(&old_path, &new_path, overwrite)
 }
 
 /// Lists a remote directory over SFTP for the right pane.
@@ -1162,6 +1166,7 @@ async fn sftp_transfer_cmd(
     direction: Direction,
     items: Vec<TransferItem>,
     dest_dir: String,
+    overwrite: bool,
     on_progress: Channel<TransferProgressDto>,
 ) -> Result<TransferResultDto, String> {
     let session = sessions.get(&browser_id, &connection_id)?;
@@ -1175,6 +1180,7 @@ async fn sftp_transfer_cmd(
         direction,
         items,
         &dest_dir,
+        overwrite,
         report,
     )
     .await
@@ -1231,9 +1237,10 @@ async fn sftp_rename_remote_cmd(
     connection_id: String,
     old_path: String,
     new_path: String,
-) -> Result<(), String> {
+    overwrite: bool,
+) -> Result<bool, String> {
     let session = sessions.get(&browser_id, &connection_id)?;
-    rename_remote(&session, &vault, &old_path, &new_path).await
+    rename_remote(&session, &vault, &old_path, &new_path, overwrite).await
 }
 
 /// Reads a local UTF-8 text file for inline View / Edit.

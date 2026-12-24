@@ -4,7 +4,7 @@
 //! and `VaultState` (`SSH_ASKPASS`) over the system OpenSSH `sftp` client so it
 //! works uniformly on macOS, Linux, and Windows without extra native C libraries.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
@@ -133,11 +133,47 @@ pub(crate) fn delete_local(path: &str) -> Result<(), String> {
     }
 }
 
-/// Renames a local file or directory.
-pub(crate) fn rename_local(old_path: &str, new_path: &str) -> Result<(), String> {
+/// Renames a local file or directory. Returns `false`, having done nothing, when another file has
+/// that name and `overwrite` is not set.
+pub(crate) fn rename_local(
+    old_path: &str,
+    new_path: &str,
+    overwrite: bool,
+) -> Result<bool, String> {
     let from = expand_tilde_local(old_path.trim());
     let to = expand_tilde_local(new_path.trim());
-    std::fs::rename(&from, &to).map_err(|e| format!("Failed to rename: {e}"))
+    if let Ok(existing) = std::fs::symlink_metadata(&to)
+        && !is_same_entry(&from, &to)
+    {
+        if existing.is_dir() {
+            return Err(format!("\"{}\" is already a folder", to.display()));
+        }
+        if !overwrite {
+            return Ok(false);
+        }
+    }
+    std::fs::rename(&from, &to).map_err(|e| format!("Failed to rename: {e}"))?;
+    Ok(true)
+}
+
+/// Whether two names lead to the same entry of a folder, as names that differ only in case do on
+/// a disk that ignores it.
+fn is_same_entry(a: &Path, b: &Path) -> bool {
+    let (Some(name_a), Some(name_b)) = (a.file_name(), b.file_name()) else {
+        return false;
+    };
+    if a.parent() != b.parent()
+        || name_a.to_string_lossy().to_lowercase() != name_b.to_string_lossy().to_lowercase()
+    {
+        return false;
+    }
+    // On a disk that tells them apart, both names are in the folder.
+    name_a == name_b
+        || a.parent()
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+            .is_some_and(|mut entries| {
+                !entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == name_b))
+            })
 }
 
 /// Reads a UTF-8 local text file (up to 2 MiB) for inline View / Edit.
@@ -271,19 +307,49 @@ pub(crate) async fn mkdir_remote(
     Ok(())
 }
 
-/// Renames a remote file or directory via SFTP.
+/// Whether the server itself refused a `rename`, and the connection is not what failed.
+pub(crate) fn is_rename_refused(error: &str) -> bool {
+    // Before OpenSSH 9: `Couldn't rename file "a" to "b": Failure`.
+    error.contains("remote rename \"") || error.contains("Couldn't rename file \"")
+}
+
+/// Renames a remote file or directory via SFTP. Returns `false`, having done nothing, when another
+/// file has that name and `overwrite` is not set.
 pub(crate) async fn rename_remote(
     session: &SftpSession,
     vault: &VaultState,
     old_path: &str,
     new_path: &str,
-) -> Result<(), String> {
+    overwrite: bool,
+) -> Result<bool, String> {
+    let new_path = normalize_posix_path(new_path);
     let from = quote_sftp_arg(&normalize_posix_path(old_path))?;
-    let to = quote_sftp_arg(&normalize_posix_path(new_path))?;
-    session
-        .run_batch(vault, &format!("rename {from} {to}\n"))
+    let to = quote_sftp_arg(&new_path)?;
+    // Looked up first, because an OpenSSH server replaces the other file without a word.
+    let parent = posix_parent(&new_path).unwrap_or_else(|| "/".to_string());
+    let listing = session
+        .run_batch(vault, &format!("cd {}\nls -la\n", quote_sftp_arg(&parent)?))
         .await?;
-    Ok(())
+    let existing = parse_sftp_ls_output(&listing, &parent)
+        .into_iter()
+        .find(|entry| entry.path == new_path);
+    if let Some(existing) = &existing {
+        if existing.is_dir {
+            return Err(format!("\"{new_path}\" is already a folder on the server"));
+        }
+        if !overwrite {
+            return Ok(false);
+        }
+    }
+    let rename = format!("rename {from} {to}\n");
+    let mut renamed = session.run_batch(vault, &rename).await;
+    if existing.is_some() && renamed.as_ref().is_err_and(|e| is_rename_refused(e)) {
+        // Without the OpenSSH extension a server does not rename over an existing file.
+        renamed = session
+            .run_batch(vault, &format!("rm {to}\n{rename}"))
+            .await;
+    }
+    renamed.map(|_| true)
 }
 
 /// Reads a remote UTF-8 text file (up to 2 MiB) via SFTP into memory for inline View / Edit.
@@ -908,6 +974,34 @@ lrwxrwxrwx    1 root     root           11 Dec 20 12:00 current -> /srv/v2
         let listing = list_local_dir(Some(tmp.display().to_string())).expect("list temp");
         assert!(!listing.path.is_empty());
         assert!(Path::new(&listing.path).exists());
+    }
+
+    #[test]
+    fn a_local_rename_replaces_a_file_only_when_told() {
+        let dir = std::env::temp_dir().join(format!("nook-sftp-rename-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("folder")).expect("create");
+        let path = |name: &str| dir.join(name).display().to_string();
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).expect("read");
+        std::fs::write(dir.join("a"), "a").expect("write");
+        std::fs::write(dir.join("b"), "b").expect("write");
+
+        assert_eq!(rename_local(&path("a"), &path("b"), false), Ok(false));
+        assert_eq!((read("a"), read("b")), ("a".to_string(), "b".to_string()));
+        assert!(rename_local(&path("a"), &path("folder"), true).is_err());
+        assert_eq!(rename_local(&path("a"), &path("b"), true), Ok(true));
+        assert_eq!(read("b"), "a");
+
+        // Only the case changes, which is not a conflict on any disk.
+        for (from, to) in [("b", "B"), ("folder", "Folder")] {
+            assert_eq!(rename_local(&path(from), &path(to), false), Ok(true));
+        }
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .expect("list")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["B", "Folder"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
