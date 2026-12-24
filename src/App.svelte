@@ -39,6 +39,7 @@
   import { hasFiles } from "./lib/droppedFiles";
   import { SELECTED_CONNECTION_ACTIONS } from "./lib/shortcuts";
   import { store } from "./lib/stores.svelte";
+  import { onServerBrowserClosed } from "./lib/serverBrowser";
   import { onTabWindows, reportTabWindow } from "./lib/tabWindows";
   import type { AppTab } from "./lib/types";
 
@@ -418,6 +419,7 @@
             returned: (moved) => store.receiveTab(moved),
             closed: (label) => store.setTabWindow(label, null),
           })),
+          await onServerBrowserClosed((label) => void store.serverBrowserClosed(label)),
         );
         unlisteners.push(
           await appWindow.onCloseRequested((event) => {

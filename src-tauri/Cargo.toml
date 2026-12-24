@@ -40,6 +40,13 @@ tracing-subscriber = { workspace = true }
 # The version whose types `portable-pty` returns.
 nix = { version = "0.28", features = ["signal", "term"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# `unstable`: two web views in one window, for the bar and the page of `server_browser`.
+tauri = { version = "2", features = ["unstable"] }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 

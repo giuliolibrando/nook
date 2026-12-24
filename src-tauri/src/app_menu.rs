@@ -186,6 +186,10 @@ pub(crate) fn handle_event(app: &AppHandle, event: &MenuEvent) {
     if event.id().as_ref() == QUIT_ID {
         request_quit(app);
     } else if let Some((action, ..)) = FILE_ITEMS.iter().find(|(id, ..)| event.id() == id) {
+        #[cfg(target_os = "macos")]
+        if *action == "close-tab" && crate::server_browser::close_focused(app) {
+            return;
+        }
         // A window with moved tabs can close them; the rest is for the main one.
         let tab_window = tab_windows::focused(app);
         let target = match &tab_window {

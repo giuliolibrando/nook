@@ -755,6 +755,25 @@
             <span class="lbl">{tr("Set Up Key Authentication…")}</span>
           </button>
 
+          {#if store.platform === "macos"}
+            <button
+              type="button"
+              class="ctx-item"
+              disabled={!isSshLike}
+              onclick={() => {
+                const target = conn;
+                close();
+                void store.browseThrough(target);
+              }}
+            >
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+                <rect x="2" y="3" width="12" height="10" rx="1.6" />
+                <path d="M2 6.2h12M4.2 4.6h.01M6.2 4.6h.01" stroke-linecap="round" />
+              </svg>
+              <span class="lbl">{tr("Browse Through This Server")}</span>
+            </button>
+          {/if}
+
           {#if activeTunnelTab}
             <button
               type="button"

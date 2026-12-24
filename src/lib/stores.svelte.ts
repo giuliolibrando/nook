@@ -140,6 +140,12 @@ import {
 } from "./tabWindows";
 import { dialogs } from "./dialogs.svelte";
 import { isProxyTab } from "./protocol";
+import {
+  closeServerBrowser,
+  focusServerBrowser,
+  openServerBrowser,
+  setServerBrowserTunnel,
+} from "./serverBrowser";
 import { remoteScriptCommand } from "./remoteScript";
 import { pasted } from "./terminalInput";
 import {
@@ -2179,13 +2185,94 @@ class NookStore {
     toolKind: ConnectionToolKind,
     arg: string | null = null,
   ): Promise<boolean> {
-    if (!(await this.prepareConnection(conn, tr("connect to \"{name}\"", { name: conn.name })))) return false;
+    return (await this.openToolTab(conn, toolKind, arg)) !== null;
+  }
+
+  /** Runs a tool in a new tab, and returns the tab once the tool has started. */
+  private async openToolTab(
+    conn: ConnectionDto,
+    toolKind: ConnectionToolKind,
+    arg: string | null,
+  ): Promise<string | null> {
+    if (!(await this.prepareConnection(conn, tr("connect to \"{name}\"", { name: conn.name })))) return null;
     const toolArg = toolKind === "browser_tunnel" ? await this.freeSocksPort() : arg;
-    const { started } = await this.openTerminalTab(
+    const { tabId, started } = await this.openTerminalTab(
       { kind: "tool", connectionId: conn.id, toolKind, arg: toolArg },
       { title: conn.name, protocol: conn.protocol },
     );
-    return started;
+    return started ? tabId : null;
+  }
+
+  /** The windows that browse through a server, by connection, each with the tab of its proxy. */
+  private serverBrowsers = new Map<string, { label: string; tabId: string; ownsTab: boolean }>();
+  private openingBrowsers = new Set<string>();
+
+  /** Opens a window whose pages go through the server. Each server has one. */
+  async browseThrough(conn: ConnectionDto): Promise<void> {
+    if (this.openingBrowsers.has(conn.id)) return;
+    this.openingBrowsers.add(conn.id);
+    try {
+      const open = this.serverBrowsers.get(conn.id);
+      if (open) await focusServerBrowser(open.label);
+      else await this.openBrowserThrough(conn);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      this.openingBrowsers.delete(conn.id);
+    }
+  }
+
+  private async openBrowserThrough(conn: ConnectionDto): Promise<void> {
+    const running = this.sessionTabs().find(
+      (t) =>
+        t.connectionId === conn.id &&
+        isProxyTab(t) &&
+        (t.status === "connected" || t.status === "connecting"),
+    );
+    const tabId = running?.id ?? (await this.openToolTab(conn, "browser_tunnel", null));
+    // A failed login is explained in the tab.
+    const tab = tabId ? await this.whenConnected(tabId) : null;
+    if (tab?.launch?.kind !== "tool") return;
+    const ownsTab = !running;
+    let label: string;
+    try {
+      label = await openServerBrowser(conn.id, conn.name, tr("Cancel"), Number(tab.launch.arg));
+    } catch (err) {
+      if (ownsTab) await this.closeTab(tab.id, true);
+      throw err;
+    }
+    if (!this.findTab(tab.id)) {
+      // Closed meanwhile.
+      await closeServerBrowser(label);
+      return;
+    }
+    this.serverBrowsers.set(conn.id, { label, tabId: tab.id, ownsTab });
+  }
+
+  /** A window that browsed through a server is gone: so is the tunnel that was opened for it. */
+  async serverBrowserClosed(label: string): Promise<void> {
+    for (const [connectionId, browser] of this.serverBrowsers) {
+      if (browser.label !== label) continue;
+      this.serverBrowsers.delete(connectionId);
+      if (browser.ownsTab) await this.closeTab(browser.tabId, true);
+      return;
+    }
+  }
+
+  /** Tells the window that uses this tab whether its tunnel is up. */
+  private reportTunnel(tabId: string, status: AppTab["status"]): void {
+    for (const browser of this.serverBrowsers.values()) {
+      if (browser.tabId !== tabId) continue;
+      void setServerBrowserTunnel(browser.label, status === "connected").catch(() => undefined);
+    }
+  }
+
+  private closeBrowserOf(tabId: string): void {
+    for (const [connectionId, browser] of this.serverBrowsers) {
+      if (browser.tabId !== tabId) continue;
+      this.serverBrowsers.delete(connectionId);
+      void closeServerBrowser(browser.label).catch(() => undefined);
+    }
   }
 
   /** The first local port from 1080 on which nothing listens, so that every proxy has its own. */
@@ -2600,6 +2687,7 @@ class NookStore {
       };
     });
     if (patch.status && patch.status !== "connecting") this.settleWaiters(tabId);
+    if (patch.status) this.reportTunnel(tabId, patch.status);
   }
 
   private settleWaiters(tabId: string): void {
@@ -3793,6 +3881,7 @@ class NookStore {
 
   /** Ends what a tab runs and forgets what was kept for it. */
   private async endSession(tab: AppTab): Promise<void> {
+    this.closeBrowserOf(tab.id);
     this.cancelPendingLaunch(tab.id);
     this.settleWaiters(tab.id);
     if (tab.sessionId) {
