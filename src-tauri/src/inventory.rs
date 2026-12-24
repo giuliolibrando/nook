@@ -20,6 +20,7 @@ use rustconn_core::protocol::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::config_write::config_write_lock;
 use crate::vault::{parse_password_source, password_source_to_str};
 
 /// Lightweight group DTO sent to the frontend tree.
@@ -459,6 +460,7 @@ pub(crate) fn delete_connection_with_cm(
 ) -> Result<InventorySnapshot, String> {
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let _lock = config_write_lock();
     let mut connections = config_manager
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -559,6 +561,7 @@ pub(crate) fn update_group_with_cm(
         None => None,
     };
 
+    let _lock = config_write_lock();
     let mut groups = cm
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
@@ -602,6 +605,7 @@ pub(crate) fn delete_group_with_cm(
     group_id: &str,
 ) -> Result<InventorySnapshot, String> {
     let target_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
+    let _lock = config_write_lock();
     let mut groups = cm
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
@@ -656,6 +660,7 @@ pub(crate) fn move_connection_with_cm(
         None => None,
     };
 
+    let _lock = config_write_lock();
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -731,6 +736,7 @@ pub(crate) fn rename_connection_with_cm(
     }
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let _lock = config_write_lock();
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;

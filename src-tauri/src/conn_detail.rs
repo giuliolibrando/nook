@@ -993,6 +993,8 @@ pub(crate) fn preview_connection_detail(
         .map_err(|e| format!("Invalid group ID: {e}"))?;
     conn.protocol = build_detail_protocol_config(input)?.protocol_type();
     conn.password_source = parse_password_source(&input.password_source, &conn.password_source);
+    // May add a profile to the settings.
+    let _lock = crate::config_write::config_write_lock();
     (conn.secret_backend, conn.secret_backend_off) = resolve_saved_secret_backend(
         cm,
         conn.group_id,
