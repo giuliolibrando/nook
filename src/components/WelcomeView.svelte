@@ -352,7 +352,7 @@
   .hero-copy p {
     margin: 6px 0 0;
     font-size: 14.5px;
-    color: var(--text-secondary);
+    color: #a0a0aa; /* the banner is dark in every theme */
   }
 
   .actions-row {
