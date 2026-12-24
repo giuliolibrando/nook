@@ -30,6 +30,7 @@ mod settings_ext;
 mod sftp_browser;
 mod terminal_share_bridge;
 mod vault;
+mod web_probe;
 
 use config_migration::{LegacyDirs, migrate_legacy_rustconn_config};
 use conn_detail::{
@@ -1193,6 +1194,12 @@ fn open_external_url_cmd(url: String) -> Result<(), String> {
     open_external_url(&url)
 }
 
+/// Checks that a web page can be shown in an embedded frame.
+#[tauri::command]
+async fn probe_web_page_cmd(url: String) -> Result<(), String> {
+    web_probe::probe_web_page(&url).await
+}
+
 #[tauri::command]
 async fn check_app_update_cmd() -> Result<UpdateCheckDto, String> {
     check_for_updates().await
@@ -1804,6 +1811,7 @@ pub fn run() {
             sftp_open_remote_cmd,
             sftp_chmod_remote_cmd,
             open_external_url_cmd,
+            probe_web_page_cmd,
             check_app_update_cmd,
             save_terminal_screenshot_cmd,
             pick_directory_cmd,

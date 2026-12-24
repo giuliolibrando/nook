@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { openExternalUrl } from "../lib/api";
+  import { untrack } from "svelte";
+  import { openExternalUrl, probeWebPage } from "../lib/api";
   import { store } from "../lib/stores.svelte";
-  import type { AppTab } from "../lib/types";
+  import type { AppTab, SessionStatus } from "../lib/types";
 
   let {
     tab,
@@ -16,13 +17,37 @@
   let addressInput = $state("");
   let activeUrl = $state("");
   let frameKey = $state(0);
-  let showEmbedTip = $state(true);
+  let loadProblem = $state<string | null>(null);
+  let probeId = 0;
 
   $effect(() => {
     if (!activeUrl && initialUrl) {
       activeUrl = initialUrl;
       addressInput = initialUrl;
     }
+  });
+
+  // The frame does not say why a page stays blank, so the backend checks the same address.
+  $effect(() => {
+    const url = activeUrl;
+    void frameKey;
+    if (!url) return;
+    const id = ++probeId;
+    // Only the address starts a new check, not the tab updates made here.
+    const setStatus = (status: SessionStatus) =>
+      untrack(() => store.updateTabState(tab.id, { status }));
+    loadProblem = null;
+    setStatus("connecting");
+    probeWebPage(url).then(
+      () => {
+        if (id === probeId) setStatus("connected");
+      },
+      (err) => {
+        if (id !== probeId) return;
+        loadProblem = err instanceof Error ? err.message : String(err);
+        setStatus("exited");
+      },
+    );
   });
 
   function normalizeAddress(raw: string): string {
@@ -122,13 +147,10 @@
     </div>
   {/if}
 
-  {#if showEmbedTip}
-    <div class="embed-note">
-      <span>
-        Some web apps (or self-signed HTTPS consoles) block embedded frames via CSP/X-Frame-Options.
-        Use <strong>Open External ↗</strong> if the page stays blank.
-      </span>
-      <button class="dismiss-btn" onclick={() => (showEmbedTip = false)}>×</button>
+  {#if loadProblem}
+    <div class="embed-note" role="alert">
+      <span>{loadProblem}</span>
+      <button class="bar-btn" onclick={reload}>Retry</button>
     </div>
   {/if}
 
@@ -272,19 +294,6 @@
     gap: 10px;
     font-size: 11.5px;
     color: var(--text-secondary);
-  }
-
-  .dismiss-btn {
-    width: 20px;
-    height: 20px;
-    border-radius: 4px;
-    color: var(--text-muted);
-    font-size: 14px;
-  }
-
-  .dismiss-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--text-primary);
   }
 
   .frame-host {
