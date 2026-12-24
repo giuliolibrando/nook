@@ -104,7 +104,7 @@ fn push_unlock_args(
 ///
 /// Not attempted for a YubiKey unlock: the probe would ask for a second touch.
 fn database_opens(
-    cli: &impl KeePassCli,
+    cli: &dyn KeePassCli,
     kdbx_path: &Path,
     db_password: Option<&SecretString>,
     key_file: Option<&Path>,
@@ -721,6 +721,42 @@ fn rename_or_move_in_place(
     Ok(())
 }
 
+/// Runs `rm` for one entry. An entry that is not there counts as deleted; a
+/// database that did not open does not.
+fn delete_entry(
+    cli: &dyn KeePassCli,
+    db_password: Option<&SecretString>,
+    key_file: Option<&Path>,
+    yubikey_slot: Option<&str>,
+    kdbx_path: &Path,
+    entry_path: &str,
+) -> SecretResult<()> {
+    let mut args = vec!["rm".to_string(), "-q".to_string()];
+    push_unlock_args(&mut args, db_password.is_some(), key_file, yubikey_slot);
+    args.push(kdbx_path.display().to_string());
+    args.push(entry_path.to_string());
+    let invocation = Invocation::new("rm", args, InvocationKind::Write, yubikey_slot.is_some());
+    let output = cli.run(&invocation, db_password, None)?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    match classify_show_failure(&stderr) {
+        ShowFailure::EntryMissing => Ok(()),
+        // A translated "no such entry" looks like any other failure.
+        ShowFailure::Unusable
+            if database_opens(cli, kdbx_path, db_password, key_file, yubikey_slot)
+                && !matches!(
+                    probe_tree(cli, db_password, key_file, yubikey_slot, kdbx_path),
+                    Some(tree) if tree.entries.contains(entry_path)
+                ) =>
+        {
+            Ok(())
+        }
+        _ => Err(classify_write_failure(&stderr)),
+    }
+}
+
 /// Maps a failed write's stderr to a user-facing error, keeping the historical
 /// "Invalid database password or key file" wording a credential refusal gives.
 fn classify_write_failure(stderr: &str) -> SecretError {
@@ -1072,7 +1108,7 @@ Servers/kp353-test\n";
 
     use super::{
         Invocation, InvocationKind, KeePassCli, SecretError, SecretResult, database_opens,
-        push_unlock_args, rename_or_move_in_place, save_in_place,
+        delete_entry, push_unlock_args, rename_or_move_in_place, save_in_place,
     };
 
     /// A scripted reply for one `run` call.
@@ -1208,6 +1244,24 @@ Servers/kp353-test\n";
         let cli = FakeCli::default();
         assert!(!database_opens(&cli, &kdbx(), None, None, Some("2")));
         assert!(cli.verbs().is_empty());
+    }
+
+    /// A delete that did not reach the database is an error; it was reported as
+    /// done, so the caller believed the password was gone.
+    #[test]
+    fn deleting_an_entry_reports_a_database_that_did_not_open() {
+        let delete = |replies: Vec<Reply>| {
+            let cli = FakeCli::with_replies(replies);
+            delete_entry(&cli, Some(&db()), None, None, &kdbx(), "RustConn/web (ssh)")
+        };
+        assert!(delete(vec![Reply::ok()]).is_ok());
+        assert!(delete(vec![Reply::fail("wrong password"), Reply::fail("")]).is_err());
+        assert!(delete(vec![Reply::timeout()]).is_err());
+        // An unreadable message, but the database opens and the entry is not in it.
+        let gone = vec![Reply::fail(""), Reply::ok(), Reply::stdout("db (ssh)\n")];
+        assert!(delete(gone).is_ok());
+        let still = vec![Reply::fail(""), Reply::ok(), Reply::stdout("web (ssh)\n")];
+        assert!(delete(still).is_err());
     }
 
     fn secret(s: &str) -> SecretString {
@@ -2511,45 +2565,16 @@ impl KeePassStatus {
         entry_path: &str,
         yubikey_slot: Option<&str>,
     ) -> SecretResult<()> {
-        use std::io::Write as IoWrite;
-        use std::process::Stdio;
-
         let cli_path = Self::find_keepassxc_cli()
             .ok_or_else(|| SecretError::KeePassXC("keepassxc-cli not found".to_string()))?;
-
-        let mut args = vec!["rm".to_string(), "-q".to_string()];
-
-        push_unlock_args(&mut args, db_password.is_some(), key_file, yubikey_slot);
-
-        args.push(kdbx_path.display().to_string());
-        args.push(entry_path.to_string());
-
-        let mut child = Self::keepassxc_command(&cli_path)
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| SecretError::KeePassXC(format!("Failed to run keepassxc-cli: {e}")))?;
-
-        // Only send password if we have one
-        if let Some(mut stdin) = child.stdin.take()
-            && let Some(db_pwd) = db_password
-        {
-            stdin.write_all(db_pwd.expose_secret().as_bytes()).ok();
-            stdin.write_all(b"\n").ok();
-        }
-
-        // Best-effort by design: the caller deletes before adding and does not
-        // care whether the entry existed. Bounded all the same — "does not care
-        // about the result" is not the same as "may block for ever". A `-y`
-        // unlock waits on a touch, so it gets the touch budget.
-        if yubikey_slot.is_some() {
-            let _ = wait_for_cli_yubikey(child, "rm");
-        } else {
-            let _ = wait_for_cli_write(child, "rm");
-        }
-        Ok(())
+        delete_entry(
+            &RealKeePassCli::new(&cli_path),
+            db_password,
+            key_file,
+            yubikey_slot,
+            kdbx_path,
+            entry_path,
+        )
     }
 
     /// Deletes an entry from KDBX database (public API)
@@ -2841,6 +2866,12 @@ impl KeePassStatus {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return match classify_show_failure(&stderr) {
                 ShowFailure::EntryMissing => Ok(None),
+                // A translated "no such entry", as in `get_password_from_kdbx_exact`.
+                ShowFailure::Unusable
+                    if database_opens(&cli, kdbx_path, db_password, key_file, yubikey_slot) =>
+                {
+                    Ok(None)
+                }
                 _ => Err(list_failure_error(&stderr)),
             };
         }

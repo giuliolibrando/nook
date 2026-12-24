@@ -56,6 +56,16 @@ vi.mock("../lib/api", async (importOriginal) => {
       backend_id: "macos_keychain",
       backend_label: "System Keyring",
     }),
+    getConnectionDetail: vi.fn(),
+    storeConnectionSecret: vi.fn().mockResolvedValue("System Keyring"),
+    deleteConnectionSecret: vi.fn().mockResolvedValue(null),
+    getInventory: vi.fn().mockResolvedValue({
+      config_dir: "/tmp",
+      platform: "macos",
+      groups: [],
+      connections: [],
+      warnings: [],
+    }),
     getSshAgentInfo: vi.fn().mockResolvedValue({
       running: false,
       socket_path: null,
@@ -81,6 +91,7 @@ import ConnectionModal from "./ConnectionModal.svelte";
 import SnippetsPanel from "./SnippetsPanel.svelte";
 import TabActionModal from "./TabActionModal.svelte";
 import WelcomeView from "./WelcomeView.svelte";
+import { createEmptyConnectionDetail } from "../lib/api";
 import { store } from "../lib/stores.svelte";
 
 function makeConn(id: string, name: string, host: string): ConnectionDto {
@@ -369,5 +380,68 @@ describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
     // Switch directly to macOS Keychain and verify subtitle updates
     await fireEvent.change(pwSourceSelect, { target: { value: "vault:__system_keyring__" } });
     expect(screen.getByText(/Will be stored securely in macOS Keychain/)).toBeTruthy();
+  });
+
+  /** Opens the form of a saved connection whose password is in the vault. */
+  async function editWithStoredPassword() {
+    const api = await import("../lib/api");
+    vi.clearAllMocks();
+    vi.mocked(api.checkConnectionSecret).mockResolvedValueOnce({
+      has_password: true,
+      username: null,
+      domain: null,
+      password_source: "vault",
+      backend_id: "macos_keychain",
+      backend_label: "System Keyring",
+      needs_unlock: false,
+    } as Awaited<ReturnType<typeof api.checkConnectionSecret>>);
+    vi.mocked(api.getConnectionDetail).mockResolvedValueOnce({
+      ...createEmptyConnectionDetail("ssh", 22),
+      id: "c-1",
+      name: "web",
+      host: "192.0.2.1",
+      password_source: "vault",
+    });
+    store.editingConnection = makeConn("c-1", "web", "192.0.2.1");
+    store.connectionModalOpen = true;
+    render(ConnectionModal);
+    await screen.findByText(/Stored securely in/);
+    const save = async () => {
+      await fireEvent.submit(document.querySelector("form")!);
+      await vi.waitFor(() => expect(store.connectionModalOpen).toBe(false));
+    };
+    return { api, save };
+  }
+
+  it("ConnectionModal keeps the chosen password source after a password was typed", async () => {
+    const { api, save } = await editWithStoredPassword();
+    await fireEvent.input(screen.getByPlaceholderText("••••••••••••"), {
+      target: { value: "typed" },
+    });
+    await fireEvent.change(screen.getByLabelText("Password Source"), {
+      target: { value: "prompt" },
+    });
+    await save();
+    expect(vi.mocked(api.saveConnectionDetail).mock.calls[0][0].password_source).toBe("prompt");
+    expect(api.storeConnectionSecret).not.toHaveBeenCalled();
+    expect(api.deleteConnectionSecret).not.toHaveBeenCalled();
+  });
+
+  it("ConnectionModal removes a cleared password on save, not before", async () => {
+    const { api, save } = await editWithStoredPassword();
+    const clear = () => fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    // The first Clear drops what was typed only.
+    await fireEvent.input(screen.getByPlaceholderText("••••••••••••"), {
+      target: { value: "typed" },
+    });
+    await clear();
+    expect(screen.getByText(/Stored securely in/)).toBeTruthy();
+    await clear();
+    expect(screen.getByText(/Will be removed from/)).toBeTruthy();
+    expect(api.deleteConnectionSecret).not.toHaveBeenCalled();
+    await save();
+    // The id the (mocked) save returned.
+    await vi.waitFor(() => expect(api.deleteConnectionSecret).toHaveBeenCalledWith("c-created"));
+    expect(api.storeConnectionSecret).not.toHaveBeenCalled();
   });
 });

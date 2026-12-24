@@ -1,0 +1,555 @@
+//! Stored passwords through edits, locks and failures, on temporary folders and a stand-in
+//! for the system keyring.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use rustconn_core::config::{
+    AppSettings, ConfigManager, SecretBackendProfile, SecretBackendType, SecretSettings,
+};
+use rustconn_core::error::{SecretError, SecretResult};
+use rustconn_core::models::{Connection, ConnectionGroup, Credentials, PasswordSource};
+use rustconn_core::secret::SecretBackend;
+use secrecy::{ExposeSecret, SecretString};
+use uuid::Uuid;
+
+use crate::conn_detail::get_connection_detail_with_cm;
+use crate::vault::VaultState;
+use crate::vault_move::{
+    BLOCKED, GroupEdit, delete_connection, delete_group, move_connection, rename_connection,
+    save_connection_detail, update_group,
+};
+use crate::vault_remember;
+
+type Reply<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// A keyring in memory. It can refuse writes, or have the user add a connection to `edits`
+/// during one.
+#[derive(Default)]
+struct TestKeyring {
+    entries: Mutex<HashMap<String, Credentials>>,
+    fails: bool,
+    edits: Option<ConfigManager>,
+}
+
+// Written out because `async_trait` is not a dependency of this crate.
+impl SecretBackend for TestKeyring {
+    fn store<'a, 'b, 'c, 'f>(
+        &'a self,
+        key: &'b str,
+        credentials: &'c Credentials,
+    ) -> Reply<'f, SecretResult<()>>
+    where
+        'a: 'f,
+        'b: 'f,
+        'c: 'f,
+    {
+        Box::pin(async move {
+            if self.fails {
+                return Err(SecretError::StoreFailed("refused".to_string()));
+            }
+            if let Some(cm) = &self.edits {
+                let mut connections = cm.load_connections().expect("connections");
+                connections.push(ssh("added meanwhile", None));
+                cm.save_connections(&connections).expect("save");
+            }
+            let mut entries = self.entries.lock().expect("entries");
+            entries.insert(key.to_string(), credentials.clone());
+            drop(entries);
+            Ok(())
+        })
+    }
+
+    fn retrieve<'a, 'b, 'f>(&'a self, key: &'b str) -> Reply<'f, SecretResult<Option<Credentials>>>
+    where
+        'a: 'f,
+        'b: 'f,
+    {
+        Box::pin(async move { Ok(self.entries.lock().expect("entries").get(key).cloned()) })
+    }
+
+    fn delete<'a, 'b, 'f>(&'a self, key: &'b str) -> Reply<'f, SecretResult<()>>
+    where
+        'a: 'f,
+        'b: 'f,
+    {
+        Box::pin(async move {
+            self.entries.lock().expect("entries").remove(key);
+            Ok(())
+        })
+    }
+
+    fn is_available<'a, 'f>(&'a self) -> Reply<'f, bool>
+    where
+        'a: 'f,
+    {
+        Box::pin(async { true })
+    }
+
+    fn backend_id(&self) -> &'static str {
+        "test"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "Test keyring"
+    }
+}
+
+struct Fixture {
+    dir: PathBuf,
+    cm: ConfigManager,
+    vault: VaultState,
+    keyring: Arc<TestKeyring>,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Fixture {
+    fn new(secrets: SecretSettings, conns: &[Connection], groups: &[ConnectionGroup]) -> Self {
+        let dir = std::env::temp_dir().join(format!("nook-vault-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let cm = ConfigManager::with_config_dir(dir.clone());
+        let settings = AppSettings {
+            secrets,
+            ..AppSettings::default()
+        };
+        cm.save_settings(&settings).expect("settings");
+        cm.save_connections(conns).expect("connections");
+        cm.save_groups(groups).expect("groups");
+        let keyring = Arc::new(TestKeyring::default());
+        let vault = VaultState::with_test_keyring(Arc::clone(&keyring) as Arc<dyn SecretBackend>);
+        Self {
+            dir,
+            cm,
+            vault,
+            keyring,
+        }
+    }
+
+    fn keyring(conns: &[Connection], groups: &[ConnectionGroup]) -> Self {
+        let secrets = SecretSettings {
+            preferred_backend: SecretBackendType::LibSecret,
+            ..SecretSettings::default()
+        };
+        Self::new(secrets, conns, groups)
+    }
+
+    /// A portable vault, which can be locked. Its file is in the fixture's folder.
+    async fn portable(conns: &[Connection]) -> Self {
+        let f = Self::new(SecretSettings::default(), conns, &[]);
+        let mut settings = f.cm.load_settings().expect("settings");
+        settings.secrets.preferred_backend = SecretBackendType::PortableEncryptedFile;
+        settings.secrets.portable_file_path = Some(f.dir.join("portable.enc"));
+        settings.secrets.keyring_scope = Some(Uuid::new_v4().to_string());
+        f.cm.save_settings(&settings).expect("settings");
+        f.unlock(false).await;
+        f
+    }
+
+    async fn unlock(&self, remember: bool) {
+        self.vault
+            .unlock_backend_with_cm(
+                &self.cm,
+                "portable_encrypted_file",
+                SecretString::from("passphrase"),
+                remember,
+            )
+            .await
+            .expect("unlock");
+    }
+
+    async fn lock(&self) {
+        self.vault
+            .lock_backend_with_cm(&self.cm, "portable_encrypted_file")
+            .await;
+    }
+
+    async fn store(&self, conn: &Connection, password: &str) -> Result<String, String> {
+        self.vault
+            .store_for_connection_with_cm(
+                &self.cm,
+                &conn.id.to_string(),
+                None,
+                SecretString::from(password),
+                None,
+            )
+            .await
+    }
+
+    /// The password the connection gets when it connects now.
+    async fn password(&self, conn: &Connection) -> Option<String> {
+        let connections = self.cm.load_connections().expect("connections");
+        let groups = self.cm.load_groups().expect("groups");
+        let settings = self.cm.load_settings().expect("settings");
+        let saved = connections
+            .iter()
+            .find(|c| c.id == conn.id)
+            .expect("connection");
+        self.vault
+            .resolve_for_connection(saved, &groups, &settings)
+            .await
+            .expect("resolve")
+            .and_then(|c| c.expose_password().map(str::to_string))
+    }
+
+    async fn entry(&self, key: &str) -> bool {
+        self.keyring.retrieve(key).await.expect("read").is_some()
+    }
+
+    fn names(&self) -> Vec<String> {
+        let connections = self.cm.load_connections().expect("connections");
+        connections.into_iter().map(|c| c.name).collect()
+    }
+
+    async fn needs_unlock(&self, conn: &Connection) -> bool {
+        self.vault
+            .check_connection_secret_with_cm(&self.cm, &conn.id.to_string())
+            .await
+            .expect("check")
+            .needs_unlock
+    }
+}
+
+fn ssh(name: &str, group: Option<&ConnectionGroup>) -> Connection {
+    let mut c = Connection::new_ssh(name.to_string(), "192.0.2.1".to_string(), 22);
+    c.group_id = group.map(|g| g.id);
+    c.password_source = PasswordSource::Vault;
+    c
+}
+
+#[tokio::test]
+async fn a_changed_password_is_the_one_used() {
+    let group = ConnectionGroup::new("Prod".to_string());
+    let conn = ssh("web", Some(&group));
+    let f = Fixture::keyring(std::slice::from_ref(&conn), &[group]);
+    for value in ["first", "second"] {
+        f.store(&conn, value).await.expect("store");
+        assert_eq!(f.password(&conn).await.as_deref(), Some(value));
+    }
+}
+
+/// Every edit that renames the entry of a connection: the password stays with it and no
+/// copy is left behind.
+#[tokio::test]
+async fn the_password_follows_renames_and_moves() {
+    let prod = ConnectionGroup::new("Prod".to_string());
+    let mut inner = ConnectionGroup::new("Inner".to_string());
+    inner.parent_id = Some(prod.id);
+    let conn = ssh("web", Some(&inner));
+    let f = Fixture::keyring(std::slice::from_ref(&conn), &[prod.clone(), inner.clone()]);
+    let id = conn.id.to_string();
+    f.store(&conn, "pw").await.expect("store");
+    let mut old_key = "RustConn/Prod/Inner/web (ssh)";
+    assert!(f.entry(old_key).await);
+
+    for step in 0..5 {
+        let (warning, new_key) = match step {
+            0 => (
+                rename_connection(&f.vault, &f.cm, &id, " db ", false)
+                    .await
+                    .expect("rename")
+                    .vault_warning,
+                "RustConn/Prod/Inner/db (ssh)",
+            ),
+            1 => {
+                let input = GroupEdit {
+                    name: "Live".to_string(),
+                    parent_id: None,
+                    description: None,
+                    icon: None,
+                };
+                (
+                    update_group(&f.vault, &f.cm, &prod.id.to_string(), input, false)
+                        .await
+                        .expect("rename group")
+                        .vault_warning,
+                    "RustConn/Live/Inner/db (ssh)",
+                )
+            }
+            2 => (
+                delete_group(&f.vault, &f.cm, &inner.id.to_string(), false)
+                    .await
+                    .expect("delete group")
+                    .vault_warning,
+                "RustConn/Live/db (ssh)",
+            ),
+            3 => (
+                move_connection(&f.vault, &f.cm, &id, None, None, false)
+                    .await
+                    .expect("move")
+                    .vault_warning,
+                "RustConn/db (ssh)",
+            ),
+            _ => {
+                let mut detail = get_connection_detail_with_cm(&f.cm, &id).expect("detail");
+                detail.name = "cache".to_string();
+                detail.group_id = Some(prod.id.to_string());
+                (
+                    save_connection_detail(&f.vault, &f.cm, detail, false)
+                        .await
+                        .expect("save")
+                        .vault_warning,
+                    "RustConn/Live/cache (ssh)",
+                )
+            }
+        };
+        assert_eq!(warning, None, "step {step}");
+        assert_eq!(
+            f.password(&conn).await.as_deref(),
+            Some("pw"),
+            "step {step}"
+        );
+        assert!(f.entry(new_key).await, "step {step}");
+        assert!(!f.entry(old_key).await, "step {step}");
+        old_key = new_key;
+    }
+
+    let deleted = delete_connection(&f.vault, &f.cm, &id)
+        .await
+        .expect("delete");
+    assert_eq!(deleted.vault_warning, None);
+    assert!(!f.entry(old_key).await);
+}
+
+/// `web (ssh)`, as older releases wrote it, is read by every connection of that name.
+#[tokio::test]
+async fn an_entry_another_connection_reads_is_not_removed() {
+    let group = ConnectionGroup::new("Prod".to_string());
+    let (a, b, c) = (ssh("web", None), ssh("web", Some(&group)), ssh("web", None));
+    let shared = Credentials::with_password("u", "shared");
+
+    let f = Fixture::keyring(&[a.clone(), b.clone()], &[group]);
+    f.keyring.store("web (ssh)", &shared).await.expect("seed");
+    rename_connection(&f.vault, &f.cm, &a.id.to_string(), "renamed", false)
+        .await
+        .expect("rename");
+    assert_eq!(f.password(&a).await.as_deref(), Some("shared"));
+    assert_eq!(f.password(&b).await.as_deref(), Some("shared"));
+
+    let f = Fixture::keyring(&[a.clone(), c.clone()], &[]);
+    f.keyring.store("web (ssh)", &shared).await.expect("seed");
+    delete_connection(&f.vault, &f.cm, &a.id.to_string())
+        .await
+        .expect("delete");
+    assert_eq!(f.password(&c).await.as_deref(), Some("shared"));
+}
+
+#[tokio::test]
+async fn a_locked_vault_blocks_a_rename_until_the_user_insists() {
+    let conn = ssh("web", None);
+    let f = Fixture::portable(std::slice::from_ref(&conn)).await;
+    let id = conn.id.to_string();
+    f.store(&conn, "pw").await.expect("store");
+    f.lock().await;
+
+    let err = rename_connection(&f.vault, &f.cm, &id, "db", false)
+        .await
+        .expect_err("blocked");
+    assert!(err.starts_with(BLOCKED) && err.contains("locked"), "{err}");
+    assert_eq!(f.names(), ["web"]);
+
+    // An edit that keeps the name of the entry needs no vault.
+    move_connection(&f.vault, &f.cm, &id, None, None, false)
+        .await
+        .expect("move");
+
+    let forced = rename_connection(&f.vault, &f.cm, &id, "db", true)
+        .await
+        .expect("forced");
+    assert!(forced.vault_warning.is_some());
+    assert_eq!(f.names(), ["db"]);
+
+    // The password was left alone: it is there again under the old name.
+    f.unlock(false).await;
+    assert_eq!(f.password(&conn).await, None);
+    rename_connection(&f.vault, &f.cm, &id, "web", false)
+        .await
+        .expect("rename back");
+    assert_eq!(f.password(&conn).await.as_deref(), Some("pw"));
+}
+
+#[tokio::test]
+async fn a_rename_never_replaces_a_different_password() {
+    let (a, b) = (ssh("a", None), ssh("b", None));
+    let f = Fixture::keyring(&[a.clone(), b.clone()], &[]);
+    f.store(&a, "pw-a").await.expect("store");
+    f.store(&b, "pw-b").await.expect("store");
+    let err = rename_connection(&f.vault, &f.cm, &a.id.to_string(), "b", false)
+        .await
+        .expect_err("blocked");
+    assert!(err.starts_with(BLOCKED), "{err}");
+    assert_eq!(f.password(&a).await.as_deref(), Some("pw-a"));
+    assert_eq!(f.password(&b).await.as_deref(), Some("pw-b"));
+}
+
+/// When the edit itself fails, the copy made for it is removed and the original stays.
+#[tokio::test]
+async fn a_failed_edit_leaves_the_vault_as_it_was() {
+    let conn = ssh("web", None);
+    let f = Fixture::keyring(std::slice::from_ref(&conn), &[]);
+    f.store(&conn, "pw").await.expect("store");
+    let file = f.cm.config_dir().join("connections.toml");
+    let saved = std::fs::read(&file).expect("read");
+    let err = crate::vault_move::edit(
+        &f.vault,
+        &f.cm,
+        false,
+        |connections, _| {
+            connections[0].name = "db".to_string();
+            Ok(())
+        },
+        || Err::<(), _>("disk full".to_string()),
+    )
+    .await
+    .expect_err("fails");
+    assert_eq!(err, "disk full");
+    assert_eq!(std::fs::read(&file).expect("read"), saved);
+    assert!(!f.entry("RustConn/db (ssh)").await);
+    assert_eq!(f.password(&conn).await.as_deref(), Some("pw"));
+}
+
+#[tokio::test]
+async fn deleting_with_a_locked_vault_says_the_password_is_still_there() {
+    let conn = ssh("web", None);
+    let f = Fixture::portable(std::slice::from_ref(&conn)).await;
+    f.store(&conn, "pw").await.expect("store");
+    f.lock().await;
+    let deleted = delete_connection(&f.vault, &f.cm, &conn.id.to_string())
+        .await
+        .expect("delete");
+    assert!(f.names().is_empty());
+    assert!(deleted.vault_warning.is_some_and(|w| w.contains("locked")));
+}
+
+/// Locking used to be undone by the next lookup, which read the remembered secret again.
+#[tokio::test]
+async fn a_lock_holds_until_the_user_unlocks() {
+    let conn = ssh("web", None);
+    let f = Fixture::portable(std::slice::from_ref(&conn)).await;
+    f.unlock(true).await;
+    f.store(&conn, "pw").await.expect("store");
+    f.lock().await;
+    for _ in 0..2 {
+        assert!(f.needs_unlock(&conn).await);
+        assert_eq!(f.password(&conn).await, None);
+        assert!(f.store(&conn, "new").await.is_err());
+    }
+    f.unlock(false).await;
+    assert!(!f.needs_unlock(&conn).await);
+    assert_eq!(f.password(&conn).await.as_deref(), Some("pw"));
+
+    // A new run of the app: the remembered secret opens it, and once it is gone the user
+    // is asked instead of being told there is no password.
+    let scope =
+        f.cm.load_settings()
+            .expect("settings")
+            .secrets
+            .keyring_scope;
+    let check = async |vault: &VaultState| {
+        vault
+            .check_connection_secret_with_cm(&f.cm, &conn.id.to_string())
+            .await
+            .expect("check")
+    };
+    assert!(check(&VaultState::new()).await.has_password);
+    vault_remember::forget(SecretBackendType::PortableEncryptedFile, scope.as_deref())
+        .await
+        .expect("forget");
+    assert!(check(&VaultState::new()).await.needs_unlock);
+
+    // So is a remembered one that no longer fits.
+    vault_remember::save(
+        SecretBackendType::PortableEncryptedFile,
+        scope.as_deref(),
+        &SecretString::from("old"),
+    )
+    .await
+    .expect("save");
+    assert!(check(&VaultState::new()).await.needs_unlock);
+}
+
+#[tokio::test]
+async fn deleting_a_profile_forgets_its_remembered_secret() {
+    let f = Fixture::keyring(&[], &[]);
+    let backend = SecretBackendType::PortableEncryptedFile;
+    let mut profile = SecretBackendProfile::new("Work".to_string(), backend, f.cm.config_dir());
+    profile.settings.portable_file_path = Some(f.dir.join("work.enc"));
+    let id = profile.id.to_string();
+    let mut settings = f.cm.load_settings().expect("settings");
+    settings.secrets.backend_profiles.push(profile);
+    f.cm.save_settings(&settings).expect("settings");
+
+    f.vault
+        .unlock_profile_with_cm(&f.cm, &id, SecretString::from("p"), true)
+        .await
+        .expect("unlock");
+    let remembered = vault_remember::load(backend, Some(&id)).await;
+    #[cfg(unix)]
+    assert_eq!(
+        remembered.as_ref().map(ExposeSecret::expose_secret),
+        Some("p")
+    );
+    #[cfg(not(unix))]
+    drop(remembered);
+    let status = f
+        .vault
+        .delete_profile_with_cm(&f.cm, &id)
+        .await
+        .expect("delete");
+    assert!(status.backend_profiles.is_empty());
+    #[cfg(unix)]
+    assert!(vault_remember::load(backend, Some(&id)).await.is_none());
+}
+
+/// Any passphrase used to "unlock" a KeePass database, even one that is not there.
+#[tokio::test]
+async fn keepass_is_not_unlocked_without_opening_the_database() {
+    let f = Fixture::keyring(&[], &[]);
+    for path in [None, Some(f.dir.join("missing.kdbx"))] {
+        let mut settings = f.cm.load_settings().expect("settings");
+        settings.secrets.preferred_backend = SecretBackendType::KdbxFile;
+        settings.secrets.kdbx_enabled = true;
+        settings.secrets.kdbx_path = path;
+        f.cm.save_settings(&settings).expect("settings");
+        let unlocked = f
+            .vault
+            .unlock_backend_with_cm(&f.cm, "kdbx_file", SecretString::from("any"), false)
+            .await;
+        assert!(unlocked.is_err());
+        assert!(!f.vault.get_status_with_cm(&f.cm).await.kdbx_unlocked);
+    }
+}
+
+#[tokio::test]
+async fn saving_a_password_keeps_edits_made_meanwhile_and_reports_failures() {
+    let mut conn = ssh("web", None);
+    conn.password_source = PasswordSource::Prompt;
+    let mut f = Fixture::keyring(std::slice::from_ref(&conn), &[]);
+    let keyring = |fails| {
+        VaultState::with_test_keyring(Arc::new(TestKeyring {
+            fails,
+            edits: Some(ConfigManager::with_config_dir(f.dir.clone())),
+            ..TestKeyring::default()
+        }))
+    };
+    let (failing, slow) = (keyring(true), keyring(false));
+
+    f.vault = failing;
+    assert!(f.store(&conn, "pw").await.is_err());
+    let source = |f: &Fixture| {
+        let connections = f.cm.load_connections().expect("connections");
+        connections[0].password_source.clone()
+    };
+    assert_eq!(source(&f), PasswordSource::Prompt);
+
+    f.vault = slow;
+    f.store(&conn, "pw").await.expect("store");
+    assert_eq!(f.names(), ["web", "added meanwhile"]);
+    assert_eq!(source(&f), PasswordSource::Vault);
+}

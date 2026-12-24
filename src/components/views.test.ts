@@ -497,6 +497,50 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     await vi.waitFor(() => expect(mockedApi.desktopResize).toHaveBeenCalledTimes(2));
   });
 
+  it("keeps the typed desktop password and says so when it could not be saved", async () => {
+    const tab: AppTab = {
+      id: "desk-tab-3",
+      kind: "desktop",
+      title: "win",
+      protocol: "rdp",
+      status: "connecting",
+      desktopConfig: {
+        connectionId: "c-win",
+        protocol: "rdp",
+        host: "192.0.2.7",
+        port: 3389,
+        username: "ops",
+        domain: null,
+        ignoreCertificate: true,
+        nlaEnabled: true,
+        viewOnly: false,
+        scaleToFit: true,
+      },
+    };
+    store.tabs = [...store.tabs, tab];
+    mockedApi.startDesktopSession.mockClear();
+    mockedApi.startDesktopSession.mockResolvedValueOnce({
+      session_id: "d-3",
+      title: "win",
+      protocol: "rdp",
+      target_preview: "192.0.2.7:3389",
+      vault_warning: "Bitwarden is locked. Unlock it first.",
+    });
+    render(RemoteDesktopView, { props: { tab, visible: true, focused: true } });
+    const password = (await screen.findByPlaceholderText("Enter password")) as HTMLInputElement;
+    await fireEvent.input(password, { target: { value: "typed" } });
+    await fireEvent.click(screen.getByRole("checkbox", { name: /vault/i }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Connect/i }));
+    await vi.waitFor(() => expect(store.toast?.message).toContain("Password not saved"));
+    expect(store.toast?.kind).toBe("error");
+
+    // Back at the sign-in form after the session ends, it is still there to try again.
+    const onEvent = mockedApi.startDesktopSession.mock.calls[0][2] as (ev: unknown) => void;
+    onEvent({ type: "disconnected", reason: "" });
+    const again = (await screen.findByPlaceholderText("Enter password")) as HTMLInputElement;
+    expect(again.value).toBe("typed");
+  });
+
   it("ConnAutomationSection edits Pre-Connect and Post-Disconnect hooks", async () => {
     const draft: ConnectionDetailDto = createEmptyConnectionDetail("ssh", 22);
     render(ConnAutomationSection, { props: { draft } });

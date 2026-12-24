@@ -444,7 +444,12 @@ export interface ConnectionDetailDto {
   highlight_rules: HighlightRuleDto[];
 }
 
-export interface SaveConnectionDetailResult {
+/** What an edit could not do with the stored passwords it affects. */
+export interface VaultWarning {
+  vault_warning?: string | null;
+}
+
+export interface SaveConnectionDetailResult extends VaultWarning {
   connection_id: string;
   inventory: InventorySnapshot;
 }
@@ -811,6 +816,8 @@ export interface StartedDesktopSession {
   title: string;
   protocol: "rdp" | "vnc" | string;
   target_preview: string;
+  /** Why the typed password was not saved, when that was asked for. */
+  vault_warning?: string | null;
 }
 
 export type DesktopEvent =

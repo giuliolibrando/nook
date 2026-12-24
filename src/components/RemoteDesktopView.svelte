@@ -358,7 +358,9 @@
         handleFrame,
         handleDesktopEvent,
       );
-      if (shouldSaveToVault) {
+      if (started.vault_warning) {
+        store.showToast(`Password not saved: ${started.vault_warning}`, "error");
+      } else if (shouldSaveToVault) {
         vaultHasPassword = true;
         savePasswordToVault = false;
         password = "";

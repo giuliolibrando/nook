@@ -69,6 +69,8 @@ pub(crate) struct StartedDesktopSession {
     pub(crate) title: String,
     pub(crate) protocol: String,
     pub(crate) target_preview: String,
+    /// Why the password the user asked to save was not saved. The session starts anyway.
+    pub(crate) vault_warning: Option<String>,
 }
 
 /// Structured lifecycle and auxiliary events streamed to the frontend.
@@ -177,6 +179,7 @@ impl DesktopManager {
         on_event: Channel<DesktopEvent>,
     ) -> Result<StartedDesktopSession, String> {
         let initial_view_only = input.view_only;
+        let vault_warning = save_typed_password(vault, &input).await.err();
         let (title, config, history_entry) = Box::pin(build_rdp_config(vault, input)).await?;
         let target_preview = format!("rdp://{}:{}", config.host, config.port);
 
@@ -226,6 +229,7 @@ impl DesktopManager {
             title,
             protocol: "rdp".to_string(),
             target_preview,
+            vault_warning,
         })
     }
 
@@ -237,6 +241,7 @@ impl DesktopManager {
         on_event: Channel<DesktopEvent>,
     ) -> Result<StartedDesktopSession, String> {
         let initial_view_only = input.view_only;
+        let vault_warning = save_typed_password(vault, &input).await.err();
         let (title, config, history_entry) = Box::pin(build_vnc_config(vault, input)).await?;
         let target_preview = format!("vnc://{}:{}", config.host, config.port);
 
@@ -286,6 +291,7 @@ impl DesktopManager {
             title,
             protocol: "vnc".to_string(),
             target_preview,
+            vault_warning,
         })
     }
 
@@ -616,6 +622,19 @@ fn clamp_desktop_dimensions(width: u16, height: u16) -> (u16, u16) {
     (w, h)
 }
 
+/// Saves the password typed for a saved connection when the user asked for it.
+async fn save_typed_password(vault: &VaultState, input: &DesktopStartInput) -> Result<(), String> {
+    if let Some(id) = &input.connection_id
+        && let Some(password) = &input.password
+        && input.save_password_to_vault
+        && !password.expose_secret().is_empty()
+    {
+        let (username, domain) = (input.username.clone(), input.domain.clone());
+        Box::pin(vault.store_for_connection(id, username, password.clone(), domain)).await?;
+    }
+    Ok(())
+}
+
 async fn build_rdp_config(
     vault: &VaultState,
     input: DesktopStartInput,
@@ -628,19 +647,6 @@ async fn build_rdp_config(
     let (title, mut cfg, history_entry) = if let Some(ref conn_id) = input.connection_id {
         let resolved = resolve_desktop_connection(conn_id)?;
         let conn = resolved.connection;
-
-        if input.save_password_to_vault
-            && let Some(ref pw) = supplied_password
-        {
-            let _ = vault
-                .store_for_connection(
-                    conn_id,
-                    input.username.clone(),
-                    pw.clone(),
-                    input.domain.clone(),
-                )
-                .await;
-        }
 
         let vault_creds = if supplied_password.is_none() && input.use_vault_credentials {
             vault
@@ -723,14 +729,6 @@ async fn build_vnc_config(
     let (title, mut cfg, history_entry) = if let Some(ref conn_id) = input.connection_id {
         let resolved = resolve_desktop_connection(conn_id)?;
         let conn = resolved.connection;
-
-        if input.save_password_to_vault
-            && let Some(ref pw) = supplied_password
-        {
-            let _ = vault
-                .store_for_connection(conn_id, input.username.clone(), pw.clone(), None)
-                .await;
-        }
 
         let vault_creds = if supplied_password.is_none() && input.use_vault_credentials {
             vault

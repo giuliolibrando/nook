@@ -45,6 +45,7 @@ import type {
   SshAgentInfoDto,
   SshHostKeyCheckDto,
   StartedDesktopSession,
+  VaultWarning,
   TerminalThemePaletteDto,
   UpdateCheckDto,
   VaultStatusDto,
@@ -164,8 +165,10 @@ export async function saveConnection(input: SaveConnectionInput): Promise<Invent
   return invoke<InventorySnapshot>("save_connection_cmd", { input });
 }
 
-export async function deleteConnection(connectionId: string): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("delete_connection_cmd", { connectionId });
+export async function deleteConnection(
+  connectionId: string,
+): Promise<InventorySnapshot & VaultWarning> {
+  return invoke<InventorySnapshot & VaultWarning>("delete_connection_cmd", { connectionId });
 }
 
 export async function createGroup(
@@ -552,8 +555,9 @@ export async function storeConnectionSecret(
   });
 }
 
-export async function deleteConnectionSecret(connectionId: string): Promise<void> {
-  return invoke<void>("delete_connection_secret_cmd", { connectionId });
+/** Returns a note for the user when the entry had to stay, because another connection uses it. */
+export async function deleteConnectionSecret(connectionId: string): Promise<string | null> {
+  return invoke<string | null>("delete_connection_secret_cmd", { connectionId });
 }
 
 export async function copyTextNative(text: string): Promise<void> {
@@ -726,29 +730,36 @@ export async function updateGroup(
   parentId: string | null,
   description: string | null,
   icon: string | null = null,
-): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("update_group_cmd", {
+  force = false,
+): Promise<InventorySnapshot & VaultWarning> {
+  return invoke<InventorySnapshot & VaultWarning>("update_group_cmd", {
     groupId,
     name,
     parentId,
     description,
     icon,
+    force,
   });
 }
 
-export async function deleteGroup(groupId: string): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("delete_group_cmd", { groupId });
+export async function deleteGroup(
+  groupId: string,
+  force = false,
+): Promise<InventorySnapshot & VaultWarning> {
+  return invoke<InventorySnapshot & VaultWarning>("delete_group_cmd", { groupId, force });
 }
 
 export async function moveConnection(
   connectionId: string,
   targetGroupId: string | null,
   beforeConnectionId: string | null = null,
-): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("move_connection_cmd", {
+  force = false,
+): Promise<InventorySnapshot & VaultWarning> {
+  return invoke<InventorySnapshot & VaultWarning>("move_connection_cmd", {
     connectionId,
     targetGroupId,
     beforeConnectionId,
+    force,
   });
 }
 
@@ -867,8 +878,13 @@ export async function toggleConnectionFavorite(connectionId: string): Promise<In
 export async function renameConnection(
   connectionId: string,
   newName: string,
-): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("rename_connection_cmd", { connectionId, newName });
+  force = false,
+): Promise<InventorySnapshot & VaultWarning> {
+  return invoke<InventorySnapshot & VaultWarning>("rename_connection_cmd", {
+    connectionId,
+    newName,
+    force,
+  });
 }
 
 export async function duplicateConnection(connectionId: string): Promise<InventorySnapshot> {
@@ -1006,8 +1022,9 @@ export async function getConnectionDetail(connectionId: string): Promise<Connect
 
 export async function saveConnectionDetail(
   input: ConnectionDetailDto,
+  force = false,
 ): Promise<SaveConnectionDetailResult> {
-  return invoke<SaveConnectionDetailResult>("save_connection_detail_cmd", { input });
+  return invoke<SaveConnectionDetailResult>("save_connection_detail_cmd", { input, force });
 }
 
 export async function testHostPort(host: string, port: number): Promise<HostOnlineCheckDto> {
