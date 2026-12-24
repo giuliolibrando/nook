@@ -411,6 +411,25 @@
     },
   };
 
+  let silenceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The activity monitor of the tab, called for every output. */
+  function watchOutput(): void {
+    clearTimeout(silenceTimer);
+    if (tab.activityMonitorMode === "activity" && !visible) {
+      store.raiseActivityAlert(tab);
+    } else if (tab.activityMonitorMode === "silence") {
+      silenceTimer = setTimeout(() => {
+        if (visible || tab.activityMonitorMode !== "silence" || tab.status === "exited") return;
+        store.raiseActivityAlert(tab);
+      }, store.settings.activity_silence_timeout_secs * 1000);
+    }
+  }
+
+  $effect(() => {
+    if (visible) untrack(() => store.clearActivityAlert(tab.id));
+  });
+
   function syncSize(): void {
     if (!term || !fitAddon || !visible || !tab.sessionId) return;
     try {
@@ -519,6 +538,7 @@
 
     const writeChunk = (dataB64: string) => {
       if (!term) return;
+      watchOutput();
       const bytes = decodeBase64ToBytes(dataB64);
       const decodedText = displayDecoder.decode(bytes, { stream: true });
       if (compiledHighlights.length > 0) {
@@ -692,6 +712,7 @@
     if (monitoringActive && tab.sessionId) {
       void stopMonitoring(tab.sessionId);
     }
+    clearTimeout(silenceTimer);
     resizeObserver?.disconnect();
     removePasteListener?.();
     unregisterHandle?.();

@@ -60,6 +60,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     spawnLocalShell: vi.fn(),
     setSessionShare: vi.fn().mockResolvedValue(undefined),
     testHostPort: vi.fn(),
+    onPtyData: vi.fn().mockResolvedValue(() => {}),
   };
 });
 
@@ -208,5 +209,54 @@ describe("Terminal links", () => {
     expect(mockedApi.openExternalUrl).not.toHaveBeenCalled();
     open(click({ ctrlKey: true }), "https://example.com/a");
     expect(mockedApi.openExternalUrl).toHaveBeenCalledWith("https://example.com/a");
+  });
+});
+
+describe("Activity monitor", () => {
+  async function openTab(mode: "activity" | "silence") {
+    mockedApi.onPtyData.mockClear();
+    store.tabs = [
+      { id: "t-1", kind: "terminal", title: "build", protocol: "local", status: "connected", sessionId: "s-1" },
+    ];
+    store.setTabActivityMonitor("t-1", mode);
+    store.toast = null;
+    const view = render(TerminalView, { props: { tab: store.tabs[0], visible: true } });
+    await vi.waitFor(() => expect(mockedApi.onPtyData).toHaveBeenCalled());
+    const show = (visible: boolean) => view.rerender({ tab: store.tabs[0], visible });
+    const output = () =>
+      mockedApi.onPtyData.mock.calls[0][0]({ session_id: "s-1", data_b64: btoa("x") });
+    return { show, output };
+  }
+
+  it("reports new output of a tab that is not in view, until it is", async () => {
+    const { show, output } = await openTab("activity");
+    output();
+    expect(store.tabs[0].activityAlert).toBeFalsy();
+
+    await show(false);
+    output();
+    expect(store.tabs[0].activityAlert).toBe(true);
+    expect(store.toast?.message).toBe('New output in "build"');
+
+    await show(true);
+    expect(store.tabs[0].activityAlert).toBe(false);
+  });
+
+  it("reports silence after output", async () => {
+    const { show, output } = await openTab("silence");
+    await show(false);
+    vi.useFakeTimers();
+    try {
+      output();
+      vi.advanceTimersByTime(29_000);
+      expect(store.tabs[0].activityAlert).toBeFalsy();
+      output();
+      vi.advanceTimersByTime(29_000);
+      expect(store.tabs[0].activityAlert).toBeFalsy();
+      vi.advanceTimersByTime(1_000);
+      expect(store.tabs[0].activityAlert).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

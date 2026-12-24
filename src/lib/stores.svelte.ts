@@ -3314,20 +3314,33 @@ class NookStore {
 
   setTabActivityMonitor(
     tabId: string,
-    mode: "off" | "activity" | "silence" | "command",
+    mode: "off" | "activity" | "silence",
   ): void {
     this.tabs = this.tabs.map((t) =>
-      t.id === tabId ? { ...t, activityMonitorMode: mode } : t,
+      t.id === tabId ? { ...t, activityMonitorMode: mode, activityAlert: false } : t,
     );
     const label =
       mode === "off"
         ? "Activity Monitor off"
         : mode === "activity"
-          ? "Monitoring for terminal activity"
-          : mode === "silence"
-            ? "Monitoring for terminal silence"
-            : "Monitoring for command completion";
+          ? "New output is reported while this tab is not in view"
+          : `Silence for ${this.settings.activity_silence_timeout_secs} seconds after output is reported while this tab is not in view`;
     this.showToast(label);
+  }
+
+  /** Marks a tab that is not in view, once until the user looks at it. */
+  raiseActivityAlert(tab: AppTab): void {
+    if (tab.activityAlert) return;
+    this.patchTab(tab.id, { activityAlert: true });
+    this.showToast(
+      tab.activityMonitorMode === "silence"
+        ? `"${tab.title}" has gone quiet`
+        : `New output in "${tab.title}"`,
+    );
+  }
+
+  clearActivityAlert(tabId: string): void {
+    if (this.findTab(tabId)?.activityAlert) this.patchTab(tabId, { activityAlert: false });
   }
 
   setTabShareMode(tabId: string, mode: "none" | "read_only" | "read_write"): void {

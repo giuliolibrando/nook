@@ -443,15 +443,14 @@
               { id: "off", label: "Off" },
               { id: "activity", label: "Monitor for Activity" },
               { id: "silence", label: "Monitor for Silence" },
-              { id: "command", label: "Monitor for Command" },
-            ] as mode (mode.id)}
+            ] as const as mode (mode.id)}
               <button
                 type="button"
                 class="ctx-item"
                 onclick={() => {
                   const id = activeTab.id;
                   close();
-                  store.setTabActivityMonitor(id, mode.id as "off" | "activity" | "silence" | "command");
+                  store.setTabActivityMonitor(id, mode.id);
                 }}
               >
                 <span class="lbl">{mode.label}</span>

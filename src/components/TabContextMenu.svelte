@@ -298,7 +298,6 @@
             { id: "off", label: "Off" },
             { id: "activity", label: "Notify on Activity" },
             { id: "silence", label: "Notify on Silence" },
-            { id: "command", label: "Notify on Command Finished" },
           ] as const as mode (mode.id)}
             <button
               type="button"
