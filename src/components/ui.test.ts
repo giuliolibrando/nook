@@ -406,4 +406,40 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(screen.getByText("vnc-desktop")).toBeTruthy();
     expect(screen.queryByText("ssh-prod")).toBeNull();
   });
+
+  it("NumberStepper accepts typed/pasted port numbers, supports arrow keys, and shows visible error for out-of-range values", async () => {
+    const NumberStepper = (await import("./settings/NumberStepper.svelte")).default;
+    let latest = 22;
+    render(NumberStepper, {
+      props: {
+        value: 22,
+        min: 1,
+        max: 65535,
+        step: 1,
+        ariaLabel: "Port",
+        onchange: (v: number) => {
+          latest = v;
+        },
+      },
+    });
+
+    const input = screen.getByLabelText("Port") as HTMLInputElement;
+    await fireEvent.focus(input);
+    await fireEvent.input(input, { target: { value: "2201" } });
+    await fireEvent.blur(input);
+    expect(latest).toBe(2201);
+    expect(input.value).toBe("2201");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // ArrowUp increments by step
+    await fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(latest).toBe(2202);
+
+    // Out-of-range value shows visible alert error
+    await fireEvent.focus(input);
+    await fireEvent.input(input, { target: { value: "99999" } });
+    await fireEvent.blur(input);
+    expect(screen.getByRole("alert").textContent).toContain("1");
+    expect(screen.getByRole("alert").textContent).toContain("65535");
+  });
 });
