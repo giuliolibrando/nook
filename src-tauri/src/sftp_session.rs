@@ -645,6 +645,7 @@ async fn login(
         env.push((key.to_string(), Zeroizing::new(value)));
     }
 
+    crate::inventory::refuse_option_as_destination(&conn.host, username.as_deref())?;
     Ok(Login {
         options,
         port: conn.port,

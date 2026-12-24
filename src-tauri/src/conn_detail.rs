@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::extras::HighlightRuleDto;
-use crate::inventory::{InventorySnapshot, load_inventory_with_cm};
+use crate::inventory::{InventorySnapshot, load_inventory_with_cm, refuse_option_as_destination};
 use crate::settings_ext::HostOnlineCheckDto;
 use crate::vault::{
     ensure_backend_profile, native_system_keyring_backend, parse_backend_type,
@@ -1186,6 +1186,7 @@ pub(crate) fn save_connection_detail_with_cm(
             };
         }
         apply_host(existing, &host)?;
+        refuse_option_as_destination(&existing.host, existing.username.as_deref())?;
 
         apply_automation_and_advanced(existing, &input)?;
         target_id
@@ -1197,6 +1198,7 @@ pub(crate) fn save_connection_detail_with_cm(
         conn.network_mode = network_mode;
         conn.offer_as_jump_host = input.offer_as_jump_host;
         conn.username = non_empty(input.username.clone());
+        refuse_option_as_destination(&conn.host, conn.username.as_deref())?;
         conn.domain = non_empty(input.domain.clone());
         conn.password_source = parse_password_source(&input.password_source, &conn.password_source);
         conn.secret_backend = secret_backend;
@@ -1570,6 +1572,31 @@ mod tests {
                 launch.args
             );
         }
+    }
+
+    #[test]
+    fn a_host_or_username_that_is_an_option_is_refused() {
+        let tmp = TempConfigDir::new("conn-option");
+        let cm = &tmp.cm;
+        let ssh = || ProtocolConfig::Ssh(SshConfig::default());
+        let conn = Connection::new("C".into(), "host.example".into(), 22, ssh());
+        cm.save_connections(std::slice::from_ref(&conn))
+            .expect("save");
+        let detail = || get_connection_detail_with_cm(cm, &conn.id.to_string()).expect("get");
+
+        let mut bad_host = detail();
+        bad_host.host = "-oProxyCommand=true".into();
+        assert!(save_connection_detail_with_cm(cm, bad_host).is_err());
+        let mut bad_user = detail();
+        bad_user.username = Some("-oProxyCommand=true".into());
+        bad_user.id = None;
+        assert!(save_connection_detail_with_cm(cm, bad_user).is_err());
+
+        // One that is already in the file does not start.
+        let stored = Connection::new("S".into(), "-oProxyCommand=true".into(), 22, ssh());
+        let id = stored.id.to_string();
+        cm.save_connections(&[stored]).expect("save");
+        assert!(resolve_connection_launch_with_cm(cm, &id).is_err());
     }
 
     #[test]

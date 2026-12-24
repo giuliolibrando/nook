@@ -27,7 +27,10 @@ use tauri::ipc::Channel;
 use uuid::Uuid;
 
 use crate::JumpHops;
-use crate::inventory::{InventorySnapshot, build_jump_launch_context, load_inventory_with_cm};
+use crate::inventory::{
+    InventorySnapshot, build_jump_launch_context, load_inventory_with_cm,
+    refuse_option_as_destination,
+};
 use crate::jump_proxy::nested_proxy_command;
 use crate::vault::VaultState;
 
@@ -153,6 +156,7 @@ impl MonitoringManager {
 
         let username = resolve_effective_username(&conn, &groups)
             .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
+        refuse_option_as_destination(&conn.host, username.as_deref())?;
         let identity_file =
             resolve_ssh_key_path(&conn, &groups).map(|p| p.to_string_lossy().into_owned());
         let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network);
