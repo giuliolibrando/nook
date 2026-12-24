@@ -306,7 +306,7 @@ pub(crate) fn run_shell_hook(command: &str, env: &HashMap<String, String>) -> Re
 
 struct PtySession {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     cleanup_paths: Vec<PathBuf>,
     post_disconnect: Option<PostDisconnectHook>,
@@ -319,13 +319,46 @@ struct PtySession {
     share: Option<SharedSessionMeta>,
 }
 
-fn append_shared_output(buf_lock: &Arc<Mutex<String>>, raw_chunk: &[u8]) {
-    let stripped = strip_ansi_bytes(raw_chunk);
-    let clean = String::from_utf8_lossy(&stripped).replace('\r', "");
+/// Incrementally decodes UTF-8 bytes across arbitrary chunk boundaries, holding back any
+/// trailing incomplete multi-byte UTF-8 sequence in `carry` until the next chunk arrives.
+pub(crate) fn decode_utf8_streaming(carry: &mut Vec<u8>, chunk: &[u8]) -> String {
+    carry.extend_from_slice(chunk);
+    let mut out = String::new();
+    let mut offset = 0;
+    while offset < carry.len() {
+        match std::str::from_utf8(&carry[offset..]) {
+            Ok(valid) => {
+                out.push_str(valid);
+                offset = carry.len();
+            }
+            Err(err) => {
+                let valid_len = err.valid_up_to();
+                if valid_len > 0
+                    && let Ok(valid) = std::str::from_utf8(&carry[offset..offset + valid_len])
+                {
+                    out.push_str(valid);
+                    offset += valid_len;
+                }
+                if let Some(bad_len) = err.error_len() {
+                    out.push('\u{FFFD}');
+                    offset += bad_len;
+                } else {
+                    // Incomplete trailing UTF-8 sequence — keep in `carry` for next chunk.
+                    break;
+                }
+            }
+        }
+    }
+    carry.drain(..offset);
+    out
+}
+
+fn append_shared_text(output_buffer: &Arc<Mutex<String>>, text: &str) {
+    let clean = text.replace('\r', "");
     if clean.is_empty() {
         return;
     }
-    if let Ok(mut guard) = buf_lock.lock() {
+    if let Ok(mut guard) = output_buffer.lock() {
         guard.push_str(&clean);
         if guard.len() > MAX_SHARED_BUFFER_BYTES {
             let excess = guard.len() - MAX_SHARED_BUFFER_BYTES;
@@ -360,6 +393,7 @@ fn spawn_pty_reader_thread(
         .name(format!("nook-pty-{}", &session_id[..8]))
         .spawn(move || {
             let mut buf = [0u8; 4096];
+            let mut utf8_carry = Vec::new();
             let mut at_line_start = true;
             let mut secrets_cleaned = thread_cleanup.is_empty();
             let mut auth_settled_at: Option<std::time::Instant> = None;
@@ -376,11 +410,11 @@ fn spawn_pty_reader_thread(
                                 &mut at_line_start,
                             );
                         }
-                        append_shared_output(&output_buffer, &buf[..n]);
+                        let stripped = strip_ansi_bytes(&buf[..n]);
+                        let decoded = decode_utf8_streaming(&mut utf8_carry, &stripped);
+                        append_shared_text(&output_buffer, &decoded);
                         if !secrets_cleaned {
-                            let stripped = strip_ansi_bytes(&buf[..n]);
-                            let text = String::from_utf8_lossy(&stripped);
-                            let trimmed = text.trim();
+                            let trimmed = decoded.trim();
                             let looks_pre_auth = trimmed.is_empty()
                                 || trimmed.starts_with("Warning:")
                                 || trimmed.starts_with("Trying ")
@@ -646,7 +680,7 @@ impl PtyManager {
                 session_id.clone(),
                 PtySession {
                     master: pair.master,
-                    writer,
+                    writer: Arc::new(Mutex::new(writer)),
                     child: Arc::clone(&child_arc),
                     cleanup_paths,
                     post_disconnect: post_disconnect.clone(),
@@ -676,23 +710,25 @@ impl PtyManager {
         })
     }
 
-    /// Sends raw UTF-8 terminal input bytes to the PTY.
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "mutex guard must remain held while writing to the borrowed PtySession writer"
-    )]
+    /// Sends raw UTF-8 terminal input bytes to the PTY without holding the global session map lock.
     pub(crate) fn write(&self, session_id: &str, data: &str) -> Result<(), String> {
-        let mut guard = self
-            .sessions
+        let writer = {
+            let guard = self
+                .sessions
+                .lock()
+                .map_err(|_| "PTY session lock poisoned".to_string())?;
+            let w = guard
+                .get(session_id)
+                .map(|s| Arc::clone(&s.writer))
+                .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
+            drop(guard);
+            w
+        };
+        let mut w = writer
             .lock()
-            .map_err(|_| "PTY session lock poisoned".to_string())?;
-        let session = guard
-            .get_mut(session_id)
-            .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
-        session
-            .writer
-            .write_all(data.as_bytes())
-            .and_then(|()| session.writer.flush())
+            .map_err(|_| "PTY writer lock poisoned".to_string())?;
+        w.write_all(data.as_bytes())
+            .and_then(|()| w.flush())
             .map_err(|e| format!("PTY write failed: {e}"))
     }
 
@@ -901,42 +937,47 @@ impl PtyManager {
 
     /// Types text into a shared PTY session if it is shared with Read & Write permissions.
     #[cfg(unix)]
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "mutex guard must remain held while writing to the borrowed PTY writer"
-    )]
     pub(crate) fn send_to_shared_session(
         &self,
         session_or_name: &str,
         text: &str,
     ) -> Result<(String, String, String, bool), String> {
-        let mut guard = self
-            .sessions
-            .lock()
-            .map_err(|_| "PTY session lock poisoned".to_string())?;
-        let (id, sess) = guard
-            .iter_mut()
-            .find(|(id, sess)| {
-                sess.share.as_ref().is_some_and(|m| {
-                    id.as_str() == session_or_name || m.name.eq_ignore_ascii_case(session_or_name)
+        let (id, meta, writer) = {
+            let guard = self
+                .sessions
+                .lock()
+                .map_err(|_| "PTY session lock poisoned".to_string())?;
+            let (id, sess) = guard
+                .iter()
+                .find(|(id, sess)| {
+                    sess.share.as_ref().is_some_and(|m| {
+                        id.as_str() == session_or_name
+                            || m.name.eq_ignore_ascii_case(session_or_name)
+                    })
                 })
-            })
-            .ok_or_else(|| format!("No shared terminal matching '{session_or_name}'"))?;
-        let meta = sess
-            .share
-            .clone()
-            .ok_or_else(|| "Terminal is not shared".to_string())?;
-        if !meta.writable {
-            return Err(format!(
-                "Terminal '{}' is shared Read-Only; enable Read & Write to send input",
-                meta.name
-            ));
-        }
-        sess.writer
-            .write_all(text.as_bytes())
-            .and_then(|()| sess.writer.flush())
+                .ok_or_else(|| format!("No shared terminal matching '{session_or_name}'"))?;
+            let meta = sess
+                .share
+                .clone()
+                .ok_or_else(|| "Terminal is not shared".to_string())?;
+            if !meta.writable {
+                return Err(format!(
+                    "Terminal '{}' is shared Read-Only; enable Read & Write to send input",
+                    meta.name
+                ));
+            }
+            let result = (id.clone(), meta, Arc::clone(&sess.writer));
+            drop(guard);
+            result
+        };
+        let mut w = writer
+            .lock()
+            .map_err(|_| "PTY writer lock poisoned".to_string())?;
+        w.write_all(text.as_bytes())
+            .and_then(|()| w.flush())
             .map_err(|e| format!("PTY write failed: {e}"))?;
-        Ok((id.clone(), meta.name, meta.protocol, meta.writable))
+        drop(w);
+        Ok((id, meta.name, meta.protocol, meta.writable))
     }
 }
 
@@ -983,5 +1024,33 @@ fn default_shell_command() -> (String, Vec<String>, String) {
             .and_then(|n| n.to_str())
             .map_or_else(|| "Local Shell".to_string(), str::to_string);
         (shell, vec!["-l".to_string()], label)
+    }
+}
+
+#[cfg(test)]
+mod pty_utf8_tests {
+    use super::decode_utf8_streaming;
+
+    #[test]
+    fn decode_utf8_streaming_preserves_multibyte_chars_across_chunks() {
+        let mut carry = Vec::new();
+        // "cafè 🚀" split mid-UTF-8 on both `è` (C3 A8) and `🚀` (F0 9F 9A 80)
+        let full = "cafè 🚀!".as_bytes();
+        let part1 = &full[..4]; // "caf" + 0xC3
+        let part2 = &full[4..8]; // 0xA8 + " " + 0xF0 0x9F
+        let part3 = &full[8..]; // 0x9A 0x80 + "!"
+
+        let mut combined = String::new();
+        combined.push_str(&decode_utf8_streaming(&mut carry, part1));
+        assert_eq!(combined, "caf");
+        assert_eq!(carry.len(), 1);
+
+        combined.push_str(&decode_utf8_streaming(&mut carry, part2));
+        assert_eq!(combined, "cafè ");
+        assert_eq!(carry.len(), 2);
+
+        combined.push_str(&decode_utf8_streaming(&mut carry, part3));
+        assert_eq!(combined, "cafè 🚀!");
+        assert!(carry.is_empty());
     }
 }
