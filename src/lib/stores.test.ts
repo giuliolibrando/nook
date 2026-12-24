@@ -24,6 +24,16 @@ vi.mock("./api", async (importOriginal) => {
       connections: [],
       warnings: [],
     }),
+    spawnConnection: vi.fn().mockResolvedValue({
+      session_id: "s-reconnected",
+      title: "server-a",
+      command_preview: "ssh root@10.0.0.1",
+    }),
+    spawnLocalShell: vi.fn().mockResolvedValue({
+      session_id: "s-local-2",
+      title: "Local Shell",
+      command_preview: "zsh",
+    }),
     writePty: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -445,5 +455,25 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(store.tabs.some((t) => t.id === "t-b")).toBe(false);
 
     window.confirm = origConfirm;
+  });
+
+  it("reconnectTab replaces sessionId in-place on the same tab and restores connected status", async () => {
+    store.tabs = [
+      makeTab({
+        id: "t-local",
+        title: "Local Shell",
+        protocol: "local",
+        sessionId: "s-old",
+        status: "exited",
+      }),
+    ];
+    store.activeTabId = "t-local";
+
+    const ok = await store.reconnectTab("t-local");
+    expect(ok).toBe(true);
+    expect(store.tabs).toHaveLength(1);
+    expect(store.tabs[0].id).toBe("t-local");
+    expect(store.tabs[0].sessionId).toBe("s-local-2");
+    expect(store.tabs[0].status).toBe("connected");
   });
 });

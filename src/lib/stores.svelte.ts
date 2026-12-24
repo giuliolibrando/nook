@@ -1511,6 +1511,13 @@ class NookStore {
       if (tab.connectionId && tab.status === "connected") {
         ids.add(tab.connectionId);
       }
+      if (tab.kind === "workspace" && tab.workspacePanes) {
+        for (const pane of tab.workspacePanes) {
+          if (pane.tab.connectionId && pane.tab.status === "connected") {
+            ids.add(pane.tab.connectionId);
+          }
+        }
+      }
     }
     return ids;
   }
@@ -2572,9 +2579,74 @@ class NookStore {
   }
 
   markSessionExited(sessionId: string): void {
-    this.tabs = this.tabs.map((t) =>
-      t.sessionId === sessionId ? { ...t, status: "exited" } : t,
-    );
+    this.tabs = this.tabs.map((t) => {
+      if (t.sessionId === sessionId) {
+        return { ...t, status: "exited" };
+      }
+      if (t.workspacePanes?.some((p) => p.tab.sessionId === sessionId)) {
+        return {
+          ...t,
+          workspacePanes: t.workspacePanes.map((p) =>
+            p.tab.sessionId === sessionId ? { ...p, tab: { ...p.tab, status: "exited" } } : p,
+          ),
+        };
+      }
+      return t;
+    });
+  }
+
+  async reconnectTab(tabId: string): Promise<boolean> {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab || tab.kind !== "terminal") return false;
+
+    if (tab.sessionId) {
+      try {
+        await stopMonitoring(tab.sessionId);
+        await closePty(tab.sessionId);
+      } catch {
+        // Ignore already-closed session.
+      }
+    }
+
+    try {
+      let spawned: { session_id: string; title: string; command_preview: string };
+      if (tab.connectionId) {
+        const conn = this.connections.find((c) => c.id === tab.connectionId);
+        if (conn) {
+          if ((conn.protocol === "ssh" || conn.protocol === "sftp") && !conn.ssh_proxy_jump) {
+            const trusted = await this.ensureSshHostKeyTrusted(conn.host, conn.port || 22);
+            if (!trusted) return false;
+          }
+          const unlocked = await this.ensureConnectionVaultUnlocked(
+            conn,
+            `reconnect to "${conn.name}"`,
+          );
+          if (!unlocked) return false;
+        }
+        spawned = await spawnConnection(tab.connectionId, 100, 30);
+      } else if (tab.protocol === "local") {
+        spawned = await spawnLocalShell(100, 30);
+      } else {
+        spawned = await spawnQuickConnect(tab.title, 100, 30, tab.protocol || "ssh", null);
+      }
+
+      this.tabs = this.tabs.map((t) =>
+        t.id === tabId
+          ? {
+              ...t,
+              sessionId: spawned.session_id,
+              commandPreview: spawned.command_preview,
+              status: "connected",
+              startedAt: new Date().toISOString(),
+            }
+          : t,
+      );
+      this.focusTab(tabId);
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
   }
 
   activeSessionCount(): number {

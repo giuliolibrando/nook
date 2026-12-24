@@ -49,6 +49,10 @@
   let terminalBg = $state<string | null>(null);
   let pendingPasteText = $state<string | null>(null);
   let ctxMenu = $state<{ x: number; y: number; hasSelection: boolean } | null>(null);
+  let showExitDetails = $state(false);
+  let reconnecting = $state(false);
+  let lastExitCode = $state<number | null>(null);
+  let activeSessionId = $state<string | null>(null);
 
   let connDetail = $state<ConnectionDetailDto | null>(null);
 
@@ -424,7 +428,9 @@
     removePasteListener = () => containerEl?.removeEventListener("paste", onHostPaste, true);
 
     term.onData((data) => {
-      void writePty(sessionId, data);
+      const sid = activeSessionId ?? tab.sessionId;
+      if (!sid) return;
+      void writePty(sid, data);
       store.broadcastInput(tab.id, data);
     });
 
@@ -451,7 +457,7 @@
       }
     });
 
-    let exitHandled = false;
+    let exitHandledFor: string | null = null;
     const writeChunk = (dataB64: string) => {
       if (!term) return;
       const bytes = decodeBase64ToBytes(dataB64);
@@ -467,46 +473,53 @@
       }
     };
 
-    const handleExit = (exitCode: number | null) => {
-      if (exitHandled) return;
-      exitHandled = true;
-      store.markSessionExited(sessionId);
+    const handleExit = (exitedSid: string, exitCode: number | null) => {
+      if (exitHandledFor === exitedSid) return;
+      exitHandledFor = exitedSid;
+      lastExitCode = exitCode;
+      store.markSessionExited(exitedSid);
       if (monitoringActive) {
         monitoringActive = false;
-        void stopMonitoring(sessionId);
+        void stopMonitoring(exitedSid);
       }
       if (store.settings.terminal_close_on_clean_exit && exitCode === 0) {
-        void store.closeTab(tab.id);
+        void store.closeTab(tab.id, true);
         return;
       }
       const suffix = exitCode !== null && exitCode !== 0 ? ` (exit ${exitCode})` : "";
       term?.writeln(`\r\n\x1b[90m[Session ended${suffix}]\x1b[0m`);
     };
 
+    activeSessionId = sessionId;
+
     unlistenData = await onPtyData((ev) => {
-      if (ev.session_id === sessionId) {
+      if (ev.session_id === activeSessionId) {
         writeChunk(ev.data_b64);
       }
     });
 
     unlistenExit = await onPtyExit((ev) => {
-      if (ev.session_id === sessionId) {
-        handleExit(ev.exit_code);
+      if (ev.session_id === activeSessionId) {
+        handleExit(ev.session_id, ev.exit_code);
       }
     });
 
-    // Atomically drain any output or exit event that occurred before listeners were registered.
-    try {
-      const snap = await attachPty(sessionId);
-      for (const chunk of snap.chunks_b64) {
-        writeChunk(chunk);
+    const attachToSession = async (sid: string) => {
+      try {
+        const snap = await attachPty(sid);
+        for (const chunk of snap.chunks_b64) {
+          writeChunk(chunk);
+        }
+        if (snap.exited) {
+          handleExit(sid, snap.exit_code);
+        }
+      } catch {
+        // Non-fatal if session already closed before mount completed.
       }
-      if (snap.exited) {
-        handleExit(snap.exit_code);
-      }
-    } catch {
-      // Non-fatal if session already closed before mount completed.
-    }
+    };
+
+    attachHelper = attachToSession;
+    await attachToSession(sessionId);
 
     if (tab.connectionId && isTauriRuntime()) {
       try {
@@ -537,6 +550,33 @@
     requestAnimationFrame(() => {
       syncSize();
       if (visible && focused) term?.focus();
+    });
+  });
+
+  let attachHelper: ((sid: string) => Promise<void>) | null = null;
+
+  async function handleReconnect(): Promise<void> {
+    if (reconnecting) return;
+    reconnecting = true;
+    showExitDetails = false;
+    try {
+      await store.reconnectTab(tab.id);
+    } finally {
+      reconnecting = false;
+    }
+  }
+
+  // Re-attach seamlessly when the same tab is reconnected with a new PTY sessionId, preserving scrollback.
+  $effect(() => {
+    const nextSid = tab.sessionId ?? null;
+    if (!nextSid || !activeSessionId || nextSid === activeSessionId || !term) return;
+    activeSessionId = nextSid;
+    lastExitCode = null;
+    term.writeln("\r\n\x1b[90m--- Reconnected ---\x1b[0m\r\n");
+    void attachHelper?.(nextSid);
+    requestAnimationFrame(() => {
+      syncSize();
+      term?.focus();
     });
   });
 
@@ -694,8 +734,36 @@
 
   {#if tab.status === "exited"}
     <div class="exited-bar">
-      <span>Session disconnected ({tab.commandPreview ?? tab.title})</span>
-      <button class="bar-btn" onclick={() => void store.closeTab(tab.id)}>Close Tab</button>
+      <div class="exited-left">
+        <span>
+          Session disconnected{lastExitCode !== null && lastExitCode !== 0 ? ` (exit ${lastExitCode})` : ""}
+        </span>
+        {#if tab.commandPreview}
+          <button
+            type="button"
+            class="details-link"
+            onclick={() => (showExitDetails = !showExitDetails)}
+          >
+            {showExitDetails ? "Hide Details" : "Details"}
+          </button>
+        {/if}
+        {#if showExitDetails && tab.commandPreview}
+          <code class="exited-cmd">{tab.commandPreview}</code>
+        {/if}
+      </div>
+      <div class="exited-actions">
+        <button
+          type="button"
+          class="bar-btn primary"
+          disabled={reconnecting}
+          onclick={() => void handleReconnect()}
+        >
+          {reconnecting ? "Reconnecting…" : "Reconnect"}
+        </button>
+        <button type="button" class="bar-btn" onclick={() => void store.closeTab(tab.id, true)}>
+          Close Tab
+        </button>
+      </div>
     </div>
   {/if}
 
@@ -939,6 +1007,55 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+  }
+
+  .exited-left {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .details-link {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    text-decoration: underline;
+    cursor: pointer;
+    padding: 0 2px;
+  }
+
+  .details-link:hover {
+    color: var(--text-primary);
+  }
+
+  .exited-cmd {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: rgba(0, 0, 0, 0.25);
+    padding: 2px 6px;
+    border-radius: 4px;
+    word-break: break-all;
+  }
+
+  .exited-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .bar-btn.primary {
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
+    color: #ffffff;
+  }
+
+  .bar-btn.primary:hover:not(:disabled) {
+    background: var(--accent-blue-hover);
   }
 
   .paste-btn {

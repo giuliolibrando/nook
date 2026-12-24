@@ -246,6 +246,19 @@
       }
     }
 
+    if (mod && e.shiftKey && key === "r") {
+      const targetId =
+        store.splitMode !== "none" && store.focusedPane === "secondary" && store.secondaryTabId
+          ? store.secondaryTabId
+          : store.activeTabId;
+      const targetTab = store.tabs.find((t) => t.id === targetId);
+      if (targetTab?.kind === "terminal") {
+        e.preventDefault();
+        void store.reconnectTab(targetId);
+        return;
+      }
+    }
+
     if (mod && !e.shiftKey && key === "w") {
       e.preventDefault();
       if (store.settingsOpen) {

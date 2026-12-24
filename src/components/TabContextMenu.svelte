@@ -121,6 +121,26 @@
       <span class="kbd">F2</span>
     </button>
 
+    {#if tab.kind === "terminal"}
+      <button
+        type="button"
+        class="ctx-item"
+        onmouseenter={() => openSub(null)}
+        onclick={() => {
+          const id = tab.id;
+          close();
+          void store.reconnectTab(id);
+        }}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13 8a5 5 0 1 1-1.35-3.42" />
+          <path d="M13 2.8v2.6h-2.6" />
+        </svg>
+        <span class="lbl">Reconnect</span>
+        <span class="kbd">{isMac ? "⌘⇧R" : "Ctrl+Shift+R"}</span>
+      </button>
+    {/if}
+
     <button
       type="button"
       class="ctx-item"
