@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::extras::HighlightRuleDto;
-use crate::inventory::{InventorySnapshot, load_inventory_with_cm};
+use crate::inventory::{InventorySnapshot, copy_of_connection, load_inventory_with_cm};
 use crate::settings_ext::HostOnlineCheckDto;
 use crate::vault::{
     ensure_backend_profile, native_system_keyring_backend, parse_backend_type,
@@ -974,16 +974,41 @@ fn update_existing_protocol_config(
 }
 
 /// Saves a full 6-section connection detail (create or update) into `connections.toml`.
+///
+/// A new connection made from another one (`copy_of`) also gets the settings that the form does not
+/// show, such as port forwards.
 pub(crate) fn save_connection_detail(
     input: ConnectionDetailDto,
+    copy_of: Option<&str>,
 ) -> Result<SaveConnectionDetailResult, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    save_connection_detail_with_cm(&cm, input)
+    save_connection_copy_with_cm(&cm, input, copy_of)
 }
 
+#[cfg(test)]
 pub(crate) fn save_connection_detail_with_cm(
     cm: &ConfigManager,
     input: ConnectionDetailDto,
+) -> Result<SaveConnectionDetailResult, String> {
+    save_connection_copy_with_cm(cm, input, None)
+}
+
+/// Adds a copy of a connection and returns the ID of the copy.
+fn add_copy(connections: &mut Vec<Connection>, source_id: &str) -> Result<String, String> {
+    let source = connections
+        .iter()
+        .find(|c| c.id.to_string() == source_id)
+        .ok_or_else(|| format!("Connection not found: {source_id}"))?;
+    let copy = copy_of_connection(source);
+    let id = copy.id.to_string();
+    connections.push(copy);
+    Ok(id)
+}
+
+pub(crate) fn save_connection_copy_with_cm(
+    cm: &ConfigManager,
+    mut input: ConnectionDetailDto,
+    copy_of: Option<&str>,
 ) -> Result<SaveConnectionDetailResult, String> {
     let name = input.name.trim().to_string();
     let host = input.host.trim().to_string();
@@ -1025,6 +1050,10 @@ pub(crate) fn save_connection_detail_with_cm(
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
+
+    if let Some(source_id) = copy_of.filter(|_| input.id.is_none()) {
+        input.id = Some(add_copy(&mut connections, source_id)?);
+    }
 
     let saved_id = if let Some(raw_id) = non_empty(input.id.clone()) {
         let target_id =

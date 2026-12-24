@@ -1666,8 +1666,9 @@ fn get_connection_detail_cmd(connection_id: String) -> Result<ConnectionDetailDt
 #[tauri::command]
 fn save_connection_detail_cmd(
     input: ConnectionDetailDto,
+    copy_of: Option<String>,
 ) -> Result<SaveConnectionDetailResult, String> {
-    save_connection_detail(input)
+    save_connection_detail(input, copy_of.as_deref())
 }
 
 /// Tests raw TCP reachability for a host & port before saving a connection.

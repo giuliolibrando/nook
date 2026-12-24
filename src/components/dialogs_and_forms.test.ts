@@ -15,8 +15,10 @@ vi.mock("../lib/api", async (importOriginal) => {
   };
 });
 
+import { tick } from "svelte";
 import * as api from "../lib/api";
 import { store } from "../lib/stores.svelte";
+import ConnectionModal from "./ConnectionModal.svelte";
 import SnippetsPanel from "./SnippetsPanel.svelte";
 import WorkspaceModal from "./WorkspaceModal.svelte";
 
@@ -132,5 +134,46 @@ describe("Snippets", () => {
         confirm_before_run: true,
       }),
     );
+  });
+});
+
+describe("Connection form", () => {
+  it("duplicates every setting, and says that the stored password stays with the original", async () => {
+    const detail = {
+      ...api.createEmptyConnectionDetail("ssh", 2222),
+      id: "web",
+      name: "web",
+      host: "web.example.com",
+      password_source: "vault",
+      ssh_jump_host_id: "db",
+      ssh_compression: true,
+      pre_connect_command: "true",
+      highlight_rules: [
+        {
+          id: "h",
+          name: "err",
+          pattern: "err",
+          foreground_color: "#ff0000",
+          background_color: null,
+          enabled: true,
+        },
+      ],
+    };
+    mockedApi.getConnectionDetail.mockResolvedValue(detail);
+    mockedApi.saveConnectionDetail.mockResolvedValue({
+      connection_id: "new",
+      inventory: { config_dir: "", platform: "linux", groups: [], connections: [], warnings: [] },
+    });
+    render(ConnectionModal);
+    store.openDuplicateWizardModal(store.connections[0]);
+    expect(await screen.findByDisplayValue("web (Copy)")).toBeTruthy();
+    expect(screen.getByText(/password stored for the original is not copied/)).toBeTruthy();
+
+    await fireEvent.submit(document.querySelector("form")!);
+    expect(mockedApi.saveConnectionDetail).toHaveBeenCalledWith(
+      { ...detail, id: null, name: "web (Copy)" },
+      "web",
+    );
+    await tick();
   });
 });

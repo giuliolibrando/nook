@@ -7,13 +7,13 @@ use std::fs;
 use std::path::PathBuf;
 
 use rustconn_core::config::ConfigManager;
-use rustconn_core::models::{ConnectionGroup, ConnectionHistoryEntry};
+use rustconn_core::models::{ConnectionGroup, ConnectionHistoryEntry, ProtocolConfig};
 use rustconn_core::sync::SyncMode;
 use uuid::Uuid;
 
 use crate::conn_detail::{
     CommandMacroDto, ConnectionDetailDto, CustomPropDto, ExpectRuleDto, LocalVarDto,
-    get_connection_detail_with_cm, save_connection_detail_with_cm,
+    get_connection_detail_with_cm, save_connection_copy_with_cm, save_connection_detail_with_cm,
 };
 use crate::extras::{
     HighlightRuleDto, SaveSnippetInput, clear_history_with_cm, delete_snippet_with_cm,
@@ -413,6 +413,41 @@ fn connection_org_move_reorder_rename_favorite_duplicate_and_range() {
     assert!(
         duplicate_connection_range_with_cm(&tmp.cm, &c1, "x-{n}", "1.1.1.{n}", 1, 105).is_err()
     );
+}
+
+#[test]
+fn a_connection_made_from_another_keeps_the_settings_the_form_does_not_show() {
+    let tmp = TempConfigDir::new("wizard-copy");
+    let source = save_connection_detail_with_cm(
+        &tmp.cm,
+        sample_full_ssh_detail("Source", "192.0.2.10", None),
+    )
+    .expect("save source")
+    .connection_id;
+    let mut connections = tmp.cm.load_connections().expect("load");
+    let ProtocolConfig::Ssh(ssh) = &mut connections[0].protocol_config else {
+        panic!("not an SSH connection");
+    };
+    ssh.custom_options
+        .insert("ServerAliveInterval".to_string(), "7".to_string());
+    tmp.cm.save_connections(&connections).expect("save");
+
+    let mut input = get_connection_detail_with_cm(&tmp.cm, &source).expect("detail");
+    input.id = None;
+    input.name = "Copy".to_string();
+    let copy = save_connection_copy_with_cm(&tmp.cm, input, Some(&source))
+        .expect("save copy")
+        .connection_id;
+    assert_ne!(copy, source);
+
+    let connections = tmp.cm.load_connections().expect("load");
+    assert_eq!(connections.len(), 2);
+    let copied = connections
+        .iter()
+        .find(|c| c.id.to_string() == copy)
+        .expect("copy");
+    assert_eq!(copied.name, "Copy");
+    assert_eq!(copied.protocol_config, connections[0].protocol_config);
 }
 
 #[test]

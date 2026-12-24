@@ -804,18 +804,23 @@ pub(crate) fn duplicate_connection_with_cm(
         .cloned()
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
-    let mut copy = source;
+    connections.push(copy_of_connection(&source));
+
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save duplicated connection: {e}"))?;
+    load_inventory_with_cm(cm)
+}
+
+/// A new connection with the settings of `source`.
+pub(crate) fn copy_of_connection(source: &Connection) -> Connection {
+    let mut copy = source.clone();
     copy.id = Uuid::new_v4();
     copy.name = format!("{} (Copy)", copy.name);
     copy.is_dynamic = false;
     copy.created_at = Utc::now();
     copy.updated_at = Utc::now();
     copy.sort_order = copy.sort_order.saturating_add(1);
-    connections.push(copy);
-
-    cm.save_connections(&connections)
-        .map_err(|e| format!("Failed to save duplicated connection: {e}"))?;
-    load_inventory_with_cm(cm)
+    copy
 }
 
 /// Duplicates a saved connection across a numeric range, replacing `{n}` in name & host.

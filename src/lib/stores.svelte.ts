@@ -235,6 +235,8 @@ class NookStore {
   newConnectionInitialGroupId = $state<string | null>(null);
   connectionModalOpen = $state(false);
   editingConnection = $state<ConnectionDto | null>(null);
+  /** The connection that "Duplicate via Wizard" copies; `editingConnection` then has no ID. */
+  duplicateSourceId = $state<string | null>(null);
 
   // Context menus & action modals
   contextMenu = $state<{ x: number; y: number; connection: ConnectionDto } | null>(null);
@@ -845,9 +847,10 @@ class NookStore {
   async persistConnectionDetail(
     input: ConnectionDetailDto,
     vaultPassword?: string,
+    copyOf: string | null = null,
   ): Promise<boolean> {
     try {
-      const res = await saveConnectionDetail(input);
+      const res = await saveConnectionDetail(input, copyOf);
       this.applyInventory(res.inventory);
 
       const trimmedPw = vaultPassword ?? "";
@@ -1308,6 +1311,8 @@ class NookStore {
   }
 
   openDuplicateWizardModal(conn: ConnectionDto): void {
+    this.newConnectionInitialProtocol = null;
+    this.duplicateSourceId = conn.id;
     this.editingConnection = { ...conn, id: "", name: `${conn.name} (Copy)` };
     this.connectionModalOpen = true;
   }

@@ -455,28 +455,23 @@
         })
         .catch(() => {});
     } else if (editing) {
-      // Duplicate via Wizard (editing.id === "")
-      draft = {
-        ...createEmptyConnectionDetail(editing.protocol, editing.port),
-        id: null,
-        name: editing.name,
-        icon: editing.icon,
-        host: editing.host,
-        username: editing.username,
-        domain: editing.domain,
-        group_id: editing.group_id,
-        tags: [...editing.tags],
-        description: editing.description,
-        ssh_key_path: editing.ssh_key_path,
-        ssh_proxy_jump: editing.ssh_proxy_jump,
-        ssh_startup_command: editing.ssh_startup_command,
-        rdp_ignore_cert: editing.rdp_ignore_cert,
-        rdp_disable_nla: editing.rdp_disable_nla,
-        rdp_keyboard_layout: null,
-        view_only: editing.view_only,
-        vnc_scaling: editing.vnc_scaling,
-        password_source: editing.password_source || "prompt",
-      };
+      // Duplicate via Wizard: it cannot be saved before the settings of the original are here.
+      const sourceId = store.duplicateSourceId;
+      draft = createEmptyConnectionDetail(editing.protocol, editing.port);
+      loadingDetail = true;
+      void getConnectionDetail(sourceId ?? "")
+        .then((detail) => {
+          if (store.editingConnection !== editing) return;
+          draft = { ...detail, id: null, name: editing.name };
+        })
+        .catch((err) => {
+          if (store.editingConnection !== editing) return;
+          store.showToast(err instanceof Error ? err.message : String(err), "error");
+          close();
+        })
+        .finally(() => {
+          loadingDetail = false;
+        });
     } else {
       const init = store.newConnectionInitialProtocol;
       draft = {
@@ -688,7 +683,11 @@
       tags: [...draft.tags],
       password_source: newSecret ? "vault" : draft.password_source,
     };
-    const ok = await store.persistConnectionDetail(payload, newSecret);
+    const ok = await store.persistConnectionDetail(
+      payload,
+      newSecret,
+      store.editingConnection && !payload.id ? store.duplicateSourceId : null,
+    );
     if (
       ok &&
       (payload.secret_backend === "__system_keyring__" ||
@@ -746,7 +745,11 @@
                 ? "Duplicate Connection"
                 : "New Connection"}
           </h2>
-          <p>Configure detailed settings, endpoints, and automation for this host</p>
+          <p>
+            {store.editingConnection && !store.editingConnection.id && draft.password_source === "vault"
+              ? "The password stored for the original is not copied. Enter it again to store it for the copy."
+              : "Configure detailed settings, endpoints, and automation for this host"}
+          </p>
         </div>
         <button type="button" class="cm-x" aria-label="Close" onclick={close}>×</button>
       </header>

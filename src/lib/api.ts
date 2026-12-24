@@ -1006,8 +1006,9 @@ export async function getConnectionDetail(connectionId: string): Promise<Connect
 
 export async function saveConnectionDetail(
   input: ConnectionDetailDto,
+  copyOf: string | null = null,
 ): Promise<SaveConnectionDetailResult> {
-  return invoke<SaveConnectionDetailResult>("save_connection_detail_cmd", { input });
+  return invoke<SaveConnectionDetailResult>("save_connection_detail_cmd", { input, copyOf });
 }
 
 export async function testHostPort(host: string, port: number): Promise<HostOnlineCheckDto> {
