@@ -24,6 +24,7 @@ mod extras;
 mod host_key;
 mod importers;
 mod inventory;
+mod locale_env;
 mod ops;
 mod pty;
 mod settings_ext;
@@ -1882,6 +1883,7 @@ mod capability_tests {
         }
     }
 }
+
 #[cfg(test)]
 mod path_tests {
     use super::expand_home;

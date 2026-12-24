@@ -612,10 +612,6 @@ impl PtyManager {
         clippy::too_many_arguments,
         reason = "PTY spawn takes explicit command, args, env, askpass cleanup paths, log config, and geometry"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "PTY spawn wires locale env, secret env, reader/writer handles, and reader thread"
-    )]
     pub(crate) fn spawn_command_with_log(
         &self,
         app: &AppHandle,
@@ -651,23 +647,8 @@ impl PtyManager {
         // Standard terminal environment for proper colors, UTF-8 locale, and line editing.
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        let has_utf8 = |key: &str| {
-            std::env::var(key).is_ok_and(|v| {
-                let up = v.to_ascii_uppercase();
-                up.contains("UTF-8") || up.contains("UTF8")
-            })
-        };
-        if !has_utf8("LC_ALL") && !has_utf8("LC_CTYPE") && !has_utf8("LANG") {
-            #[cfg(target_os = "macos")]
-            {
-                cmd.env("LANG", "en_US.UTF-8");
-                cmd.env("LC_CTYPE", "UTF-8");
-            }
-            #[cfg(target_os = "linux")]
-            {
-                cmd.env("LANG", "C.UTF-8");
-                cmd.env("LC_CTYPE", "C.UTF-8");
-            }
+        for (k, v) in crate::locale_env::utf8_locale_overrides() {
+            cmd.env(k, v);
         }
         for (k, v) in extra_env {
             cmd.env(k, v);

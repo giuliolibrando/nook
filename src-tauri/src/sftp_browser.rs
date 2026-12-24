@@ -963,27 +963,8 @@ fn parse_sftp_ls_line(line: &str, base_dir: &str) -> Option<FileEntryDto> {
 /// Ensures the spawned `sftp` child has a UTF-8 `LANG`/`LC_CTYPE` so OpenSSH does not
 /// octal-escape accented or emoji filenames when Nook is launched from a GUI session.
 fn ensure_utf8_locale_async(cmd: &mut Command) {
-    let has_utf8 = |key: &str| {
-        std::env::var(key).is_ok_and(|v| {
-            let up = v.to_ascii_uppercase();
-            up.contains("UTF-8") || up.contains("UTF8")
-        })
-    };
-    if !has_utf8("LC_ALL") && !has_utf8("LC_CTYPE") {
-        #[cfg(target_os = "macos")]
-        {
-            cmd.env("LC_CTYPE", "UTF-8");
-            if !has_utf8("LANG") {
-                cmd.env("LANG", "en_US.UTF-8");
-            }
-        }
-        #[cfg(target_os = "linux")]
-        {
-            cmd.env("LC_CTYPE", "C.UTF-8");
-            if !has_utf8("LANG") {
-                cmd.env("LANG", "C.UTF-8");
-            }
-        }
+    for (key, value) in crate::locale_env::utf8_locale_overrides() {
+        cmd.env(key, value);
     }
 }
 
