@@ -596,6 +596,19 @@
     }
   }
 
+  /** The file whose edits closing this tab would lose. */
+  const unsavedFile = $derived(
+    editorState && editorState.content !== editorState.original ? editorState.entry.name : null,
+  );
+  $effect(() => {
+    if (unsavedFile === null) return;
+    const id = tab.id;
+    store.unsavedEdits[id] = unsavedFile;
+    return () => {
+      delete store.unsavedEdits[id];
+    };
+  });
+
   onMount(() => {
     void Promise.all([refreshLocal(null), refreshRemote(null)]);
   });
@@ -1335,6 +1348,7 @@
     bind:chmod={chmodState}
     bind:properties={propertiesState}
     busy={transferBusy}
+    {visible}
     onSubmitPrompt={handleSubmitPrompt}
     onSaveEditor={handleSaveEditor}
     onApplyChmod={handleApplyChmod}

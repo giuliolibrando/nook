@@ -390,6 +390,57 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
       );
     });
 
+    it("asks before it discards unsaved edits", async () => {
+      await openBrowser();
+      const open = async () => {
+        await chooseFromMenu("a.txt", "View / Edit");
+        await screen.findByText("Up to date");
+        return document.querySelector<HTMLTextAreaElement>("textarea.code-editor")!;
+      };
+      const isOpen = () => document.querySelector("textarea.code-editor") !== null;
+
+      await open();
+      await fireEvent.keyDown(window, { key: "Escape" });
+      expect(dialogs.current).toBeNull();
+      expect(isOpen()).toBe(false);
+
+      const editor = await open();
+      await fireEvent.input(editor, { target: { value: "changed" } });
+      const close = [
+        () => fireEvent.keyDown(window, { key: "Escape" }),
+        () => fireEvent.click(document.querySelector(".editor-card .x-btn")!),
+        () => fireEvent.click(document.querySelector(".editor-card .foot-btns .m-btn")!),
+      ];
+      for (const attempt of close) {
+        await attempt();
+        await vi.waitFor(() => expect(dialogs.current).toBeTruthy());
+        dialogs.cancel();
+        await vi.waitFor(() => expect(dialogs.current).toBeNull());
+        expect(isOpen()).toBe(true);
+        expect(editor.value).toBe("changed");
+      }
+
+      // Closing the tab or the app would lose them too.
+      store.settings = { ...store.settings, ui_confirm_close_connected_tab: false };
+      const tab: AppTab = { id: "sftp-many", kind: "sftp", title: "SFTP: Edge", status: "connected" };
+      store.tabs = [tab];
+      const closing = store.closeTab(tab.id);
+      await vi.waitFor(() => expect(dialogs.current?.options.message).toContain("a.txt"));
+      dialogs.cancel();
+      await closing;
+      expect(store.tabs).toHaveLength(1);
+      const quitting = store.confirmQuit();
+      expect(dialogs.current?.options.message).toContain("a.txt");
+      dialogs.cancel();
+      expect(await quitting).toBe(false);
+
+      await close[0]();
+      await vi.waitFor(() => expect(dialogs.current).toBeTruthy());
+      dialogs.accept();
+      await vi.waitFor(() => expect(isOpen()).toBe(false));
+      expect(await store.confirmQuit()).toBe(true);
+    });
+
     it("asks once before deleting a selection", async () => {
       await openBrowser();
       await fireEvent.click(screen.getByText("logs"));
