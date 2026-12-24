@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { protocolLabel } from "../lib/protocol";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
   import { resolveFaClass } from "../lib/iconCatalog";
@@ -64,10 +65,6 @@
       /^proxmox\d/i.test(low) ||
       low.includes("node")
     );
-  }
-
-  function protocolLabel(conn: ConnectionDto): string {
-    return conn.protocol.toUpperCase();
   }
 
   function handleConnDragStart(e: DragEvent, conn: ConnectionDto): void {
@@ -242,7 +239,7 @@
           store.selectedConnectionId = conn.id;
           store.contextMenu = { x: e.clientX, y: e.clientY, connection: conn };
         }}
-        title={`${conn.name} — ${protocolLabel(conn)} (${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port})\nDouble-click to connect · Right-click for options · Drag to move`}
+        title={`${conn.name} — ${protocolLabel(conn.protocol)} (${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port})\nDouble-click to connect · Right-click for options · Drag to move`}
       >
         <span class="row-icon">
           <ConnectionIcon {conn} />

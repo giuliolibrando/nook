@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { protocolLabel } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
 
   interface PaletteItem {
@@ -90,7 +91,7 @@
         id: `conn-${c.id}`,
         label: c.name,
         detail: `${c.username ? `${c.username}@` : ""}${c.host}:${c.port}`,
-        badge: c.protocol.toUpperCase(),
+        badge: protocolLabel(c.protocol),
         run: () => void store.openConnection(c),
       });
     }

@@ -942,6 +942,7 @@ export function createEmptyConnectionDetail(
     ssh_startup_command: null,
     rdp_ignore_cert: false,
     rdp_disable_nla: false,
+    rdp_keyboard_layout: null,
     view_only: false,
     vnc_scaling: true,
     local_variables: [],
@@ -1074,6 +1075,18 @@ export async function pickDirectory(title: string): Promise<string | null> {
 /** Listens for Quit from the application menu, which must ask before dropping sessions. */
 export function onQuitRequested(handler: () => void): Promise<UnlistenFn> {
   return listen("app:quit-requested", handler);
+}
+
+/** Actions of the macOS File menu. */
+export type MenuAction =
+  | "new-connection"
+  | "quick-connect"
+  | "new-shell"
+  | "import"
+  | "close-tab";
+
+export function onMenuAction(handler: (action: MenuAction) => void): Promise<UnlistenFn> {
+  return listen<MenuAction>("app:menu-action", (event) => handler(event.payload));
 }
 
 /** Tells the backend that quit requests can now be answered by the frontend. */

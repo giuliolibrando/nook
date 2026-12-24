@@ -509,6 +509,8 @@ class NookStore {
       this.applyInventory(snap);
       if (snap.warnings.length > 0) {
         this.showToast(snap.warnings[0], "error");
+        // "No saved connections" would be wrong: they could not be read.
+        if (snap.connections.length === 0) this.loadError = snap.warnings.join("\n");
       }
     } catch (err) {
       this.loadError = err instanceof Error ? err.message : String(err);
@@ -3048,6 +3050,26 @@ class NookStore {
     }
   }
 
+  /** Saves text where the user chooses; the WebView of macOS ignores plain downloads. */
+  private async saveText(
+    dialogTitle: string,
+    filename: string,
+    content: string,
+    what: string,
+  ): Promise<void> {
+    if (!isTauriRuntime()) {
+      this.triggerTextDownload(filename, content);
+      this.showToast(`Saved ${what}`);
+      return;
+    }
+    try {
+      const path = await exportTextFile(dialogTitle, filename, content);
+      this.showToast(path ? `Saved ${what} to ${path}` : `The ${what} was not saved`);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
   private triggerTextDownload(filename: string, content: string): void {
     const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -3218,8 +3240,12 @@ class NookStore {
       this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, recording: false } : t));
       const safeName = target.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      this.triggerTextDownload(`${safeName}-recording-${stamp}.log`, chunks.join(""));
-      this.showToast(`Saved recording for "${target.title}"`);
+      void this.saveText(
+        "Save Recording",
+        `${safeName}-recording-${stamp}.log`,
+        chunks.join(""),
+        `recording for "${target.title}"`,
+      );
     } else {
       this.recordingBuffers.set(tabId, []);
       this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, recording: true } : t));
@@ -3237,8 +3263,12 @@ class NookStore {
     const text = handle.getOutput();
     const safeName = target.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    this.triggerTextDownload(`${safeName}-output-${stamp}.log`, text);
-    this.showToast(`Saved output for "${target.title}"`);
+    void this.saveText(
+      "Save Output",
+      `${safeName}-output-${stamp}.log`,
+      text,
+      `output for "${target.title}"`,
+    );
   }
 
   async copyTabSelection(tabId: string): Promise<void> {

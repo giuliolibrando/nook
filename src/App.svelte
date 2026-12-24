@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { protocolLabel } from "./lib/protocol";
   import { onMount } from "svelte";
   import TitleBar from "./components/TitleBar.svelte";
   import ActivityRail from "./components/ActivityRail.svelte";
@@ -28,7 +29,7 @@
   import WorkspacesHomeView from "./components/WorkspacesHomeView.svelte";
   import WorkspaceView from "./components/WorkspaceView.svelte";
   import DialogHost from "./components/DialogHost.svelte";
-  import { isTauriRuntime, markFrontendReady, onQuitRequested, quitApp } from "./lib/api";
+  import { isTauriRuntime, markFrontendReady, onMenuAction, onQuitRequested, type MenuAction, quitApp } from "./lib/api";
   import { dialogs } from "./lib/dialogs.svelte";
   import { store } from "./lib/stores.svelte";
 
@@ -138,7 +139,7 @@
 
   function splitPaneLabel(tab: (typeof store.tabs)[number]): string {
     if (tab.protocol && tab.kind !== "welcome" && tab.kind !== "settings") {
-      const proto = tab.protocol.toUpperCase();
+      const proto = protocolLabel(tab.protocol);
       if (!tab.title.toUpperCase().includes(proto)) {
         return `${tab.title} (${proto})`;
       }
@@ -152,6 +153,50 @@
     if (tab.status === "connecting") return "amber";
     return "green";
   }
+
+  function closeFocusedTab(): void {
+    if (store.settingsOpen) {
+      store.closeSettings();
+      return;
+    }
+    const target =
+      store.splitMode !== "none" && store.focusedPane === "secondary" && store.secondaryTabId
+        ? store.secondaryTabId
+        : store.activeTabId;
+    void store.closeTab(target);
+  }
+
+  function handleMenuAction(action: MenuAction): void {
+    // A dialog is open: the page behind it must not change.
+    if (hasOpenModal) return;
+    switch (action) {
+      case "new-connection":
+        store.openNewConnectionModal();
+        break;
+      case "quick-connect":
+        store.quickConnectOpen = true;
+        break;
+      case "new-shell":
+        void store.openLocalShell();
+        break;
+      case "import":
+        store.importModalOpen = true;
+        break;
+      case "close-tab":
+        closeFocusedTab();
+        break;
+    }
+  }
+
+  // The sidebar shows the connection of the session on screen.
+  const sessionConnectionId = $derived.by(() => {
+    const active = store.tabs.find((t) => t.id === store.activeTabId);
+    const session = active?.kind === "workspace" ? store.activePane(active) : active;
+    return session?.connectionId;
+  });
+  $effect(() => {
+    if (sessionConnectionId) store.selectedConnectionId = sessionConnectionId;
+  });
 
   function handleGlobalKeydown(e: KeyboardEvent): void {
     // Let focused remote desktop canvases receive all shortcuts (Ctrl+W, Ctrl+F, F9, etc.).
@@ -270,15 +315,7 @@
 
     if (mod && !e.shiftKey && key === "w") {
       e.preventDefault();
-      if (store.settingsOpen) {
-        store.closeSettings();
-        return;
-      }
-      const target =
-        store.splitMode !== "none" && store.focusedPane === "secondary" && store.secondaryTabId
-          ? store.secondaryTabId
-          : store.activeTabId;
-      void store.closeTab(target);
+      closeFocusedTab();
       return;
     }
 
@@ -362,6 +399,7 @@
             void quitIfConfirmed();
           }),
           await onQuitRequested(() => void quitIfConfirmed()),
+          await onMenuAction(handleMenuAction),
         );
         await markFrontendReady();
       })().catch((err) => {
@@ -700,7 +738,7 @@
     >
       <ConnectionIcon conn={store.pointerDragConn.conn} />
       <span class="drag-ghost-name">{store.pointerDragConn.conn.name}</span>
-      <span class="drag-ghost-proto">{store.pointerDragConn.conn.protocol.toUpperCase()}</span>
+      <span class="drag-ghost-proto">{protocolLabel(store.pointerDragConn.conn.protocol)}</span>
     </div>
   {/if}
 
@@ -716,7 +754,7 @@
   {/if}
 
   {#if store.toast}
-    <div class={["toast", store.toast.kind === "error" && "error"]} role="status">
+    <div class={["toast", store.toast.kind === "error" && "error", hasOpenModal && "above-dialog"]} role="status">
       {store.toast.message}
     </div>
   {/if}
@@ -1018,6 +1056,12 @@
     box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
     z-index: 200;
     max-width: min(520px, calc(100vw - 32px));
+  }
+
+  /* The buttons of a dialog are at its bottom. */
+  .toast.above-dialog {
+    top: 18px;
+    bottom: auto;
   }
 
   .toast.error {

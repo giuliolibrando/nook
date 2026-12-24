@@ -2,9 +2,10 @@
 //!
 //! The stock Quit item terminates the process without telling the app, so live sessions were
 //! dropped without a question. Nook replaces it with an item that goes through the same
-//! confirmation as the window close button.
+//! confirmation as the window close button. The File menu holds the actions of the app, because the
+//! stock one only closes the window.
 
-use tauri::menu::{Menu, MenuEvent, MenuItem, MenuItemKind};
+use tauri::menu::{Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::FrontendReady;
@@ -12,6 +13,19 @@ use crate::FrontendReady;
 const QUIT_ID: &str = "nook-quit";
 /// Event asking the frontend to confirm and then call `quit_app_cmd`.
 const QUIT_REQUESTED_EVENT: &str = "app:quit-requested";
+
+/// Event carrying a [`FILE_ITEMS`] action to the frontend.
+const MENU_ACTION_EVENT: &str = "app:menu-action";
+/// Action, label and shortcut of the File menu; an empty action is a separator.
+const FILE_ITEMS: &[(&str, &str, Option<&str>)] = &[
+    ("new-connection", "New Connection…", Some("Cmd+N")),
+    ("quick-connect", "Quick Connect…", Some("Cmd+Shift+Q")),
+    ("new-shell", "New Local Shell", Some("Cmd+Shift+T")),
+    ("", "", None),
+    ("import", "Import Connections…", None),
+    ("", "", None),
+    ("close-tab", "Close Tab", Some("Cmd+W")),
+];
 
 /// Builds the default Tauri menu with Quit routed through the app.
 pub(crate) fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
@@ -31,6 +45,24 @@ pub(crate) fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             Some("Cmd+Q"),
         )?)?;
     }
+    for item in menu.items()? {
+        let MenuItemKind::Submenu(submenu) = item else {
+            continue;
+        };
+        if submenu.text()? != "File" {
+            continue;
+        }
+        for _ in submenu.items()? {
+            submenu.remove_at(0)?;
+        }
+        for (action, label, shortcut) in FILE_ITEMS {
+            if action.is_empty() {
+                submenu.append(&PredefinedMenuItem::separator(app)?)?;
+            } else {
+                submenu.append(&MenuItem::with_id(app, *action, label, true, *shortcut)?)?;
+            }
+        }
+    }
     Ok(menu)
 }
 
@@ -38,6 +70,8 @@ pub(crate) fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 pub(crate) fn handle_event(app: &AppHandle, event: &MenuEvent) {
     if event.id().as_ref() == QUIT_ID {
         request_quit(app);
+    } else if let Some((action, ..)) = FILE_ITEMS.iter().find(|(id, ..)| event.id() == id) {
+        let _ = app.emit(MENU_ACTION_EVENT, action);
     }
 }
 

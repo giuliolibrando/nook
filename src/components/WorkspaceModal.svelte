@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { protocolLabel } from "../lib/protocol";
   import CustomLayoutEditor from "./CustomLayoutEditor.svelte";
   import { countCustomPanes, createDefaultCustomLayout } from "../lib/customLayout";
   import { store } from "../lib/stores.svelte";
@@ -370,7 +371,7 @@
                       {#if conn.tags.length > 0}
                         <span class="wm-tag-pill">{conn.tags[0]}</span>
                       {:else}
-                        <span class="wm-tag-pill proto">{conn.protocol.toUpperCase()}</span>
+                        <span class="wm-tag-pill proto">{protocolLabel(conn.protocol)}</span>
                       {/if}
                     </span>
                   </button>

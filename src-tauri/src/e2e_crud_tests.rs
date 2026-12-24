@@ -102,6 +102,7 @@ fn sample_full_ssh_detail(name: &str, host: &str, group_id: Option<String>) -> C
         ssh_startup_command: Some("tmux attach || tmux".to_string()),
         rdp_ignore_cert: false,
         rdp_disable_nla: false,
+        rdp_keyboard_layout: None,
         view_only: false,
         vnc_scaling: true,
         local_variables: vec![LocalVarDto {
@@ -632,6 +633,7 @@ fn all_protocols_detail_roundtrip_group_username_inheritance_and_launch_matrix()
         dto.username = None; // verify group inheritance!
         dto.rdp_ignore_cert = proto == "rdp";
         dto.rdp_disable_nla = proto == "rdp";
+        dto.rdp_keyboard_layout = (proto == "rdp").then_some(0x0410);
         dto.view_only = proto == "vnc";
         dto.vnc_scaling = false;
 
@@ -646,10 +648,21 @@ fn all_protocols_detail_roundtrip_group_username_inheritance_and_launch_matrix()
         if proto == "rdp" {
             assert!(reloaded.rdp_ignore_cert);
             assert!(reloaded.rdp_disable_nla);
+            assert_eq!(reloaded.rdp_keyboard_layout, Some(0x0410));
         }
         if proto == "vnc" {
             assert!(reloaded.view_only);
             assert!(!reloaded.vnc_scaling);
+        }
+
+        if proto == "serial" {
+            // Its device is edited like a host, and must reach the command.
+            let mut edited = reloaded;
+            edited.host = "/dev/ttyOther".to_string();
+            save_connection_detail_with_cm(&tmp.cm, edited).expect("edit device");
+            let launch = resolve_connection_launch_with_cm(&tmp.cm, &saved.connection_id)
+                .expect("serial launch");
+            assert!(launch.args.iter().any(|a| a.contains("/dev/ttyOther")));
         }
 
         let launch_res = resolve_connection_launch_with_cm(&tmp.cm, &saved.connection_id);

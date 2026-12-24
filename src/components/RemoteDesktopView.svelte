@@ -691,7 +691,7 @@
   {#if phase === "connected"}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      class={["floating-toolbar", (toolbarPinned || toolbarHover) && "visible"]}
+      class={["floating-toolbar", toolbarPinned ? "docked" : toolbarHover && "visible"]}
       onmouseenter={() => (toolbarHover = true)}
       onmouseleave={() => (toolbarHover = false)}
     >
@@ -1025,6 +1025,20 @@
     transform: translate(-50%, 0);
     opacity: 1;
     pointer-events: auto;
+  }
+
+  /* Pinned, it has a place of its own instead of hiding the top of the remote screen. */
+  .floating-toolbar.docked {
+    position: static;
+    flex-shrink: 0;
+    max-width: none;
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+    justify-content: center;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   .proto-pill {

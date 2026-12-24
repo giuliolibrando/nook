@@ -1230,6 +1230,10 @@ fn resolve_connection_launch_internal(
             launch.vault_context = Some((connection.clone(), groups, settings));
             Ok(launch)
         }
+        ProtocolType::Spice => Err(format!(
+            "Nook cannot show SPICE desktops yet. Open {}:{} with a SPICE client such as virt-viewer.",
+            connection.host, connection.port
+        )),
         other => Err(format!(
             "Protocol {other} does not launch in a terminal PTY"
         )),

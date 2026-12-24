@@ -33,6 +33,30 @@
     { id: "web", label: "Web", port: 443, hint: "HTTPS" },
   ] as const;
 
+  /** Windows keyboard layout ids. */
+  const RDP_KEYBOARDS = [
+    [0x0409, "English (US)"],
+    [0x0809, "English (UK)"],
+    [0x0406, "Danish"],
+    [0x0413, "Dutch"],
+    [0x080c, "French (Belgium)"],
+    [0x0c0c, "French (Canada)"],
+    [0x040c, "French (France)"],
+    [0x0407, "German (Germany)"],
+    [0x0807, "German (Switzerland)"],
+    [0x0410, "Italian"],
+    [0x0411, "Japanese"],
+    [0x0414, "Norwegian"],
+    [0x0415, "Polish"],
+    [0x0416, "Portuguese (Brazil)"],
+    [0x0816, "Portuguese (Portugal)"],
+    [0x0419, "Russian"],
+    [0x040a, "Spanish"],
+    [0x041d, "Swedish"],
+    [0x041f, "Turkish"],
+    [0x0422, "Ukrainian"],
+  ] as const;
+
   let activeSection = $state<SectionId>("basic");
   let draft = $state<ConnectionDetailDto>(createEmptyConnectionDetail());
   let tagInput = $state("");
@@ -80,6 +104,7 @@
   const currentProtoInfo = $derived(
     PROTOCOLS.find((p) => p.id === draft.protocol.toLowerCase()) ?? PROTOCOLS[0],
   );
+  const isSerial = $derived(draft.protocol.toLowerCase() === "serial");
   const isSshLike = $derived(["ssh", "sftp"].includes(draft.protocol.toLowerCase()));
   const jumpHostCandidates = $derived(
     store.connections.filter(
@@ -447,6 +472,7 @@
         ssh_startup_command: editing.ssh_startup_command,
         rdp_ignore_cert: editing.rdp_ignore_cert,
         rdp_disable_nla: editing.rdp_disable_nla,
+        rdp_keyboard_layout: null,
         view_only: editing.view_only,
         vnc_scaling: editing.vnc_scaling,
         password_source: editing.password_source || "prompt",
@@ -896,38 +922,44 @@
               <div class="cm-card-title">Connection</div>
 
               <div class="cm-row">
-                <div class="cm-meta"><strong>Host</strong></div>
+                <div class="cm-meta"><strong>{isSerial ? "Device" : "Host"}</strong></div>
                 <input
                   type="text"
                   class="cm-input lg"
-                  placeholder={draft.protocol === "web" ? "https://host.local" : "hostname or IP"}
+                  placeholder={isSerial
+                    ? "/dev/ttyUSB0 or COM3"
+                    : draft.protocol === "web"
+                      ? "https://host.local"
+                      : "hostname or IP"}
                   bind:value={draft.host}
                   required
                 />
               </div>
 
-              <div class="cm-row">
-                <div class="cm-meta"><strong>Port</strong></div>
-                <div class="port-row">
-                  <NumberStepper bind:value={draft.port} min={0} max={65535} />
-                  <span class="port-hint">
-                    {currentProtoInfo.port > 0 && Number(draft.port) !== currentProtoInfo.port
-                      ? "Custom Port"
-                      : currentProtoInfo.hint}
-                  </span>
+              {#if !isSerial}
+                <div class="cm-row">
+                  <div class="cm-meta"><strong>Port</strong></div>
+                  <div class="port-row">
+                    <NumberStepper bind:value={draft.port} min={0} max={65535} />
+                    <span class="port-hint">
+                      {currentProtoInfo.port > 0 && Number(draft.port) !== currentProtoInfo.port
+                        ? "Custom Port"
+                        : currentProtoInfo.hint}
+                    </span>
+                  </div>
                 </div>
-              </div>
 
-              <div class="cm-row">
-                <div class="cm-meta">
-                  <strong>Network Mode</strong>
-                  <span>Direct ignores a jump host inherited from a group or globally</span>
+                <div class="cm-row">
+                  <div class="cm-meta">
+                    <strong>Network Mode</strong>
+                    <span>Direct ignores a jump host inherited from a group or globally</span>
+                  </div>
+                  <select class="cm-select" bind:value={draft.network_mode}>
+                    <option value="inherit">Inherit</option>
+                    <option value="direct">Direct</option>
+                  </select>
                 </div>
-                <select class="cm-select" bind:value={draft.network_mode}>
-                  <option value="inherit">Inherit</option>
-                  <option value="direct">Direct</option>
-                </select>
-              </div>
+              {/if}
 
               {#if isSshLike}
                 <div class="cm-row">
@@ -943,191 +975,193 @@
               {/if}
             </div>
 
-            <div class="cm-card">
-              <div class="cm-card-title">Authentication</div>
+            {#if !isSerial}
+              <div class="cm-card">
+                <div class="cm-card-title">Authentication</div>
 
-              <div class="cm-row">
-                <div class="cm-meta"><strong>Username</strong></div>
-                <input
-                  type="text"
-                  class="cm-input lg"
-                  placeholder="(system default)"
-                  value={draft.username ?? ""}
-                  oninput={(e) => (draft.username = e.currentTarget.value)}
-                />
-              </div>
-
-              {#if draft.protocol === "rdp" || draft.protocol === "winrm"}
                 <div class="cm-row">
-                  <div class="cm-meta"><strong>Domain</strong></div>
+                  <div class="cm-meta"><strong>Username</strong></div>
                   <input
                     type="text"
                     class="cm-input lg"
-                    placeholder="CORP (optional)"
-                    value={draft.domain ?? ""}
-                    oninput={(e) => (draft.domain = e.currentTarget.value)}
+                    placeholder="(system default)"
+                    value={draft.username ?? ""}
+                    oninput={(e) => (draft.username = e.currentTarget.value)}
                   />
                 </div>
-              {/if}
 
-              <div class="cm-row">
-                <div class="cm-meta"><strong>Password Source</strong></div>
-                <select
-                  class="cm-select lg"
-                  aria-label="Password Source"
-                  value={passwordSourceSelectValue}
-                  onchange={(e) => onPasswordSourceChange(e.currentTarget.value)}
-                >
-                  <option value="prompt">Prompt</option>
-                  {#each vaultBackendOptions as opt (opt.value)}
-                    <option value={opt.value}>{opt.label}</option>
-                  {/each}
-                  <option value="inherit">Inherit (from group)</option>
-                  <option value="none">None (SSH key / agent)</option>
-                </select>
-              </div>
+                {#if draft.protocol === "rdp" || draft.protocol === "winrm"}
+                  <div class="cm-row">
+                    <div class="cm-meta"><strong>Domain</strong></div>
+                    <input
+                      type="text"
+                      class="cm-input lg"
+                      placeholder="CORP (optional)"
+                      value={draft.domain ?? ""}
+                      oninput={(e) => (draft.domain = e.currentTarget.value)}
+                    />
+                  </div>
+                {/if}
 
-              {#if draft.password_source === "vault"}
                 <div class="cm-row">
-                  <div class="cm-meta">
-                    <strong>Vault Password</strong>
-                    <span>
-                      {#if vaultNeedsUnlock && !secretBackendChanged}
-                        {selectedBackendDisplayLabel} is locked · Click eye to unlock &amp; reveal
-                      {:else if hasStoredSecret && !secretBackendChanged}
-                        Stored securely in {selectedBackendDisplayLabel} · Click eye to reveal or type to replace
-                      {:else}
-                        Will be stored securely in {selectedBackendDisplayLabel} · Enter password to save
-                      {/if}
-                    </span>
-                  </div>
-                  <div class="vault-pw-wrap">
-                    <div class="pw-joined">
-                      <input
-                        type={showVaultPassword ? "text" : "password"}
-                        class="pw-bare-input"
-                        placeholder={(hasStoredSecret || vaultNeedsUnlock) && !secretBackendChanged
-                          ? "••••••••••••"
-                          : "Enter password…"}
-                        value={vaultPassword}
-                        oninput={(e) => {
-                          vaultPassword = e.currentTarget.value;
-                          vaultPasswordDirty = true;
-                        }}
-                      />
-                      <button
-                        type="button"
-                        class={["pw-eye-btn", showVaultPassword && "active"]}
-                        disabled={revealingSecret}
-                        title={revealingSecret
-                          ? "Loading from Vault…"
-                          : showVaultPassword
-                            ? "Hide password"
-                            : vaultNeedsUnlock && !secretBackendChanged
-                              ? `Unlock ${selectedBackendDisplayLabel} & show password`
-                              : "Show password from Vault"}
-                        aria-label={showVaultPassword ? "Hide password" : "Show password"}
-                        onclick={() => void handleToggleRevealPassword()}
-                      >
-                        {#if revealingSecret}
-                          <span class="mini-spin" aria-hidden="true"></span>
-                        {:else if showVaultPassword}
-                          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">
-                            <path d="M2.2 8s2.2-3.8 5.8-3.8S13.8 8 13.8 8s-2.2 3.8-5.8 3.8S2.2 8 2.2 8Z" />
-                            <path d="M2.5 2.5 13.5 13.5" />
-                          </svg>
-                        {:else}
-                          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35">
-                            <path d="M2.2 8s2.2-3.8 5.8-3.8S13.8 8 13.8 8s-2.2 3.8-5.8 3.8S2.2 8 2.2 8Z" />
-                            <circle cx="8" cy="8" r="1.7" />
-                          </svg>
-                        {/if}
-                      </button>
-                    </div>
-                    {#if (hasStoredSecret && !secretBackendChanged) || vaultPassword}
-                      <button
-                        type="button"
-                        class="cm-btn-sec"
-                        onclick={() => {
-                          if (vaultPasswordDirty && !hasStoredSecret) {
-                            vaultPassword = "";
-                            vaultPasswordDirty = false;
-                            showVaultPassword = false;
-                          } else {
-                            vaultPassword = "";
-                            vaultPasswordDirty = false;
-                            showVaultPassword = false;
-                            void clearStoredSecret();
-                          }
-                        }}
-                      >
-                        Clear
-                      </button>
-                    {/if}
-                  </div>
+                  <div class="cm-meta"><strong>Password Source</strong></div>
+                  <select
+                    class="cm-select lg"
+                    aria-label="Password Source"
+                    value={passwordSourceSelectValue}
+                    onchange={(e) => onPasswordSourceChange(e.currentTarget.value)}
+                  >
+                    <option value="prompt">Prompt</option>
+                    {#each vaultBackendOptions as opt (opt.value)}
+                      <option value={opt.value}>{opt.label}</option>
+                    {/each}
+                    <option value="inherit">Inherit (from group)</option>
+                    <option value="none">None (SSH key / agent)</option>
+                  </select>
                 </div>
 
-                {#if unlockPromptOpen}
-                  <div class="vault-unlock-bar">
-                    <div class="unlock-head">
-                      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35">
-                        <rect x="3.5" y="7.2" width="9" height="6.4" rx="1.4" />
-                        <path d="M5.5 7.2V5.3a2.5 2.5 0 0 1 5 0v1.9" />
-                      </svg>
+                {#if draft.password_source === "vault"}
+                  <div class="cm-row">
+                    <div class="cm-meta">
+                      <strong>Vault Password</strong>
                       <span>
-                        Unlock {selectedBackendDisplayLabel}
-                        {#if secretAccountHint}
-                          <span class="unlock-acct">({secretAccountHint})</span>
+                        {#if vaultNeedsUnlock && !secretBackendChanged}
+                          {selectedBackendDisplayLabel} is locked · Click eye to unlock &amp; reveal
+                        {:else if hasStoredSecret && !secretBackendChanged}
+                          Stored securely in {selectedBackendDisplayLabel} · Click eye to reveal or type to replace
+                        {:else}
+                          Will be stored securely in {selectedBackendDisplayLabel} · Enter password to save
                         {/if}
-                        to view this password
                       </span>
                     </div>
-                    <div class="unlock-controls">
-                      <input
-                        type="password"
-                        class="cm-input flex-1"
-                        placeholder={`Enter ${selectedBackendDisplayLabel} master password…`}
-                        bind:value={unlockMasterSecret}
-                        onkeydown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            void submitUnlockAndReveal();
-                          } else if (e.key === "Escape") {
-                            e.stopPropagation();
+                    <div class="vault-pw-wrap">
+                      <div class="pw-joined">
+                        <input
+                          type={showVaultPassword ? "text" : "password"}
+                          class="pw-bare-input"
+                          placeholder={(hasStoredSecret || vaultNeedsUnlock) && !secretBackendChanged
+                            ? "••••••••••••"
+                            : "Enter password…"}
+                          value={vaultPassword}
+                          oninput={(e) => {
+                            vaultPassword = e.currentTarget.value;
+                            vaultPasswordDirty = true;
+                          }}
+                        />
+                        <button
+                          type="button"
+                          class={["pw-eye-btn", showVaultPassword && "active"]}
+                          disabled={revealingSecret}
+                          title={revealingSecret
+                            ? "Loading from Vault…"
+                            : showVaultPassword
+                              ? "Hide password"
+                              : vaultNeedsUnlock && !secretBackendChanged
+                                ? `Unlock ${selectedBackendDisplayLabel} & show password`
+                                : "Show password from Vault"}
+                          aria-label={showVaultPassword ? "Hide password" : "Show password"}
+                          onclick={() => void handleToggleRevealPassword()}
+                        >
+                          {#if revealingSecret}
+                            <span class="mini-spin" aria-hidden="true"></span>
+                          {:else if showVaultPassword}
+                            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">
+                              <path d="M2.2 8s2.2-3.8 5.8-3.8S13.8 8 13.8 8s-2.2 3.8-5.8 3.8S2.2 8 2.2 8Z" />
+                              <path d="M2.5 2.5 13.5 13.5" />
+                            </svg>
+                          {:else}
+                            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35">
+                              <path d="M2.2 8s2.2-3.8 5.8-3.8S13.8 8 13.8 8s-2.2 3.8-5.8 3.8S2.2 8 2.2 8Z" />
+                              <circle cx="8" cy="8" r="1.7" />
+                            </svg>
+                          {/if}
+                        </button>
+                      </div>
+                      {#if (hasStoredSecret && !secretBackendChanged) || vaultPassword}
+                        <button
+                          type="button"
+                          class="cm-btn-sec"
+                          onclick={() => {
+                            if (vaultPasswordDirty && !hasStoredSecret) {
+                              vaultPassword = "";
+                              vaultPasswordDirty = false;
+                              showVaultPassword = false;
+                            } else {
+                              vaultPassword = "";
+                              vaultPasswordDirty = false;
+                              showVaultPassword = false;
+                              void clearStoredSecret();
+                            }
+                          }}
+                        >
+                          Clear
+                        </button>
+                      {/if}
+                    </div>
+                  </div>
+
+                  {#if unlockPromptOpen}
+                    <div class="vault-unlock-bar">
+                      <div class="unlock-head">
+                        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35">
+                          <rect x="3.5" y="7.2" width="9" height="6.4" rx="1.4" />
+                          <path d="M5.5 7.2V5.3a2.5 2.5 0 0 1 5 0v1.9" />
+                        </svg>
+                        <span>
+                          Unlock {selectedBackendDisplayLabel}
+                          {#if secretAccountHint}
+                            <span class="unlock-acct">({secretAccountHint})</span>
+                          {/if}
+                          to view this password
+                        </span>
+                      </div>
+                      <div class="unlock-controls">
+                        <input
+                          type="password"
+                          class="cm-input flex-1"
+                          placeholder={`Enter ${selectedBackendDisplayLabel} master password…`}
+                          bind:value={unlockMasterSecret}
+                          onkeydown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              void submitUnlockAndReveal();
+                            } else if (e.key === "Escape") {
+                              e.stopPropagation();
+                              unlockPromptOpen = false;
+                              unlockMasterSecret = "";
+                              unlockError = null;
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          class="cm-btn-blue"
+                          disabled={revealingSecret || !unlockMasterSecret.trim()}
+                          onclick={() => void submitUnlockAndReveal()}
+                        >
+                          {revealingSecret ? "Unlocking…" : "Unlock & Reveal"}
+                        </button>
+                        <button
+                          type="button"
+                          class="cm-btn-sec"
+                          onclick={() => {
                             unlockPromptOpen = false;
                             unlockMasterSecret = "";
                             unlockError = null;
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        class="cm-btn-blue"
-                        disabled={revealingSecret || !unlockMasterSecret.trim()}
-                        onclick={() => void submitUnlockAndReveal()}
-                      >
-                        {revealingSecret ? "Unlocking…" : "Unlock & Reveal"}
-                      </button>
-                      <button
-                        type="button"
-                        class="cm-btn-sec"
-                        onclick={() => {
-                          unlockPromptOpen = false;
-                          unlockMasterSecret = "";
-                          unlockError = null;
-                        }}
-                      >
-                        Cancel
-                      </button>
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      {#if unlockError}
+                        <div class="unlock-err">{unlockError}</div>
+                      {/if}
                     </div>
-                    {#if unlockError}
-                      <div class="unlock-err">{unlockError}</div>
-                    {/if}
-                  </div>
+                  {/if}
                 {/if}
-              {/if}
-            </div>
+              </div>
+            {/if}
 
             <div class="cm-card">
               <div class="cm-card-title">Organization</div>
@@ -1406,6 +1440,29 @@
                       <span>Use legacy TLS security instead of Network Level Auth</span>
                     </div>
                     <ToggleSwitch bind:checked={draft.rdp_disable_nla} />
+                  </div>
+                  <div class="cm-row">
+                    <div class="cm-meta">
+                      <strong>Keyboard Layout</strong>
+                      <span>Choose the layout of your keyboard, as set on the remote computer</span>
+                    </div>
+                    <select
+                      class="cm-select"
+                      aria-label="Keyboard Layout"
+                      value={draft.rdp_keyboard_layout ?? ""}
+                      onchange={(e) =>
+                        (draft.rdp_keyboard_layout = Number(e.currentTarget.value) || null)}
+                    >
+                      <option value="">Default (English US)</option>
+                      {#each RDP_KEYBOARDS as [id, label] (id)}
+                        <option value={id}>{label}</option>
+                      {/each}
+                      {#if draft.rdp_keyboard_layout && !RDP_KEYBOARDS.some(([id]) => id === draft.rdp_keyboard_layout)}
+                        <option value={draft.rdp_keyboard_layout}>
+                          Other (0x{draft.rdp_keyboard_layout.toString(16).padStart(4, "0")})
+                        </option>
+                      {/if}
+                    </select>
                   </div>
                 {/if}
 

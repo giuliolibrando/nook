@@ -394,6 +394,8 @@ export interface ConnectionDetailDto {
   ssh_startup_command: string | null;
   rdp_ignore_cert: boolean;
   rdp_disable_nla: boolean;
+  /** Windows keyboard layout id; `null` means US English. */
+  rdp_keyboard_layout: number | null;
   view_only: boolean;
   vnc_scaling: boolean;
   local_variables: LocalVarDto[];

@@ -158,6 +158,8 @@ pub(crate) struct ConnectionDetailDto {
     #[serde(default)]
     pub(crate) rdp_disable_nla: bool,
     #[serde(default)]
+    pub(crate) rdp_keyboard_layout: Option<u32>,
+    #[serde(default)]
     pub(crate) view_only: bool,
     #[serde(default = "default_true")]
     pub(crate) vnc_scaling: bool,
@@ -470,7 +472,10 @@ pub(crate) fn get_connection_detail_with_cm(
         name: conn.name.clone(),
         icon: conn.icon.clone(),
         protocol: conn.protocol.as_str().to_string(),
-        host: conn.host.clone(),
+        host: match &conn.protocol_config {
+            ProtocolConfig::Serial(serial) if !serial.device.is_empty() => serial.device.clone(),
+            _ => conn.host.clone(),
+        },
         port: conn.port,
         network_mode: match conn.network_mode {
             NetworkMode::Direct => "direct".to_string(),
@@ -505,6 +510,10 @@ pub(crate) fn get_connection_detail_with_cm(
         ssh_startup_command: ssh.and_then(|s| s.startup_command.clone()),
         rdp_ignore_cert,
         rdp_disable_nla,
+        rdp_keyboard_layout: match &conn.protocol_config {
+            ProtocolConfig::Rdp(rdp) => rdp.keyboard_layout,
+            _ => None,
+        },
         view_only,
         vnc_scaling,
         local_variables,
@@ -600,6 +609,7 @@ fn build_detail_protocol_config(input: &ConnectionDetailDto) -> Result<ProtocolC
         "rdp" => Ok(ProtocolConfig::Rdp(RdpConfig {
             ignore_certificate: input.rdp_ignore_cert,
             disable_nla: input.rdp_disable_nla,
+            keyboard_layout: input.rdp_keyboard_layout,
             view_only: input.view_only,
             ..RdpConfig::default()
         })),
@@ -950,12 +960,14 @@ fn update_existing_protocol_config(
         ProtocolConfig::Rdp(rdp) => {
             rdp.ignore_certificate = input.rdp_ignore_cert;
             rdp.disable_nla = input.rdp_disable_nla;
+            rdp.keyboard_layout = input.rdp_keyboard_layout;
             rdp.view_only = input.view_only;
         }
         ProtocolConfig::Vnc(vnc) => {
             vnc.view_only = input.view_only;
             vnc.scaling = input.vnc_scaling;
         }
+        ProtocolConfig::Serial(serial) => serial.device = input.host.trim().to_string(),
         _ => {}
     }
     Ok(())
@@ -979,7 +991,11 @@ pub(crate) fn save_connection_detail_with_cm(
         return Err("Connection name cannot be empty".to_string());
     }
     if host.is_empty() {
-        return Err("Host cannot be empty".to_string());
+        return Err(if input.protocol.trim().eq_ignore_ascii_case("serial") {
+            "Device cannot be empty".to_string()
+        } else {
+            "Host cannot be empty".to_string()
+        });
     }
 
     let group_uuid = non_empty(input.group_id.clone())

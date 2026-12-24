@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { protocolLabel } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, HistoryDto } from "../lib/types";
 
@@ -56,7 +57,7 @@
   });
 
   function sessionEndpoint(tab: AppTab): string {
-    const proto = (tab.protocol ?? tab.kind).toUpperCase();
+    const proto = protocolLabel(tab.protocol ?? tab.kind);
     if (tab.connectionId) {
       const conn = store.connections.find((c) => c.id === tab.connectionId);
       if (conn) {
@@ -322,7 +323,7 @@
                 <div class="row-text">
                   <span class="row-name">{item.connection_name}</span>
                   <span class="row-sub">
-                    {item.protocol.toUpperCase()} · {item.username ? `${item.username}@` : ""}{item.host}:{item.port}
+                    {protocolLabel(item.protocol)} · {item.username ? `${item.username}@` : ""}{item.host}:{item.port}
                   </span>
                   {#if outcome(item).text}
                     <span class={["row-meta", outcome(item).failed && "failed"]}>

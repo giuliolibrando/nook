@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { protocolLabel } from "../lib/protocol";
   import Self from "./WorkspaceCustomTree.svelte";
   import TerminalSession from "./TerminalSession.svelte";
   import RemoteDesktopView from "./RemoteDesktopView.svelte";
@@ -67,7 +68,7 @@
         <span class="ws-pane-title">
           <span class={["ws-pane-dot", dotClass(leafPane.tab.status)]}></span>
           <span>
-            {leafPane.tab.title}{leafPane.tab.protocol ? ` (${leafPane.tab.protocol.toUpperCase()})` : ""}
+            {leafPane.tab.title}{leafPane.tab.protocol ? ` (${protocolLabel(leafPane.tab.protocol)})` : ""}
           </span>
         </span>
         <span class="ws-pane-right">
