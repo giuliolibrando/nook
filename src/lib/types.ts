@@ -95,6 +95,8 @@ export interface ScriptDto {
 export interface SaveScriptInput {
   id: string;
   content: string;
+  /** The script is new: one that has this name already is not replaced. */
+  create?: boolean;
 }
 
 export interface HistoryDto {

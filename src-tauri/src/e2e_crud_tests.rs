@@ -1891,3 +1891,28 @@ fn pre_connect_post_disconnect_local_vars_and_per_connection_logging_work() {
     assert!(log_cfg.timestamps);
     assert_eq!(log_cfg.retention_days, 14);
 }
+
+#[test]
+fn a_new_script_never_replaces_one_with_the_same_name() {
+    use crate::extras::{SaveScriptInput, save_script_with_cm};
+
+    let tmp = TempConfigDir::new("scripts");
+    let save = |content: &str, create: bool| {
+        save_script_with_cm(
+            &tmp.cm,
+            SaveScriptInput {
+                id: "update".to_string(),
+                content: content.to_string(),
+                create,
+            },
+        )
+    };
+    save("first", true).expect("create");
+    let error = save("second", true).expect_err("the name is taken");
+    assert!(error.contains("already exists"), "{error}");
+    assert_eq!(
+        save("edited, longer", false).expect("edit")[0].content,
+        "edited, longer"
+    );
+    assert_eq!(save("short", false).expect("edit")[0].content, "short");
+}

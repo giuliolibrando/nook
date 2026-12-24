@@ -1024,6 +1024,9 @@ pub(crate) struct ScriptDto {
 pub(crate) struct SaveScriptInput {
     pub(crate) id: String,
     pub(crate) content: String,
+    /// The script is new: one that has this name already is not replaced.
+    #[serde(default)]
+    pub(crate) create: bool,
 }
 
 fn script_kind_for_path(path: &Path) -> Option<&'static str> {
@@ -1131,8 +1134,22 @@ pub(crate) fn save_script_with_cm(
     let dir = cm.config_dir().join("scripts");
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create scripts directory: {e}"))?;
     let path = dir.join(&filename);
-    fs::write(&path, &input.content)
-        .map_err(|e| format!("Failed to save script '{filename}': {e}"))?;
+    let mut options = fs::OpenOptions::new();
+    if input.create {
+        options.write(true).create_new(true);
+    } else {
+        options.write(true).create(true).truncate(true);
+    }
+    options
+        .open(&path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, input.content.as_bytes()))
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("A script named '{filename}' already exists. Choose another name")
+            } else {
+                format!("Failed to save script '{filename}': {e}")
+            }
+        })?;
 
     #[cfg(unix)]
     if matches!(
