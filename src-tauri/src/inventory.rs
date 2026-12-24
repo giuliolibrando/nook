@@ -325,7 +325,9 @@ pub(crate) fn save_connection_with_cm(
         None => None,
     };
 
-    let mut connections = config_manager.load_connections().unwrap_or_default();
+    let mut connections = config_manager
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
 
     let tags: Vec<String> = input
         .tags
@@ -464,7 +466,9 @@ pub(crate) fn create_group_with_cm(
         None => None,
     };
 
-    let mut groups = config_manager.load_groups().unwrap_or_default();
+    let mut groups = config_manager
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
 
     let mut group = ConnectionGroup::new(clean_name);
     group.parent_id = parent_uuid;
@@ -484,7 +488,9 @@ pub(crate) fn create_group_with_cm(
 pub(crate) fn set_group_expanded(group_id: &str, expanded: bool) -> Result<(), String> {
     let target_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    let mut groups = cm.load_groups().unwrap_or_default();
+    let mut groups = cm
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
     if let Some(group) = groups.iter_mut().find(|g| g.id == target_id)
         && group.expanded != expanded
     {
@@ -577,7 +583,9 @@ pub(crate) fn delete_group_with_cm(
     let mut groups = cm
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
-    let mut connections = cm.load_connections().unwrap_or_default();
+    let mut connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
 
     let promoted_parent = groups
         .iter()
@@ -684,7 +692,9 @@ pub(crate) fn toggle_connection_favorite_with_cm(
 ) -> Result<InventorySnapshot, String> {
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
-    let mut connections = cm.load_connections().unwrap_or_default();
+    let mut connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
     let conn = connections
         .iter_mut()
         .find(|c| c.id == target_id)
@@ -716,7 +726,9 @@ pub(crate) fn rename_connection_with_cm(
     }
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
-    let mut connections = cm.load_connections().unwrap_or_default();
+    let mut connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
     let conn = connections
         .iter_mut()
         .find(|c| c.id == target_id)
@@ -740,7 +752,9 @@ pub(crate) fn duplicate_connection_with_cm(
 ) -> Result<InventorySnapshot, String> {
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
-    let mut connections = cm.load_connections().unwrap_or_default();
+    let mut connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
     let source = connections
         .iter()
         .find(|c| c.id == target_id)
@@ -796,7 +810,9 @@ pub(crate) fn duplicate_connection_range_with_cm(
 
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
-    let mut connections = cm.load_connections().unwrap_or_default();
+    let mut connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
     let source = connections
         .iter()
         .find(|c| c.id == target_id)
@@ -1000,7 +1016,10 @@ pub(crate) fn append_history(entry: ConnectionHistoryEntry) {
 }
 
 pub(crate) fn append_history_with_cm(cm: &ConfigManager, entry: ConnectionHistoryEntry) {
-    let mut entries = cm.load_history().unwrap_or_default();
+    let Ok(mut entries) = cm.load_history() else {
+        tracing::warn!("Refusing to append history: history.toml is unreadable");
+        return;
+    };
     entries.push(entry);
     if entries.len() > 250 {
         let excess = entries.len() - 250;

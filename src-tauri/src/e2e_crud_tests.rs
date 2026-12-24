@@ -3,6 +3,7 @@
 //!
 //! 100% offline and sandbox-safe; zero side effects on user config files.
 
+use std::fs;
 use std::path::PathBuf;
 
 use rustconn_core::config::ConfigManager;
@@ -21,11 +22,11 @@ use crate::extras::{
 };
 use crate::importers::run_import_source_with_cm;
 use crate::inventory::{
-    append_history_with_cm, connection_command_preview_with_cm, create_group_with_cm,
-    delete_group_with_cm, duplicate_connection_range_with_cm, duplicate_connection_with_cm,
-    move_connection_with_cm, rename_connection_with_cm, resolve_connection_launch_with_cm,
-    resolve_connection_tool_launch_with_cm, toggle_connection_favorite_with_cm,
-    update_group_with_cm,
+    SaveConnectionInput, append_history_with_cm, connection_command_preview_with_cm,
+    create_group_with_cm, delete_group_with_cm, duplicate_connection_range_with_cm,
+    duplicate_connection_with_cm, move_connection_with_cm, rename_connection_with_cm,
+    resolve_connection_launch_with_cm, resolve_connection_tool_launch_with_cm,
+    save_connection_with_cm, toggle_connection_favorite_with_cm, update_group_with_cm,
 };
 use crate::ops::{
     CreateDynamicGroupInput, create_dynamic_group_with_cm, refresh_dynamic_folder_with_cm,
@@ -1286,4 +1287,122 @@ fn secret_backend_system_keyring_override_in_bitwarden_group() {
         get_connection_detail_with_cm(&tmp.cm, &saved.connection_id).expect("get detail");
     assert_eq!(reloaded.secret_backend, Some(resolved_id.to_string()));
     assert!(!reloaded.secret_backend_off);
+}
+
+#[test]
+fn corrupted_config_files_are_never_overwritten() {
+    let tmp = TempConfigDir::new("p0_01_corrupted_configs");
+
+    // 1. Corrupted connections.toml must block every write path and stay byte-for-byte intact.
+    let conn_path = tmp.path.join("connections.toml");
+    let bad_conn_bytes = b"[[connections]]\nname = \"KeepMe\"\nINVALID TOML ===";
+    fs::write(&conn_path, bad_conn_bytes).expect("write bad connections.toml");
+
+    let new_conn = SaveConnectionInput {
+        id: None,
+        name: "ShouldFail".to_string(),
+        protocol: "ssh".to_string(),
+        host: "10.0.0.1".to_string(),
+        port: 22,
+        username: Some("root".to_string()),
+        domain: None,
+        group_id: None,
+        tags: vec![],
+        description: None,
+        ssh_key_path: None,
+        ssh_proxy_jump: None,
+        ssh_startup_command: None,
+        rdp_ignore_cert: false,
+        rdp_disable_nla: false,
+        view_only: false,
+        vnc_scaling: true,
+        password_source: None,
+    };
+    assert!(save_connection_with_cm(&tmp.cm, new_conn).is_err());
+    assert!(
+        save_connection_detail_with_cm(
+            &tmp.cm,
+            sample_full_ssh_detail("ShouldFailDetail", "10.0.0.2", None),
+        )
+        .is_err()
+    );
+    let fake_id = Uuid::new_v4().to_string();
+    assert!(toggle_connection_favorite_with_cm(&tmp.cm, &fake_id).is_err());
+    assert!(rename_connection_with_cm(&tmp.cm, &fake_id, "NewName").is_err());
+    assert!(duplicate_connection_with_cm(&tmp.cm, &fake_id).is_err());
+
+    let csv_file = tmp.path.join("import.csv");
+    fs::write(&csv_file, "name,host,port,protocol\nImp,10.0.0.9,22,ssh\n").expect("write csv");
+    assert!(
+        run_import_source_with_cm(&tmp.cm, "csv_file", Some(csv_file.to_str().unwrap())).is_err()
+    );
+    assert_eq!(
+        fs::read(&conn_path).expect("read connections.toml"),
+        bad_conn_bytes
+    );
+
+    // Restore valid connections.toml so group corruption is tested independently.
+    fs::remove_file(&conn_path).expect("remove bad connections.toml");
+
+    // 2. Corrupted groups.toml must block group writes and imports without overwriting.
+    let groups_path = tmp.path.join("groups.toml");
+    let bad_groups_bytes = b"[[groups]]\nname = \"KeepGroup\"\nBROKEN = [";
+    fs::write(&groups_path, bad_groups_bytes).expect("write bad groups.toml");
+
+    assert!(create_group_with_cm(&tmp.cm, "ShouldFailGroup", None, None, None).is_err());
+    assert!(
+        run_import_source_with_cm(&tmp.cm, "csv_file", Some(csv_file.to_str().unwrap())).is_err()
+    );
+    assert_eq!(
+        fs::read(&groups_path).expect("read groups.toml"),
+        bad_groups_bytes
+    );
+
+    // 3. Corrupted snippets.toml must block snippet load/save/delete without overwriting.
+    let snippets_path = tmp.path.join("snippets.toml");
+    let bad_snippets_bytes = b"[[snippets]]\nname = \"KeepSnippet\"\nNOT VALID";
+    fs::write(&snippets_path, bad_snippets_bytes).expect("write bad snippets.toml");
+
+    assert!(load_snippets_with_cm(&tmp.cm).is_err());
+    assert!(
+        save_snippet_with_cm(
+            &tmp.cm,
+            SaveSnippetInput {
+                id: None,
+                name: "Fail".to_string(),
+                command: "echo hi".to_string(),
+                description: None,
+                category: None,
+                tags: vec![],
+                confirm_before_run: false,
+            },
+        )
+        .is_err()
+    );
+    assert!(delete_snippet_with_cm(&tmp.cm, &fake_id).is_err());
+    assert_eq!(
+        fs::read(&snippets_path).expect("read snippets.toml"),
+        bad_snippets_bytes
+    );
+
+    // 4. Corrupted history.toml must not be overwritten on append.
+    let history_path = tmp.path.join("history.toml");
+    let bad_history_bytes = b"[[entries]]\nbroken ===";
+    fs::write(&history_path, bad_history_bytes).expect("write bad history.toml");
+
+    append_history_with_cm(
+        &tmp.cm,
+        ConnectionHistoryEntry::new(
+            Uuid::new_v4(),
+            "Host".to_string(),
+            "10.0.0.1".to_string(),
+            22,
+            "ssh".to_string(),
+            Some("root".to_string()),
+        ),
+    );
+    assert_eq!(
+        fs::read(&history_path).expect("read history.toml"),
+        bad_history_bytes
+    );
 }

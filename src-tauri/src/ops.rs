@@ -333,7 +333,9 @@ pub(crate) fn create_dynamic_group_with_cm(
         other => return Err(format!("Unsupported dynamic folder source: {other}")),
     };
 
-    let mut groups = cm.load_groups().unwrap_or_default();
+    let mut groups = cm
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
 
     let mut group = ConnectionGroup::new(clean_name);
     group.parent_id = parent_uuid;

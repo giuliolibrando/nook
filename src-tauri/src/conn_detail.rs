@@ -984,7 +984,9 @@ pub(crate) fn save_connection_detail_with_cm(
         input.secret_backend_off,
     )?;
 
-    let mut connections = cm.load_connections().unwrap_or_default();
+    let mut connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
 
     let saved_id = if let Some(raw_id) = non_empty(input.id.clone()) {
         let target_id =

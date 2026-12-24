@@ -396,7 +396,9 @@ pub(crate) fn reset_monitoring_overrides() -> Result<usize, String> {
 }
 
 pub(crate) fn reset_monitoring_overrides_with_cm(cm: &ConfigManager) -> Result<usize, String> {
-    let mut conns = cm.load_connections().unwrap_or_default();
+    let mut conns = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
     let mut count = 0usize;
     for conn in &mut conns {
         if conn.reset_monitoring_override() {

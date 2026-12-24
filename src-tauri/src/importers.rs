@@ -523,8 +523,12 @@ pub(crate) fn run_import_source_with_cm(
     let (imported_groups, imported_conns, fallback_group_name) =
         execute_importer(source_id, path_opt)?;
 
-    let mut existing_conns = cm.load_connections().unwrap_or_default();
-    let mut existing_groups = cm.load_groups().unwrap_or_default();
+    let mut existing_conns = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    let mut existing_groups = cm
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
 
     let existing_group_ids: HashSet<_> = existing_groups.iter().map(|g| g.id).collect();
     let mut groups_changed = false;

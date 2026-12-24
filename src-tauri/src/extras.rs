@@ -395,7 +395,9 @@ pub(crate) fn load_snippets() -> Result<Vec<SnippetDto>, String> {
 }
 
 pub(crate) fn load_snippets_with_cm(cm: &ConfigManager) -> Result<Vec<SnippetDto>, String> {
-    let mut snippets = cm.load_snippets().unwrap_or_default();
+    let mut snippets = cm
+        .load_snippets()
+        .map_err(|e| format!("Failed to load snippets: {e}"))?;
     snippets.sort_by_key(|a| a.name.to_lowercase());
     Ok(snippets.into_iter().map(snippet_to_dto).collect())
 }
@@ -419,7 +421,9 @@ pub(crate) fn save_snippet_with_cm(
         return Err("Snippet command cannot be empty".to_string());
     }
 
-    let mut snippets = cm.load_snippets().unwrap_or_default();
+    let mut snippets = cm
+        .load_snippets()
+        .map_err(|e| format!("Failed to load snippets: {e}"))?;
     let tags: Vec<String> = input
         .tags
         .iter()
@@ -465,7 +469,9 @@ pub(crate) fn delete_snippet_with_cm(
     snippet_id: &str,
 ) -> Result<Vec<SnippetDto>, String> {
     let target_id = Uuid::parse_str(snippet_id).map_err(|e| format!("Invalid snippet ID: {e}"))?;
-    let mut snippets = cm.load_snippets().unwrap_or_default();
+    let mut snippets = cm
+        .load_snippets()
+        .map_err(|e| format!("Failed to load snippets: {e}"))?;
     snippets.retain(|s| s.id != target_id);
     cm.save_snippets(&snippets)
         .map_err(|e| format!("Failed to save snippets: {e}"))?;
@@ -983,8 +989,12 @@ pub(crate) fn preview_ssh_config_import() -> Result<ImportPreviewDto, String> {
 /// Imports non-duplicate SSH hosts from `~/.ssh/config` into an "SSH Config Import" group.
 pub(crate) fn apply_ssh_config_import() -> Result<ImportAppliedDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    let mut existing_conns = cm.load_connections().unwrap_or_default();
-    let mut existing_groups = cm.load_groups().unwrap_or_default();
+    let mut existing_conns = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    let mut existing_groups = cm
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
 
     let existing_keys: HashSet<(String, String, u16)> = existing_conns
         .iter()
