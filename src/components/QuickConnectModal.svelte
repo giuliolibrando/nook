@@ -30,6 +30,7 @@
       username = "";
       password = "";
       showPassword = false;
+      busy = false;
       requestAnimationFrame(() => hostEl?.focus());
     }
   });
@@ -70,13 +71,16 @@
     busy = true;
     const target = buildTargetString();
     const secret = password || null;
-    if (protocol === "rdp" || protocol === "vnc") {
-      store.openQuickDesktop(protocol, target, secret);
-    } else {
-      await store.openQuickConnect(target, protocol, secret);
+    try {
+      if (protocol === "rdp" || protocol === "vnc") {
+        store.openQuickDesktop(protocol, target, secret);
+      } else {
+        await store.openQuickConnect(target, protocol, secret);
+      }
+    } finally {
+      password = "";
+      busy = false;
     }
-    password = "";
-    busy = false;
   }
 
   function close(): void {

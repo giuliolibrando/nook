@@ -2839,10 +2839,15 @@ class NookStore {
     protocol = "ssh",
     password: string | null = null,
   ): Promise<boolean> {
-    if (
-      (protocol === "ssh" || protocol === "mosh") &&
-      !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)))
-    ) {
+    try {
+      if (
+        (protocol === "ssh" || protocol === "mosh") &&
+        !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)))
+      ) {
+        return false;
+      }
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
       return false;
     }
     this.quickConnectOpen = false;
@@ -2883,7 +2888,10 @@ class NookStore {
       const { target, protocol, usesPassword } = launch;
       if (
         (protocol === "ssh" || protocol === "mosh") &&
-        !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)))
+        !(await this.ensureHostKeysTrusted(() => checkQuickConnectHostKey(target)).catch((err) => {
+          this.showToast(err instanceof Error ? err.message : String(err), "error");
+          return false;
+        }))
       ) {
         return null;
       }

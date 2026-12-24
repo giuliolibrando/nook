@@ -19,6 +19,7 @@ import { tick } from "svelte";
 import * as api from "../lib/api";
 import { store } from "../lib/stores.svelte";
 import ConnectionModal from "./ConnectionModal.svelte";
+import QuickConnectModal from "./QuickConnectModal.svelte";
 import SnippetsPanel from "./SnippetsPanel.svelte";
 import WorkspaceModal from "./WorkspaceModal.svelte";
 
@@ -213,5 +214,21 @@ describe("Connection form", () => {
     expect(saved.local_variables.map((v) => v.name)).toEqual(["region"]);
     expect(saved.custom_properties.map((p) => p.name)).toEqual(["owner"]);
     expect(saved.highlight_rules.map((r) => r.pattern)).toEqual(["ERR"]);
+  });
+});
+
+describe("Quick Connect", () => {
+  it("shows why a target is refused, and can be used again", async () => {
+    mockedApi.checkQuickConnectHostKey.mockRejectedValue(new Error("Invalid IPv6 host syntax"));
+    render(QuickConnectModal);
+    store.quickConnectOpen = true;
+    await fireEvent.input(await screen.findByLabelText("Host"), { target: { value: "[::1" } });
+    await fireEvent.submit(document.querySelector("form")!);
+    await vi.waitFor(() => expect(store.toast?.message).toBe("Invalid IPv6 host syntax"));
+    await tick();
+    expect(store.quickConnectOpen).toBe(true);
+    const connect = document.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    expect(connect.disabled).toBe(false);
+    store.quickConnectOpen = false;
   });
 });
