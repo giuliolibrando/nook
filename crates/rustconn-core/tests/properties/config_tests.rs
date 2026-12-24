@@ -603,6 +603,9 @@ fn arb_full_settings() -> impl Strategy<Value = AppSettings> {
                     },
                     ui: UiSettings {
                         color_scheme: ColorScheme::default(),
+                        accent_color: None,
+                        screenshot_directory: None,
+                        workspace_show_monitoring_bar: false,
                         renderer: rustconn_core::config::RendererPreference::default(),
                         language: String::from("system"),
                         remember_window_geometry,
