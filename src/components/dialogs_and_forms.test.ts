@@ -15,8 +15,12 @@ vi.mock("../lib/api", async (importOriginal) => {
   };
 });
 
+import * as api from "../lib/api";
 import { store } from "../lib/stores.svelte";
+import SnippetsPanel from "./SnippetsPanel.svelte";
 import WorkspaceModal from "./WorkspaceModal.svelte";
+
+const mockedApi = vi.mocked(api);
 
 function makeConn(id: string): ConnectionDto {
   return {
@@ -99,5 +103,34 @@ describe("Workspaces", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Save Workspace" }));
     expect(store.workspaces[0].connectionIds).toEqual(["cache", "db"]);
+  });
+});
+
+describe("Snippets", () => {
+  it("keeps the question and the tags of a snippet that is edited", async () => {
+    store.snippets = [
+      {
+        id: "s-1",
+        name: "Restart",
+        description: null,
+        command: "systemctl restart app",
+        category: null,
+        tags: ["prod", "ops"],
+        confirm_before_run: true,
+      },
+    ];
+    render(SnippetsPanel);
+    await fireEvent.click(screen.getByTitle(/^Edit/));
+    await fireEvent.input(screen.getByPlaceholderText("Snippet name"), {
+      target: { value: "Restart app" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect(mockedApi.saveSnippet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Restart app",
+        tags: ["prod", "ops"],
+        confirm_before_run: true,
+      }),
+    );
   });
 });

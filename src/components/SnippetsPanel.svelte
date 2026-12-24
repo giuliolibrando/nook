@@ -82,6 +82,8 @@
   let creatingInlineFolder = $state(false);
   let command = $state("");
   let description = $state("");
+  let tagsInput = $state("");
+  let confirmBeforeRun = $state(false);
   let busy = $state(false);
 
   const allFolders = $derived.by(() => {
@@ -304,6 +306,8 @@
     creatingInlineFolder = false;
     command = "";
     description = "";
+    tagsInput = "";
+    confirmBeforeRun = false;
     folderEditorOpen = false;
     editorOpen = true;
   }
@@ -315,6 +319,8 @@
     creatingInlineFolder = false;
     command = s.command;
     description = s.description ?? "";
+    tagsInput = s.tags.join(", ");
+    confirmBeforeRun = s.confirm_before_run;
     folderEditorOpen = false;
     editorOpen = true;
   }
@@ -480,8 +486,8 @@
       command: command.trim(),
       category: folderVal,
       description: description.trim() || null,
-      tags: [],
-      confirm_before_run: false,
+      tags: tagsInput.split(",").map((t) => t.trim()).filter(Boolean),
+      confirm_before_run: confirmBeforeRun,
     });
     busy = false;
     if (ok) {
@@ -691,6 +697,11 @@
         required
       ></textarea>
       <input type="text" placeholder="Description (optional)" bind:value={description} />
+      <input type="text" placeholder="Tags, separated by commas (optional)" bind:value={tagsInput} />
+      <label class="confirm-lbl">
+        <input type="checkbox" bind:checked={confirmBeforeRun} />
+        Ask before running
+      </label>
       <div class="editor-actions">
         <button type="button" class="btn-ghost" onclick={() => (editorOpen = false)}>Cancel</button>
         <button type="submit" class="btn-primary" disabled={busy}>
@@ -1276,6 +1287,19 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+
+  .editor .confirm-lbl {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .editor .confirm-lbl input {
+    width: auto;
+    height: auto;
   }
 
   .editor-actions {
