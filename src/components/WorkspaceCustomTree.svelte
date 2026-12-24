@@ -68,10 +68,20 @@
         <span class="ws-pane-title">
           <span class={["ws-pane-dot", dotClass(leafPane.tab.status)]}></span>
           <span>
-            {leafPane.tab.title}{leafPane.tab.protocol ? ` (${protocolLabel(leafPane.tab.protocol)})` : ""}
+            {(leafPane.tab.shareMode ?? "none") === "none" ? leafPane.tab.title : store.sharedName(leafPane.tab)}{leafPane.tab.protocol ? ` (${protocolLabel(leafPane.tab.protocol)})` : ""}
           </span>
         </span>
         <span class="ws-pane-right">
+          {#if leafPane.tab.shareMode && leafPane.tab.shareMode !== "none"}
+            <span
+              class="ws-share-tag"
+              title={leafPane.tab.shareMode === "read_write"
+                ? "Shared with the AI assistant (Read-Write)"
+                : "Shared with the AI assistant (Read-Only)"}
+            >
+              AI {leafPane.tab.shareMode === "read_write" ? "RW" : "RO"}
+            </span>
+          {/if}
           {#if leafPane.tab.kind === "terminal" && (workspaceTab.broadcast || leafPane.tab.broadcast)}
             <button
               type="button"
@@ -238,6 +248,16 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
+  }
+
+  .ws-share-tag {
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--accent-blue) 20%, transparent);
+    color: var(--accent-blue);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
   }
 
   .ws-bc-pill {

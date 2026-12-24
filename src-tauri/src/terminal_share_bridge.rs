@@ -45,6 +45,8 @@ pub(crate) struct McpApprovalRequestEvent {
     pub(crate) title: String,
     pub(crate) detail: String,
     pub(crate) allow_all_supported: bool,
+    /// The terminal the request is about, if it is about one.
+    pub(crate) session_id: Option<String>,
 }
 
 /// Holds the background `terminal_share` Unix socket server and interactive approval state.
@@ -143,7 +145,7 @@ fn request_user_approval(
     kind: &str,
     title: String,
     detail: String,
-    allow_all_supported: bool,
+    session_id: Option<String>,
 ) -> Result<ApprovalDecision, String> {
     let request_id = Uuid::new_v4().to_string();
     let (tx, rx) = mpsc::channel();
@@ -159,7 +161,8 @@ fn request_user_approval(
         kind: kind.to_string(),
         title,
         detail,
-        allow_all_supported,
+        allow_all_supported: session_id.is_some(),
+        session_id,
     };
     if let Err(err) = app.emit("mcp:approval-request", event) {
         if let Ok(mut guard) = pending.lock() {
@@ -173,6 +176,10 @@ fn request_user_approval(
     } else {
         if let Ok(mut guard) = pending.lock() {
             guard.remove(&request_id);
+        }
+        // Without this the dialog would stay, and its answer would do nothing.
+        if let Err(err) = app.emit("mcp:approval-expired", &request_id) {
+            tracing::warn!(%err, "Could not withdraw an expired approval request");
         }
         Err("Approval request timed out".to_string())
     }
@@ -295,7 +302,7 @@ fn handle_mcp_request(
                     "send",
                     format!("{agent} wants to send input to \"{name}\""),
                     text.clone(),
-                    true,
+                    Some(session_id.clone()),
                 ) {
                     Ok(ApprovalDecision::AllowOnce) => {}
                     Ok(ApprovalDecision::AllowAll) => {
@@ -337,7 +344,7 @@ fn handle_mcp_request(
                 ),
             };
             let allowed = matches!(
-                request_user_approval(app, pending, kind, title, detail, false),
+                request_user_approval(app, pending, kind, title, detail, None),
                 Ok(ApprovalDecision::AllowOnce | ApprovalDecision::AllowAll)
             );
             Response::Answer { allowed }

@@ -1219,10 +1219,6 @@ impl PtyManager {
 
     /// Reads the buffered terminal output of a shared PTY session (by session ID or tab name).
     #[cfg(unix)]
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "mutex guard is scoped to the lookup block and released before reading the output buffer"
-    )]
     pub(crate) fn read_shared_session(
         &self,
         session_or_name: &str,
@@ -1232,15 +1228,7 @@ impl PtyManager {
                 .sessions
                 .lock()
                 .map_err(|_| "PTY session lock poisoned".to_string())?;
-            let (id, sess) = guard
-                .iter()
-                .find(|(id, sess)| {
-                    sess.share.as_ref().is_some_and(|m| {
-                        id.as_str() == session_or_name
-                            || m.name.eq_ignore_ascii_case(session_or_name)
-                    })
-                })
-                .ok_or_else(|| format!("No shared terminal matching '{session_or_name}'"))?;
+            let (id, sess) = find_shared(&guard, session_or_name)?;
             let meta = sess
                 .share
                 .clone()
@@ -1253,10 +1241,6 @@ impl PtyManager {
 
     /// Checks whether a shared PTY session exists and is shared with Read & Write permissions.
     #[cfg(unix)]
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "mutex guard is held only for the lookup and cloned metadata"
-    )]
     pub(crate) fn check_shared_writable(
         &self,
         session_or_name: &str,
@@ -1265,14 +1249,7 @@ impl PtyManager {
             .sessions
             .lock()
             .map_err(|_| "PTY session lock poisoned".to_string())?;
-        let (id, sess) = guard
-            .iter()
-            .find(|(id, sess)| {
-                sess.share.as_ref().is_some_and(|m| {
-                    id.as_str() == session_or_name || m.name.eq_ignore_ascii_case(session_or_name)
-                })
-            })
-            .ok_or_else(|| format!("No shared terminal matching '{session_or_name}'"))?;
+        let (id, sess) = find_shared(&guard, session_or_name)?;
         let meta = sess
             .share
             .as_ref()
@@ -1298,15 +1275,7 @@ impl PtyManager {
                 .sessions
                 .lock()
                 .map_err(|_| "PTY session lock poisoned".to_string())?;
-            let (id, sess) = guard
-                .iter()
-                .find(|(id, sess)| {
-                    sess.share.as_ref().is_some_and(|m| {
-                        id.as_str() == session_or_name
-                            || m.name.eq_ignore_ascii_case(session_or_name)
-                    })
-                })
-                .ok_or_else(|| format!("No shared terminal matching '{session_or_name}'"))?;
+            let (id, sess) = find_shared(&guard, session_or_name)?;
             let meta = sess
                 .share
                 .clone()
@@ -1323,6 +1292,45 @@ impl PtyManager {
             result
         };
         Ok((id, meta.name, meta.protocol, meta.writable))
+    }
+}
+
+/// The shared session the assistant means.
+#[cfg(unix)]
+fn find_shared<'a>(
+    sessions: &'a HashMap<String, PtySession>,
+    session_or_name: &str,
+) -> Result<(&'a String, &'a PtySession), String> {
+    let shared = sessions
+        .iter()
+        .filter_map(|(id, sess)| sess.share.as_ref().map(|m| (id.as_str(), m.name.as_str())));
+    let id = pick_shared(shared, session_or_name)?;
+    sessions
+        .get_key_value(id)
+        .ok_or_else(|| format!("No shared terminal matching '{session_or_name}'"))
+}
+
+/// The ID, out of `(id, name)` pairs, that has this ID or, if only one has it, this name.
+#[cfg(unix)]
+fn pick_shared<'a>(
+    shared: impl Iterator<Item = (&'a str, &'a str)>,
+    session_or_name: &str,
+) -> Result<&'a str, String> {
+    let mut named = Vec::new();
+    for (id, name) in shared {
+        if id == session_or_name {
+            return Ok(id);
+        }
+        if name.eq_ignore_ascii_case(session_or_name) {
+            named.push(id);
+        }
+    }
+    match named.as_slice() {
+        [id] => Ok(id),
+        [] => Err(format!("No shared terminal matching '{session_or_name}'")),
+        _ => Err(format!(
+            "More than one shared terminal is named '{session_or_name}'; use its session ID"
+        )),
     }
 }
 
@@ -1496,6 +1504,23 @@ mod secret_reaper_tests {
         std::thread::sleep(ms(900));
         assert!(!unread[0].exists(), "never removed when nothing reads it");
         let _ = std::fs::remove_file(&script);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod share_tests {
+    use super::pick_shared;
+
+    #[test]
+    fn a_name_two_terminals_have_never_picks_one_of_them() {
+        let shared = [("1", "web"), ("2", "web"), ("3", "db"), ("web", "other")];
+        assert_eq!(pick_shared(shared[..3].iter().copied(), "2"), Ok("2"));
+        assert_eq!(pick_shared(shared[..3].iter().copied(), "DB"), Ok("3"));
+        let twice = pick_shared(shared[..3].iter().copied(), "web").expect_err("ambiguous");
+        assert!(twice.contains("session ID"), "{twice}");
+        assert!(pick_shared(shared[..3].iter().copied(), "mail").is_err());
+        // An ID wins over the names.
+        assert_eq!(pick_shared(shared.iter().copied(), "web"), Ok("web"));
     }
 }
 

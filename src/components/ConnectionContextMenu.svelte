@@ -213,7 +213,7 @@
       <button
         type="button"
         class={["ctx-item", activeSubmenu === "duplicate" && "sub-open"]}
-        onclick={() => openSub(activeSubmenu === "duplicate" ? null : "duplicate")}
+        onclick={() => openSub("duplicate")}
       >
         <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
           <rect x="5.3" y="5.3" width="8" height="8" rx="1.4" />
@@ -289,7 +289,7 @@
       <button
         type="button"
         class={["ctx-item", activeSubmenu === "copy" && "sub-open"]}
-        onclick={() => openSub(activeSubmenu === "copy" ? null : "copy")}
+        onclick={() => openSub("copy")}
       >
         <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
           <rect x="3.2" y="3.5" width="9.6" height="10.5" rx="1.4" />
@@ -418,7 +418,7 @@
         <button
           type="button"
           class={["ctx-item", activeSubmenu === "activity" && "sub-open"]}
-          onclick={() => openSub(activeSubmenu === "activity" ? null : "activity")}
+          onclick={() => openSub("activity")}
         >
           <svg
             class={["ico", activeTab.activityMonitorMode && activeTab.activityMonitorMode !== "off" && "accent-on"]}
@@ -472,7 +472,7 @@
         <button
           type="button"
           class={["ctx-item", activeSubmenu === "share" && "sub-open"]}
-          onclick={() => openSub(activeSubmenu === "share" ? null : "share")}
+          onclick={() => openSub("share")}
         >
           <svg
             class={["ico", activeTab.shareMode && activeTab.shareMode !== "none" && "accent-on"]}
@@ -583,7 +583,7 @@
       <button
         type="button"
         class={["ctx-item", activeSubmenu === "tools" && "sub-open"]}
-        onclick={() => openSub(activeSubmenu === "tools" ? null : "tools")}
+        onclick={() => openSub("tools")}
       >
         <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
           <path

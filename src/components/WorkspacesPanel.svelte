@@ -35,14 +35,19 @@
     selectedId = ws.id;
     const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
-    const x = Math.min(Math.max(8, e.clientX), Math.max(8, vw - 220));
-    const y = Math.min(Math.max(8, e.clientY), Math.max(8, vh - 280));
+    const x = Math.min(Math.max(8, e.clientX), Math.max(8, vw - 250));
+    const y = Math.min(Math.max(8, e.clientY), Math.max(8, vh - 350));
     ctxMenu = { x, y, ws };
   }
 
   function findOpenWorkspaceTab(wsId: string) {
     return store.tabs.find((t) => t.kind === "workspace" && t.workspaceId === wsId) ?? null;
   }
+
+  const menuShareMode = $derived.by(() => {
+    const openTab = ctxMenu ? findOpenWorkspaceTab(ctxMenu.ws.id) : null;
+    return openTab ? store.shareModeOf(openTab) : "none";
+  });
 
   function layoutTooltip(layout: WorkspaceLayout): string {
     switch (layout) {
@@ -246,6 +251,46 @@
           <span class="wctx-on">ON</span>
         {/if}
       </button>
+      {#each [
+        { mode: "read_only", label: "Share with AI (Read-Only)" },
+        { mode: "read_write", label: "Share with AI (Read-Write)" },
+      ] as const as share (share.mode)}
+        <button
+          type="button"
+          role="menuitem"
+          class="wctx-item"
+          onclick={() => {
+            const openTab = findOpenWorkspaceTab(ctxMenu!.ws.id);
+            ctxMenu = null;
+            if (openTab) {
+              store.setTabShareMode(
+                openTab.id,
+                store.shareModeOf(openTab) === share.mode ? "none" : share.mode,
+              );
+            }
+          }}
+        >
+          <svg
+            class={["wctx-svg", menuShareMode === share.mode && "accent-on"]}
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.35"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="3.5" r="1.7" />
+            <circle cx="4" cy="8" r="1.7" />
+            <circle cx="12" cy="12.5" r="1.7" />
+            <path d="m5.5 7.1 5-2.7M5.5 8.9l5 2.7" />
+          </svg>
+          <span class="wctx-lbl">{share.label}</span>
+          {#if menuShareMode === share.mode}
+            <span class="wctx-on">ON</span>
+          {/if}
+        </button>
+      {/each}
     {/if}
 
     <div class="wctx-sep"></div>

@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
-  import { onMcpApprovalRequest, resolveMcpApproval } from "../lib/api";
+  import { onMcpApprovalExpired, onMcpApprovalRequest, resolveMcpApproval } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import type { McpApprovalRequestEvent } from "../lib/types";
 
   let queue = $state<McpApprovalRequestEvent[]>([]);
   let busy = $state(false);
-  let unlisten: (() => void) | null = null;
+  let unlisten: (() => void)[] = [];
   let modalEl = $state<HTMLDivElement | null>(null);
 
   const active = $derived(queue[0] ?? null);
@@ -17,14 +17,27 @@
     active?.kind === "open" ? "CONNECTION DETAILS" : "COMMAND TO SEND",
   );
 
+  /** The workspace the terminal is in, as several of its windows may ask at once. */
+  const workspace = $derived.by(() => {
+    const sessionId = active?.session_id;
+    const tab = sessionId ? store.sessionTabs().find((t) => t.sessionId === sessionId) : undefined;
+    return tab ? store.workspaceOf(tab.id) : undefined;
+  });
+
   onMount(async () => {
-    unlisten = await onMcpApprovalRequest((ev) => {
-      queue = [...queue, ev];
-    });
+    unlisten = await Promise.all([
+      onMcpApprovalRequest((ev) => {
+        queue = [...queue, ev];
+      }),
+      // Too late to answer: the assistant has been told so.
+      onMcpApprovalExpired((id) => {
+        queue = queue.filter((r) => r.request_id !== id);
+      }),
+    ]);
   });
 
   onDestroy(() => {
-    unlisten?.();
+    for (const stop of unlisten) stop();
     store.mcpApprovalOpen = false;
   });
 
@@ -73,7 +86,7 @@
     try {
       await resolveMcpApproval(req.request_id, decision);
     } finally {
-      queue = queue.slice(1);
+      queue = queue.filter((r) => r.request_id !== req.request_id);
       busy = false;
     }
   }
@@ -101,6 +114,9 @@
           </svg>
           <span>
             MCP permission request
+            {#if workspace}
+              · Workspace "{workspace.title}"
+            {/if}
             {#if queue.length > 1}
               · {queue.length - 1} more pending
             {/if}
@@ -129,6 +145,7 @@
           <button
             type="button"
             class="mcp-btn secondary"
+            title="Allow all input to this terminal until it is closed or no longer shared"
             disabled={busy}
             onclick={() => void decide("allow_all")}
           >

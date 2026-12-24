@@ -195,12 +195,12 @@
         {#if tab.recording}
           <span class="tab-badge rec" title="Recording output">●</span>
         {/if}
-        {#if tab.shareMode && tab.shareMode !== "none"}
+        {#if store.shareModeOf(tab) !== "none"}
           <span
             class="tab-badge share"
-            title={tab.shareMode === "read_write" ? "Shared (Read-Write)" : "Shared (Read-Only)"}
+            title={store.shareModeOf(tab) === "read_write" ? "Shared (Read-Write)" : "Shared (Read-Only)"}
           >
-            {tab.shareMode === "read_write" ? "RW" : "RO"}
+            {store.shareModeOf(tab) === "read_write" ? "RW" : "RO"}
           </span>
         {/if}
 

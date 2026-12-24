@@ -100,6 +100,7 @@ import type {
   SaveVaultSettingsInput,
   ScriptDto,
   SessionStatus,
+  ShareMode,
   SettingsDto,
   SnippetDto,
   SortMode,
@@ -1995,7 +1996,7 @@ class NookStore {
 
   sharedConnectionIds(): Set<string> {
     const ids = new Set<string>();
-    for (const tab of this.tabs) {
+    for (const tab of this.sessionTabs()) {
       if (
         tab.connectionId &&
         tab.status === "connected" &&
@@ -2187,7 +2188,8 @@ class NookStore {
     return this.tabs.find((t) => t.id === tabId) ?? this.sessionTabs().find((t) => t.id === tabId);
   }
 
-  private workspaceOf(tabId: string): AppTab | undefined {
+  /** The workspace that has this session in one of its panes. */
+  workspaceOf(tabId: string): AppTab | undefined {
     return this.tabs.find((t) => t.workspacePanes?.some((p) => p.tab.id === tabId));
   }
 
@@ -2299,6 +2301,9 @@ class NookStore {
         ...(isFirst ? { title: spawned.title } : {}),
       });
       if (spawned.warning) this.showToast(spawned.warning, "error");
+      if ((this.findTab(tabId)?.shareMode ?? "none") !== "none") {
+        void this.applyShareMode(tabId, "none");
+      }
       return true;
     } catch (err) {
       if (!isCurrent()) return false;
@@ -3293,8 +3298,9 @@ class NookStore {
         // Ignore already-closed session.
       }
     }
-    // Sharing belongs to the session that has just ended.
-    const wasShared = Boolean(current.shareMode && current.shareMode !== "none");
+    // Sharing belongs to the session that has just ended, or to the workspace around it.
+    const wasShared =
+      (current.shareMode ?? "none") !== "none" && this.workspaceOf(tabId) === undefined;
     if (wasShared) this.patchTab(tabId, { shareMode: "none" });
     const started = await this.startSession(tabId, launch, prepared.password);
     if (wasShared) {
@@ -3713,25 +3719,59 @@ class NookStore {
     if (this.findTab(tabId)?.activityAlert) this.patchTab(tabId, { activityAlert: false });
   }
 
-  setTabShareMode(tabId: string, mode: "none" | "read_only" | "read_write"): void {
-    const target = this.tabs.find((t) => t.id === tabId);
+  /** How a tab is shared; for a workspace, the widest access any of its terminals has. */
+  shareModeOf(tab: AppTab): ShareMode {
+    if (tab.kind !== "workspace") return tab.shareMode ?? "none";
+    const modes = this.terminalPanes(tab).map((t) => t.shareMode);
+    return (["read_write", "read_only"] as const).find((m) => modes.includes(m)) ?? "none";
+  }
+
+  private terminalPanes(workspace: AppTab): AppTab[] {
+    return (workspace.workspacePanes ?? []).map((p) => p.tab).filter((t) => t.kind === "terminal");
+  }
+
+  /** The name the assistant and the user see; numbered when a workspace has it twice. */
+  sharedName(tab: AppTab): string {
+    const workspace = this.workspaceOf(tab.id);
+    if (!workspace) return tab.title;
+    // By id, so that a window keeps its number when it is moved.
+    const same = this.terminalPanes(workspace)
+      .filter((t) => t.title === tab.title)
+      .map((t) => t.id)
+      .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    return same.length > 1 ? `${tab.title} (${same.indexOf(tab.id) + 1})` : tab.title;
+  }
+
+  /** Applies the mode of a tab to its running session; `false` when that failed. */
+  private async applyShareMode(tabId: string, previous: ShareMode): Promise<boolean> {
+    const tab = this.findTab(tabId);
+    if (!tab?.sessionId) return true;
+    const mode = tab.shareMode ?? "none";
+    try {
+      await setSessionShare(tab.sessionId, this.sharedName(tab), tab.protocol ?? "ssh", mode);
+      return true;
+    } catch (err) {
+      // An ended session has nothing left to share.
+      if (this.findTab(tabId)?.status === "exited") return true;
+      this.patchTab(tabId, { shareMode: previous });
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  setTabShareMode(tabId: string, mode: ShareMode): void {
+    const target = this.findTab(tabId);
     if (!target) return;
+    if (target.kind === "workspace") {
+      void this.setWorkspaceShareMode(target, mode);
+      return;
+    }
     if (!target.sessionId && mode !== "none") {
       this.showToast("This tab has no session to share", "error");
       return;
     }
     this.patchTab(tabId, { shareMode: mode });
-    if (target.sessionId) {
-      void setSessionShare(
-        target.sessionId,
-        target.title,
-        target.protocol ?? "ssh",
-        mode,
-      ).catch((err) => {
-        this.patchTab(tabId, { shareMode: target.shareMode });
-        this.showToast(err instanceof Error ? err.message : String(err), "error");
-      });
-    }
+    void this.applyShareMode(tabId, target.shareMode ?? "none");
     if (mode === "none") {
       this.showToast(`Stopped sharing "${target.title}"`);
     } else if (mode === "read_only") {
@@ -3739,6 +3779,30 @@ class NookStore {
     } else {
       this.showToast(`Sharing "${target.title}" with MCP (Read & Write)`);
     }
+  }
+
+  /** Shares every terminal of a workspace; one still connecting follows when its session starts. */
+  private async setWorkspaceShareMode(workspace: AppTab, mode: ShareMode): Promise<void> {
+    const terminals = this.terminalPanes(workspace);
+    if (terminals.length === 0) {
+      this.showToast(`"${workspace.title}" has no terminal to share`, "error");
+      return;
+    }
+    for (const t of terminals) this.patchTab(t.id, { shareMode: mode });
+    const applied = await Promise.all(
+      terminals.map((t) => this.applyShareMode(t.id, t.shareMode ?? "none")),
+    );
+    if (applied.includes(false)) return;
+    if (mode === "none") {
+      this.showToast(`Stopped sharing "${workspace.title}"`);
+      return;
+    }
+    const count = terminals.length;
+    const others = (workspace.workspacePanes ?? []).length - count;
+    this.showToast(
+      `Sharing ${count} terminal${count === 1 ? "" : "s"} of "${workspace.title}" with MCP (${mode === "read_only" ? "Read-Only" : "Read & Write"})` +
+        (others > 0 ? `; ${others} without a terminal left out` : ""),
+    );
   }
 
   toggleTabRecording(tabId: string): void {

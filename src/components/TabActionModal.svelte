@@ -15,6 +15,8 @@
   // The live tab, as `modal.tab` stays as it was when the dialog opened.
   const tab = $derived(modal ? (store.findTab(modal.tab.id) ?? modal.tab) : null);
 
+  const shareMode = $derived(tab ? store.shareModeOf(tab) : "none");
+
   let renameTitle = $state("");
   let groupName = $state("");
   let groupColor = $state("#2f6df6");
@@ -22,7 +24,7 @@
   let selectedTheme = $state("Follow System");
 
   const sharedTabs = $derived(
-    store.tabs.filter((t) => t.shareMode && t.shareMode !== "none"),
+    store.sessionTabs().filter((t) => t.shareMode && t.shareMode !== "none"),
   );
 
   $effect(() => {
@@ -156,7 +158,7 @@
           <div class="share-choices">
             <button
               type="button"
-              class={["choice-btn", tab.shareMode === "read_only" && "active"]}
+              class={["choice-btn", shareMode === "read_only" && "active"]}
               onclick={() => store.setTabShareMode(tab.id, "read_only")}
             >
               <strong>Read-Only</strong>
@@ -164,7 +166,7 @@
             </button>
             <button
               type="button"
-              class={["choice-btn", tab.shareMode === "read_write" && "active"]}
+              class={["choice-btn", shareMode === "read_write" && "active"]}
               onclick={() => store.setTabShareMode(tab.id, "read_write")}
             >
               <strong>Read &amp; Write</strong>
@@ -182,7 +184,7 @@
             </button>
           </div>
           <footer class="dlg-foot">
-            {#if tab.shareMode && tab.shareMode !== "none"}
+            {#if shareMode !== "none"}
               <button
                 type="button"
                 class="btn-sec"
@@ -201,13 +203,16 @@
         </header>
         <div class="dlg-body">
           {#if sharedTabs.length === 0}
-            <div class="empty-msg">No tabs are currently shared.</div>
+            <div class="empty-msg">No sessions are currently shared.</div>
           {:else}
             {#each sharedTabs as st (st.id)}
               <div class="access-row">
                 <div>
                   <strong>{st.title}</strong>
-                  <span>{st.shareMode === "read_write" ? "Read-Write" : "Read-Only"}</span>
+                  <span>
+                    {st.shareMode === "read_write" ? "Read-Write" : "Read-Only"}{#if store.workspaceOf(st.id)}
+                      · {store.workspaceOf(st.id)?.title}{/if}
+                  </span>
                 </div>
                 <button
                   type="button"

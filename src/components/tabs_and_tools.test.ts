@@ -67,6 +67,7 @@ vi.mock("../lib/api", async (importOriginal) => {
 import * as api from "../lib/api";
 import { store } from "../lib/stores.svelte";
 import TabActionModal from "./TabActionModal.svelte";
+import TabContextMenu from "./TabContextMenu.svelte";
 import TerminalView from "./TerminalView.svelte";
 import WebBookmarkView from "./WebBookmarkView.svelte";
 
@@ -189,6 +190,98 @@ describe("Sharing with the assistant", () => {
     expect(store.tabs[0].sessionId).toBe("s-new");
     expect(store.tabs[0].shareMode).toBe("none");
     expect(store.toast?.message).toContain("no longer shared");
+  });
+});
+
+describe("Sharing a workspace with the assistant", () => {
+  const pane = (id: string, patch: Partial<AppTab> = {}) => ({
+    paneId: id,
+    connectionId: `c-${id}`,
+    tab: {
+      id,
+      kind: "terminal" as const,
+      title: "web",
+      protocol: "ssh",
+      status: "connected" as const,
+      sessionId: `s-${id}`,
+      launch: { kind: "local" as const },
+      ...patch,
+    },
+  });
+  const workspace = (): AppTab => store.tabs[0];
+  const modes = () => workspace().workspacePanes?.map((p) => p.tab.shareMode ?? "none");
+
+  beforeEach(() => {
+    mockedApi.setSessionShare.mockReset().mockResolvedValue(undefined);
+    store.tabs = [
+      {
+        id: "ws",
+        kind: "workspace",
+        title: "Prod",
+        status: "connected",
+        workspacePanes: [
+          pane("a"),
+          pane("b"),
+          pane("later", { title: "db", status: "connecting", sessionId: undefined }),
+          pane("files", { kind: "sftp", title: "files", sessionId: undefined }),
+        ],
+      },
+    ];
+  });
+  afterEach(() => {
+    store.tabContextMenu = null;
+    store.tabs = [];
+  });
+
+  it("shares every terminal from the menu of its tab, and stops", async () => {
+    render(TabContextMenu);
+    store.tabContextMenu = { x: 0, y: 0, tab: workspace() };
+    await fireEvent.click(await screen.findByRole("button", { name: /Share with AI/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /Share All Windows \(Read-Write\)/ }));
+    await vi.waitFor(() => expect(store.toast?.message).toContain("Sharing 3 terminals"));
+    expect(store.toast?.message).toContain("1 without a terminal left out");
+    // Two windows with one name can be told apart.
+    expect(mockedApi.setSessionShare.mock.calls).toEqual([
+      ["s-a", "web (1)", "ssh", "read_write"],
+      ["s-b", "web (2)", "ssh", "read_write"],
+    ]);
+    expect(store.shareModeOf(workspace())).toBe("read_write");
+
+    // A window keeps its number when it is moved.
+    const [first, second] = (workspace().workspacePanes ?? []).map((p) => p.tab);
+    store.swapWorkspacePanes("ws", "a", "b");
+    expect([first, second].map((t) => store.sharedName(t))).toEqual(["web (1)", "web (2)"]);
+    store.swapWorkspacePanes("ws", "a", "b");
+
+    // One window can be taken back alone.
+    store.setTabShareMode("a", "none");
+    expect(modes()).toEqual(["none", "read_write", "read_write", "none"]);
+
+    store.tabContextMenu = { x: 0, y: 0, tab: workspace() };
+    await fireEvent.click(await screen.findByRole("button", { name: /Share with AI/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Stop Sharing" }));
+    expect(modes()).toEqual(["none", "none", "none", "none"]);
+  });
+
+  it("shares a window whose session starts later, also after Reconnect", async () => {
+    mockedApi.spawnLocalShell.mockResolvedValue({
+      session_id: "s-new",
+      title: "db",
+      command_preview: "sh",
+      connecting: false,
+    });
+    store.setTabShareMode("ws", "read_only");
+    await vi.waitFor(() => expect(mockedApi.setSessionShare).toHaveBeenCalledTimes(2));
+    expect(await store.reconnectTab("later")).toBe(true);
+    expect(mockedApi.setSessionShare).toHaveBeenLastCalledWith("s-new", "db", "ssh", "read_only");
+    expect(modes()?.[2]).toBe("read_only");
+  });
+
+  it("does not show a window as shared when that failed", async () => {
+    mockedApi.setSessionShare.mockRejectedValueOnce(new Error("no such session"));
+    store.setTabShareMode("ws", "read_only");
+    await vi.waitFor(() => expect(store.toast?.message).toBe("no such session"));
+    expect(modes()?.slice(0, 2)).toEqual(["none", "read_only"]);
   });
 });
 

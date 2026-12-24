@@ -585,12 +585,16 @@ export interface PtyExitEvent {
   exit_code: number | null;
 }
 
+export type ShareMode = "none" | "read_only" | "read_write";
+
 export interface McpApprovalRequestEvent {
   request_id: string;
   kind: "send" | "open" | "run" | string;
   title: string;
   detail: string;
   allow_all_supported: boolean;
+  /** The terminal the request is about, if it is about one. */
+  session_id?: string | null;
 }
 
 export type TabKind =
@@ -938,7 +942,8 @@ export interface AppTab {
   activityMonitorMode?: "off" | "activity" | "silence";
   /** The activity monitor noticed something while the tab was not in view. */
   activityAlert?: boolean;
-  shareMode?: "none" | "read_only" | "read_write";
+  /** How the assistant may use the session. A workspace has none of its own: its terminals do. */
+  shareMode?: ShareMode;
   recording?: boolean;
   workspaceId?: string;
   workspaceLayout?: WorkspaceLayout;

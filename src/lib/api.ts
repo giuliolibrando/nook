@@ -322,6 +322,12 @@ export async function onMcpApprovalRequest(
   return listen<McpApprovalRequestEvent>("mcp:approval-request", (event) => cb(event.payload));
 }
 
+/** A request nobody answered in time, by its id. */
+export async function onMcpApprovalExpired(cb: (requestId: string) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>("mcp:approval-expired", (event) => cb(event.payload));
+}
+
 export async function resolveMcpApproval(
   requestId: string,
   decision: "allow_once" | "allow_all" | "deny",

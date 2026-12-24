@@ -13,6 +13,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     checkQuickConnectHostKey: vi.fn(),
     saveConnectionDetail: vi.fn(),
     onMcpApprovalRequest: vi.fn(),
+    onMcpApprovalExpired: vi.fn().mockResolvedValue(() => {}),
     resolveMcpApproval: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -287,6 +288,39 @@ describe("Escape", () => {
     expect(store.hostKeyPrompt).toBeNull();
     expect(store.quickConnectOpen).toBe(true);
     store.quickConnectOpen = false;
+  });
+
+  it("names the workspace of the terminal, and drops a request nobody answered", async () => {
+    mockedApi.onMcpApprovalRequest.mockResolvedValue(() => {});
+    store.tabs = [
+      {
+        id: "ws",
+        kind: "workspace",
+        title: "Prod",
+        status: "connected",
+        workspacePanes: [
+          {
+            paneId: "a",
+            connectionId: "web",
+            tab: { id: "a", kind: "terminal", title: "web", status: "connected", sessionId: "s-1" },
+          },
+        ],
+      },
+    ];
+    render(McpApprovalModal);
+    await vi.waitFor(() => expect(mockedApi.onMcpApprovalExpired).toHaveBeenCalled());
+    mockedApi.onMcpApprovalRequest.mock.calls[0][0]({
+      request_id: "r-2",
+      kind: "send",
+      title: "Send input",
+      detail: "ls",
+      allow_all_supported: true,
+      session_id: "s-1",
+    });
+    expect((await screen.findByRole("dialog")).textContent).toContain('Workspace "Prod"');
+    mockedApi.onMcpApprovalExpired.mock.calls[0][0]("r-2");
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mockedApi.resolveMcpApproval).not.toHaveBeenCalled();
   });
 
   it("denies a request of the assistant, which takes the focus", async () => {
