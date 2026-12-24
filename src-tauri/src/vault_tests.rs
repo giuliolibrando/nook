@@ -12,7 +12,9 @@ use rustconn_core::config::{
 use rustconn_core::error::{SecretError, SecretResult};
 use rustconn_core::models::{Connection, ConnectionGroup, Credentials, PasswordSource};
 use rustconn_core::secret::SecretBackend;
-use secrecy::{ExposeSecret, SecretString};
+#[cfg(unix)]
+use secrecy::ExposeSecret;
+use secrecy::SecretString;
 use uuid::Uuid;
 
 use crate::conn_detail::get_connection_detail_with_cm;

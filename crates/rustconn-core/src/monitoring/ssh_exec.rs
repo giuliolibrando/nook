@@ -1227,7 +1227,9 @@ mod tests {
             None,
             vec![
                 "-o".to_string(),
-                format!("ProxyCommand=echo %h:%p > '{}'", seen.display()),
+                // The outer shell keeps the pipe to `ssh` open until the file is written:
+                // `ssh` stops the command as soon as the pipe closes.
+                format!("ProxyCommand=sh -c 'echo %h:%p > \"{}\"'", seen.display()),
             ],
         );
         assert!(session.exec("true".to_string()).await.is_err());

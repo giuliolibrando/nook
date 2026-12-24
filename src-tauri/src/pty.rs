@@ -1560,7 +1560,7 @@ mod input_tests {
             let n = reader.read(&mut buffer).expect("read");
             echoed.extend_from_slice(&buffer[..n]);
         }
-        assert!(echoed == sent.as_bytes());
+        assert_eq!(echoed, sent.as_bytes());
         drop(input);
         child.kill().expect("kill");
     }

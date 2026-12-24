@@ -674,9 +674,13 @@ async fn spawn_connection(
 ) -> Result<SpawnedSession, String> {
     let cancelled = launches.begin(&launch_id);
     let launch = resolve_connection_launch(&connection_id, as_ssh.unwrap_or(false));
-    let spawned =
-        async { launch_connection(&app, &pty, &vault, launch?, &cancelled, cols, rows).await };
-    let spawned = Box::pin(spawned).await;
+    let spawned = async {
+        Box::pin(launch_connection(
+            &app, &pty, &vault, launch?, &cancelled, cols, rows,
+        ))
+        .await
+    };
+    let spawned = spawned.await;
     launches.end(&launch_id);
     if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
         if let Ok(session) = spawned {

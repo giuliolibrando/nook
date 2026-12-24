@@ -290,6 +290,7 @@ fn shell_execute(target: &OsStr) -> Result<(), String> {
         .map_or(target, OsStr::new);
     let wide: Vec<u16> = target.encode_wide().chain(std::iter::once(0)).collect();
     let null = std::ptr::null();
+    // SAFETY: `wide` ends with a NUL and outlives the call. The other pointers may be null.
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -493,6 +494,7 @@ pub(crate) async fn open_remote_file(
         std::process::id(),
         Uuid::new_v4()
     ));
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
     let mut folder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
