@@ -27,7 +27,9 @@
   import WorkspaceModal from "./components/WorkspaceModal.svelte";
   import WorkspacesHomeView from "./components/WorkspacesHomeView.svelte";
   import WorkspaceView from "./components/WorkspaceView.svelte";
+  import DialogHost from "./components/DialogHost.svelte";
   import { isTauriRuntime } from "./lib/api";
+  import { dialogs } from "./lib/dialogs.svelte";
   import { store } from "./lib/stores.svelte";
 
   let searchInput = $state<HTMLInputElement | null>(null);
@@ -162,6 +164,12 @@
 
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
+
+    // A question is on screen: the shortcuts below must not act on the page behind it.
+    if (dialogs.current) {
+      if (mod && key === "w") e.preventDefault();
+      return;
+    }
 
     if (e.key === "F9") {
       e.preventDefault();
@@ -341,15 +349,11 @@
     if (isTauriRuntime()) {
       void import("@tauri-apps/api/window")
         .then(({ getCurrentWindow }) =>
-          getCurrentWindow().onCloseRequested((event) => {
-            const activeCount = store.activeSessionCount();
-            if (store.settings.ui_confirm_close_connected_tab && activeCount > 0) {
-              const ok = window.confirm(
-                `Close Nook? ${activeCount} active session${activeCount === 1 ? "" : "s"} will be disconnected.`,
-              );
-              if (!ok) {
-                event.preventDefault();
-              }
+          getCurrentWindow().onCloseRequested(async (event) => {
+            // Tauri destroys the window unless the event is cancelled before the first `await`.
+            event.preventDefault();
+            if (await store.confirmQuit()) {
+              await getCurrentWindow().destroy();
             }
           }),
         )
@@ -364,7 +368,8 @@
     };
   });
   const hasOpenModal = $derived(
-    store.quickConnectOpen ||
+    dialogs.current !== null ||
+      store.quickConnectOpen ||
       store.newConnectionPickerOpen ||
       store.connectionModalOpen ||
       store.groupModalOpen ||
@@ -669,6 +674,7 @@
   <VaultUnlockModal />
   <HostKeyModal />
   <WorkspaceModal />
+  <DialogHost />
 
   {#if store.pointerDragConn}
     <div

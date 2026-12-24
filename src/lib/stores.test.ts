@@ -38,7 +38,30 @@ vi.mock("./api", async (importOriginal) => {
   };
 });
 
+import { tick } from "svelte";
+import { dialogs, type DialogRequest } from "./dialogs.svelte";
 import { store } from "./stores.svelte";
+
+/** Runs `action` and answers every in-app dialog it opens; returns the dialogs shown. */
+async function answering(
+  action: () => Promise<unknown>,
+  answer: boolean | Record<string, string>,
+): Promise<DialogRequest[]> {
+  const shown: DialogRequest[] = [];
+  let done = false;
+  const running = action().finally(() => (done = true));
+  while (!done) {
+    if (dialogs.current) {
+      shown.push(dialogs.current);
+      if (answer === false) dialogs.cancel();
+      else dialogs.accept(answer === true ? {} : answer);
+    }
+    await tick();
+  }
+  await running;
+  return shown;
+}
+
 
 function makeGroup(overrides: Partial<GroupDto> & { id: string; name: string }): GroupDto {
   return {
@@ -396,65 +419,72 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
 
     // Switch to active terminal t-a: confirm_before_run=true cancels when user declines.
     store.activeTabId = "t-a";
-    const origConfirm = window.confirm;
-    window.confirm = vi.fn(() => false);
-    await store.runSnippetInActiveTerminal(snippet, true);
-    expect(window.confirm).toHaveBeenCalledTimes(1);
+    const run = () => store.runSnippetInActiveTerminal(snippet, true);
+    expect(await answering(run, false)).toHaveLength(1);
     expect(api.writePty).not.toHaveBeenCalled();
 
     // When user confirms, command is sent strictly to t-a ("s-a").
-    window.confirm = vi.fn(() => true);
-    await store.runSnippetInActiveTerminal(snippet, true);
+    await answering(run, true);
     expect(api.writePty).toHaveBeenCalledTimes(1);
     expect(api.writePty).toHaveBeenCalledWith("s-a", "sudo reboot\r");
-    window.confirm = origConfirm;
   });
 
   it("asks confirmation before deleting connections or groups and aborts when declined", async () => {
     const api = await import("./api");
     vi.clearAllMocks();
-    const origConfirm = window.confirm;
 
     const conn = makeConn({ id: "c-del", name: "db-prod", host: "10.0.0.5", protocol: "ssh" });
     const grp = makeGroup({ id: "g-del", name: "Prod" });
 
-    window.confirm = vi.fn(() => false);
-    await store.removeConnection(conn);
-    await store.deleteGroupById(grp);
+    await answering(() => store.removeConnection(conn), false);
+    await answering(() => store.deleteGroupById(grp), false);
     expect(api.deleteConnection).not.toHaveBeenCalled();
     expect(api.deleteGroup).not.toHaveBeenCalled();
 
-    window.confirm = vi.fn(() => true);
-    await store.removeConnection(conn);
-    await store.deleteGroupById(grp);
+    await answering(() => store.removeConnection(conn), true);
+    await answering(() => store.deleteGroupById(grp), true);
     expect(api.deleteConnection).toHaveBeenCalledWith("c-del");
     expect(api.deleteGroup).toHaveBeenCalledWith("g-del");
-
-    window.confirm = origConfirm;
   });
 
   it("confirms before closing a connected tab when ui_confirm_close_connected_tab is enabled", async () => {
     store.settings = { ...store.settings, ui_confirm_close_connected_tab: true };
-    const origConfirm = window.confirm;
 
     expect(store.activeSessionCount()).toBe(3);
 
-    window.confirm = vi.fn(() => false);
-    await store.closeTab("t-a");
+    await answering(() => store.closeTab("t-a"), false);
     expect(store.tabs.some((t) => t.id === "t-a")).toBe(true);
 
-    window.confirm = vi.fn(() => true);
-    await store.closeTab("t-a");
+    await answering(() => store.closeTab("t-a"), true);
     expect(store.tabs.some((t) => t.id === "t-a")).toBe(false);
 
     // Exited tabs close without prompting
     store.markSessionExited("s-b");
-    window.confirm = vi.fn(() => false);
-    await store.closeTab("t-b");
-    expect(window.confirm).not.toHaveBeenCalled();
+    expect(await answering(() => store.closeTab("t-b"), false)).toHaveLength(0);
     expect(store.tabs.some((t) => t.id === "t-b")).toBe(false);
+  });
 
-    window.confirm = origConfirm;
+  it("asks once when closing several connected tabs, and keeps them all when declined", async () => {
+    store.settings = { ...store.settings, ui_confirm_close_connected_tab: true };
+    const before = store.tabs.length;
+    expect(await answering(() => store.closeAllTabs(), false)).toHaveLength(1);
+    expect(store.tabs).toHaveLength(before);
+    expect(await answering(() => store.closeAllTabs(), true)).toHaveLength(1);
+    expect(store.activeSessionCount()).toBe(0);
+  });
+
+  it("asks before quitting only while sessions are live, once for repeated requests", async () => {
+    store.settings = { ...store.settings, ui_confirm_close_connected_tab: true };
+    let results: boolean[] = [];
+    const quitTwice = async () => {
+      results = await Promise.all([store.confirmQuit(), store.confirmQuit()]);
+    };
+    expect(await answering(quitTwice, false)).toHaveLength(1);
+    expect(results).toEqual([false, false]);
+
+    store.tabs = [{ id: "welcome", kind: "welcome", title: "Welcome", status: "connected" }];
+    expect(await answering(quitTwice, false)).toHaveLength(0);
+    expect(results).toEqual([true, true]);
   });
 
   it("reconnectTab replaces sessionId in-place on the same tab and restores connected status", async () => {
@@ -485,10 +515,7 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     ];
     store.activeTabId = "t-a";
 
-    const origPrompt = window.prompt;
-    window.prompt = vi.fn((_msg, def) => (def === "nginx" ? "caddy" : "443"));
-
-    await store.runSnippetInActiveTerminal({
+    const withVars = {
       id: "sn-vars",
       name: "Check service",
       command: "systemctl status ${service:-nginx} && ss -tlnp | grep ${port}",
@@ -496,7 +523,15 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
       category: null,
       tags: [],
       confirm_before_run: false,
+    };
+    const [asked] = await answering(() => store.runSnippetInActiveTerminal(withVars), {
+      service: "caddy",
+      port: "443",
     });
+    expect(asked.kind === "input" && asked.options.fields).toEqual([
+      { name: "service", label: "service", initial: "nginx" },
+      { name: "port", label: "port", initial: "" },
+    ]);
 
     expect(api.writePty).toHaveBeenCalledWith(
       "s-a",
@@ -505,8 +540,7 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
 
     // Cancelling any variable prompt aborts sending
     vi.mocked(api.writePty).mockClear();
-    window.prompt = vi.fn(() => null);
-    await store.runSnippetInActiveTerminal({
+    const cancelled = {
       id: "sn-vars-cancel",
       name: "Cancel test",
       command: "echo ${target}",
@@ -514,9 +548,8 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
       category: null,
       tags: [],
       confirm_before_run: false,
-    });
+    };
+    await answering(() => store.runSnippetInActiveTerminal(cancelled), false);
     expect(api.writePty).not.toHaveBeenCalled();
-
-    window.prompt = origPrompt;
   });
 });

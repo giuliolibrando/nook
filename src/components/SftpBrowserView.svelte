@@ -20,6 +20,7 @@
     sftpWriteLocalFile,
     sftpWriteRemoteFile,
   } from "../lib/api";
+  import { dialogs } from "../lib/dialogs.svelte";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, DirListingDto, FileEntryDto } from "../lib/types";
   import SftpOverlays, {
@@ -211,8 +212,12 @@
       remoteListing &&
       destDir === remoteListing.path &&
       remoteListing.entries.some((e) => e.name === entry.name) &&
-      typeof window !== "undefined" &&
-      !window.confirm(`"${entry.name}" already exists on the remote server. Overwrite it?`)
+      !(await dialogs.confirm({
+        title: `Overwrite "${entry.name}"?`,
+        message: "A file with this name already exists on the remote server.",
+        confirmLabel: "Overwrite",
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -239,8 +244,12 @@
       localListing &&
       destDir === localListing.path &&
       localListing.entries.some((e) => e.name === entry.name) &&
-      typeof window !== "undefined" &&
-      !window.confirm(`"${entry.name}" already exists in the local folder. Overwrite it?`)
+      !(await dialogs.confirm({
+        title: `Overwrite "${entry.name}"?`,
+        message: "A file with this name already exists in the local folder.",
+        confirmLabel: "Overwrite",
+        danger: true,
+      }))
     ) {
       return;
     }

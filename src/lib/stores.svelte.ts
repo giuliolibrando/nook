@@ -93,6 +93,7 @@ import type {
 } from "./types";
 
 import { isValidCustomLayout } from "./customLayout";
+import { dialogs } from "./dialogs.svelte";
 
 const WORKSPACES_STORAGE_KEY = "nook.workspaces.v1";
 
@@ -346,10 +347,13 @@ class NookStore {
       const shouldRestore =
         matchingConns.length > 0 &&
         (!this.settings.ui_session_restore_prompt ||
-          typeof window === "undefined" ||
-          window.confirm(
-            `Restore ${matchingConns.length} session${matchingConns.length === 1 ? "" : "s"} from your previous Nook session?`,
-          ));
+          (await dialogs.confirm({
+            title: "Restore previous sessions?",
+            message: `Reopen ${matchingConns.length} session${matchingConns.length === 1 ? "" : "s"} from your previous Nook session.`,
+            detail: matchingConns.map((c) => c.name).join("\n"),
+            confirmLabel: "Restore",
+            cancelLabel: "Not Now",
+          })));
       if (shouldRestore) {
         this.restoringSessions = true;
         try {
@@ -800,10 +804,13 @@ class NookStore {
   }
 
   async removeConnection(conn: ConnectionDto, skipConfirm = false): Promise<void> {
-    if (!skipConfirm && typeof window !== "undefined") {
-      const ok = window.confirm(
-        `Delete connection "${conn.name}" (${conn.host})? This action cannot be undone.`,
-      );
+    if (!skipConfirm) {
+      const ok = await dialogs.confirm({
+        title: `Delete connection "${conn.name}"?`,
+        message: `${conn.host ? `${conn.host} · ` : ""}This action cannot be undone.`,
+        confirmLabel: "Delete",
+        danger: true,
+      });
       if (!ok) return;
     }
     try {
@@ -908,32 +915,38 @@ class NookStore {
     return null;
   }
 
-  private resolveSnippetCommand(snippet: SnippetDto): string | null {
+  /** Asks for the `${name}` / `${name:-default}` values of a snippet; `null` means cancelled. */
+  private async resolveSnippetCommand(snippet: SnippetDto): Promise<string | null> {
     const pattern = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
     const seen = new Map<string, string>();
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(snippet.command)) !== null) {
-      const name = match[1];
-      if (!seen.has(name)) {
-        seen.set(name, match[2] ?? "");
-      }
+    for (const match of snippet.command.matchAll(pattern)) {
+      if (!seen.has(match[1])) seen.set(match[1], match[2] ?? "");
     }
     if (seen.size === 0) return snippet.command;
-    if (typeof window === "undefined" || typeof window.prompt !== "function") {
-      return snippet.command;
-    }
 
-    const values = new Map<string, string>();
-    for (const [name, fallback] of seen) {
-      const entered = window.prompt(
-        `Snippet "${snippet.name}" — enter value for ${name}:`,
-        fallback,
-      );
-      if (entered === null) return null;
-      values.set(name, entered);
-    }
+    const values = await dialogs.input({
+      title: `Run snippet "${snippet.name}"`,
+      message: "Enter a value for each variable.",
+      fields: Array.from(seen, ([name, initial]) => ({ name, label: name, initial })),
+      confirmLabel: "Continue",
+    });
+    if (values === null) return null;
+    return snippet.command.replace(pattern, (_full, name: string) => values[name] ?? "");
+  }
 
-    return snippet.command.replace(pattern, (_full, name: string) => values.get(name) ?? "");
+  /** Honours the snippet's "confirm before run" option. */
+  private async confirmSnippetRun(
+    snippet: SnippetDto,
+    command: string,
+    targetName: string,
+  ): Promise<boolean> {
+    if (!snippet.confirm_before_run) return true;
+    return dialogs.confirm({
+      title: `Run snippet "${snippet.name}"?`,
+      message: `This will run on ${targetName}:`,
+      detail: command,
+      confirmLabel: "Run",
+    });
   }
 
   async runSnippetInActiveTerminal(snippet: SnippetDto, execute = true): Promise<void> {
@@ -944,15 +957,9 @@ class NookStore {
       return;
     }
 
-    const resolvedCommand = this.resolveSnippetCommand(snippet);
+    const resolvedCommand = await this.resolveSnippetCommand(snippet);
     if (resolvedCommand === null) return;
-
-    if (execute && snippet.confirm_before_run && typeof window !== "undefined") {
-      const ok = window.confirm(
-        `Run snippet "${snippet.name}" on ${target.title}?\n\n${resolvedCommand}`,
-      );
-      if (!ok) return;
-    }
+    if (execute && !(await this.confirmSnippetRun(snippet, resolvedCommand, target.title))) return;
 
     try {
       const payload = execute ? `${resolvedCommand}\r` : resolvedCommand;
@@ -1187,10 +1194,13 @@ class NookStore {
   }
 
   async deleteGroupById(group: GroupDto, skipConfirm = false): Promise<void> {
-    if (!skipConfirm && typeof window !== "undefined") {
-      const ok = window.confirm(
-        `Delete group "${group.name}"? Connections inside will be moved to the parent group.`,
-      );
+    if (!skipConfirm) {
+      const ok = await dialogs.confirm({
+        title: `Delete group "${group.name}"?`,
+        message: "Connections inside will be moved to the parent group.",
+        confirmLabel: "Delete",
+        danger: true,
+      });
       if (!ok) return;
     }
     try {
@@ -1506,7 +1516,7 @@ class NookStore {
   }
 
   async executeSnippetOnConnection(conn: ConnectionDto, snippet: SnippetDto): Promise<void> {
-    const resolvedCommand = this.resolveSnippetCommand(snippet);
+    const resolvedCommand = await this.resolveSnippetCommand(snippet);
     if (resolvedCommand === null) return;
 
     const existing = this.tabs.find(
@@ -2770,46 +2780,62 @@ class NookStore {
     }
   }
 
+  private liveSessionCount(tabs: AppTab[]): number {
+    const isLive = (t: AppTab): boolean =>
+      (t.kind === "terminal" || t.kind === "desktop") &&
+      t.status !== "exited" &&
+      Boolean(t.sessionId);
+    return tabs
+      .flatMap((t) => (t.kind === "workspace" ? (t.workspacePanes ?? []).map((p) => p.tab) : [t]))
+      .filter(isLive).length;
+  }
+
   activeSessionCount(): number {
-    let count = 0;
-    for (const t of this.tabs) {
-      if ((t.kind === "terminal" || t.kind === "desktop") && t.status === "connected" && t.sessionId) {
-        count += 1;
-      } else if (t.kind === "workspace" && t.workspacePanes) {
-        count += t.workspacePanes.filter(
-          (p) => p.tab.status === "connected" && Boolean(p.tab.sessionId),
-        ).length;
-      }
+    return this.liveSessionCount(this.tabs);
+  }
+
+  /** Asks once before closing tabs that still hold live sessions. */
+  private async confirmClosingTabs(tabs: AppTab[]): Promise<boolean> {
+    const live = this.liveSessionCount(tabs);
+    if (live === 0 || !this.settings.ui_confirm_close_connected_tab) return true;
+    return dialogs.confirm({
+      title: tabs.length === 1 ? `Close "${tabs[0].title}"?` : `Close ${tabs.length} tabs?`,
+      message: `${live} active session${live === 1 ? "" : "s"} will be disconnected.`,
+      confirmLabel: "Close",
+      danger: true,
+    });
+  }
+
+  private quitConfirmation: Promise<boolean> | null = null;
+
+  /** Asks before quitting with live sessions; repeated requests share the same question. */
+  confirmQuit(): Promise<boolean> {
+    const live = this.activeSessionCount();
+    if (live === 0 || !this.settings.ui_confirm_close_connected_tab) return Promise.resolve(true);
+    this.quitConfirmation ??= dialogs
+      .confirm({
+        title: "Quit Nook?",
+        message: `${live} active session${live === 1 ? "" : "s"} will be disconnected.`,
+        confirmLabel: "Quit",
+        danger: true,
+      })
+      .finally(() => {
+        this.quitConfirmation = null;
+      });
+    return this.quitConfirmation;
+  }
+
+  private async closeTabs(tabs: AppTab[]): Promise<void> {
+    if (!(await this.confirmClosingTabs(tabs))) return;
+    for (const tab of tabs) {
+      await this.closeTab(tab.id, true);
     }
-    return count;
   }
 
   async closeTab(tabId: string, skipConfirm = false): Promise<void> {
-    const idx = this.tabs.findIndex((t) => t.id === tabId);
-    if (idx === -1) return;
-
-    const tab = this.tabs[idx];
-    const hasLiveSession =
-      ((tab.kind === "terminal" || tab.kind === "desktop") &&
-        tab.status === "connected" &&
-        Boolean(tab.sessionId)) ||
-      (tab.kind === "workspace" &&
-        Boolean(
-          tab.workspacePanes?.some(
-            (p) => p.tab.status === "connected" && Boolean(p.tab.sessionId),
-          ),
-        ));
-
-    if (
-      !skipConfirm &&
-      hasLiveSession &&
-      this.settings.ui_confirm_close_connected_tab &&
-      typeof window !== "undefined" &&
-      typeof window.confirm === "function"
-    ) {
-      const ok = window.confirm(`Close active session "${tab.title}"?`);
-      if (!ok) return;
-    }
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    if (!skipConfirm && !(await this.confirmClosingTabs([tab]))) return;
     if (tab.sessionId) {
       try {
         if (tab.kind === "desktop") {
@@ -2842,6 +2868,8 @@ class NookStore {
       }
     }
 
+    const idx = this.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
     const nextTabs = this.tabs.filter((t) => t.id !== tabId);
     if (nextTabs.length === 0) {
       this.tabs = [
@@ -3134,28 +3162,19 @@ class NookStore {
   }
 
   async closeOtherTabs(keepTabId: string): Promise<void> {
-    const toClose = this.tabs.filter((t) => t.id !== keepTabId && !t.pinned).map((t) => t.id);
-    for (const id of toClose) {
-      await this.closeTab(id);
-    }
+    await this.closeTabs(this.tabs.filter((t) => t.id !== keepTabId && !t.pinned));
   }
 
   async closeTabsToSide(tabId: string, side: "left" | "right"): Promise<void> {
     const idx = this.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
-    const targets = this.tabs
-      .filter((t, i) => !t.pinned && (side === "left" ? i < idx : i > idx))
-      .map((t) => t.id);
-    for (const id of targets) {
-      await this.closeTab(id);
-    }
+    await this.closeTabs(
+      this.tabs.filter((t, i) => !t.pinned && (side === "left" ? i < idx : i > idx)),
+    );
   }
 
   async closeAllTabs(): Promise<void> {
-    const toClose = this.tabs.filter((t) => !t.pinned).map((t) => t.id);
-    for (const id of toClose) {
-      await this.closeTab(id);
-    }
+    await this.closeTabs(this.tabs.filter((t) => !t.pinned));
   }
 }
 
