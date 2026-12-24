@@ -3080,7 +3080,14 @@ class NookStore {
     this.tabs = nextTabs;
     if (this.activeTabId === tabId) {
       const fallback = nextTabs[Math.max(0, idx - 1)];
-      this.activeTabId = fallback.id;
+      if (this.splitMode === "none" || fallback.id !== this.secondaryTabId) {
+        this.activeTabId = fallback.id;
+      } else {
+        // The other pane already shows it.
+        const other = nextTabs.find((t) => t.id !== this.secondaryTabId);
+        if (other) this.activeTabId = other.id;
+        else this.closePrimarySplitPane();
+      }
     }
     if (this.secondaryTabId === tabId) {
       const fallback = nextTabs.find((t) => t.id !== this.activeTabId);

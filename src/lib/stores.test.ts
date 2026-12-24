@@ -365,6 +365,24 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(api.writePty).toHaveBeenCalledWith("s-2", "uptime\n");
   });
 
+  it("never shows one tab in both panes after the primary one closes", async () => {
+    store.tabs = [
+      makeTab({ id: "t-1", title: "1" }),
+      makeTab({ id: "t-2", title: "2" }),
+      makeTab({ id: "t-3", title: "3" }),
+    ];
+    store.activeTabId = "t-2";
+    store.splitMode = "right";
+    store.secondaryTabId = "t-1";
+    await store.closeTab("t-2", true);
+    expect([store.activeTabId, store.secondaryTabId]).toEqual(["t-3", "t-1"]);
+
+    // With a single tab left there is nothing to split.
+    await store.closeTab("t-3", true);
+    expect(store.activeTabId).toBe("t-1");
+    expect(store.splitMode).toBe("none");
+  });
+
   it("offers to save a running recording before its tab closes or the app quits", async () => {
     const saveText = vi
       .spyOn(store as unknown as { saveText: () => Promise<boolean> }, "saveText")
