@@ -87,6 +87,7 @@ import type {
   ConnectionDetailDto,
   ConnectionDto,
   ExpandedScript,
+  LibraryDraft,
   ConnectionToolKind,
   FolderDto,
   FolderProbeDto,
@@ -137,7 +138,9 @@ import {
   type TerminalViewState,
 } from "./tabWindows";
 import { dialogs } from "./dialogs.svelte";
+import { isProxyTab } from "./protocol";
 import { remoteScriptCommand } from "./remoteScript";
+import { pasted } from "./terminalInput";
 import {
   DEFAULT_KEYBINDINGS,
   SELECTED_CONNECTION_ACTIONS,
@@ -150,6 +153,8 @@ interface TerminalHandle {
   getOutput: () => string;
   getSelection: () => string;
   openFind?: () => void;
+  /** Whether its program can tell a paste from typing, and so does not run each line of it. */
+  marksPaste?: () => boolean;
   /** How the terminal looks, to show it again in another window. */
   getView?: () => TerminalViewState | undefined;
 }
@@ -1505,9 +1510,24 @@ class NookStore {
     const resolvedCommand = await this.resolveSnippetCommand(snippet);
     if (resolvedCommand === null) return;
     if (execute && !(await this.confirmSnippetRun(snippet, resolvedCommand, target.title))) return;
+    const marksPaste = this.marksPaste(target.id);
+    if (
+      !execute &&
+      !marksPaste &&
+      /[\r\n]/.test(resolvedCommand) &&
+      !(await dialogs.confirm({
+        title: tr("Insert \"{name}\"?", { name: snippet.name }),
+        message: tr("The program in this terminal cannot tell inserted text from typing: it would run every line except the last."),
+        detail: resolvedCommand,
+        confirmLabel: tr("Insert Anyway"),
+        danger: true,
+      }))
+    ) {
+      return;
+    }
 
     try {
-      const payload = execute ? `${resolvedCommand}\r` : resolvedCommand;
+      const payload = execute ? `${resolvedCommand}\r` : pasted(resolvedCommand, marksPaste);
       await writePty(target.sessionId, payload);
       this.showToast(tr("Sent \"{name}\" to {title}", { name: snippet.name, title: target.title }));
     } catch (err) {
@@ -2799,6 +2819,9 @@ class NookStore {
     this.workspaceModalOpen = true;
   }
 
+  /** What is written in the snippets panel and not saved, kept while the panel is not shown. */
+  libraryDraft = $state.raw<LibraryDraft | null>(null);
+
   /** The script shown in the large editor; it writes to the draft of the small one. */
   expandedScript = $state.raw<ExpandedScript | null>(null);
 
@@ -2996,16 +3019,14 @@ class NookStore {
       ].includes(item.layout)
         ? item.layout
         : "dual_horizontal";
-      let ids: string[] = [];
-      if (Array.isArray(item.hosts) && item.hosts.length > 0) {
-        ids = item.hosts
-          .map((h: unknown) => resolveHostEntry(h))
-          .filter((id: string | null): id is string => Boolean(id));
-      } else if (Array.isArray(item.connectionIds)) {
-        ids = item.connectionIds
-          .map((id: unknown) => resolveHostEntry(id))
-          .filter((id: string | null): id is string => Boolean(id));
-      }
+      const hosts: unknown[] =
+        Array.isArray(item.hosts) && item.hosts.length > 0
+          ? item.hosts
+          : Array.isArray(item.connectionIds)
+            ? item.connectionIds
+            : [];
+      // A host that is not here keeps its place, so that the others stay in their panes.
+      const ids = hosts.map((host, idx) => resolveHostEntry(host) ?? `missing-${idx}`);
       added.push({
         id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         name: item.name.trim() || tr("Imported Workspace"),
@@ -3465,7 +3486,8 @@ class NookStore {
       }
     } else {
       const colonIdx = hostPort.lastIndexOf(":");
-      if (colonIdx > 0) {
+      // With more than one it is an IPv6 address without a port.
+      if (colonIdx > 0 && hostPort.indexOf(":") === colonIdx) {
         const parsed = Number.parseInt(hostPort.slice(colonIdx + 1), 10);
         if (!Number.isNaN(parsed) && parsed > 0 && parsed <= 65535) {
           host = hostPort.slice(0, colonIdx);
@@ -3641,11 +3663,11 @@ class NookStore {
   unsavedEdits = $state<Record<string, string>>({});
 
   /** What closing `tabs` would lose, or `null` when there is nothing to ask about. */
-  private closingLosses(tabs: AppTab[], windows: TabWindowState[] = []): string | null {
+  private closingLosses(tabs: AppTab[], windows: TabWindowState[] = [], drafts: string[] = []): string | null {
     const live = this.settings.ui_confirm_close_connected_tab
       ? windows.reduce((sum, w) => sum + w.live, this.liveSessionCount(tabs))
       : 0;
-    const files = [...this.unsavedFiles(tabs), ...windows.flatMap((w) => w.unsaved)];
+    const files = [...this.unsavedFiles(tabs), ...windows.flatMap((w) => w.unsaved), ...drafts];
     const losses = [
       ...(files.length > 0 ? [tr("Unsaved changes to {files} will be lost.", { files: files.join(", ") })] : []),
       ...(live > 0 ? [trn(live, "{n} active session will be disconnected.", "{n} active sessions will be disconnected.")] : []),
@@ -3691,7 +3713,7 @@ class NookStore {
   /** Asks before quitting with live sessions or unsaved edits; repeated requests share the same question. */
   confirmQuit(): Promise<boolean> {
     if (this.quitConfirmation) return this.quitConfirmation;
-    const message = this.closingLosses(this.tabs, Object.values(this.tabWindows));
+    const message = this.closingLosses(this.tabs, Object.values(this.tabWindows), this.libraryDraft?.names);
     const question = message
       ? dialogs.confirm({
           title: tr("Quit Nook?"),
@@ -4140,41 +4162,31 @@ class NookStore {
     });
   }
 
-  broadcastInput(sourceTabId: string, data: string): void {
-    // 1. Check if sourceTabId belongs to a pane inside an open Workspace tab.
-    for (const wsTab of this.tabs) {
-      if (wsTab.kind !== "workspace" || !wsTab.workspacePanes) continue;
-      const srcPane = wsTab.workspacePanes.find((p) => p.tab.id === sourceTabId);
-      if (!srcPane) continue;
-      if (!srcPane.tab.broadcast) return;
-      for (const pane of wsTab.workspacePanes) {
-        if (
-          pane.tab.id !== sourceTabId &&
-          pane.tab.broadcast &&
-          pane.tab.kind === "terminal" &&
-          pane.tab.sessionId &&
-          pane.tab.status === "connected"
-        ) {
-          void writePty(pane.tab.sessionId, data).catch(() => {});
-        }
-      }
-      return;
-    }
+  /** The other terminals that get what is typed in one: those of its workspace, or the other tabs. */
+  private broadcastTargets(sourceTabId: string): AppTab[] {
+    const workspace = this.workspaceOf(sourceTabId);
+    const terminals = workspace ? this.terminalPanes(workspace) : this.tabs.filter((t) => t.kind === "terminal");
+    if (!terminals.find((t) => t.id === sourceTabId)?.broadcast) return [];
+    return terminals.filter(
+      (t) => t.id !== sourceTabId && t.broadcast && t.sessionId && t.status === "connected",
+    );
+  }
 
-    // 2. Standard multi-tab broadcast across individual terminal tabs.
-    const src = this.tabs.find((t) => t.id === sourceTabId);
-    if (!src?.broadcast) return;
-    for (const tab of this.tabs) {
-      if (
-        tab.id !== sourceTabId &&
-        tab.broadcast &&
-        tab.kind === "terminal" &&
-        tab.sessionId &&
-        tab.status === "connected"
-      ) {
-        void writePty(tab.sessionId, data).catch(() => {});
-      }
+  broadcastInput(sourceTabId: string, data: string): void {
+    for (const tab of this.broadcastTargets(sourceTabId)) {
+      void writePty(tab.sessionId!, data).catch(() => {});
     }
+  }
+
+  /** Pastes in the other terminals too, each the way its own program expects it. */
+  broadcastPaste(sourceTabId: string, text: string): void {
+    for (const tab of this.broadcastTargets(sourceTabId)) {
+      void writePty(tab.sessionId!, pasted(text, this.marksPaste(tab.id))).catch(() => {});
+    }
+  }
+
+  private marksPaste(tabId: string): boolean {
+    return this.terminalHandles.get(tabId)?.marksPaste?.() ?? false;
   }
 
   setTabActivityMonitor(
@@ -4366,7 +4378,7 @@ class NookStore {
   async duplicateTab(tab: AppTab): Promise<void> {
     if (tab.kind === "terminal") {
       const launch = this.launchOf(tab);
-      if (launch.kind === "tool" && launch.toolKind === "browser_tunnel") {
+      if (launch.kind === "tool" && isProxyTab(tab)) {
         // A second proxy needs a port of its own.
         const conn = this.connections.find((c) => c.id === launch.connectionId);
         if (conn) await this.openConnectionTool(conn, launch.toolKind);

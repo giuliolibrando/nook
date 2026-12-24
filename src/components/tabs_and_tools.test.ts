@@ -65,6 +65,7 @@ vi.mock("../lib/api", async (importOriginal) => {
 });
 
 import * as api from "../lib/api";
+import { isProxyTab } from "../lib/protocol";
 import { store } from "../lib/stores.svelte";
 import TabActionModal from "./TabActionModal.svelte";
 import TabContextMenu from "./TabContextMenu.svelte";
@@ -156,6 +157,10 @@ describe("SOCKS proxy", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Copy Address" }));
     expect(copyText).toHaveBeenCalledWith("proxy address", "127.0.0.1:1081");
     copyText.mockRestore();
+
+    // It stays a proxy with another name.
+    expect(isProxyTab({ ...tab(), title: "My proxy" })).toBe(true);
+    expect(isProxyTab({ ...tab(), title: "Tunnel :1", launch: { kind: "local" } })).toBe(false);
   });
 });
 

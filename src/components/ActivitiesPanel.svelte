@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatLocale, rich, tr, trBackend } from "../lib/i18n.svelte";
-  import { protocolLabel } from "../lib/protocol";
+  import { isProxyTab as isTunnelTab, protocolLabel } from "../lib/protocol";
+  import { quickTarget } from "../lib/quickTarget";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, HistoryDto } from "../lib/types";
 
@@ -17,11 +18,6 @@
     }, 30_000);
     return () => clearInterval(timer);
   });
-
-  /** A tab that only runs a proxy, unlike a terminal that also forwards ports. */
-  function isTunnelTab(t: AppTab): boolean {
-    return t.kind === "terminal" && t.title.startsWith("Tunnel :");
-  }
 
   /** The ports that a terminal forwards, such as `-L 8080:db:80`. */
   function forwardsOf(t: AppTab): string[] {
@@ -117,12 +113,12 @@
     const proto = item.protocol.toLowerCase();
     if (proto === "rdp" || proto === "vnc") {
       const defaultPort = proto === "rdp" ? 3389 : 5900;
-      const target = `${item.username ? `${item.username}@` : ""}${item.host}${item.port !== defaultPort ? `:${item.port}` : ""}`;
+      const target = quickTarget(item.host, item.port === defaultPort ? null : item.port, item.username);
       store.openQuickDesktop(proto, target);
       return;
     }
     const defaultPort = proto === "telnet" ? 23 : 22;
-    const target = `${item.username ? `${item.username}@` : ""}${item.host}${item.port !== defaultPort ? `:${item.port}` : ""}`;
+    const target = quickTarget(item.host, item.port === defaultPort ? null : item.port, item.username);
     await store.openQuickConnect(target, proto);
   }
 

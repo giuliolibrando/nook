@@ -164,6 +164,7 @@ vi.mock("@xterm/xterm", () => ({
     attachCustomKeyEventHandler(): void {}
     open(): void {}
     focus(): void {}
+    modes = { bracketedPasteMode: true };
     dispose(): void {}
     write(data: Uint8Array | string): void {
       if (data instanceof Uint8Array) {
@@ -598,6 +599,34 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     mocked.type("x");
     await vi.waitFor(() => expect(store.toast?.message).toBe("Input not sent"));
     expect(mocked.writePty).toHaveBeenLastCalledWith("sess-busy", "x");
+  });
+
+  it("TerminalView marks a confirmed paste, and broadcasts only what the user types", async () => {
+    const tab: AppTab = {
+      id: "pty-paste", kind: "terminal", title: "edge-01", sessionId: "sess-paste", protocol: "ssh", status: "connected", broadcast: true,
+    };
+    store.tabs = [...store.tabs, tab, { ...tab, id: "pty-peer", sessionId: "sess-peer" }];
+    const { container } = render(TerminalView, { props: { tab, visible: true, focused: true } });
+    await vi.waitFor(() => expect(mocked.getPtyDataCb()).not.toBeNull());
+    mocked.writePty.mockClear();
+
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.assign(paste, { clipboardData: { getData: () => "a\nb" } });
+    container.querySelector(".terminal-host")!.dispatchEvent(paste);
+    await fireEvent.click(await screen.findByRole("button", { name: "Paste" }));
+    expect(mocked.writePty.mock.calls).toEqual([
+      ["sess-paste", "\x1b[200~a\rb\x1b[201~"],
+      ["sess-peer", "a\rb"],
+    ]);
+
+    mocked.writePty.mockClear();
+    mocked.type("\x1b[?1;2c");
+    mocked.type("x");
+    expect(mocked.writePty.mock.calls).toEqual([
+      ["sess-paste", "\x1b[?1;2c"],
+      ["sess-paste", "x"],
+      ["sess-peer", "x"],
+    ]);
   });
 
   it("TerminalView streams pty:data into xterm, marks pty:exit, and renders live SSH Monitoring metrics", async () => {

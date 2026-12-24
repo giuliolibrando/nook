@@ -80,9 +80,9 @@ use importers::{
 };
 use inventory::{
     InventorySnapshot, SaveConnectionInput, connection_command_preview, duplicate_connection,
-    duplicate_connection_range, load_inventory, parse_quick_connect, resolve_connection_launch,
-    resolve_connection_tool_launch, resolve_host_key_launch, save_connection, set_group_expanded,
-    toggle_connection_favorite,
+    duplicate_connection_range, load_inventory, parse_quick_connect, parse_quick_connect_as,
+    resolve_connection_launch, resolve_connection_tool_launch, resolve_host_key_launch,
+    save_connection, set_group_expanded, toggle_connection_favorite,
 };
 use jump_proxy::{JumpHop, nested_proxy_command};
 use ops::{
@@ -838,49 +838,7 @@ async fn spawn_quick_connect(
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedSession, String> {
-    let mut launch = parse_quick_connect(&target)?;
-    let proto_lower = protocol
-        .as_deref()
-        .unwrap_or("ssh")
-        .trim()
-        .to_ascii_lowercase();
-
-    if proto_lower == "telnet" {
-        let host_arg = launch.args.last().cloned().unwrap_or_default();
-        let host_only = host_arg
-            .rsplit_once('@')
-            .map_or(host_arg.as_str(), |(_, h)| h)
-            .to_string();
-        let port_arg = launch
-            .args
-            .windows(2)
-            .find(|w| w[0] == "-p")
-            .map_or_else(|| "23".to_string(), |w| w[1].clone());
-        launch.program = "telnet".to_string();
-        launch.args = vec![host_only, port_arg];
-        launch.supports_ssh_askpass = false;
-        if let Some(ref mut entry) = launch.history_entry {
-            entry.protocol = "telnet".to_string();
-        }
-    } else if proto_lower == "mosh" {
-        let dest = launch.args.last().cloned().unwrap_or_default();
-        let ssh_port = launch
-            .args
-            .windows(2)
-            .find(|w| w[0] == "-p")
-            .map(|w| w[1].clone());
-        let mut mosh_args = Vec::new();
-        if let Some(p) = ssh_port {
-            mosh_args.push("--ssh".to_string());
-            mosh_args.push(format!("ssh -p {p}"));
-        }
-        mosh_args.push(dest);
-        launch.program = "mosh".to_string();
-        launch.args = mosh_args;
-        if let Some(ref mut entry) = launch.history_entry {
-            entry.protocol = "mosh".to_string();
-        }
-    }
+    let mut launch = parse_quick_connect_as(&target, protocol.as_deref())?;
 
     let mut secret_env = Vec::new();
     let mut cleanup_paths = Vec::new();

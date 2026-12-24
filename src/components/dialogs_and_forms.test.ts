@@ -22,6 +22,7 @@ vi.mock("../lib/api", async (importOriginal) => {
 
 import { tick } from "svelte";
 import * as api from "../lib/api";
+import { dialogs } from "../lib/dialogs.svelte";
 import { store } from "../lib/stores.svelte";
 import ConnectionModal from "./ConnectionModal.svelte";
 import GroupModal from "./GroupModal.svelte";
@@ -116,6 +117,28 @@ describe("Workspaces", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Save Workspace" }));
     expect(store.workspaces[0].connectionIds).toEqual(["cache", "db"]);
   });
+
+  it("imports a workspace with the place of a missing host left empty", async () => {
+    const hosts = [{ id: "gone", name: "gone" }, { id: "x", name: "db" }];
+    store.workspaces = [];
+    expect(
+      store.importWorkspacesFromJson(JSON.stringify({ name: "Lab", layout: "dual_horizontal", hosts })),
+    ).toBe(1);
+    expect(store.workspaces[0].connectionIds).toEqual(["missing-0", "db"]);
+    render(WorkspaceModal);
+    store.openEditWorkspaceModal(store.workspaces[0]);
+    await fireEvent.click(await screen.findByRole("button", { name: "Next: Configure Hosts" }));
+    expect(screen.getByRole("alert").textContent).toContain("no longer exists");
+  });
+
+  it("does not offer web bookmarks, which have nothing to show in a pane", async () => {
+    store.connections = [...store.connections, { ...makeConn("wiki"), protocol: "web" }];
+    render(WorkspaceModal);
+    store.openEditWorkspaceModal(customWorkspace(["web", "db"]));
+    await fireEvent.click(await screen.findByRole("button", { name: "Next: Configure Hosts" }));
+    expect(screen.getByRole("button", { name: /cache/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /wiki/ })).toBeNull();
+  });
 });
 
 describe("Snippets", () => {
@@ -174,6 +197,33 @@ describe("Large script editor", () => {
     });
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.queryByLabelText("Expand editor")).toBeNull();
+  });
+});
+
+describe("Unsaved snippets and scripts", () => {
+  it("keeps the text when another panel is shown, and asks before it is discarded", async () => {
+    mockedApi.getScripts.mockResolvedValue([
+      { id: "deploy.sh", kind: "bash", content: "echo one", path: "" },
+    ]);
+    const panel = render(SnippetsPanel);
+    await fireEvent.click(screen.getByText("Scripts"));
+    await fireEvent.click(await screen.findByLabelText("Edit deploy.sh"));
+    expect(store.libraryDraft).toBeNull();
+    await fireEvent.input(screen.getByDisplayValue("echo one"), { target: { value: "echo two" } });
+    expect(store.libraryDraft?.names).toEqual(["deploy.sh"]);
+    panel.unmount();
+
+    render(SnippetsPanel);
+    expect(screen.getByDisplayValue("echo two")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(dialogs.current?.options.title).toBe("Discard unsaved changes?");
+    dialogs.cancel();
+    await vi.waitFor(() => expect(dialogs.current).toBeNull());
+    expect(screen.getByDisplayValue("echo two")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    await vi.waitFor(() => expect(screen.queryByDisplayValue("echo two")).toBeNull());
+    expect(store.libraryDraft).toBeNull();
   });
 });
 

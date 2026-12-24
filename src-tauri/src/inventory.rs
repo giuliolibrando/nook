@@ -1777,6 +1777,18 @@ fn build_ssh_launch(
     })
 }
 
+/// Parses a Quick Connect target for the protocol chosen next to it.
+pub(crate) fn parse_quick_connect_as(
+    target: &str,
+    protocol: Option<&str>,
+) -> Result<LaunchCommand, String> {
+    let protocol = protocol.unwrap_or_default().trim().to_ascii_lowercase();
+    if matches!(protocol.as_str(), "telnet" | "mosh") && !target.contains("://") {
+        return parse_quick_connect(&format!("{protocol}://{}", target.trim()));
+    }
+    parse_quick_connect(target)
+}
+
 /// Parses a Quick Connect target string like `user@host`, `user@host:2222`,
 /// `ops@[::1]:2222`, `ssh://...`, `telnet://...`, or `mosh://...`.
 pub(crate) fn parse_quick_connect(target: &str) -> Result<LaunchCommand, String> {
@@ -1807,6 +1819,9 @@ pub(crate) fn parse_quick_connect(target: &str) -> Result<LaunchCommand, String>
         } else {
             return Err("Invalid IPv6 host syntax".to_string());
         }
+    } else if host_port.matches(':').count() > 1 {
+        // An IPv6 address; with a port it needs brackets.
+        (host_port.to_string(), None)
     } else if let Some((h, p)) = host_port.rsplit_once(':') {
         if let Ok(port_num) = p.parse::<u16>() {
             (h.to_string(), Some(port_num))

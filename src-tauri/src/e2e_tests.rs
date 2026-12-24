@@ -36,7 +36,7 @@ use tokio::process::Command;
 
 use crate::conn_detail::test_host_port;
 use crate::importers::{execute_importer, list_import_sources};
-use crate::inventory::{expand_leading_tilde, parse_quick_connect};
+use crate::inventory::{expand_leading_tilde, parse_quick_connect, parse_quick_connect_as};
 use crate::settings_ext::{detect_clients_and_tools, list_terminal_themes};
 use crate::sftp_browser::{
     delete_local, list_local_dir, mkdir_local, parse_sftp_ls_output, quote_sftp_arg, rename_local,
@@ -61,6 +61,16 @@ fn quick_connect_parsing_and_askpass_flag() {
 
     let ipv6 = parse_quick_connect("root@[::1]:2200").unwrap();
     assert_eq!(ipv6.args, vec!["-p", "2200", "root@::1"]);
+
+    let without_port = parse_quick_connect("root@2001:db8::1").unwrap();
+    assert_eq!(without_port.args, vec!["root@2001:db8::1"]);
+
+    let telnet = |target| parse_quick_connect_as(target, Some("telnet")).unwrap().args;
+    assert_eq!(telnet("[2001:db8::1]:2323"), vec!["2001:db8::1", "2323"]);
+    assert_eq!(telnet("switch"), vec!["switch", "23"]);
+    assert_eq!(telnet("switch:22"), vec!["switch", "22"]);
+    let mosh = parse_quick_connect_as("root@srv:2222", Some("mosh")).unwrap();
+    assert_eq!(mosh.args, vec!["--ssh", "ssh -p 2222", "root@srv"]);
 
     assert!(parse_quick_connect("   ").is_err());
     assert!(parse_quick_connect("[::1").is_err());

@@ -24,7 +24,9 @@
   } from "../lib/api";
   import { applyTerminalHighlights, compileHighlightRules } from "../lib/highlight";
   import { store } from "../lib/stores.svelte";
+  import { isTerminalReply, pasted, textOfPaste } from "../lib/terminalInput";
   import TerminalFindBar from "./TerminalFindBar.svelte";
+  import { isProxyTab } from "../lib/protocol";
   import type { TerminalViewState } from "../lib/tabWindows";
   import type { AppTab, ConnectionDetailDto, MonitoringEventDto, PtyDataEvent } from "../lib/types";
 
@@ -70,7 +72,7 @@
 
   /** Local address of the SOCKS proxy that this tab runs. */
   const proxyAddress = $derived(
-    tab.launch?.kind === "tool" && tab.launch.toolKind === "browser_tunnel"
+    isProxyTab(tab) && tab.launch?.kind === "tool"
       ? `127.0.0.1:${tab.launch.arg ?? "1080"}`
       : null,
   );
@@ -237,9 +239,8 @@
 
   function sendPasteToPty(text: string): void {
     if (!tab.sessionId || !text) return;
-    const normalized = text.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
-    sendInput(tab.sessionId, normalized);
-    store.broadcastInput(tab.id, normalized);
+    sendInput(tab.sessionId, pasted(text, term?.modes.bracketedPasteMode ?? false));
+    store.broadcastPaste(tab.id, text);
   }
 
   function requestPaste(text: string): void {
@@ -539,12 +540,16 @@
       // The questions in old output were answered when it was new.
       if (!sid || replaying) return;
       sendInput(sid, data);
-      store.broadcastInput(tab.id, data);
+      const paste = textOfPaste(data);
+      if (paste !== null) store.broadcastPaste(tab.id, paste);
+      // The other terminals give their own answers.
+      else if (!isTerminalReply(data)) store.broadcastInput(tab.id, data);
     });
 
     unregisterHandle = store.registerTerminalHandle(tab.id, {
       getSelection: () => term?.getSelection() ?? "",
       openFind,
+      marksPaste: () => term?.modes.bracketedPasteMode ?? false,
       getView,
       getOutput: () => {
         if (!term) return "";

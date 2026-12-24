@@ -350,6 +350,9 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     const vncTab = store.tabs[store.tabs.length - 1];
     expect(vncTab.desktopConfig?.host).toBe("::1");
     expect(vncTab.desktopConfig?.port).toBe(5999);
+
+    expect(store.openQuickDesktop("vnc", "2001:db8::1")).toBe(true);
+    expect(store.tabs.at(-1)?.desktopConfig?.host).toBe("2001:db8::1");
   });
 
   it("broadcasts terminal input only to other connected tabs with broadcast enabled", async () => {
@@ -366,6 +369,28 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     store.broadcastInput("t-src", "uptime\n");
     expect(api.writePty).toHaveBeenCalledTimes(1);
     expect(api.writePty).toHaveBeenCalledWith("s-2", "uptime\n");
+
+    // A paste is marked only for the terminals whose program asked for it.
+    vi.mocked(api.writePty).mockClear();
+    store.broadcastPaste("t-src", "a\nb");
+    expect(api.writePty).toHaveBeenLastCalledWith("s-2", "a\rb");
+    const handle = { getOutput: () => "", getSelection: () => "", marksPaste: () => true };
+    const unregister = store.registerTerminalHandle("t-peer", handle);
+    store.broadcastPaste("t-src", "a\nb");
+    expect(api.writePty).toHaveBeenLastCalledWith("s-2", "\x1b[200~a\rb\x1b[201~");
+
+    // The same for a snippet of several lines that is only inserted; elsewhere it would run, so ask.
+    store.activeTabId = "t-peer";
+    const snippet = {
+      id: "sn", name: "Two", command: "a\nb", description: null, category: null, tags: [], confirm_before_run: false,
+    };
+    const insert = () => store.runSnippetInActiveTerminal(snippet, false);
+    expect(await answering(insert, true)).toHaveLength(0);
+    expect(api.writePty).toHaveBeenLastCalledWith("s-2", "\x1b[200~a\rb\x1b[201~");
+    unregister();
+    vi.mocked(api.writePty).mockClear();
+    expect(await answering(insert, false)).toHaveLength(1);
+    expect(api.writePty).not.toHaveBeenCalled();
   });
 
   it("never shows one tab in both panes after the primary one closes", async () => {

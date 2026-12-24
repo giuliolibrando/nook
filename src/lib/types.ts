@@ -1120,6 +1120,30 @@ export interface UpdateCheckDto {
   current_notes: string | null;
 }
 
+/** The unsaved text of the snippet and script editors of the sidebar. */
+export interface LibraryDraft {
+  names: string[];
+  tab: "snippets" | "scripts";
+  script: {
+    id: string | null;
+    type: "bash" | "python" | "ansible";
+    name: string;
+    category: string;
+    content: string;
+    saved: string;
+  } | null;
+  snippet: {
+    id: string | null;
+    name: string;
+    category: string;
+    command: string;
+    description: string;
+    tags: string;
+    confirmBeforeRun: boolean;
+    saved: string;
+  } | null;
+}
+
 /** The draft of the script editor of the sidebar, for the large editor. */
 export interface ExpandedScript {
   name: string;

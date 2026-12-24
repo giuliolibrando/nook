@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "../lib/i18n.svelte";
+  import { quickTarget } from "../lib/quickTarget";
   import { store } from "../lib/stores.svelte";
 
   const QUICK_PROTOCOLS = [
@@ -49,7 +50,7 @@
   function buildTargetString(): string {
     let rawHost = host.trim();
     let user = username.trim();
-    let effectivePort = Number(port) || currentProto.port;
+    const effectivePort = Number(port) || currentProto.port;
 
     // Smartly support pasting `user@host:port` into Host field.
     const atIdx = rawHost.indexOf("@");
@@ -58,12 +59,7 @@
       rawHost = rawHost.slice(atIdx + 1);
     }
 
-    const hasExplicitPort =
-      rawHost.includes(":") &&
-      !rawHost.startsWith("[") &&
-      rawHost.indexOf(":") === rawHost.lastIndexOf(":");
-    const hostPart = hasExplicitPort ? rawHost : `${rawHost}:${effectivePort}`;
-    return user ? `${user}@${hostPart}` : hostPart;
+    return quickTarget(rawHost, effectivePort, user);
   }
 
   async function submit(e: Event): Promise<void> {

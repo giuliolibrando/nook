@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr, trn } from "../lib/i18n.svelte";
+  import { isProxyTab } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto } from "../lib/types";
 
@@ -20,10 +21,9 @@
     conn
       ? (store.tabs.find(
           (t) =>
-            t.kind === "terminal" &&
             t.connectionId === conn.id &&
             t.status !== "exited" &&
-            t.title.startsWith("Tunnel :"),
+            isProxyTab(t),
         ) ?? null)
       : null,
   );

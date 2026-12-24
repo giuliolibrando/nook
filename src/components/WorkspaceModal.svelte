@@ -41,6 +41,9 @@
     },
   ];
 
+  /** Connections that have nothing to show in a pane. */
+  const NOT_IN_A_PANE = ["web", "spice"];
+
   let step = $state<1 | 2>(1);
   let name = $state("");
   let layout = $state<WorkspaceLayout>("triple_horizontal");
@@ -131,6 +134,8 @@
   const filteredConnections = $derived.by(() => {
     const q = hostQuery.trim().toLowerCase();
     return store.connections.filter((c) => {
+      // One that is already in the workspace stays in the list, to be taken out.
+      if (NOT_IN_A_PANE.includes(c.protocol) && !selectedIds.includes(c.id)) return false;
       const gPath = c.group_id ? (groupPathMap.get(c.group_id) ?? "") : "";
       if (groupFilter !== "all" && gPath !== groupFilter) return false;
       if (tagFilter !== "all" && !c.tags.includes(tagFilter)) return false;

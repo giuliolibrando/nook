@@ -1,6 +1,7 @@
 <script lang="ts">
   import { rich, tr, trn } from "../lib/i18n.svelte";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
+  import { dialogs } from "../lib/dialogs.svelte";
   import { store } from "../lib/stores.svelte";
   import type { ScriptDto, SnippetDto } from "../lib/types";
 
@@ -37,6 +38,9 @@
   let activeTab = $state<"snippets" | "scripts">("snippets");
   let query = $state("");
   let editorOpen = $state(false);
+  /** The fields of the two editors as they were opened, to tell whether something changed. */
+  let savedSnippetFields = $state("");
+  let savedScriptFields = $state("");
   let folderEditorOpen = $state(false);
 
   // Scripts (.sh, .py, .yml/.yaml) state
@@ -219,26 +223,117 @@
     };
   }
 
-  function startNewScript(prefillFolder = ""): void {
+  function confirmDiscard(name: string): Promise<boolean> {
+    return dialogs.confirm({
+      title: tr("Discard unsaved changes?"),
+      message: tr("The changes to \"{name}\" have not been saved.", { name }),
+      confirmLabel: tr("Discard"),
+      cancelLabel: tr("Keep Editing"),
+      danger: true,
+    });
+  }
+
+  const scriptFields = (): string => JSON.stringify([scriptIdInput, scriptCategoryInput, scriptContentInput]);
+  const snippetFields = (): string =>
+    JSON.stringify([name, category, command, description, tagsInput, confirmBeforeRun]);
+  const scriptName = (): string => scriptIdInput.trim() || tr("New Script");
+  const snippetName = (): string => name.trim() || tr("New Snippet");
+  const scriptUnsaved = (): boolean => scriptEditorOpen && scriptFields() !== savedScriptFields;
+  const snippetUnsaved = (): boolean => editorOpen && snippetFields() !== savedSnippetFields;
+
+  /** Whether the text in the editor may be replaced: nothing is lost, or the user agrees. */
+  const mayLeaveScript = async (): Promise<boolean> => !scriptUnsaved() || confirmDiscard(scriptName());
+  const mayLeaveSnippet = async (): Promise<boolean> => !snippetUnsaved() || confirmDiscard(snippetName());
+
+  /** The panel goes away when another one is shown: what is not saved waits in the store. */
+  function keepDraft(): void {
+    const script = scriptUnsaved();
+    const snippet = snippetUnsaved();
+    store.libraryDraft =
+      script || snippet
+        ? {
+            names: [...(script ? [scriptName()] : []), ...(snippet ? [snippetName()] : [])],
+            tab: activeTab,
+            script: script
+              ? {
+                  id: editingScriptId,
+                  type: scriptTypeInput,
+                  name: scriptIdInput,
+                  category: scriptCategoryInput,
+                  content: scriptContentInput,
+                  saved: savedScriptFields,
+                }
+              : null,
+            snippet: snippet
+              ? {
+                  id: editingId,
+                  name,
+                  category,
+                  command,
+                  description,
+                  tags: tagsInput,
+                  confirmBeforeRun,
+                  saved: savedSnippetFields,
+                }
+              : null,
+          }
+        : null;
+  }
+
+  function restoreDraft(): void {
+    const draft = store.libraryDraft;
+    if (!draft) return;
+    activeTab = draft.tab;
+    if (draft.script) {
+      editingScriptId = draft.script.id;
+      scriptTypeInput = draft.script.type;
+      scriptIdInput = draft.script.name;
+      scriptCategoryInput = draft.script.category;
+      scriptContentInput = draft.script.content;
+      savedScriptFields = draft.script.saved;
+      scriptEditorOpen = true;
+    }
+    if (draft.snippet) {
+      editingId = draft.snippet.id;
+      name = draft.snippet.name;
+      category = draft.snippet.category;
+      command = draft.snippet.command;
+      description = draft.snippet.description;
+      tagsInput = draft.snippet.tags;
+      confirmBeforeRun = draft.snippet.confirmBeforeRun;
+      savedSnippetFields = draft.snippet.saved;
+      creatingInlineFolder = category !== "" && !allFolders.includes(category);
+      editorOpen = true;
+    }
+  }
+
+  untrack(restoreDraft);
+  $effect(keepDraft);
+
+  async function startNewScript(prefillFolder = ""): Promise<void> {
+    if (scriptUnsaved() && !(await mayLeaveScript())) return;
     editingScriptId = null;
     scriptTypeInput = "bash";
     scriptIdInput = "";
     scriptCategoryInput = prefillFolder;
     scriptContentInput = SCRIPT_TEMPLATES.bash.template;
-    editorOpen = false;
+    savedScriptFields = scriptFields();
     folderEditorOpen = false;
     scriptEditorOpen = true;
   }
 
   function selectScriptType(nextType: ScriptTypeChoice): void {
     const prevTemplate = SCRIPT_TEMPLATES[scriptTypeInput].template;
+    const unsaved = scriptUnsaved();
     scriptTypeInput = nextType;
     if (!editingScriptId && (!scriptContentInput.trim() || scriptContentInput === prevTemplate)) {
       scriptContentInput = SCRIPT_TEMPLATES[nextType].template;
     }
+    if (!unsaved) savedScriptFields = scriptFields();
   }
 
-  function startEditScript(sc: ScriptDto): void {
+  async function startEditScript(sc: ScriptDto): Promise<void> {
+    if (scriptUnsaved() && !(await mayLeaveScript())) return;
     editingScriptId = sc.id;
     scriptIdInput = sc.id;
     scriptTypeInput =
@@ -246,7 +341,7 @@
     const cat = extractScriptCategory(sc.content);
     scriptCategoryInput = cat === DEFAULT_FOLDER ? "" : cat;
     scriptContentInput = stripScriptCategoryHeader(sc.content);
-    editorOpen = false;
+    savedScriptFields = scriptFields();
     folderEditorOpen = false;
     scriptEditorOpen = true;
   }
@@ -254,6 +349,14 @@
   function closeScriptEditor(): void {
     scriptEditorOpen = false;
     store.expandedScript = null;
+  }
+
+  async function cancelScript(): Promise<void> {
+    if (await mayLeaveScript()) closeScriptEditor();
+  }
+
+  async function cancelSnippet(): Promise<void> {
+    if (await mayLeaveSnippet()) editorOpen = false;
   }
 
   function expandScript(): void {
@@ -271,7 +374,7 @@
       get placeholder() { return SCRIPT_TEMPLATES[scriptTypeInput].template; },
       get namePlaceholder() { return SCRIPT_TEMPLATES[scriptTypeInput].placeholder; },
       save: () => void saveScript(),
-      cancel: closeScriptEditor,
+      cancel: () => void cancelScript(),
     };
   }
 
@@ -296,6 +399,7 @@
       }
       closeScriptEditor();
       editingScriptId = null;
+      keepDraft();
     }
   }
 
@@ -333,7 +437,8 @@
     };
   }
 
-  function startNew(prefillFolder = ""): void {
+  async function startNew(prefillFolder = ""): Promise<void> {
+    if (snippetUnsaved() && !(await mayLeaveSnippet())) return;
     editingId = null;
     name = "";
     category = prefillFolder;
@@ -342,11 +447,13 @@
     description = "";
     tagsInput = "";
     confirmBeforeRun = false;
+    savedSnippetFields = snippetFields();
     folderEditorOpen = false;
     editorOpen = true;
   }
 
-  function startEdit(s: SnippetDto): void {
+  async function startEdit(s: SnippetDto): Promise<void> {
+    if (snippetUnsaved() && !(await mayLeaveSnippet())) return;
     editingId = s.id;
     name = s.name;
     category = s.category ?? "";
@@ -355,6 +462,7 @@
     description = s.description ?? "";
     tagsInput = s.tags.join(", ");
     confirmBeforeRun = s.confirm_before_run;
+    savedSnippetFields = snippetFields();
     folderEditorOpen = false;
     editorOpen = true;
   }
@@ -530,6 +638,7 @@
       }
       editorOpen = false;
       creatingInlineFolder = false;
+      keepDraft();
     }
   }
 </script>
@@ -566,8 +675,6 @@
           type="button"
           class={["hdr-btn", folderEditorOpen && "active"]}
           onclick={() => {
-            editorOpen = false;
-            scriptEditorOpen = false;
             folderEditorOpen = !folderEditorOpen;
           }}
           title={tr("New Folder")}
@@ -593,8 +700,6 @@
           type="button"
           class={["hdr-btn", folderEditorOpen && "active"]}
           onclick={() => {
-            editorOpen = false;
-            scriptEditorOpen = false;
             folderEditorOpen = !folderEditorOpen;
           }}
           title={tr("New Folder")}
@@ -630,7 +735,6 @@
       onclick={() => {
         activeTab = "scripts";
         folderEditorOpen = false;
-        editorOpen = false;
         renamingFolder = null;
         void store.loadScripts();
       }}
@@ -677,7 +781,7 @@
     </form>
   {/if}
 
-  {#if editorOpen}
+  {#if editorOpen && activeTab === "snippets"}
     <form class="editor" onsubmit={save}>
       <input type="text" placeholder={tr("Snippet name")} bind:value={name} required />
 
@@ -737,7 +841,7 @@
         {tr("Ask before running")}
       </label>
       <div class="editor-actions">
-        <button type="button" class="btn-ghost" onclick={() => (editorOpen = false)}>{tr("Cancel")}</button>
+        <button type="button" class="btn-ghost" onclick={cancelSnippet}>{tr("Cancel")}</button>
         <button type="submit" class="btn-primary" disabled={busy}>
           {editingId ? tr("Update") : tr("Save")}
         </button>
@@ -809,7 +913,7 @@
           required
         ></textarea>
         <div class="editor-actions">
-          <button type="button" class="btn-ghost" onclick={closeScriptEditor}>
+          <button type="button" class="btn-ghost" onclick={cancelScript}>
             {tr("Cancel")}
           </button>
           <button type="submit" class="btn-primary" disabled={scriptBusy}>
