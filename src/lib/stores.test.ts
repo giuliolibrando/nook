@@ -10,6 +10,20 @@ vi.mock("./api", async (importOriginal) => {
     stopMonitoring: vi.fn().mockResolvedValue(undefined),
     getSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
     setGroupExpanded: vi.fn().mockResolvedValue(undefined),
+    deleteConnection: vi.fn().mockResolvedValue({
+      config_dir: "/tmp",
+      platform: "macos",
+      groups: [],
+      connections: [],
+      warnings: [],
+    }),
+    deleteGroup: vi.fn().mockResolvedValue({
+      config_dir: "/tmp",
+      platform: "macos",
+      groups: [],
+      connections: [],
+      warnings: [],
+    }),
     writePty: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -382,6 +396,29 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     await store.runSnippetInActiveTerminal(snippet, true);
     expect(api.writePty).toHaveBeenCalledTimes(1);
     expect(api.writePty).toHaveBeenCalledWith("s-a", "sudo reboot\r");
+    window.confirm = origConfirm;
+  });
+
+  it("asks confirmation before deleting connections or groups and aborts when declined", async () => {
+    const api = await import("./api");
+    vi.clearAllMocks();
+    const origConfirm = window.confirm;
+
+    const conn = makeConn({ id: "c-del", name: "db-prod", host: "10.0.0.5", protocol: "ssh" });
+    const grp = makeGroup({ id: "g-del", name: "Prod" });
+
+    window.confirm = vi.fn(() => false);
+    await store.removeConnection(conn);
+    await store.deleteGroupById(grp);
+    expect(api.deleteConnection).not.toHaveBeenCalled();
+    expect(api.deleteGroup).not.toHaveBeenCalled();
+
+    window.confirm = vi.fn(() => true);
+    await store.removeConnection(conn);
+    await store.deleteGroupById(grp);
+    expect(api.deleteConnection).toHaveBeenCalledWith("c-del");
+    expect(api.deleteGroup).toHaveBeenCalledWith("g-del");
+
     window.confirm = origConfirm;
   });
 });

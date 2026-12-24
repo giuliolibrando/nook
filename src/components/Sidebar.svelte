@@ -71,6 +71,34 @@
   function handleWindowKeydown(e: KeyboardEvent): void {
     if (e.key === "Escape" && filterMenuOpen) {
       filterMenuOpen = false;
+      return;
+    }
+    if (
+      (e.key === "Backspace" || e.key === "Delete") &&
+      store.activeRail === "connections" &&
+      store.sidebarOpen &&
+      store.selectedConnectionId &&
+      !store.connectionModalOpen &&
+      !store.groupModalOpen &&
+      !store.quickConnectOpen &&
+      !store.commandPaletteOpen &&
+      !store.settingsOpen
+    ) {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          target.closest(".xterm"));
+      if (!inEditable && target?.closest(".sidebar")) {
+        const conn = store.connections.find((c) => c.id === store.selectedConnectionId);
+        if (conn) {
+          e.preventDefault();
+          void store.removeConnection(conn);
+        }
+      }
     }
   }
 

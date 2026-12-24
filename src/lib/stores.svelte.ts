@@ -712,10 +712,19 @@ class NookStore {
     }
   }
 
-  async removeConnection(conn: ConnectionDto): Promise<void> {
+  async removeConnection(conn: ConnectionDto, skipConfirm = false): Promise<void> {
+    if (!skipConfirm && typeof window !== "undefined") {
+      const ok = window.confirm(
+        `Delete connection "${conn.name}" (${conn.host})? This action cannot be undone.`,
+      );
+      if (!ok) return;
+    }
     try {
       const snap = await deleteConnection(conn.id);
       this.applyInventory(snap);
+      if (this.selectedConnectionId === conn.id) {
+        this.selectedConnectionId = null;
+      }
       this.showToast(`Deleted "${conn.name}"`);
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1059,7 +1068,13 @@ class NookStore {
     }
   }
 
-  async deleteGroupById(group: GroupDto): Promise<void> {
+  async deleteGroupById(group: GroupDto, skipConfirm = false): Promise<void> {
+    if (!skipConfirm && typeof window !== "undefined") {
+      const ok = window.confirm(
+        `Delete group "${group.name}"? Connections inside will be moved to the parent group.`,
+      );
+      if (!ok) return;
+    }
     try {
       const snap = await deleteGroup(group.id);
       this.applyInventory(snap);
