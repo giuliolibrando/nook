@@ -28,7 +28,7 @@
   import WorkspacesHomeView from "./components/WorkspacesHomeView.svelte";
   import WorkspaceView from "./components/WorkspaceView.svelte";
   import DialogHost from "./components/DialogHost.svelte";
-  import { isTauriRuntime } from "./lib/api";
+  import { isTauriRuntime, markFrontendReady, onQuitRequested, quitApp } from "./lib/api";
   import { dialogs } from "./lib/dialogs.svelte";
   import { store } from "./lib/stores.svelte";
 
@@ -345,26 +345,31 @@
   onMount(() => {
     void store.bootstrap();
 
-    let unlistenClose: (() => void) | null = null;
+    const unlisteners: (() => void)[] = [];
     if (isTauriRuntime()) {
-      void import("@tauri-apps/api/window")
-        .then(({ getCurrentWindow }) =>
-          getCurrentWindow().onCloseRequested(async (event) => {
-            // Tauri destroys the window unless the event is cancelled before the first `await`.
+      void (async () => {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const appWindow = getCurrentWindow();
+        const quitIfConfirmed = async () => {
+          if (!(await store.confirmQuit())) return;
+          await quitApp().catch(() => appWindow.destroy());
+        };
+        unlisteners.push(
+          await appWindow.onCloseRequested((event) => {
+            // Tauri closes the window unless the event is cancelled before the first `await`.
             event.preventDefault();
-            if (await store.confirmQuit()) {
-              await getCurrentWindow().destroy();
-            }
+            void quitIfConfirmed();
           }),
-        )
-        .then((fn) => {
-          unlistenClose = fn;
-        })
-        .catch(() => {});
+          await onQuitRequested(() => void quitIfConfirmed()),
+        );
+        await markFrontendReady();
+      })().catch((err) => {
+        store.showToast(err instanceof Error ? err.message : String(err), "error");
+      });
     }
 
     return () => {
-      unlistenClose?.();
+      for (const unlisten of unlisteners) unlisten();
     };
   });
   const hasOpenModal = $derived(

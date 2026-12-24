@@ -8,6 +8,8 @@
     reason = "Tauri command handlers take State and AppHandle by value per the macro signature"
 )]
 
+#[cfg(target_os = "macos")]
+mod app_menu;
 mod clipboard;
 mod conn_detail;
 mod desktop;
@@ -1598,6 +1600,33 @@ pub(crate) fn remove_own_secret_files_in(dir: &std::path::Path, pid: u32) {
     }
 }
 
+/// Set once the frontend listens for quit requests, so that a page that failed to load can never
+/// keep the app from quitting.
+#[derive(Default)]
+pub(crate) struct FrontendReady(std::sync::atomic::AtomicBool);
+
+impl FrontendReady {
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only the macOS menu asks the frontend to quit")
+    )]
+    pub(crate) fn get(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Marks the frontend as able to confirm quit requests.
+#[tauri::command]
+fn frontend_ready_cmd(ready: State<'_, FrontendReady>) {
+    ready.0.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Quits the app after the frontend has asked the user.
+#[tauri::command]
+fn quit_app_cmd(app: AppHandle) {
+    app.exit(0);
+}
+
 fn cleanup_all_runtime_resources(app_handle: &AppHandle) {
     if let Some(pty) = app_handle.try_state::<PtyManager>() {
         pty.close_all();
@@ -1739,8 +1768,15 @@ pub fn run() {
     let pty = PtyManager::new();
     let pty_for_share = pty.clone();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(app_menu::build)
+        .on_menu_event(|app, event| app_menu::handle_event(app, &event));
+
+    builder
         .manage(pty)
+        .manage(FrontendReady::default())
         .setup(move |app| {
             let share_bridge = TerminalShareBridge::start(app.handle().clone(), pty_for_share);
             app.manage(share_bridge);
@@ -1866,6 +1902,8 @@ pub fn run() {
             check_ssh_host_key_cmd,
             accept_ssh_host_key_cmd,
             run_import_source_cmd,
+            frontend_ready_cmd,
+            quit_app_cmd,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nook")
@@ -1922,5 +1960,19 @@ mod config_migration_tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod capability_tests {
+    /// The frontend falls back to `destroy()` when closing the window.
+    #[test]
+    fn main_window_may_destroy_itself() {
+        let caps: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).expect("valid JSON");
+        let permissions = caps["permissions"].as_array().expect("permissions");
+        for needed in ["core:window:allow-close", "core:window:allow-destroy"] {
+            assert!(permissions.iter().any(|p| p == needed), "missing {needed}");
+        }
     }
 }

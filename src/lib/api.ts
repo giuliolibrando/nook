@@ -1050,3 +1050,17 @@ export async function pickDirectory(title: string): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   return invoke<string | null>("pick_directory_cmd", { title });
 }
+
+/** Listens for Quit from the application menu, which must ask before dropping sessions. */
+export function onQuitRequested(handler: () => void): Promise<UnlistenFn> {
+  return listen("app:quit-requested", handler);
+}
+
+/** Tells the backend that quit requests can now be answered by the frontend. */
+export async function markFrontendReady(): Promise<void> {
+  await invoke("frontend_ready_cmd");
+}
+
+export async function quitApp(): Promise<void> {
+  await invoke("quit_app_cmd");
+}
