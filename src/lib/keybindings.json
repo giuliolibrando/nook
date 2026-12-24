@@ -40,9 +40,14 @@
   {
     "id": "terminal",
     "label": "Sessions",
-    "subtitle": "Close tab, reconnect, split view",
+    "subtitle": "Close tab, find in terminal, reconnect, split view",
     "items": [
       { "action": "win.close-tab", "label": "Close Tab", "accels": "<Control>w" },
+      {
+        "action": "win.find-in-terminal",
+        "label": "Find in Terminal",
+        "accels": "<Control><Shift>f"
+      },
       { "action": "win.reconnect-pane", "label": "Reconnect Session", "accels": "<Control><Shift>r" },
       { "action": "win.split-vertical", "label": "Split Right", "accels": "<Control><Shift>s" },
       { "action": "win.split-horizontal", "label": "Split Down", "accels": "<Control><Shift>h" }

@@ -37,6 +37,7 @@
   import { dialogs } from "./lib/dialogs.svelte";
   import { SELECTED_CONNECTION_ACTIONS } from "./lib/shortcuts";
   import { store } from "./lib/stores.svelte";
+  import type { AppTab } from "./lib/types";
 
   let searchInput = $state<HTMLInputElement | null>(null);
   let splitDropActive = $state(false);
@@ -243,6 +244,16 @@
     if (action && runShortcut(action)) e.preventDefault();
   }
 
+  /** The session the user is working in. */
+  function focusedSession(): AppTab | null | undefined {
+    const targetId =
+      store.splitMode !== "none" && store.focusedPane === "secondary" && store.secondaryTabId
+        ? store.secondaryTabId
+        : store.activeTabId;
+    const targetTab = store.tabs.find((t) => t.id === targetId);
+    return targetTab?.kind === "workspace" ? store.activePane(targetTab) : targetTab;
+  }
+
   /** Runs the action of a shortcut; false when it does not apply here. */
   function runShortcut(action: string): boolean {
     if (SELECTED_CONNECTION_ACTIONS.has(action)) return runConnectionShortcut(action);
@@ -285,13 +296,10 @@
       case "win.split-horizontal":
         store.toggleSplit("down");
         return true;
+      case "win.find-in-terminal":
+        return store.findInTerminal(focusedSession()?.id);
       case "win.reconnect-pane": {
-        const targetId =
-          store.splitMode !== "none" && store.focusedPane === "secondary" && store.secondaryTabId
-            ? store.secondaryTabId
-            : store.activeTabId;
-        const targetTab = store.tabs.find((t) => t.id === targetId);
-        const session = targetTab?.kind === "workspace" ? store.activePane(targetTab) : targetTab;
+        const session = focusedSession();
         if (session?.kind !== "terminal") return false;
         void store.reconnectTab(session.id);
         return true;

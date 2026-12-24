@@ -288,7 +288,7 @@ class NookStore {
 
   private terminalHandles = new Map<
     string,
-    { getOutput: () => string; getSelection: () => string }
+    { getOutput: () => string; getSelection: () => string; openFind?: () => void }
   >();
   private recordingBuffers = new Map<string, string[]>();
   private ephemeralDesktopPasswords = new Map<string, string>();
@@ -3559,12 +3559,19 @@ class NookStore {
 
   registerTerminalHandle(
     tabId: string,
-    handle: { getOutput: () => string; getSelection: () => string },
+    handle: { getOutput: () => string; getSelection: () => string; openFind?: () => void },
   ): () => void {
     this.terminalHandles.set(tabId, handle);
     return () => {
       this.terminalHandles.delete(tabId);
     };
+  }
+
+  /** Opens the bar to find a text in a terminal; false when the tab is not one. */
+  findInTerminal(tabId: string | undefined): boolean {
+    const open = tabId ? this.terminalHandles.get(tabId)?.openFind : undefined;
+    open?.();
+    return Boolean(open);
   }
 
   appendRecordingChunk(tabId: string, chunk: string): void {

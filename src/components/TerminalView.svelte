@@ -24,6 +24,7 @@
   } from "../lib/api";
   import { applyTerminalHighlights, compileHighlightRules } from "../lib/highlight";
   import { store } from "../lib/stores.svelte";
+  import TerminalFindBar from "./TerminalFindBar.svelte";
   import type { AppTab, ConnectionDetailDto, MonitoringEventDto } from "../lib/types";
 
   let {
@@ -40,6 +41,8 @@
 
   let containerEl = $state<HTMLDivElement | null>(null);
   let term: Terminal | null = null;
+  /** The bar to find a text; its count grows each time the user asks for it. */
+  let find = $state<{ term: Terminal; initial: string; count: number } | null>(null);
   let fitAddon: FitAddon | null = null;
   let resizeObserver: ResizeObserver | null = null;
   let unregisterHandle: (() => void) | null = null;
@@ -311,6 +314,22 @@
     requestAnimationFrame(() => term?.focus());
   }
 
+  function openFind(): void {
+    ctxMenu = null;
+    if (!term) return;
+    const selected = term.getSelection();
+    find = {
+      term,
+      initial: find || /[\r\n]/.test(selected) ? "" : selected,
+      count: (find?.count ?? 0) + 1,
+    };
+  }
+
+  function closeFind(): void {
+    find = null;
+    requestAnimationFrame(() => term?.focus());
+  }
+
   async function takeScreenshot(): Promise<void> {
     ctxMenu = null;
     if (!term) return;
@@ -383,7 +402,7 @@
     const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
     const x = Math.min(Math.max(8, e.clientX), Math.max(8, vw - 210));
-    const y = Math.min(Math.max(8, e.clientY), Math.max(8, vh - 260));
+    const y = Math.min(Math.max(8, e.clientY), Math.max(8, vh - 290));
     ctxMenu = { x, y, hasSelection: Boolean(term?.hasSelection()) };
   }
 
@@ -522,6 +541,7 @@
 
     unregisterHandle = store.registerTerminalHandle(tab.id, {
       getSelection: () => term?.getSelection() ?? "",
+      openFind,
       getOutput: () => {
         if (!term) return "";
         const buf = term.buffer.active;
@@ -535,7 +555,7 @@
     });
 
     term.onSelectionChange(() => {
-      if (store.settings.terminal_copy_on_select && term?.hasSelection()) {
+      if (store.settings.terminal_copy_on_select && !find && term?.hasSelection()) {
         const text = term.getSelection();
         if (text) {
           void navigator.clipboard?.writeText(text);
@@ -770,6 +790,15 @@
     oncontextmenu={(e) => void handleRightClick(e)}
   ></div>
 
+  {#if find}
+    <TerminalFindBar
+      term={find.term}
+      initial={find.initial}
+      focusCount={find.count}
+      onclose={closeFind}
+    />
+  {/if}
+
   {#if hoveredLink}
     <div class="link-hint">
       {tr("{modifier}+click to open {hoveredLink}", { modifier: store.platform === "macos" ? "⌘" : tr("Ctrl"), hoveredLink })}
@@ -942,6 +971,10 @@
       >
         <i class="fa-solid fa-highlighter tctx-ico" aria-hidden="true"></i>
         <span>{tr("Select All")}</span>
+      </button>
+      <button type="button" role="menuitem" class="tctx-item" onclick={openFind}>
+        <i class="fa-solid fa-magnifying-glass tctx-ico" aria-hidden="true"></i>
+        <span>{tr("Find…")}</span>
       </button>
       <button
         type="button"
