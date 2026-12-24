@@ -1086,7 +1086,7 @@
     margin: 0 10px 8px;
     padding: 3px;
     border-radius: 8px;
-    background: #141519;
+    background: var(--bg-app);
     border: 1px solid var(--border-subtle);
   }
 
@@ -1109,9 +1109,9 @@
   }
 
   .tab-pill.active {
-    background: #22242b;
-    border-color: rgba(255, 255, 255, 0.14);
-    color: #f8fafc;
+    background: var(--bg-elevated);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
     font-weight: 600;
   }
 
@@ -1513,7 +1513,7 @@
     display: block;
     font-family: var(--font-mono);
     font-size: 11.8px;
-    color: #c8c8d4;
+    color: var(--text-primary);
     background: var(--bg-app);
     border: 1px solid rgba(255, 255, 255, 0.04);
     padding: 6px 8px;

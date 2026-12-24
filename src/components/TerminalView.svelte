@@ -404,6 +404,8 @@
       fontSize: s.terminal_font_size || 13,
       lineHeight: 1.25,
       macOptionIsMeta: s.terminal_option_is_meta,
+      // Keeps every theme readable, such as a dark blue path on black.
+      minimumContrastRatio: 4.5,
       scrollback: s.terminal_scrollback_lines || 10000,
       theme: {
         background: "#111113",
