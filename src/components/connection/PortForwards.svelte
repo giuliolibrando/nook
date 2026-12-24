@@ -106,7 +106,7 @@
 </div>
 
 <style>
-  .forward {
+  .cm-row.forward.forward {
     flex-direction: column;
     align-items: stretch;
     gap: 5px;
@@ -118,15 +118,15 @@
     gap: 8px;
   }
 
-  .line .kind {
+  .forward .line .kind {
     width: 160px;
   }
 
-  .line .port {
+  .forward .line .port {
     width: 72px;
   }
 
-  .line .host {
+  .forward .line .host {
     flex: 1;
     width: auto;
     min-width: 0;

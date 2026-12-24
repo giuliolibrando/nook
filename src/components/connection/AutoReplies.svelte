@@ -121,7 +121,7 @@
 </div>
 
 <style>
-  .reply {
+  .cm-row.reply.reply {
     flex-direction: column;
     align-items: stretch;
     gap: 7px;
@@ -133,7 +133,7 @@
     gap: 8px;
   }
 
-  .line .text {
+  .reply .line .text {
     flex: 1;
     width: auto;
     min-width: 0;

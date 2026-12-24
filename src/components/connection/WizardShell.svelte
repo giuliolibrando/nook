@@ -47,6 +47,14 @@
     children,
     actions,
   }: Props = $props();
+
+  let content = $state<HTMLElement>();
+
+  // A section opens from its top, wherever the last one was scrolled to.
+  $effect(() => {
+    void active;
+    if (content) content.scrollTop = 0;
+  });
 </script>
 
 <!-- The window every wizard has: sections on the left, cards on the right, Test at the bottom. -->
@@ -102,7 +110,7 @@
         {/each}
       </aside>
 
-      <div class="cm-content">
+      <div class="cm-content" bind:this={content}>
         {@render children()}
       </div>
     </div>

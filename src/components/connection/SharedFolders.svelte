@@ -63,15 +63,15 @@
 </div>
 
 <style>
-  .cm-row.folder {
+  .cm-row.folder.folder {
     gap: 8px;
   }
 
-  .folder .name {
+  .cm-row.folder .name {
     width: 130px;
   }
 
-  .folder .path {
+  .cm-row.folder .path {
     flex: 1;
     width: auto;
     min-width: 0;
