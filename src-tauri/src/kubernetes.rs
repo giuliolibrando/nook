@@ -424,8 +424,8 @@ pub(crate) async fn discover(
     group: &ConnectionGroup,
     config: (&[Connection], &[ConnectionGroup], &AppSettings),
 ) -> Result<DynamicFolderResult, String> {
-    let kubectl = Kubectl::open(vault, group, config, None).await?;
-    let result = kubectl.discover().await;
+    let kubectl = Box::pin(Kubectl::open(vault, group, config, None)).await?;
+    let result = Box::pin(kubectl.discover()).await;
     kubectl.close().await;
     result
 }
@@ -453,8 +453,8 @@ pub(crate) async fn list_containers(
         return Err("This pod is no longer listed. Refresh the cluster".to_string());
     };
     let config = (&connections[..], &groups[..], &settings);
-    let kubectl = Kubectl::open(vault, group, config, None).await?;
-    let output = kubectl.run(&kube::pod_args(namespace, name)).await;
+    let kubectl = Box::pin(Kubectl::open(vault, group, config, None)).await?;
+    let output = Box::pin(kubectl.run(&kube::pod_args(namespace, name))).await;
     kubectl.close().await;
     let containers = kube::parse_containers(&output?)?;
     Ok(containers
@@ -785,8 +785,8 @@ pub(crate) async fn probe_cluster(
     let (connections, groups, settings, group) = preview(cm, input)?;
     let password = password.filter(|p| is_given(Some(p)));
     let config = (&connections[..], &groups[..], &settings);
-    let kubectl = Kubectl::open(vault, &group, config, password).await?;
-    let result = kubectl.probe(contexts_only).await;
+    let kubectl = Box::pin(Kubectl::open(vault, &group, config, password)).await?;
+    let result = Box::pin(kubectl.probe(contexts_only)).await;
     kubectl.close().await;
     result
 }

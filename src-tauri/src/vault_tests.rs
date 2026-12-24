@@ -172,6 +172,28 @@ impl Fixture {
             .await;
     }
 
+    /// Changes the remembered passphrase behind the app's back, where this platform keeps it.
+    async fn replace_remembered(&self, passphrase: Option<&str>) {
+        let mut settings = self.cm.load_settings().expect("settings");
+        let secret = passphrase.map(SecretString::from);
+        if cfg!(unix) {
+            let backend = SecretBackendType::PortableEncryptedFile;
+            let scope = settings.secrets.keyring_scope.as_deref();
+            match &secret {
+                Some(secret) => vault_remember::save(backend, scope, secret).await,
+                None => vault_remember::forget(backend, scope).await,
+            }
+            .expect("keyring");
+        } else {
+            settings.secrets.portable_passphrase_encrypted = None;
+            settings.secrets.portable_passphrase = secret;
+            if passphrase.is_some() {
+                assert!(settings.secrets.encrypt_portable_passphrase());
+            }
+            self.cm.save_settings(&settings).expect("settings");
+        }
+    }
+
     async fn store(&self, conn: &Connection, password: &str) -> Result<String, String> {
         self.vault
             .store_for_connection_with_cm(
@@ -448,11 +470,6 @@ async fn a_lock_holds_until_the_user_unlocks() {
 
     // A new run of the app: the remembered secret opens it, and once it is gone the user
     // is asked instead of being told there is no password.
-    let scope =
-        f.cm.load_settings()
-            .expect("settings")
-            .secrets
-            .keyring_scope;
     let check = async |vault: &VaultState| {
         vault
             .check_connection_secret_with_cm(&f.cm, &conn.id.to_string())
@@ -460,19 +477,11 @@ async fn a_lock_holds_until_the_user_unlocks() {
             .expect("check")
     };
     assert!(check(&VaultState::new()).await.has_password);
-    vault_remember::forget(SecretBackendType::PortableEncryptedFile, scope.as_deref())
-        .await
-        .expect("forget");
+    f.replace_remembered(None).await;
     assert!(check(&VaultState::new()).await.needs_unlock);
 
     // So is a remembered one that no longer fits.
-    vault_remember::save(
-        SecretBackendType::PortableEncryptedFile,
-        scope.as_deref(),
-        &SecretString::from("old"),
-    )
-    .await
-    .expect("save");
+    f.replace_remembered(Some("old")).await;
     assert!(check(&VaultState::new()).await.needs_unlock);
 }
 
