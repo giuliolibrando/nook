@@ -583,15 +583,28 @@ pub(crate) fn restore_settings_archive_with_cm(
         .map_err(|e| format!("Restore failed: {e}"))
 }
 
-/// Resets `AppSettings` in `config.toml` back to factory defaults.
+/// Resets the preferences in `config.toml` to factory defaults.
+///
+/// Data that only happens to be stored with them is kept: the vault backends, without which saved
+/// passwords are not found, global variables, smart folders and tunnels.
 pub(crate) fn reset_all_settings() -> Result<SettingsDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     reset_all_settings_with_cm(&cm)
 }
 
 pub(crate) fn reset_all_settings_with_cm(cm: &ConfigManager) -> Result<SettingsDto, String> {
-    let defaults = AppSettings::default();
-    cm.save_settings(&defaults)
+    let _lock = config_write_lock();
+    let current = cm
+        .load_settings()
+        .map_err(|e| format!("Settings could not be read: {e}"))?;
+    let reset = AppSettings {
+        secrets: current.secrets,
+        global_variables: current.global_variables,
+        smart_folders: current.smart_folders,
+        standalone_tunnels: current.standalone_tunnels,
+        ..AppSettings::default()
+    };
+    cm.save_settings(&reset)
         .map_err(|e| format!("Failed to reset settings: {e}"))?;
     Ok(load_settings_with_cm(cm))
 }
@@ -1047,6 +1060,35 @@ mod update_version_tests {
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
         let _ = std::fs::remove_file(&archive);
+    }
+
+    #[test]
+    fn a_reset_keeps_vaults_and_global_variables() {
+        use rustconn_core::config::{AppSettings, SecretBackendProfile, SecretBackendType};
+        use rustconn_core::variables::Variable;
+
+        let tmp = crate::e2e_crud_tests::TempConfigDir::new("reset");
+        let mut settings = AppSettings::default();
+        settings.terminal.font_size += 5;
+        settings.secrets.preferred_backend = SecretBackendType::KdbxFile;
+        settings.secrets.kdbx_path = Some("/vaults/example.kdbx".into());
+        settings.secrets.backend_profiles = vec![SecretBackendProfile::new(
+            "Example".to_string(),
+            SecretBackendType::KdbxFile,
+            tmp.cm.config_dir(),
+        )];
+        settings.global_variables = vec![Variable::new("ENV", "test")];
+        tmp.cm.save_settings(&settings).expect("save");
+
+        super::reset_all_settings_with_cm(&tmp.cm).expect("reset");
+
+        let after = tmp.cm.load_settings().expect("load");
+        let default = AppSettings::default();
+        assert_eq!(after.terminal.font_size, default.terminal.font_size);
+        assert_eq!(after.secrets.preferred_backend, SecretBackendType::KdbxFile);
+        assert_eq!(after.secrets.kdbx_path, settings.secrets.kdbx_path);
+        assert_eq!(after.secrets.backend_profiles.len(), 1);
+        assert_eq!(after.global_variables.len(), 1);
     }
 
     /// Runs every action that saves settings or workspaces and ignores what they return.

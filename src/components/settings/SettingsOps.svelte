@@ -255,8 +255,9 @@
       <div class="s-meta">
         <strong>Reset all preferences to factory defaults</strong>
         <span>
-          This will restore all terminal, interface, and connection preferences to their original
-          state. This action cannot be undone.
+          Resets appearance, terminal, logging, highlight rules, connection and network defaults,
+          monitoring, sync and keyboard shortcuts. Connections, groups, snippets, vaults with their
+          profiles, and global variables are kept. This action cannot be undone.
         </span>
       </div>
       {#if confirmReset}

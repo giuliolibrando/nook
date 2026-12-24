@@ -1148,7 +1148,7 @@ class NookStore {
     try {
       this.settings = await resetAllSettings();
       this.applyAppearanceSettings(this.settings);
-      this.showToast("All preferences reset to factory defaults");
+      this.showToast("Preferences reset to factory defaults");
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
