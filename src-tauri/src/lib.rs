@@ -112,17 +112,30 @@ pub(crate) fn build_connection_task_env(
     env
 }
 
+/// Expands a leading `~` or `${HOME}` in a path typed by the user.
+pub(crate) fn expand_home(raw: &str) -> std::path::PathBuf {
+    let trimmed = raw.trim();
+    for prefix in ["~", "${HOME}", "$HOME"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix)
+            && (rest.is_empty() || rest.starts_with(['/', '\\']))
+            && let Some(home) = dirs::home_dir()
+        {
+            return home.join(rest.trim_start_matches(['/', '\\']));
+        }
+    }
+    std::path::PathBuf::from(trimmed)
+}
+
 pub(crate) fn build_session_log_config_for_connection(
     cm: &ConfigManager,
     conn: Option<&rustconn_core::models::Connection>,
     fallback_name: &str,
 ) -> Option<PtyLogConfig> {
     let settings = cm.load_settings().ok()?;
-    let log_dir = if settings.logging.log_directory.is_absolute() {
-        settings.logging.log_directory
-    } else {
-        cm.config_dir().join(settings.logging.log_directory)
-    };
+    // `join` keeps an absolute path as it is.
+    let log_dir = cm.config_dir().join(expand_home(
+        &settings.logging.log_directory.to_string_lossy(),
+    ));
     let safe_name = fallback_name
         .to_lowercase()
         .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
@@ -140,12 +153,7 @@ pub(crate) fn build_session_log_config_for_connection(
                 .replace("${connection_name}", &safe_name)
                 .replace("${date}", &date_stamp)
         };
-        let candidate = std::path::PathBuf::from(&expanded);
-        let path = if candidate.is_absolute() {
-            candidate
-        } else {
-            log_dir.join(candidate)
-        };
+        let path = log_dir.join(expand_home(&expanded));
         return Some(PtyLogConfig {
             path,
             timestamps: lc.log_timestamps,
@@ -1229,13 +1237,7 @@ fn save_terminal_screenshot_cmd(filename: String, png_base64: String) -> Result<
         .filter(|d| !d.is_empty());
 
     let target_dir = if let Some(raw_dir) = configured_dir {
-        let expanded = if let Some(rest) = raw_dir.strip_prefix("~/") {
-            dirs::home_dir().map_or_else(|| std::path::PathBuf::from(&raw_dir), |h| h.join(rest))
-        } else if raw_dir == "~" {
-            dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from(&raw_dir))
-        } else {
-            std::path::PathBuf::from(&raw_dir)
-        };
+        let expanded = expand_home(&raw_dir);
         std::fs::create_dir_all(&expanded)
             .map_err(|e| format!("Failed to create screenshot directory: {e}"))?;
         expanded
@@ -1974,5 +1976,20 @@ mod capability_tests {
         for needed in ["core:window:allow-close", "core:window:allow-destroy"] {
             assert!(permissions.iter().any(|p| p == needed), "missing {needed}");
         }
+    }
+}
+#[cfg(test)]
+mod path_tests {
+    use super::expand_home;
+    use std::path::PathBuf;
+
+    #[test]
+    fn home_is_expanded_only_as_the_first_path_component() {
+        let home = dirs::home_dir().expect("home");
+        assert_eq!(expand_home("~/logs/a.log"), home.join("logs/a.log"));
+        assert_eq!(expand_home("${HOME}/logs"), home.join("logs"));
+        assert_eq!(expand_home("~"), home);
+        assert_eq!(expand_home("~other/x"), PathBuf::from("~other/x"));
+        assert_eq!(expand_home("/var/~/x"), PathBuf::from("/var/~/x"));
     }
 }

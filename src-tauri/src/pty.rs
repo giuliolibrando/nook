@@ -26,6 +26,18 @@ pub(crate) struct PtyLogConfig {
     pub(crate) retention_days: u32,
 }
 
+/// First line of every session log, by which Nook recognises its own files.
+const LOG_HEADER_PREFIX: &str = "=== Session started at ";
+
+fn is_nook_log(path: &Path) -> bool {
+    let mut start = [0u8; LOG_HEADER_PREFIX.len()];
+    File::open(path)
+        .and_then(|mut file| file.read_exact(&mut start))
+        .is_ok_and(|()| start == *LOG_HEADER_PREFIX.as_bytes())
+}
+
+/// Deletes expired session logs. A log may be in any folder the user chose, so files that Nook
+/// did not write are left alone.
 fn prune_expired_logs(dir: &Path, retention_days: u32) {
     if retention_days == 0 {
         return;
@@ -44,6 +56,7 @@ fn prune_expired_logs(dir: &Path, retention_days: u32) {
             && let Ok(modified) = meta.modified()
             && let Ok(age) = now.duration_since(modified)
             && age > max_age
+            && is_nook_log(&path)
         {
             let _ = std::fs::remove_file(&path);
         }
@@ -62,7 +75,7 @@ fn open_session_log(cfg: &PtyLogConfig) -> Option<BufWriter<File>> {
         Ok(file) => {
             let mut writer = BufWriter::new(file);
             let stamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-            let _ = writeln!(writer, "=== Session started at {stamp} ===");
+            let _ = writeln!(writer, "{LOG_HEADER_PREFIX}{stamp} ===");
             let _ = writer.flush();
             Some(writer)
         }
@@ -1109,6 +1122,40 @@ fn default_shell_command() -> (String, Vec<String>, String) {
             .and_then(|n| n.to_str())
             .map_or_else(|| "Local Shell".to_string(), str::to_string);
         (shell, vec!["-l".to_string()], label)
+    }
+}
+
+#[cfg(test)]
+mod log_retention_tests {
+    use super::{LOG_HEADER_PREFIX, prune_expired_logs};
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn only_expired_logs_written_by_nook_are_deleted() {
+        let dir = std::env::temp_dir().join(format!("nook-logs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let write = |name: &str, content: &str, days: u64| {
+            let path = dir.join(name);
+            std::fs::write(&path, content).expect("write");
+            let when = SystemTime::now() - Duration::from_secs(days * 86_400);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|f| f.set_modified(when))
+                .expect("age");
+            path
+        };
+        let ours = format!("{LOG_HEADER_PREFIX}2020-01-01 00:00:00 ===\n");
+        let expired = write("srv_old.log", &ours, 40);
+        let recent = write("srv_new.log", &ours, 1);
+        let foreign = write("other.log", "not written by Nook, and long enough\n", 400);
+        let empty = write("empty.log", "", 400);
+
+        prune_expired_logs(&dir, 30);
+
+        assert!(!expired.exists());
+        assert!(recent.exists() && foreign.exists() && empty.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
