@@ -528,7 +528,7 @@
             onclick={() => {
               const target = conn;
               close();
-              if (target) store.openSftpBrowser(target);
+              if (target) void store.openSftpBrowser(target);
             }}
           >
             <span class="lbl">Open SFTP</span>

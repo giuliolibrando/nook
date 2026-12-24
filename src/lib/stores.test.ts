@@ -759,6 +759,32 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     for (const spy of [hops, secret, check]) spy.mockRestore();
   });
 
+  it("asks about the host key before it opens SFTP from a menu, and only for a new browser", async () => {
+    const api = await import("./api");
+    const unknown = { status: "unknown", known_hosts_name: "srv", fingerprint: "SHA256:srv" };
+    const check = vi.spyOn(api, "checkConnectionHostKeys").mockResolvedValue(unknown as never);
+    check.mockClear();
+    const conn = makeConn({ id: "ssh-sftp", name: "srv", protocol: "ssh" });
+    store.tabs = [];
+
+    const refused = store.openSftpBrowser(conn);
+    await until(() => store.hostKeyPrompt !== null);
+    expect(store.tabs).toHaveLength(0);
+    store.cancelHostKeyPrompt();
+    await refused;
+    expect(store.tabs).toHaveLength(0);
+
+    check.mockResolvedValue({ status: "known" } as never);
+    await Promise.all([store.openSftpBrowser(conn), store.openSftpBrowser(conn)]);
+    expect(store.tabs.map((t) => t.kind)).toEqual(["sftp"]);
+
+    check.mockClear();
+    await store.openSftpBrowser(conn);
+    expect(check).not.toHaveBeenCalled();
+    expect(store.tabs).toHaveLength(1);
+    check.mockRestore();
+  });
+
   it("prompts for ${var} placeholders in snippets and substitutes entered values", async () => {
     const api = await import("./api");
     vi.mocked(api.writePty).mockClear();

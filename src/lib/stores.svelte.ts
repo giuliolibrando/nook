@@ -2606,12 +2606,12 @@ class NookStore {
       }
     }
 
-    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return null;
-
     if (conn.protocol === "sftp") {
-      this.openSftpBrowser(conn);
+      await this.openSftpBrowser(conn);
       return null;
     }
+
+    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return null;
 
     if (conn.protocol === "rdp" || conn.protocol === "vnc") {
       const desktopConfig = this.desktopConfigOf(conn, conn.protocol);
@@ -2637,12 +2637,18 @@ class NookStore {
     return opened.tabId;
   }
 
-  openSftpBrowser(conn: ConnectionDto): void {
+  private selectSftpBrowser(conn: ConnectionDto): boolean {
     const existing = this.tabs.find((t) => t.kind === "sftp" && t.connectionId === conn.id);
-    if (existing) {
-      this.selectTab(existing.id);
-      return;
-    }
+    if (existing) this.selectTab(existing.id);
+    return Boolean(existing);
+  }
+
+  /** Opens the SFTP browser of a connection, or shows the one that is open. */
+  async openSftpBrowser(conn: ConnectionDto): Promise<void> {
+    if (this.selectSftpBrowser(conn)) return;
+    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return;
+    // It may have been opened from elsewhere in the meantime.
+    if (this.selectSftpBrowser(conn)) return;
     const tab: AppTab = {
       id: `sftp-${conn.id}-${Date.now()}`,
       kind: "sftp",
@@ -3312,7 +3318,7 @@ class NookStore {
       const conn = this.connections.find((c) => c.id === tab.connectionId);
       if (conn) {
         if (tab.kind === "sftp") {
-          this.openSftpBrowser(conn);
+          await this.openSftpBrowser(conn);
           return;
         }
         await this.openConnection(conn, true);

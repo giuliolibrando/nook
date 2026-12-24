@@ -610,7 +610,7 @@
             onclick={() => {
               const target = conn;
               close();
-              store.openSftpBrowser(target);
+              void store.openSftpBrowser(target);
             }}
           >
             <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
