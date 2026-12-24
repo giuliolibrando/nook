@@ -994,7 +994,26 @@ mod tests {
 
     #[cfg(unix)]
     impl Sshd {
+        /// The free port may be taken by another test before sshd has it, so
+        /// this tries a few.
         fn start(extra: &str) -> Option<Self> {
+            (0..5).find_map(|_| Self::try_start(extra))
+        }
+
+        /// Whether the test server itself answers, and not just anything on its port.
+        fn answers(&mut self) -> bool {
+            let mut greeting = [0; 4];
+            matches!(self.process.try_wait(), Ok(None))
+                && std::net::TcpStream::connect(("127.0.0.1", self.port)).is_ok_and(|mut stream| {
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .is_ok()
+                        && stream.read_exact(&mut greeting).is_ok()
+                })
+                && &greeting == b"SSH-"
+        }
+
+        fn try_start(extra: &str) -> Option<Self> {
             use std::process::Command as Run;
 
             let sshd = Path::new("/usr/sbin/sshd");
@@ -1033,10 +1052,13 @@ mod tests {
                 .arg(dir.join("log"))
                 .spawn()
                 .expect("sshd");
-            let server = Self { process, dir, port };
+            let mut server = Self { process, dir, port };
             for _ in 0..100 {
-                if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                if server.answers() {
                     return Some(server);
+                }
+                if !matches!(server.process.try_wait(), Ok(None)) {
+                    break;
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
