@@ -2,6 +2,8 @@
   import { tr } from "../lib/i18n.svelte";
   import { resolveFaClass } from "../lib/iconCatalog";
   import { store } from "../lib/stores.svelte";
+  import { getSshAgentInfo } from "../lib/api";
+  import type { GroupLoginDto } from "../lib/types";
   import IconPicker from "./connection/IconPicker.svelte";
 
   let name = $state("");
@@ -10,7 +12,32 @@
   let parentId = $state("");
   let description = $state("");
   let busy = $state(false);
+  let login = $state<GroupLoginDto>(emptyLogin());
+  let password = $state("");
+  let showLogin = $state(false);
+  let keyFiles = $state<string[]>([]);
   let inputEl = $state<HTMLInputElement | null>(null);
+
+  function emptyLogin(): GroupLoginDto {
+    return {
+      username: null,
+      domain: null,
+      has_password: false,
+      ssh_key_path: null,
+      ssh_jump_host_id: null,
+    };
+  }
+
+  const inherited = $derived(store.inheritedLogin(parentId || null));
+  const jumpHosts = $derived(store.connections.filter((c) => c.protocol.toLowerCase() === "ssh"));
+
+  function connectionName(id: string | null): string | null {
+    return store.connections.find((c) => c.id === id)?.name ?? null;
+  }
+
+  function fromParent(value: string | null, otherwise: string): string {
+    return value ? tr("{value} (from the group above)", { value }) : otherwise;
+  }
 
   const isEdit = $derived(store.editingGroup !== null);
 
@@ -41,7 +68,14 @@
         parentId = store.groupModalInitialParentId ?? "";
         description = "";
       }
+      const saved = editing?.login ?? emptyLogin();
+      login = { ...saved };
+      password = "";
+      showLogin = Object.values(saved).some(Boolean);
       iconPickerOpen = false;
+      void getSshAgentInfo()
+        .then((info) => (keyFiles = info.available_keys.map((k) => k.path)))
+        .catch(() => {});
       requestAnimationFrame(() => inputEl?.focus());
     }
   });
@@ -51,22 +85,16 @@
     if (!name.trim() || busy) return;
     busy = true;
     const editing = store.editingGroup;
-    if (editing) {
-      await store.updateGroupById(
-        editing.id,
-        name.trim(),
-        parentId || null,
-        description.trim() || null,
-        icon.trim() || null,
-      );
-    } else {
-      await store.addGroup(
-        name,
-        parentId || null,
-        description.trim() || null,
-        icon.trim() || null,
-      );
-    }
+    const input = {
+      name: name.trim(),
+      parent_id: parentId || null,
+      description: description.trim() || null,
+      icon: icon.trim() || null,
+    };
+    const typed = login.has_password && password ? password : null;
+    const savedLogin = $state.snapshot(login);
+    if (editing) await store.updateGroupById(editing.id, input, savedLogin, typed);
+    else await store.addGroup(input, savedLogin, typed);
     busy = false;
   }
 
@@ -171,6 +199,106 @@
         <input type="text" placeholder={tr("Optional notes")} bind:value={description} />
       </label>
 
+      <button type="button" class="login-head" aria-expanded={showLogin} onclick={() => (showLogin = !showLogin)}>
+        <span>
+          <strong>{tr("Login of the Group")}</strong>
+          <small>{tr("Used by the connections in it that have none of their own")}</small>
+        </span>
+        <i class={["fa-solid", showLogin ? "fa-chevron-up" : "fa-chevron-down"]} aria-hidden="true"></i>
+      </button>
+
+      {#if showLogin}
+        <div class="pair">
+          <label class="field">
+            <span>{tr("Username")}</span>
+            <input
+              type="text"
+              autocapitalize="off"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder={fromParent(inherited.username, "")}
+              value={login.username ?? ""}
+              oninput={(e) => (login.username = e.currentTarget.value || null)}
+            />
+          </label>
+          <label class="field">
+            <span>{tr("Domain")}</span>
+            <input
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder={fromParent(inherited.domain, tr("CORP (optional)"))}
+              value={login.domain ?? ""}
+              oninput={(e) => (login.domain = e.currentTarget.value || null)}
+            />
+          </label>
+        </div>
+
+        <div class="pair">
+          <label class="field">
+            <span>{tr("Password")}</span>
+            <select
+              value={login.has_password ? "vault" : "none"}
+              onchange={(e) => (login.has_password = e.currentTarget.value === "vault")}
+            >
+              <option value="none">
+                {inherited.has_password ? tr("From the group above") : tr("Not saved")}
+              </option>
+              <option value="vault">{tr("In the vault")}</option>
+            </select>
+          </label>
+          {#if login.has_password}
+            <label class="field">
+              <span>{tr("Vault Password")}</span>
+              <input
+                type="password"
+                autocomplete="off"
+                required={!store.editingGroup?.login?.has_password}
+                placeholder={store.editingGroup?.login?.has_password ? tr("unchanged") : ""}
+                bind:value={password}
+              />
+            </label>
+          {/if}
+        </div>
+        {#if login.has_password}
+          <p class="note">{tr("A connection uses it when its Password Source is \"Inherit (from group)\".")}</p>
+        {/if}
+
+        <label class="field">
+          <span>{tr("SSH key file")}</span>
+          <input
+            type="text"
+            autocapitalize="off"
+            spellcheck="false"
+            list="group-key-files"
+            placeholder={fromParent(inherited.ssh_key_path, "~/.ssh/id_ed25519")}
+            value={login.ssh_key_path ?? ""}
+            oninput={(e) => (login.ssh_key_path = e.currentTarget.value || null)}
+          />
+          <datalist id="group-key-files">
+            {#each keyFiles as path (path)}
+              <option value={path}></option>
+            {/each}
+          </datalist>
+        </label>
+        {#if login.ssh_key_path}
+          <p class="note">{tr("A connection uses it when its method is Public Key and it names no key.")}</p>
+        {/if}
+
+        <label class="field">
+          <span>{tr("Jump Host")}</span>
+          <select
+            value={login.ssh_jump_host_id ?? ""}
+            onchange={(e) => (login.ssh_jump_host_id = e.currentTarget.value || null)}
+          >
+            <option value="">{fromParent(connectionName(inherited.ssh_jump_host_id), tr("(None)"))}</option>
+            {#each jumpHosts as host (host.id)}
+              <option value={host.id}>{host.name} ({host.host})</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+
       <div class="modal-footer">
         <button type="button" class="btn" onclick={() => (store.groupModalOpen = false)}>
           {tr("Cancel")}
@@ -200,7 +328,9 @@
   }
 
   .modal {
-    width: min(420px, calc(100vw - 32px));
+    width: min(460px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     border-radius: 12px;
@@ -261,6 +391,45 @@
   .field input:focus,
   .field select:focus {
     border-color: var(--accent-blue);
+  }
+
+  .login-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 2px 2px;
+    border-top: 1px solid var(--border-subtle);
+    text-align: left;
+    color: var(--text-muted);
+  }
+
+  .login-head span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .login-head strong {
+    font-size: 12.8px;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .login-head small,
+  .note {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .pair {
+    display: flex;
+    gap: 10px;
+  }
+
+  .pair .field {
+    flex: 1 1 0;
+    min-width: 0;
   }
 
   .modal-footer {

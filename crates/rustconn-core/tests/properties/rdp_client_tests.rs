@@ -148,6 +148,7 @@ fn arb_rdp_client_config() -> impl Strategy<Value = RdpClientConfig> {
                     kerberos_enabled: false,
                     kdc_proxy_url: None,
                     load_balance_info: None,
+                    admin_session: false,
                 }
             },
         )

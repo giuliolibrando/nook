@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import {
     checkConnectionSecret,
@@ -148,6 +149,22 @@
       : draft.protocol !== "kubernetes" && !draft.host.trim(),
   );
   const isSshLike = $derived(["ssh", "sftp"].includes(draft.protocol.toLowerCase()));
+  const inherited = $derived(store.inheritedLogin(draft.group_id));
+
+  function fromGroup(value: string | null, otherwise: string): string {
+    return value ? tr("{value} (from the group)", { value }) : otherwise;
+  }
+
+  /** A new connection takes the password of its group, unless the user chose another source. */
+  function setGroup(groupId: string | null): void {
+    const had = inherited.has_password;
+    draft.group_id = groupId;
+    if (draft.id) return;
+    const has = store.inheritedLogin(groupId).has_password;
+    if (has && draft.password_source === "prompt") draft.password_source = "inherit";
+    else if (had && !has && draft.password_source === "inherit") draft.password_source = "prompt";
+  }
+
   const jumpHostCandidates = $derived(
     store.connections.filter(
       (c) => c.protocol.toLowerCase() === "ssh" && c.id !== draft.id,
@@ -546,6 +563,9 @@
         ...createEmptyConnectionDetail(init?.id ?? "ssh", init?.port ?? 22),
         group_id: store.newConnectionInitialGroupId,
       };
+      const inGroup = store.newConnectionInitialGroupId;
+      // The form must not start again when the groups change while it is open.
+      if (untrack(() => store.inheritedLogin(inGroup).has_password)) draft.password_source = "inherit";
       if (init?.id === "kubernetes") cluster = createEmptyCluster();
     }
   });
@@ -1056,7 +1076,7 @@
               <input
                 type="text"
                 class="cm-input lg"
-                placeholder={tr("(system default)")}
+                placeholder={fromGroup(inherited.username, tr("(system default)"))}
                 value={draft.username ?? ""}
                 oninput={(e) => (draft.username = e.currentTarget.value)}
               />
@@ -1068,7 +1088,7 @@
                 <input
                   type="text"
                   class="cm-input lg"
-                  placeholder={tr("CORP (optional)")}
+                  placeholder={fromGroup(inherited.domain, tr("CORP (optional)"))}
                   value={draft.domain ?? ""}
                   oninput={(e) => (draft.domain = e.currentTarget.value)}
                 />
@@ -1270,7 +1290,7 @@
             <select
               class="cm-select lg"
               value={draft.group_id ?? ""}
-              onchange={(e) => (draft.group_id = e.currentTarget.value || null)}
+              onchange={(e) => setGroup(e.currentTarget.value || null)}
             >
               <option value="">{tr("(Root)")}</option>
               {#each store.groups as g (g.id)}
@@ -1308,7 +1328,7 @@
                 <input
                   type="text"
                   class="cm-input"
-                  placeholder="~/.ssh/id_ed25519"
+                  placeholder={fromGroup(inherited.ssh_key_path, "~/.ssh/id_ed25519")}
                   value={draft.ssh_key_path ?? ""}
                   oninput={(e) => (draft.ssh_key_path = e.currentTarget.value)}
                 />
@@ -1352,7 +1372,14 @@
                 value={draft.ssh_jump_host_id ?? ""}
                 onchange={(e) => (draft.ssh_jump_host_id = e.currentTarget.value || null)}
               >
-                <option value="">{tr("(None)")}</option>
+                <option value="">
+                  {fromGroup(
+                    draft.network_mode === "direct"
+                      ? null
+                      : (store.connections.find((c) => c.id === inherited.ssh_jump_host_id)?.name ?? null),
+                    tr("(None)"),
+                  )}
+                </option>
                 {#each jumpHostCandidates as jh (jh.id)}
                   <option value={jh.id}>{jh.name} ({jh.host})</option>
                 {/each}

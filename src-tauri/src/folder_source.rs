@@ -319,7 +319,8 @@ pub(crate) async fn save_source(
     })
 }
 
-async fn store_password(
+/// Saves the password that the connections of `group` inherit.
+pub(crate) async fn store_password(
     vault: &VaultState,
     group: &ConnectionGroup,
     groups: &[ConnectionGroup],
@@ -335,9 +336,11 @@ async fn store_password(
         )
         .await?;
     let credentials = Credentials {
-        username: login(group).and_then(|l| l.username),
+        username: login(group)
+            .and_then(|l| l.username)
+            .or_else(|| group.username.clone()),
         password,
-        domain: None,
+        domain: group.domain.clone(),
     };
     store
         .save_group(group, groups, &credentials)
@@ -346,7 +349,8 @@ async fn store_password(
         .map_err(|e| e.to_string())
 }
 
-/// Removes the password of a dynamic folder that is being deleted. Returns why it is still there.
+/// Removes the password of a group that is being deleted or has none any more. Returns why it is
+/// still there.
 pub(crate) async fn forget_password(
     vault: &VaultState,
     group: &ConnectionGroup,
@@ -354,7 +358,7 @@ pub(crate) async fn forget_password(
     settings: &AppSettings,
 ) -> Option<String> {
     use rustconn_core::secret as s;
-    if login(group).is_none() || group.password_source != Some(PasswordSource::Vault) {
+    if group.password_source != Some(PasswordSource::Vault) {
         return None;
     }
     let store = vault
@@ -373,7 +377,7 @@ pub(crate) async fn forget_password(
     };
     removed.err().map(|e| {
         format!(
-            "The SSH password of \"{}\" is still in the vault: {e}",
+            "The password of \"{}\" is still in the vault: {e}",
             group.name
         )
     })

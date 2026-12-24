@@ -42,6 +42,8 @@ pub(crate) struct GroupDto {
     pub(crate) is_proxmox: bool,
     /// Whether the login of a dynamic folder has its password in the vault.
     pub(crate) uses_vault: bool,
+    /// What its connections inherit where they have none of their own.
+    pub(crate) login: crate::group_login::GroupLoginDto,
     /// Set for a Kubernetes cluster.
     pub(crate) cluster: Option<ClusterSummaryDto>,
     pub(crate) dynamic_last_error: Option<String>,
@@ -307,6 +309,7 @@ pub(crate) fn load_inventory_with_cm(
                     .and_then(|df| df.refresh_interval_secs),
                 retry_interval_secs: source.retry_interval_secs,
             }),
+            login: crate::group_login::GroupLoginDto::from(&g),
             id: g.id.to_string(),
             name: g.name,
             parent_id: g.parent_id.map(|id| id.to_string()),
@@ -514,17 +517,7 @@ pub(crate) fn delete_connection_with_cm(
     load_inventory_with_cm(config_manager)
 }
 
-/// Creates a new connection group and persists `groups.toml`.
-pub(crate) fn create_group(
-    name: &str,
-    parent_id: Option<String>,
-    description: Option<String>,
-    icon: Option<String>,
-) -> Result<InventorySnapshot, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    create_group_with_cm(&cm, name, parent_id, description, icon)
-}
-
+#[cfg(test)]
 pub(crate) fn create_group_with_cm(
     config_manager: &ConfigManager,
     name: &str,
@@ -532,32 +525,46 @@ pub(crate) fn create_group_with_cm(
     description: Option<String>,
     icon: Option<String>,
 ) -> Result<InventorySnapshot, String> {
+    add_group(
+        config_manager,
+        new_group(name, parent_id, description, icon)?,
+    )
+}
+
+/// A group as the user filled it in, not saved yet.
+pub(crate) fn new_group(
+    name: &str,
+    parent_id: Option<String>,
+    description: Option<String>,
+    icon: Option<String>,
+) -> Result<ConnectionGroup, String> {
     let clean_name = name.trim().to_string();
     if clean_name.is_empty() {
         return Err("Group name cannot be empty".to_string());
     }
+    let mut group = ConnectionGroup::new(clean_name);
+    group.parent_id = non_empty(parent_id)
+        .map(|raw| Uuid::parse_str(&raw))
+        .transpose()
+        .map_err(|e| format!("Invalid parent ID: {e}"))?;
+    group.expanded = true;
+    group.description = non_empty(description);
+    group.icon = non_empty(icon);
+    Ok(group)
+}
 
-    let parent_uuid = match non_empty(parent_id) {
-        Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid parent ID: {e}"))?),
-        None => None,
-    };
-
+pub(crate) fn add_group(
+    config_manager: &ConfigManager,
+    group: ConnectionGroup,
+) -> Result<InventorySnapshot, String> {
     let _lock = config_write_lock();
     let mut groups = config_manager
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
-
-    let mut group = ConnectionGroup::new(clean_name);
-    group.parent_id = parent_uuid;
-    group.expanded = true;
-    group.description = non_empty(description);
-    group.icon = non_empty(icon);
     groups.push(group);
-
     config_manager
         .save_groups(&groups)
         .map_err(|e| format!("Failed to save groups: {e}"))?;
-
     load_inventory_with_cm(config_manager)
 }
 
@@ -1137,29 +1144,42 @@ pub(crate) fn refuse_option_as_destination(
     Ok(())
 }
 
-/// Walks the group hierarchy to find an inherited username when the connection sets none.
-fn resolve_username(connection: &Connection, groups: &[ConnectionGroup]) -> Option<String> {
-    if let Some(ref user) = connection.username
-        && !user.trim().is_empty()
-    {
-        return Some(user.clone());
+/// The value of a connection, or the one it inherits from the nearest group that has it.
+fn own_or_inherited(
+    own: Option<&String>,
+    connection: &Connection,
+    groups: &[ConnectionGroup],
+    of_group: impl Fn(&ConnectionGroup) -> Option<&String>,
+) -> Option<String> {
+    let given = |value: &&String| !value.trim().is_empty();
+    if let Some(own) = own.filter(given) {
+        return Some(own.clone());
     }
-
     let mut visited = HashSet::new();
     let mut current = connection.group_id;
-    while let Some(gid) = current {
-        if !visited.insert(gid) {
+    while let Some(id) = current {
+        if !visited.insert(id) {
             return None;
         }
-        let group = groups.iter().find(|g| g.id == gid)?;
-        if let Some(ref user) = group.username
-            && !user.trim().is_empty()
-        {
-            return Some(user.clone());
+        let group = groups.iter().find(|g| g.id == id)?;
+        if let Some(inherited) = of_group(group).filter(given) {
+            return Some(inherited.clone());
         }
         current = group.parent_id;
     }
     None
+}
+
+fn resolve_username(connection: &Connection, groups: &[ConnectionGroup]) -> Option<String> {
+    own_or_inherited(connection.username.as_ref(), connection, groups, |g| {
+        g.username.as_ref()
+    })
+}
+
+fn resolve_domain(connection: &Connection, groups: &[ConnectionGroup]) -> Option<String> {
+    own_or_inherited(connection.domain.as_ref(), connection, groups, |g| {
+        g.domain.as_ref()
+    })
 }
 
 /// Held while `history.toml` is read, changed and written, because sessions end on their own
@@ -1306,7 +1326,9 @@ pub(crate) fn resolve_connection_launch_internal(
         | ProtocolType::Serial
         | ProtocolType::ZeroTrust
         | ProtocolType::WinRm => {
-            let mut launch = build_cli_protocol_launch(connection, effective_user, history_entry)?;
+            let mut effective = connection.clone();
+            effective.domain = resolve_domain(connection, &groups);
+            let mut launch = build_cli_protocol_launch(&effective, effective_user, history_entry)?;
             launch.vault_context = Some((connection.clone(), groups, settings));
             Ok(launch)
         }
@@ -1835,6 +1857,7 @@ pub(crate) struct ResolvedDesktopConnection {
     pub(crate) groups: Vec<ConnectionGroup>,
     pub(crate) settings: AppSettings,
     pub(crate) effective_username: Option<String>,
+    pub(crate) effective_domain: Option<String>,
     pub(crate) history_entry: ConnectionHistoryEntry,
 }
 
@@ -1860,6 +1883,7 @@ pub(crate) fn resolve_desktop_connection(
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
     let effective_username = resolve_username(&connection, &groups);
+    let effective_domain = resolve_domain(&connection, &groups);
     let history_entry = ConnectionHistoryEntry::new(
         connection.id,
         connection.name.clone(),
@@ -1874,6 +1898,7 @@ pub(crate) fn resolve_desktop_connection(
         groups,
         settings,
         effective_username,
+        effective_domain,
         history_entry,
     })
 }

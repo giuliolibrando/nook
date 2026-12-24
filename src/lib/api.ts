@@ -1,6 +1,8 @@
 import { Channel, invoke as invokeBackend } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  GroupInput,
+  GroupLoginDto,
   McpCommandDto,
   ClusterDto,
   ClusterProbeDto,
@@ -192,12 +194,11 @@ export async function deleteConnection(
 }
 
 export async function createGroup(
-  name: string,
-  parentId: string | null,
-  description: string | null,
-  icon: string | null = null,
+  input: GroupInput,
+  login: GroupLoginDto,
+  password: string | null,
 ): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("create_group_cmd", { name, parentId, description, icon });
+  return invoke<InventorySnapshot>("create_group_cmd", { input, login, password });
 }
 
 export async function getSnippets(): Promise<SnippetDto[]> {
@@ -866,18 +867,16 @@ export async function setGroupExpanded(groupId: string, expanded: boolean): Prom
 
 export async function updateGroup(
   groupId: string,
-  name: string,
-  parentId: string | null,
-  description: string | null,
-  icon: string | null = null,
+  input: GroupInput,
+  login: GroupLoginDto,
+  password: string | null,
   force = false,
 ): Promise<InventorySnapshot & VaultWarning> {
   return invoke<InventorySnapshot & VaultWarning>("update_group_cmd", {
     groupId,
-    name,
-    parentId,
-    description,
-    icon,
+    input,
+    login,
+    password,
     force,
   });
 }

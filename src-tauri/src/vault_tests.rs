@@ -564,3 +564,67 @@ async fn saving_a_password_keeps_edits_made_meanwhile_and_reports_failures() {
     assert_eq!(f.names(), ["web", "added meanwhile"]);
     assert_eq!(source(&f), PasswordSource::Vault);
 }
+
+#[tokio::test]
+async fn a_connection_logs_in_with_the_login_of_its_group() {
+    use crate::group_login::{self, GroupLoginDto};
+
+    let f = Fixture::keyring(&[], &[]);
+    let edit = |name: &str| GroupEdit {
+        name: name.to_string(),
+        parent_id: None,
+        description: None,
+        icon: None,
+    };
+    let mut login = GroupLoginDto {
+        username: Some("deploy".to_string()),
+        domain: None,
+        has_password: true,
+        ssh_key_path: Some("/keys/team".to_string()),
+        ssh_jump_host_id: None,
+    };
+    let refused = group_login::create_group(&f.vault, &f.cm, edit("Prod"), &login, None).await;
+    assert!(refused.is_err(), "no password was given");
+    assert!(f.cm.load_groups().expect("groups").is_empty());
+
+    let password = || Some(SecretString::from("team-pw".to_string()));
+    group_login::create_group(&f.vault, &f.cm, edit("Prod"), &login, password())
+        .await
+        .expect("create");
+    let group = f.cm.load_groups().expect("groups").remove(0);
+    let mut conn = ssh("web", Some(&group));
+    conn.username = None;
+    conn.password_source = PasswordSource::Inherit;
+    if let rustconn_core::models::ProtocolConfig::Ssh(cfg) = &mut conn.protocol_config {
+        cfg.auth_method = rustconn_core::models::SshAuthMethod::PublicKey;
+    }
+    f.cm.save_connections(std::slice::from_ref(&conn))
+        .expect("connections");
+    let inherited = async || {
+        let groups = f.cm.load_groups().expect("groups");
+        f.vault
+            .resolve_for_connection(&conn, &groups, &f.cm.load_settings().expect("settings"))
+            .await
+            .expect("resolve")
+            .and_then(|c| c.expose_password().map(str::to_string))
+    };
+    assert_eq!(inherited().await.as_deref(), Some("team-pw"));
+    let args = crate::inventory::ssh_login_args(&conn, std::slice::from_ref(&group));
+    assert!(
+        args.windows(2).any(|a| a == ["-i", "/keys/team"]),
+        "{args:?}"
+    );
+
+    // A new name keeps the password, and no password leaves none behind.
+    let id = group.id.to_string();
+    for has_password in [true, false] {
+        login.has_password = has_password;
+        let edited =
+            group_login::update_group(&f.vault, &f.cm, &id, edit("Live"), &login, None, false)
+                .await
+                .expect("update");
+        assert_eq!(edited.vault_warning, None);
+        assert_eq!(inherited().await.is_some(), has_password);
+    }
+    assert!(f.keyring.entries.lock().expect("entries").is_empty());
+}

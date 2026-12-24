@@ -93,6 +93,8 @@ import type {
   CustomLayoutNode,
   DesktopTabConfig,
   GroupDto,
+  GroupInput,
+  GroupLoginDto,
   GroupTreeNode,
   HistoryDto,
   ImportAppliedDto,
@@ -1325,17 +1327,12 @@ class NookStore {
     );
   }
 
-  async addGroup(
-    name: string,
-    parentId: string | null,
-    description: string | null,
-    icon: string | null = null,
-  ): Promise<boolean> {
+  async addGroup(input: GroupInput, login: GroupLoginDto, password: string | null): Promise<boolean> {
     try {
-      const snap = await createGroup(name, parentId, description, icon);
+      const snap = await createGroup(input, login, password);
       this.applyInventory(snap);
       this.groupModalOpen = false;
-      this.showToast(tr("Group \"{name}\" created", { name: name.trim() }));
+      this.showToast(tr("Group \"{name}\" created", { name: input.name }));
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1727,25 +1724,48 @@ class NookStore {
 
   async updateGroupById(
     groupId: string,
-    name: string,
-    parentId: string | null,
-    description: string | null,
-    icon: string | null = null,
+    input: GroupInput,
+    login: GroupLoginDto,
+    password: string | null,
   ): Promise<boolean> {
     try {
       const snap = await this.editWithPasswords((...force) =>
-        updateGroup(groupId, name, parentId, description, icon, ...force),
+        updateGroup(groupId, input, login, password, ...force),
       );
       if (!snap) return false;
       this.applyInventory(snap);
       this.groupModalOpen = false;
       this.editingGroup = null;
-      this.showEdited(tr("Group \"{name}\" updated", { name: name.trim() }), snap);
+      this.showEdited(tr("Group \"{name}\" updated", { name: input.name }), snap);
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
       return false;
     }
+  }
+
+  /** What a connection in `groupId` inherits: each value from the nearest group that has it. */
+  inheritedLogin(groupId: string | null): GroupLoginDto {
+    const found: GroupLoginDto = {
+      username: null,
+      domain: null,
+      has_password: false,
+      ssh_key_path: null,
+      ssh_jump_host_id: null,
+    };
+    const seen = new Set<string>();
+    for (let id = groupId; id && !seen.has(id); ) {
+      seen.add(id);
+      const group = this.groups.find((g) => g.id === id);
+      const login = group?.login;
+      found.username ||= login?.username ?? null;
+      found.domain ||= login?.domain ?? null;
+      found.has_password ||= login?.has_password ?? false;
+      found.ssh_key_path ||= login?.ssh_key_path ?? null;
+      found.ssh_jump_host_id ||= login?.ssh_jump_host_id ?? null;
+      id = group?.parent_id ?? null;
+    }
+    return found;
   }
 
   async deleteGroupById(group: GroupDto, skipConfirm = false): Promise<void> {

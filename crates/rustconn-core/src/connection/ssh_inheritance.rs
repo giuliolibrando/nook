@@ -83,9 +83,12 @@ fn ssh_config(connection: &Connection) -> Option<&crate::models::SshConfig> {
 /// # Algorithm
 ///
 /// 1. If the connection has `key_source = File { path }` → return `Some(path)`
-/// 2. If `key_source = Agent` or `Default` → return `None` (no file-based key)
-/// 3. If `key_source = Inherit` → walk the group chain for `ssh_key_path`
-/// 4. If no SSH config exists on the connection → walk the group chain
+/// 2. If `key_source = Agent` → return `None` (no file-based key)
+/// 3. If `key_source = Default` → the connection's own `key_path`, or `None` when it does not
+///    log in with a key. One that does and names no key takes the key of its group, because
+///    the editor has no other way to say so
+/// 4. If `key_source = Inherit` → walk the group chain for `ssh_key_path`
+/// 5. If no SSH config exists on the connection → walk the group chain
 #[must_use]
 pub fn resolve_ssh_key_path(
     connection: &Connection,
@@ -104,7 +107,9 @@ pub fn resolve_ssh_key_path(
                 {
                     return Some(key_path.clone());
                 }
-                return None;
+                if cfg.auth_method != SshAuthMethod::PublicKey {
+                    return None;
+                }
             }
             SshKeySource::Inherit | SshKeySource::File { .. } => {
                 // Fall through to group chain walk

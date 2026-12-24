@@ -681,7 +681,7 @@ async fn build_rdp_config(
             .or(resolved.effective_username);
         cfg.domain = non_empty_trimmed(input.domain)
             .or_else(|| vault_creds.as_ref().and_then(|c| c.domain.clone()))
-            .or(conn.domain);
+            .or(resolved.effective_domain);
         cfg.password = supplied_password.or_else(|| vault_creds.and_then(|c| c.password));
 
         if let ProtocolConfig::Rdp(rdp_cfg) = conn.protocol_config {

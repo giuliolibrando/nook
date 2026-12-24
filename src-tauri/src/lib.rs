@@ -26,6 +26,7 @@ mod extras;
 mod folder_source;
 #[cfg(test)]
 mod folder_source_tests;
+mod group_login;
 mod host_key;
 mod importers;
 mod inventory;
@@ -65,6 +66,7 @@ use extras::{
     load_history, load_scripts, load_settings, load_snippets, preview_ssh_config_import,
     save_script, save_settings, save_snippet,
 };
+use group_login::GroupLoginDto;
 use host_key::{
     PendingHostKeys, SshHostKeyCheckDto, asks_no_host_key_question, check_host_keys, direct_address,
 };
@@ -73,10 +75,10 @@ use importers::{
     save_text_file,
 };
 use inventory::{
-    InventorySnapshot, SaveConnectionInput, connection_command_preview, create_group,
-    duplicate_connection, duplicate_connection_range, load_inventory, parse_quick_connect,
-    resolve_connection_launch, resolve_connection_tool_launch, resolve_host_key_launch,
-    save_connection, set_group_expanded, toggle_connection_favorite,
+    InventorySnapshot, SaveConnectionInput, connection_command_preview, duplicate_connection,
+    duplicate_connection_range, load_inventory, parse_quick_connect, resolve_connection_launch,
+    resolve_connection_tool_launch, resolve_host_key_launch, save_connection, set_group_expanded,
+    toggle_connection_favorite,
 };
 use jump_proxy::{JumpHop, nested_proxy_command};
 use ops::{
@@ -291,13 +293,17 @@ async fn delete_connection_cmd(
 
 /// Creates a new connection group.
 #[tauri::command]
-fn create_group_cmd(
-    name: String,
-    parent_id: Option<String>,
-    description: Option<String>,
-    icon: Option<String>,
+async fn create_group_cmd(
+    vault: State<'_, VaultState>,
+    input: GroupEdit,
+    login: GroupLoginDto,
+    password: Option<SecretString>,
 ) -> Result<InventorySnapshot, String> {
-    create_group(&name, parent_id, description, icon)
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Box::pin(group_login::create_group(
+        &vault, &cm, input, &login, password,
+    ))
+    .await
 }
 
 /// Persists a group's expanded/collapsed state in `groups.toml`.
@@ -306,27 +312,20 @@ fn set_group_expanded_cmd(group_id: String, expanded: bool) -> Result<(), String
     set_group_expanded(&group_id, expanded)
 }
 
-/// Updates an existing group's name, parent, description, and icon.
+/// Updates an existing group and the login its connections inherit.
 #[tauri::command]
 async fn update_group_cmd(
     vault: State<'_, VaultState>,
     group_id: String,
-    name: String,
-    parent_id: Option<String>,
-    description: Option<String>,
-    icon: Option<String>,
+    input: GroupEdit,
+    login: GroupLoginDto,
+    password: Option<SecretString>,
     force: Option<bool>,
 ) -> Result<Edited<InventorySnapshot>, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    let input = GroupEdit {
-        name,
-        parent_id,
-        description,
-        icon,
-    };
     let force = force.unwrap_or(false);
-    Box::pin(vault_move::update_group(
-        &vault, &cm, &group_id, input, force,
+    Box::pin(group_login::update_group(
+        &vault, &cm, &group_id, input, &login, password, force,
     ))
     .await
 }

@@ -379,7 +379,8 @@ pub(crate) async fn move_connection(
     .await
 }
 
-/// The editable fields of a group.
+/// The editable fields of a group, without its login.
+#[derive(serde::Deserialize)]
 pub(crate) struct GroupEdit {
     pub(crate) name: String,
     pub(crate) parent_id: Option<String>,

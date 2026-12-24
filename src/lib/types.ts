@@ -10,9 +10,27 @@ export interface GroupDto {
   is_proxmox: boolean;
   /** Whether the login of a dynamic folder has its password in the vault. */
   uses_vault?: boolean;
+  /** What its connections inherit where they have none of their own. */
+  login?: GroupLoginDto;
   /** Set for a Kubernetes cluster. */
   cluster?: ClusterSummaryDto | null;
   dynamic_last_error: string | null;
+}
+
+export interface GroupLoginDto {
+  username: string | null;
+  domain: string | null;
+  has_password: boolean;
+  ssh_key_path: string | null;
+  ssh_jump_host_id: string | null;
+}
+
+/** The fields of the group editor, besides the login. */
+export interface GroupInput {
+  name: string;
+  parent_id: string | null;
+  description: string | null;
+  icon: string | null;
 }
 
 export interface ClusterSummaryDto {

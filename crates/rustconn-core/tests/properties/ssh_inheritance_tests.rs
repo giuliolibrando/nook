@@ -8,7 +8,9 @@ use std::path::PathBuf;
 
 use proptest::prelude::*;
 use rustconn_core::connection::ssh_inheritance::resolve_ssh_key_path;
-use rustconn_core::models::{Connection, ConnectionGroup, ProtocolConfig, SshKeySource};
+use rustconn_core::models::{
+    Connection, ConnectionGroup, ProtocolConfig, SshAuthMethod, SshKeySource,
+};
 use uuid::Uuid;
 
 // ---------------------------------------------------------------------------
@@ -76,8 +78,9 @@ fn expected_key_path(connection: &Connection, groups: &[ConnectionGroup]) -> Opt
             SshKeySource::File { path } if !path.as_os_str().is_empty() => {
                 return Some(path.clone());
             }
-            SshKeySource::Agent { .. } | SshKeySource::Default => return None,
-            SshKeySource::Inherit | SshKeySource::File { .. } => {
+            SshKeySource::Agent { .. } => return None,
+            SshKeySource::Default if cfg.auth_method != SshAuthMethod::PublicKey => return None,
+            SshKeySource::Default | SshKeySource::Inherit | SshKeySource::File { .. } => {
                 // Fall through to group walk
             }
         }

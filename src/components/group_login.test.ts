@@ -1,0 +1,77 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as api from "../lib/api";
+import { store } from "../lib/stores.svelte";
+import type { GroupDto, InventorySnapshot } from "../lib/types";
+import ConnectionModal from "./ConnectionModal.svelte";
+import GroupModal from "./GroupModal.svelte";
+
+const GROUP: GroupDto = {
+  id: "g",
+  name: "Prod",
+  parent_id: null,
+  expanded: true,
+  sort_order: 0,
+  icon: null,
+  description: null,
+  is_dynamic: false,
+  is_proxmox: false,
+  dynamic_last_error: null,
+  login: {
+    username: "deploy",
+    domain: null,
+    has_password: true,
+    ssh_key_path: null,
+    ssh_jump_host_id: null,
+  },
+};
+
+const INVENTORY: InventorySnapshot = {
+  config_dir: "",
+  platform: "macos",
+  groups: [GROUP],
+  connections: [],
+  warnings: [],
+};
+
+beforeEach(() => {
+  vi.spyOn(api, "getSshAgentInfo").mockRejectedValue(new Error("none"));
+  store.groups = [GROUP];
+  store.connections = [];
+});
+
+afterEach(() => {
+  cleanup();
+  store.groupModalOpen = false;
+  store.editingGroup = null;
+  store.connectionModalOpen = false;
+  store.groups = [];
+  vi.restoreAllMocks();
+});
+
+it("saves the login of a group and leaves an untouched password alone", async () => {
+  const update = vi.spyOn(api, "updateGroup").mockResolvedValue(INVENTORY);
+  render(GroupModal);
+  store.openEditGroupModal(GROUP);
+  const username = await screen.findByLabelText<HTMLInputElement>("Username");
+  expect(username.value).toBe("deploy");
+  await fireEvent.input(username, { target: { value: "ops" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await waitFor(() => expect(update).toHaveBeenCalled());
+  expect(update.mock.calls[0].slice(0, 4)).toEqual([
+    "g",
+    { name: "Prod", parent_id: null, description: null, icon: null },
+    { ...GROUP.login, username: "ops" },
+    null,
+  ]);
+});
+
+it("starts a connection in the group with the login of the group", async () => {
+  store.newConnectionInitialGroupId = "g";
+  store.newConnectionInitialProtocol = { id: "ssh", port: 22 };
+  render(ConnectionModal);
+  store.connectionModalOpen = true;
+  const source = await screen.findByLabelText<HTMLSelectElement>("Password Source");
+  expect(source.value).toBe("inherit");
+  expect(screen.getByPlaceholderText("deploy (from the group)")).toBeTruthy();
+});
