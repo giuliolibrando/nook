@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::sftp_browser::{
-    FileEntryDto, expand_tilde_local, join_posix_path, normalize_posix_path, parse_sftp_ls_output,
-    quote_sftp_arg,
+    FileEntryDto, check_local_name, expand_tilde_local, join_posix_path, normalize_posix_path,
+    parse_sftp_ls_output, quote_sftp_arg,
 };
 use crate::sftp_session::{Cancel, ScriptError, ScriptLine, SftpSession};
 use crate::vault::VaultState;
@@ -182,23 +182,26 @@ async fn walk_remote(
     Ok(tree)
 }
 
+/// Where a remote path goes in `dir`, when `root` is what the user selected.
+fn local_place(dir: &Path, root: &str, path: &str, windows: bool) -> Result<PathBuf, String> {
+    let parent = root.rsplit_once('/').map_or("", |(parent, _)| parent);
+    let inside = path.strip_prefix(parent).unwrap_or(path);
+    let mut place = dir.to_path_buf();
+    for name in inside.trim_start_matches('/').split('/') {
+        check_local_name(name, windows)?;
+        place.push(name);
+    }
+    Ok(place)
+}
+
 async fn plan_download(
     session: &SftpSession,
     vault: &VaultState,
     items: &[TransferItem],
     local_dir: &Path,
 ) -> Result<Plan, String> {
-    let mut plan = Plan {
-        conflicts: items
-            .iter()
-            .filter(|item| item.is_dir)
-            .map(|item| local_dir.join(base_name(&item.path)))
-            .filter(|dest| dest.exists())
-            .map(|dest| dest.display().to_string())
-            .collect(),
-        ..Plan::default()
-    };
-    let mut add = |source: String, dest: PathBuf, size: u64| {
+    let mut plan = Plan::default();
+    let add = |plan: &mut Plan, source: String, dest: PathBuf, size: u64| {
         if std::fs::symlink_metadata(&dest).is_ok() {
             plan.conflicts.push(dest.display().to_string());
         }
@@ -218,26 +221,26 @@ async fn plan_download(
     };
     for item in items {
         let source = normalize_posix_path(&item.path);
-        let dest = local_dir.join(base_name(&source));
+        let place = |path: &str| local_place(local_dir, &source, path, cfg!(windows));
+        let dest = place(&source)?;
         if !item.is_dir {
-            add(source, dest, item.size)?;
+            add(&mut plan, source, dest, item.size)?;
             continue;
         }
+        if dest.exists() {
+            plan.conflicts.push(dest.display().to_string());
+        }
         let tree = walk_remote(session, vault, vec![source.clone()]).await?;
-        let place = |path: &str| {
-            let inside = path.strip_prefix(&source).unwrap_or_default();
-            dest.join(inside.trim_start_matches('/'))
-        };
         for (folder, mode) in &tree.folders {
             plan.folders.push(NewFolder {
-                path: place(folder).display().to_string(),
+                path: place(folder)?.display().to_string(),
                 mode: mode.and_then(folder_mode),
             });
         }
         for entry in tree.others {
             if entry.permissions.starts_with('-') {
-                let dest = place(&entry.path);
-                add(entry.path, dest, entry.size)?;
+                let dest = place(&entry.path)?;
+                add(&mut plan, entry.path, dest, entry.size)?;
             } else {
                 plan.skipped += 1;
             }
@@ -907,6 +910,20 @@ mod tests {
             assert_eq!((last.files_done, last.bytes_done), (5, 17));
             assert_eq!(last.bytes_total, 17);
         }
+    }
+
+    #[test]
+    fn a_server_cannot_choose_where_a_download_goes() {
+        let place = |path: &str, windows| local_place(Path::new("/dl"), "/srv/dir", path, windows);
+        for windows in [false, true] {
+            assert_eq!(place("/srv/dir", windows), Ok("/dl/dir".into()));
+            let deep = place("/srv/dir/sub/file", windows);
+            assert_eq!(deep, Ok("/dl/dir/sub/file".into()));
+        }
+        for name in [r"..\..\evil.bat", r"C:\evil.bat", "sub/NUL"] {
+            assert!(place(&format!("/srv/dir/{name}"), true).is_err(), "{name}");
+        }
+        assert!(local_place(Path::new("/dl"), "/", "/", false).is_err());
     }
 
     #[tokio::test]

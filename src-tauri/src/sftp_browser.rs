@@ -4,6 +4,7 @@
 //! and `VaultState` (`SSH_ASKPASS`) over the system OpenSSH `sftp` client so it
 //! works uniformly on macOS, Linux, and Windows without extra native C libraries.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -205,7 +206,7 @@ pub(crate) fn open_local_path(path: &str) -> Result<(), String> {
     if !target.exists() {
         return Err(format!("Path does not exist: {}", target.display()));
     }
-    open_path_in_os(&target)
+    open_in_os(target.as_os_str())
 }
 
 /// Updates Unix permissions (octal mode, e.g. `644` or `0755`) on a local path.
@@ -248,20 +249,105 @@ pub(crate) fn parse_octal_mode(raw: &str) -> Result<(u32, String), String> {
     Ok((val, normalized))
 }
 
-fn open_path_in_os(target: &std::path::Path) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg(target).spawn();
+/// Opens a file, folder or web address with the application the system has for it.
+fn open_in_os(target: &OsStr) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        shell_execute(target)
+    }
 
-    #[cfg(target_os = "windows")]
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "start", ""])
-        .arg(target)
-        .spawn();
+    #[cfg(not(windows))]
+    {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(program)
+            .arg(target)
+            .spawn()
+            .map(drop)
+            .map_err(|e| format!("Failed to launch system application: {e}"))
+    }
+}
 
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let status = std::process::Command::new("xdg-open").arg(target).spawn();
+/// Not through `cmd /C start`, which runs what follows an `&` as a command.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "the system call has no safe wrapper; it only reads the strings, which outlive it"
+)]
+fn shell_execute(target: &OsStr) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    status.map_err(|e| format!("Failed to launch system application: {e}"))?;
+    // The form in which Rust returns resolved paths, which the shell does not take.
+    let target = target
+        .to_str()
+        .and_then(|t| t.strip_prefix(r"\\?\"))
+        .filter(|t| !t.starts_with("UNC"))
+        .map_or(target, OsStr::new);
+    let wide: Vec<u16> = target.encode_wide().chain(std::iter::once(0)).collect();
+    let null = std::ptr::null();
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            null,
+            wide.as_ptr(),
+            null,
+            null,
+            SW_SHOWNORMAL,
+        )
+    };
+    // Up to 32 is an error code, not a handle.
+    if result as usize > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Failed to launch system application (error {})",
+            result as usize
+        ))
+    }
+}
+
+/// Checks that a name the server chose can be the name of a local file, and nothing more.
+///
+/// Elsewhere it could lead out of the folder it is copied to, or name something that is not a
+/// file: on Windows, `\` separates folders and `C:`, `a:b` and `NUL` have a meaning of their own.
+pub(crate) fn check_local_name(name: &str, windows: bool) -> Result<(), String> {
+    let refused = |why: &str| Err(format!("{name:?} cannot be saved on this computer: {why}"));
+    if matches!(name, "" | "." | "..") || name.contains(['/', '\0']) {
+        return refused("it is not a file name");
+    }
+    if !windows {
+        return Ok(());
+    }
+    if let Some(c) = name
+        .chars()
+        .find(|c| c.is_control() || r#"\:*?"<>|"#.contains(*c))
+    {
+        return refused(&format!("Windows does not allow {c:?} in a name"));
+    }
+    if name.ends_with(['.', ' ']) {
+        return refused("Windows does not allow a dot or a blank at the end of a name");
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_uppercase();
+    let is_port = ["COM", "LPT"].iter().any(|port| {
+        stem.strip_prefix(port).is_some_and(|n| {
+            let mut digits = n.chars();
+            matches!(digits.next(), Some('0'..='9' | '¹' | '²' | '³')) && digits.next().is_none()
+        })
+    });
+    if is_port
+        || matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+    {
+        return refused("Windows reserves this name");
+    }
     Ok(())
 }
 
@@ -400,6 +486,7 @@ pub(crate) async fn open_remote_file(
         .rsplit('/')
         .find(|s| !s.is_empty())
         .ok_or_else(|| "Invalid remote file path".to_string())?;
+    check_local_name(file_name, cfg!(windows))?;
     let preview_dir = std::env::temp_dir().join(format!(
         "nook-sftp-open-{}-{}",
         std::process::id(),
@@ -414,7 +501,7 @@ pub(crate) async fn open_remote_file(
         quote_sftp_arg(&dest.display().to_string())?
     );
     session.run_batch(vault, &batch).await?;
-    open_path_in_os(&dest)?;
+    open_in_os(dest.as_os_str())?;
     Ok(dest.display().to_string())
 }
 
@@ -479,19 +566,7 @@ fn sweep_dead_sftp_previews_in(dir: &std::path::Path, alive: impl Fn(u32) -> boo
 pub(crate) fn open_external_url(raw_url: &str) -> Result<(), String> {
     let url = normalize_web_url(raw_url)?;
 
-    #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg(&url).spawn();
-
-    #[cfg(target_os = "windows")]
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "start", "", &url])
-        .spawn();
-
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let status = std::process::Command::new("xdg-open").arg(&url).spawn();
-
-    status.map_err(|e| format!("Failed to open browser: {e}"))?;
-    Ok(())
+    open_in_os(OsStr::new(&url))
 }
 
 /// Validates and normalizes a Web bookmark URL (only `http://` and `https://` are allowed).
@@ -979,6 +1054,44 @@ lrwxrwxrwx 1 ops ops 1 Dec 24 01:00 link  -> x\n";
     fn a_listed_name_cannot_lead_out_of_its_folder() {
         let line = "-rw-r--r-- 1 ops ops 1 Dec 24 01:00 ../../.profile";
         assert!(parse_sftp_ls_output(line, "/srv").is_empty());
+    }
+
+    #[test]
+    fn a_name_from_the_server_cannot_leave_the_folder_or_name_a_device() {
+        for name in ["", ".", "..", "../x", "/etc", "a\0"] {
+            for windows in [false, true] {
+                assert!(check_local_name(name, windows).is_err(), "{name:?}");
+            }
+        }
+        for name in [
+            r"..\..\evil.bat",
+            r"C:\evil.bat",
+            "C:evil.bat",
+            "file:stream",
+            "a\"b",
+            "a\nb",
+            ".. ",
+            "trail ",
+            "trail.",
+            "nul",
+            "NUL.txt",
+            "con .log",
+            "Com1",
+            "lpt9.x",
+        ] {
+            assert!(check_local_name(name, true).is_err(), "{name:?}");
+            assert!(check_local_name(name, false).is_ok(), "{name:?}");
+        }
+        for name in [
+            "a&calc.txt",
+            ".env",
+            "com10",
+            "console",
+            " lead",
+            "50% è 🚀",
+        ] {
+            assert!(check_local_name(name, true).is_ok(), "{name:?}");
+        }
     }
 
     #[test]
