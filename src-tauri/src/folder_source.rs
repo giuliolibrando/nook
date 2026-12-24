@@ -1,0 +1,457 @@
+//! What a dynamic folder lists: a Proxmox VE host or a script, as their wizards show and save
+//! it, and the parts that every kind of dynamic folder with a login shares.
+
+use std::path::PathBuf;
+
+use rustconn_core::config::{AppSettings, ConfigManager};
+use rustconn_core::dynamic_folder::descendant_group_ids;
+use rustconn_core::models::{
+    Connection, ConnectionGroup, Credentials, DynamicFolderConfig, PasswordSource, ProxmoxSource,
+    SshAuthMethod,
+};
+use rustconn_core::proxmox;
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::config_write::config_write_lock;
+use crate::inventory::{
+    InventorySnapshot, LaunchCommand, load_inventory_with_cm, resolve_ssh_target_launch,
+};
+use crate::vault::{VaultState, load_config};
+use crate::vault_move::{self, Edited};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SourceKind {
+    Proxmox,
+    Script,
+}
+
+/// A Proxmox VE or script folder as its wizard shows and saves it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct FolderDto {
+    pub(crate) id: Option<String>,
+    pub(crate) kind: SourceKind,
+    pub(crate) name: String,
+    pub(crate) icon: Option<String>,
+    pub(crate) parent_id: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) timeout_secs: u64,
+    // Proxmox VE
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) username: Option<String>,
+    /// `key`, `password` or `agent`
+    pub(crate) auth: String,
+    pub(crate) key_path: Option<String>,
+    pub(crate) jump_host_id: Option<String>,
+    pub(crate) ssh_through_host: bool,
+    pub(crate) serial_fallback: bool,
+    // Script
+    pub(crate) script: String,
+    pub(crate) working_directory: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct SavedFolderDto {
+    pub(crate) group_id: String,
+    pub(crate) inventory: InventorySnapshot,
+}
+
+/// What a test of the folder found.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct FolderProbeDto {
+    pub(crate) names: Vec<String>,
+    pub(crate) warnings: Vec<String>,
+}
+
+pub(crate) fn non_empty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn parse_id(raw: Option<&str>, what: &str) -> Result<Option<Uuid>, String> {
+    non_empty(raw)
+        .map(|raw| Uuid::parse_str(&raw))
+        .transpose()
+        .map_err(|e| format!("Invalid {what} ID: {e}"))
+}
+
+pub(crate) fn is_given(password: Option<&SecretString>) -> bool {
+    password.is_some_and(|p| !p.expose_secret().is_empty())
+}
+
+/// The login on the server that a dynamic folder asks, or `None` when it asks none.
+///
+/// It has the id of the folder, so that whatever takes a connection takes a folder as well.
+pub(crate) fn login(group: &ConnectionGroup) -> Option<Connection> {
+    crate::kubernetes::server_login(group).or_else(|| {
+        let source = group.dynamic_folder.as_ref()?.proxmox.as_ref()?;
+        let mut login = proxmox::folder_probe(source, group.id);
+        login.id = group.id;
+        login.name.clone_from(&group.name);
+        Some(login)
+    })
+}
+
+fn auth_of(group: &ConnectionGroup) -> &'static str {
+    match group.ssh_auth_method {
+        Some(SshAuthMethod::Password) => "password",
+        Some(SshAuthMethod::Agent) => "agent",
+        None if group.ssh_key_path.is_none()
+            && group.password_source == Some(PasswordSource::Vault) =>
+        {
+            "password"
+        }
+        _ => "key",
+    }
+}
+
+/// Changes how `group` logs in. What the wizard does not show, such as a password for `sudo`
+/// next to a key, stays unless the user picks another way to log in.
+fn apply_login(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), String> {
+    if group.dynamic_folder.is_none() || input.auth != auth_of(group) {
+        group.ssh_auth_method = Some(match input.auth.as_str() {
+            "password" => SshAuthMethod::Password,
+            "agent" => SshAuthMethod::Agent,
+            _ => SshAuthMethod::PublicKey,
+        });
+        group.password_source = (input.auth == "password").then_some(PasswordSource::Vault);
+    }
+    group.ssh_key_path = non_empty(input.key_path.as_deref())
+        .filter(|_| input.auth == "key")
+        .map(PathBuf::from);
+    group.ssh_jump_host_id = parse_id(input.jump_host_id.as_deref(), "jump host")?;
+    Ok(())
+}
+
+/// Changes `group` to what the wizard says.
+fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), String> {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err("Name cannot be empty".to_string());
+    }
+    let parent_id = parse_id(input.parent_id.as_deref(), "group")?;
+    let mut icon = non_empty(input.icon.as_deref());
+    let (mut script, mut working_directory, mut source) = (String::new(), None, None);
+    match input.kind {
+        SourceKind::Proxmox => {
+            let proxmox = ProxmoxSource {
+                host: input.host.trim().to_string(),
+                port: input.port.max(1),
+                username: non_empty(input.username.as_deref()).or_else(|| Some("root".to_string())),
+                ssh_through_host: input.ssh_through_host,
+                serial_fallback: input.serial_fallback,
+            };
+            proxmox.validate().map_err(|e| e.to_string())?;
+            apply_login(group, input)?;
+            icon = icon.or_else(|| Some("proxmox".to_string()));
+            source = Some(proxmox);
+        }
+        SourceKind::Script => {
+            script = non_empty(Some(&input.script))
+                .ok_or_else(|| "The command cannot be empty".to_string())?;
+            working_directory =
+                non_empty(input.working_directory.as_deref()).map(|dir| crate::expand_home(&dir));
+        }
+    }
+
+    group.name = name.to_string();
+    group.icon = icon;
+    group.parent_id = parent_id;
+    group.description = non_empty(input.description.as_deref());
+    let mut folder = group
+        .dynamic_folder
+        .take()
+        .unwrap_or_else(|| DynamicFolderConfig::new(String::new()));
+    folder.script = script;
+    folder.working_directory = working_directory;
+    folder.proxmox = source;
+    folder.timeout_secs = input.timeout_secs.clamp(1, 600);
+    folder.last_error = None;
+    group.dynamic_folder = Some(folder);
+    group.touch();
+    Ok(())
+}
+
+pub(crate) fn get_folder(cm: &ConfigManager, group_id: &str) -> Result<FolderDto, String> {
+    let groups = cm
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
+    let id = parse_id(Some(group_id), "group")?;
+    let group = groups
+        .iter()
+        .find(|g| Some(g.id) == id)
+        .ok_or_else(|| format!("Group not found: {group_id}"))?;
+    let folder = group
+        .dynamic_folder
+        .as_ref()
+        .filter(|f| f.kubernetes.is_none())
+        .ok_or_else(|| format!("\"{}\" is not a Proxmox VE or script folder", group.name))?;
+    let source = folder.proxmox.as_ref();
+    Ok(FolderDto {
+        id: Some(group.id.to_string()),
+        kind: if source.is_some() {
+            SourceKind::Proxmox
+        } else {
+            SourceKind::Script
+        },
+        name: group.name.clone(),
+        icon: group.icon.clone(),
+        parent_id: group.parent_id.map(|id| id.to_string()),
+        description: group.description.clone(),
+        timeout_secs: folder.timeout_secs,
+        host: source.map(|s| s.host.clone()).unwrap_or_default(),
+        port: source.map_or_else(ProxmoxSource::default_port, |s| s.port),
+        username: source.and_then(|s| s.username.clone()),
+        auth: auth_of(group).to_string(),
+        key_path: group.ssh_key_path.as_ref().map(|p| p.display().to_string()),
+        jump_host_id: group.ssh_jump_host_id.map(|id| id.to_string()),
+        ssh_through_host: source.is_none_or(|s| s.ssh_through_host),
+        serial_fallback: source.is_none_or(|s| s.serial_fallback),
+        script: folder.script.clone(),
+        working_directory: folder
+            .working_directory
+            .as_ref()
+            .map(|p| p.display().to_string()),
+    })
+}
+
+pub(crate) async fn save_folder(
+    vault: &VaultState,
+    cm: &ConfigManager,
+    input: FolderDto,
+    password: Option<SecretString>,
+) -> Result<Edited<SavedFolderDto>, String> {
+    let id = parse_id(input.id.as_deref(), "group")?;
+    save_source(vault, cm, id, password, |group| apply_folder(group, &input)).await
+}
+
+/// Creates or changes the dynamic folder `id` with `apply`. A password it needs goes to the
+/// vault as well: without it the folder could not be read.
+pub(crate) async fn save_source(
+    vault: &VaultState,
+    cm: &ConfigManager,
+    id: Option<Uuid>,
+    password: Option<SecretString>,
+    apply: impl Fn(&mut ConnectionGroup) -> Result<(), String> + Send + Sync,
+) -> Result<Edited<SavedFolderDto>, String> {
+    let deleted = || "This folder was deleted meanwhile".to_string();
+    let (_, mut groups, settings) = load_config(cm)?;
+    let mut group = match id {
+        Some(id) => groups
+            .iter()
+            .find(|g| g.id == id)
+            .cloned()
+            .ok_or_else(deleted)?,
+        None => ConnectionGroup::new(String::new()),
+    };
+    let had_password = group.password_source == Some(PasswordSource::Vault);
+    apply(&mut group)?;
+    let needs_password = group.password_source == Some(PasswordSource::Vault);
+    if needs_password && !had_password && !is_given(password.as_ref()) {
+        return Err("Enter the SSH password".to_string());
+    }
+    let group_id = group.id;
+    if group
+        .parent_id
+        .is_some_and(|p| p == group_id || descendant_group_ids(group_id, &groups).contains(&p))
+    {
+        return Err("A folder cannot be inside itself".to_string());
+    }
+
+    let (name, parent) = (group.name.clone(), group.parent_id);
+    let saved = vault_move::edit(
+        vault,
+        cm,
+        false,
+        |_, groups| {
+            if let Some(g) = groups.iter_mut().find(|g| g.id == group_id) {
+                g.name = name;
+                g.parent_id = parent;
+            }
+            Ok(())
+        },
+        || {
+            let _lock = config_write_lock();
+            let mut groups = cm
+                .load_groups()
+                .map_err(|e| format!("Failed to load groups: {e}"))?;
+            match groups.iter_mut().find(|g| g.id == group_id) {
+                // What changed meanwhile, such as the time of a refresh, stays.
+                Some(current) => apply(current)?,
+                None if id.is_some() => return Err(deleted()),
+                None => {
+                    let mut new = group.clone();
+                    new.expanded = true;
+                    groups.push(new);
+                }
+            }
+            cm.save_groups(&groups)
+                .map_err(|e| format!("Failed to save groups: {e}"))?;
+            Ok(())
+        },
+    )
+    .await?;
+    let mut warning = saved.vault_warning;
+
+    if needs_password && is_given(password.as_ref()) {
+        match groups.iter_mut().find(|g| g.id == group_id) {
+            Some(old) => *old = group.clone(),
+            None => groups.push(group.clone()),
+        }
+        if let Err(error) = store_password(vault, &group, &groups, &settings, password).await {
+            warning = Some(format!("The password could not be saved: {error}"));
+        }
+    }
+    Ok(Edited {
+        result: SavedFolderDto {
+            group_id: group_id.to_string(),
+            inventory: load_inventory_with_cm(cm)?,
+        },
+        vault_warning: warning,
+    })
+}
+
+async fn store_password(
+    vault: &VaultState,
+    group: &ConnectionGroup,
+    groups: &[ConnectionGroup],
+    settings: &AppSettings,
+    password: Option<SecretString>,
+) -> Result<(), String> {
+    use rustconn_core::secret as s;
+    let (store, _) = vault
+        .open_store(
+            s::resolve_group_secret_backend(Some(group.id), groups),
+            s::resolve_group_kdbx_path_override(Some(group.id), groups),
+            settings,
+        )
+        .await?;
+    let credentials = Credentials {
+        username: login(group).and_then(|l| l.username),
+        password,
+        domain: None,
+    };
+    store
+        .save_group(group, groups, &credentials)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Removes the password of a dynamic folder that is being deleted. Returns why it is still there.
+pub(crate) async fn forget_password(
+    vault: &VaultState,
+    group: &ConnectionGroup,
+    groups: &[ConnectionGroup],
+    settings: &AppSettings,
+) -> Option<String> {
+    use rustconn_core::secret as s;
+    if login(group).is_none() || group.password_source != Some(PasswordSource::Vault) {
+        return None;
+    }
+    let store = vault
+        .open_store(
+            s::resolve_group_secret_backend(Some(group.id), groups),
+            s::resolve_group_kdbx_path_override(Some(group.id), groups),
+            settings,
+        )
+        .await;
+    let removed = match store {
+        Ok((store, _)) => store
+            .remove_group(group, groups)
+            .await
+            .map_err(|e| e.to_string()),
+        Err(error) => Err(error),
+    };
+    removed.err().map(|e| {
+        format!(
+            "The SSH password of \"{}\" is still in the vault: {e}",
+            group.name
+        )
+    })
+}
+
+/// The configuration as it would be with a folder saved, and that folder.
+pub(crate) struct Preview {
+    pub(crate) connections: Vec<Connection>,
+    pub(crate) groups: Vec<ConnectionGroup>,
+    pub(crate) settings: AppSettings,
+    pub(crate) group: ConnectionGroup,
+}
+
+impl Preview {
+    pub(crate) fn new(
+        cm: &ConfigManager,
+        id: Option<Uuid>,
+        apply: impl FnOnce(&mut ConnectionGroup) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let (connections, mut groups, settings) = load_config(cm)?;
+        let position = groups.iter().position(|g| Some(g.id) == id);
+        let mut group = position.map_or_else(
+            || ConnectionGroup::new(String::new()),
+            |index| groups.remove(index),
+        );
+        apply(&mut group)?;
+        groups.push(group.clone());
+        Ok(Self {
+            connections,
+            groups,
+            settings,
+            group,
+        })
+    }
+
+    /// The `ssh` launch to check the host keys on the way to the server, if there is one.
+    pub(crate) fn host_key_launch(self) -> Result<Option<LaunchCommand>, String> {
+        login(&self.group)
+            .map(|login| {
+                resolve_ssh_target_launch(&login, &self.connections, self.groups, self.settings)
+            })
+            .transpose()
+    }
+}
+
+fn preview(cm: &ConfigManager, input: &FolderDto) -> Result<Preview, String> {
+    let mut input = input.clone();
+    if input.name.trim().is_empty() {
+        input.name = "New folder".to_string();
+    }
+    let id = parse_id(input.id.as_deref(), "group")?;
+    Preview::new(cm, id, |group| apply_folder(group, &input))
+}
+
+pub(crate) fn host_key_launch(
+    cm: &ConfigManager,
+    input: &FolderDto,
+) -> Result<Option<LaunchCommand>, String> {
+    preview(cm, input)?.host_key_launch()
+}
+
+/// Lists what a folder that may not be saved yet would hold.
+pub(crate) async fn probe_folder(
+    vault: &VaultState,
+    cm: &ConfigManager,
+    input: &FolderDto,
+    password: Option<SecretString>,
+) -> Result<FolderProbeDto, String> {
+    let p = preview(cm, input)?;
+    let folder = p.group.dynamic_folder.as_ref().ok_or("Nothing to test")?;
+    if let Some(dir) = folder.working_directory.as_ref().filter(|d| !d.is_dir()) {
+        return Err(format!("There is no directory {}", dir.display()));
+    }
+    let config = (&p.connections[..], &p.groups[..], &p.settings);
+    let password = password.filter(|p| is_given(Some(p)));
+    let found = Box::pin(crate::ops::discover_by_script_or_proxmox(
+        vault, folder, p.group.id, config, password,
+    ))
+    .await?;
+    Ok(FolderProbeDto {
+        names: found.entries.into_iter().map(|e| e.name).collect(),
+        warnings: found.warnings,
+    })
+}

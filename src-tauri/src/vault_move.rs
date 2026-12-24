@@ -455,7 +455,7 @@ pub(crate) async fn delete_group(
     .await?;
     if let Some(group) = groups.iter().find(|g| Some(g.id) == id)
         && let Some(warning) =
-            crate::kubernetes::forget_password(vault, group, &groups, &settings).await
+            crate::folder_source::forget_password(vault, group, &groups, &settings).await
     {
         let old = edited.vault_warning.into_iter();
         edited.vault_warning = Some(old.chain([warning]).collect::<Vec<_>>().join("\n"));

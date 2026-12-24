@@ -7,25 +7,23 @@ use std::time::{Duration, Instant};
 use rustconn_core::config::{AppSettings, ConfigManager};
 use rustconn_core::kubernetes as kube;
 use rustconn_core::models::{
-    Connection, ConnectionGroup, Credentials, DynamicFolderConfig, DynamicFolderResult,
-    KubernetesConfig, KubernetesSource, PasswordSource, ProtocolConfig, SshAuthMethod,
-    SshKeySource,
+    Connection, ConnectionGroup, DynamicFolderConfig, DynamicFolderResult, KubernetesConfig,
+    KubernetesSource, PasswordSource, ProtocolConfig, SshAuthMethod, SshKeySource,
 };
 use rustconn_core::monitoring::SshExecSession;
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::config_write::config_write_lock;
 use crate::conn_detail::{
     ConnectionDetailDto, blank_session, connection_to_detail, session_settings,
 };
-use crate::inventory::{
-    InventorySnapshot, LaunchCommand, load_inventory_with_cm, refuse_option_as_destination,
-    resolve_ssh_target_launch,
+use crate::folder_source::{
+    Preview, SavedFolderDto, is_given, login, non_empty, parse_id, save_source,
 };
+use crate::inventory::{LaunchCommand, refuse_option_as_destination};
 use crate::vault::{VaultState, load_config};
-use crate::vault_move::{self, Edited};
+use crate::vault_move::Edited;
 
 const DEFAULT_TIMEOUT_SECS: u64 = DynamicFolderConfig::default_timeout_secs();
 
@@ -61,12 +59,6 @@ pub(crate) struct ClusterDto {
     pub(crate) session: ConnectionDetailDto,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct SavedClusterDto {
-    pub(crate) group_id: String,
-    pub(crate) inventory: InventorySnapshot,
-}
-
 /// What a test of the cluster found.
 #[derive(Debug, Clone, Default, Serialize)]
 pub(crate) struct ClusterProbeDto {
@@ -83,13 +75,6 @@ pub(crate) struct ContainerDto {
     pub(crate) image: String,
     pub(crate) running: bool,
     pub(crate) state: String,
-}
-
-fn non_empty(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_string)
 }
 
 /// The cluster that `group` is the folder of.
@@ -155,7 +140,7 @@ fn log_in_to_server(
 /// The login on the server of a cluster, or `None` when `kubectl` runs on this computer.
 ///
 /// It has the id of the folder, so that whatever takes a connection takes a cluster as well.
-fn server_login(group: &ConnectionGroup) -> Option<Connection> {
+pub(crate) fn server_login(group: &ConnectionGroup) -> Option<Connection> {
     let source = source_of(group)?;
     source.host.as_ref()?;
     let mut login = Connection::new_ssh(group.name.clone(), String::new(), 22);
@@ -219,7 +204,7 @@ pub(crate) fn find_target(
             _ => connection.clone(),
         });
     }
-    groups.iter().find(|g| g.id == id).and_then(server_login)
+    groups.iter().find(|g| g.id == id).and_then(login)
 }
 
 /// Finds a program where a terminal does: an app started from the desktop has a short `PATH`.
@@ -468,13 +453,6 @@ pub(crate) async fn list_containers(
         .collect())
 }
 
-fn parse_id(raw: Option<&str>, what: &str) -> Result<Option<Uuid>, String> {
-    non_empty(raw)
-        .map(|raw| Uuid::parse_str(&raw))
-        .transpose()
-        .map_err(|e| format!("Invalid {what} ID: {e}"))
-}
-
 /// Changes `group` to what the wizard says.
 fn apply_cluster(group: &mut ConnectionGroup, input: &ClusterDto) -> Result<(), String> {
     let name = input.name.trim();
@@ -504,9 +482,6 @@ fn apply_cluster(group: &mut ConnectionGroup, input: &ClusterDto) -> Result<(), 
         return Err(format!("\"{}\" is not a valid variable name", bad.name));
     }
     let parent = parse_id(input.parent_id.as_deref(), "group")?;
-    if parent == Some(group.id) {
-        return Err("A cluster cannot be its own parent".to_string());
-    }
 
     group.name = name.to_string();
     group.icon = non_empty(input.icon.as_deref());
@@ -600,178 +575,26 @@ pub(crate) fn get_cluster(cm: &ConfigManager, group_id: &str) -> Result<ClusterD
     })
 }
 
-fn is_given(password: Option<&SecretString>) -> bool {
-    password.is_some_and(|p| !p.expose_secret().is_empty())
-}
-
-/// Creates or changes a cluster. Its password goes to the vault first: without it the cluster
-/// could not be opened.
 pub(crate) async fn save_cluster(
     vault: &VaultState,
     cm: &ConfigManager,
     input: ClusterDto,
     password: Option<SecretString>,
-) -> Result<Edited<SavedClusterDto>, String> {
-    let (_, mut groups, settings) = load_config(cm)?;
+) -> Result<Edited<SavedFolderDto>, String> {
     let id = parse_id(input.id.as_deref(), "group")?;
-    let mut group = match id {
-        Some(id) => groups
-            .iter()
-            .find(|g| g.id == id)
-            .cloned()
-            .ok_or_else(|| "This cluster was deleted meanwhile".to_string())?,
-        None => ConnectionGroup::new(String::new()),
-    };
-    let had_password = group.password_source == Some(PasswordSource::Vault);
-    apply_cluster(&mut group, &input)?;
-    let needs_password = group.password_source == Some(PasswordSource::Vault);
-    if needs_password && !had_password && !is_given(password.as_ref()) {
-        return Err("Enter the SSH password".to_string());
-    }
-
-    let group_id = group.id;
-    let (name, parent) = (group.name.clone(), group.parent_id);
-    let saved = vault_move::edit(
-        vault,
-        cm,
-        false,
-        |_, groups| {
-            if let Some(g) = groups.iter_mut().find(|g| g.id == group_id) {
-                g.name = name;
-                g.parent_id = parent;
-            }
-            Ok(())
-        },
-        || {
-            let _lock = config_write_lock();
-            let mut groups = cm
-                .load_groups()
-                .map_err(|e| format!("Failed to load groups: {e}"))?;
-            match groups.iter_mut().find(|g| g.id == group_id) {
-                // What changed meanwhile, such as the time of a refresh, stays.
-                Some(current) => apply_cluster(current, &input)?,
-                None if id.is_some() => {
-                    return Err("This cluster was deleted meanwhile".to_string());
-                }
-                None => {
-                    let mut new = group.clone();
-                    new.expanded = true;
-                    groups.push(new);
-                }
-            }
-            cm.save_groups(&groups)
-                .map_err(|e| format!("Failed to save groups: {e}"))?;
-            Ok(())
-        },
-    )
-    .await?;
-    let mut warning = saved.vault_warning;
-
-    if needs_password && is_given(password.as_ref()) {
-        match groups.iter_mut().find(|g| g.id == group_id) {
-            Some(old) => *old = group.clone(),
-            None => groups.push(group.clone()),
-        }
-        if let Err(error) = store_password(vault, &group, &groups, &settings, password).await {
-            warning = Some(format!("The password could not be saved: {error}"));
-        }
-    }
-    Ok(Edited {
-        result: SavedClusterDto {
-            group_id: group_id.to_string(),
-            inventory: load_inventory_with_cm(cm)?,
-        },
-        vault_warning: warning,
+    save_source(vault, cm, id, password, |group| {
+        apply_cluster(group, &input)
     })
+    .await
 }
 
-async fn store_password(
-    vault: &VaultState,
-    group: &ConnectionGroup,
-    groups: &[ConnectionGroup],
-    settings: &AppSettings,
-    password: Option<SecretString>,
-) -> Result<(), String> {
-    use rustconn_core::secret as s;
-    let (store, _) = vault
-        .open_store(
-            s::resolve_group_secret_backend(Some(group.id), groups),
-            s::resolve_group_kdbx_path_override(Some(group.id), groups),
-            settings,
-        )
-        .await?;
-    let credentials = Credentials {
-        username: source_of(group).and_then(|s| s.username.clone()),
-        password,
-        domain: None,
-    };
-    store
-        .save_group(group, groups, &credentials)
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
-/// Removes the password of a cluster that is being deleted. Returns why it is still there.
-pub(crate) async fn forget_password(
-    vault: &VaultState,
-    group: &ConnectionGroup,
-    groups: &[ConnectionGroup],
-    settings: &AppSettings,
-) -> Option<String> {
-    use rustconn_core::secret as s;
-    if source_of(group).is_none() || group.password_source != Some(PasswordSource::Vault) {
-        return None;
-    }
-    let store = vault
-        .open_store(
-            s::resolve_group_secret_backend(Some(group.id), groups),
-            s::resolve_group_kdbx_path_override(Some(group.id), groups),
-            settings,
-        )
-        .await;
-    let removed = match store {
-        Ok((store, _)) => store
-            .remove_group(group, groups)
-            .await
-            .map_err(|e| e.to_string()),
-        Err(error) => Err(error),
-    };
-    removed.err().map(|e| {
-        format!(
-            "The SSH password of \"{}\" is still in the vault: {e}",
-            group.name
-        )
-    })
-}
-
-/// The configuration as it would be with `input` saved, and its folder.
-fn preview(
-    cm: &ConfigManager,
-    input: &ClusterDto,
-) -> Result<
-    (
-        Vec<Connection>,
-        Vec<ConnectionGroup>,
-        AppSettings,
-        ConnectionGroup,
-    ),
-    String,
-> {
-    let (connections, mut groups, settings) = load_config(cm)?;
-    let id = parse_id(input.id.as_deref(), "group")?;
+fn preview(cm: &ConfigManager, input: &ClusterDto) -> Result<Preview, String> {
     let mut input = input.clone();
     if input.name.trim().is_empty() {
         input.name = "New cluster".to_string();
     }
-    let position = groups.iter().position(|g| Some(g.id) == id);
-    let mut group = position.map_or_else(
-        || ConnectionGroup::new(String::new()),
-        |index| groups.remove(index),
-    );
-    apply_cluster(&mut group, &input)?;
-    groups.push(group.clone());
-    Ok((connections, groups, settings, group))
+    let id = parse_id(input.id.as_deref(), "group")?;
+    Preview::new(cm, id, |group| apply_cluster(group, &input))
 }
 
 /// Tries a cluster that may not be saved yet.
@@ -782,10 +605,10 @@ pub(crate) async fn probe_cluster(
     password: Option<SecretString>,
     contexts_only: bool,
 ) -> Result<ClusterProbeDto, String> {
-    let (connections, groups, settings, group) = preview(cm, input)?;
+    let p = preview(cm, input)?;
     let password = password.filter(|p| is_given(Some(p)));
-    let config = (&connections[..], &groups[..], &settings);
-    let kubectl = Box::pin(Kubectl::open(vault, &group, config, password)).await?;
+    let config = (&p.connections[..], &p.groups[..], &p.settings);
+    let kubectl = Box::pin(Kubectl::open(vault, &p.group, config, password)).await?;
     let result = Box::pin(kubectl.probe(contexts_only)).await;
     kubectl.close().await;
     result
@@ -797,8 +620,5 @@ pub(crate) fn host_key_launch(
     cm: &ConfigManager,
     input: &ClusterDto,
 ) -> Result<Option<LaunchCommand>, String> {
-    let (connections, groups, settings, group) = preview(cm, input)?;
-    server_login(&group)
-        .map(|login| resolve_ssh_target_launch(&login, &connections, groups, settings))
-        .transpose()
+    preview(cm, input)?.host_key_launch()
 }

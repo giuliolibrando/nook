@@ -62,7 +62,7 @@
       onclick={() => {
         const gid = group.id;
         close();
-        store.openGroupModal("standard", gid);
+        store.openGroupModal(gid);
       }}
     >
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
@@ -85,7 +85,7 @@
           <path d="M13 8a5 5 0 1 1-1.35-3.42" />
           <path d="M13 2.8v2.6h-2.6" />
         </svg>
-        <span>{group.cluster ? "Refresh Cluster" : "Refresh Dynamic Folder"}</span>
+        <span>{group.cluster ? "Refresh Cluster" : group.is_proxmox ? "Refresh Proxmox VE" : "Refresh Dynamic Script"}</span>
       </button>
     {/if}
 
@@ -103,7 +103,15 @@
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
         <path d="m11 2.6 2.4 2.4-7.5 7.5-3.1.7.7-3.1L11 2.6Z" />
       </svg>
-      <span>{group.cluster ? "Edit Cluster…" : "Edit Group…"}</span>
+      <span>
+        {group.cluster
+          ? "Edit Cluster…"
+          : group.is_proxmox
+            ? "Edit Proxmox VE…"
+            : group.is_dynamic
+              ? "Edit Dynamic Script…"
+              : "Edit Group…"}
+      </span>
     </button>
 
     <button

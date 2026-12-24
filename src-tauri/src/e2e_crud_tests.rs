@@ -20,6 +20,8 @@ use crate::extras::{
     load_history_with_cm, load_settings_with_cm, load_snippets_with_cm, save_settings_with_cm,
     save_snippet_with_cm,
 };
+use crate::folder_source::save_folder;
+use crate::folder_source_tests::script_folder;
 use crate::importers::run_import_source_with_cm;
 use crate::inventory::{
     SaveConnectionInput, append_history_with_cm, connection_command_preview_with_cm,
@@ -28,9 +30,7 @@ use crate::inventory::{
     resolve_connection_launch_with_cm, resolve_connection_tool_launch_with_cm,
     save_connection_with_cm, toggle_connection_favorite_with_cm, update_group_with_cm,
 };
-use crate::ops::{
-    CreateDynamicGroupInput, create_dynamic_group_with_cm, refresh_dynamic_folder_with_cm,
-};
+use crate::ops::refresh_dynamic_folder_with_cm;
 use crate::settings_ext::{
     backup_settings_archive_with_cm, get_cloud_sync_status_with_cm, list_keybindings_with_cm,
     read_connection_session_logs_with_cm, reset_all_keybindings_with_cm,
@@ -775,27 +775,18 @@ fn run_import_source_merges_deduplicates_and_rejects_bad_inputs() {
 #[tokio::test]
 async fn refreshing_a_dynamic_folder_keeps_changes_made_meanwhile() {
     let tmp = TempConfigDir::new("dyn-race");
-    let input = |script: &str| CreateDynamicGroupInput {
-        name: "Slow".to_string(),
-        parent_id: None,
-        description: None,
-        source_kind: "script".to_string(),
-        proxmox_host: None,
-        proxmox_port: None,
-        proxmox_username: None,
-        proxmox_ssh_through_host: true,
-        proxmox_serial_fallback: true,
-        script: Some(format!("sleep 1; {script}")),
-        working_directory: None,
-    };
     let host = r#"echo '[{"name":"found","host":"192.0.2.1"}]'"#;
+    let vault = VaultState::new();
     let mut created = Vec::new();
     for script in [host, "exit 3"] {
-        created = create_dynamic_group_with_cm(&tmp.cm, input(script))
+        let input = script_folder("Slow", &format!("sleep 1; {script}"));
+        created = save_folder(&vault, &tmp.cm, input, None)
+            .await
             .expect("create")
+            .result
+            .inventory
             .groups;
     }
-    let vault = VaultState::new();
     let new_ssh = |name: &str| {
         rustconn_core::models::Connection::new_ssh(name.into(), "192.0.2.9".into(), 22)
     };
@@ -837,30 +828,22 @@ async fn dynamic_script_folder_full_lifecycle_refresh_prune_and_error_recording(
     )
     .expect("write initial hosts json");
 
-    let created = create_dynamic_group_with_cm(
+    let reader = if cfg!(windows) { "type" } else { "cat" };
+    let script = format!("{reader} \"{}\"", state_file.display());
+    let vault = VaultState::new();
+    let created = save_folder(
+        &vault,
         &tmp.cm,
-        CreateDynamicGroupInput {
-            name: "Fleet Script".to_string(),
-            parent_id: None,
-            description: Some("Dynamic test".to_string()),
-            source_kind: "script".to_string(),
-            proxmox_host: None,
-            proxmox_port: None,
-            proxmox_username: None,
-            proxmox_ssh_through_host: true,
-            proxmox_serial_fallback: true,
-            #[cfg(unix)]
-            script: Some(format!("cat '{}'", state_file.display())),
-            #[cfg(windows)]
-            script: Some(format!("type \"{}\"", state_file.display())),
-            working_directory: None,
-        },
+        script_folder("Fleet Script", &script),
+        None,
     )
-    .expect("create dynamic script group");
+    .await
+    .expect("create dynamic script group")
+    .result
+    .inventory;
     let group_id = created.groups[0].id.clone();
     assert!(created.groups[0].is_dynamic);
 
-    let vault = VaultState::new();
     let r1 = refresh_dynamic_folder_with_cm(&tmp.cm, &vault, &group_id)
         .await
         .expect("first refresh");

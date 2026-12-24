@@ -4,7 +4,7 @@ import type {
   ClusterDto,
   ClusterProbeDto,
   ContainerDto,
-  SavedClusterDto,
+  SavedFolderDto,
   BackupArchiveResultDto,
   RestoreArchiveResultDto,
   ClientsToolsDto,
@@ -13,11 +13,12 @@ import type {
   ConnectionSecretInfoDto,
   ConnectionToolKind,
   CopyPasswordResultDto,
-  CreateDynamicGroupInput,
   DesktopEvent,
   DesktopStartInput,
   DirListingDto,
   DynamicRefreshSummaryDto,
+  FolderDto,
+  FolderProbeDto,
   HistoryDto,
   HostOnlineCheckDto,
   ImportAppliedDto,
@@ -736,12 +737,6 @@ export async function stopMonitoring(sessionId: string): Promise<void> {
   return invoke<void>("stop_monitoring_cmd", { sessionId });
 }
 
-export async function createDynamicGroup(
-  input: CreateDynamicGroupInput,
-): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("create_dynamic_group_cmd", { input });
-}
-
 export async function refreshDynamicFolder(groupId: string): Promise<DynamicRefreshSummaryDto> {
   return invoke<DynamicRefreshSummaryDto>("refresh_dynamic_folder_cmd", { groupId });
 }
@@ -753,8 +748,8 @@ export async function getCluster(groupId: string): Promise<ClusterDto> {
 export async function saveCluster(
   input: ClusterDto,
   password: string | null,
-): Promise<SavedClusterDto> {
-  return invoke<SavedClusterDto>("save_cluster_cmd", { input, password });
+): Promise<SavedFolderDto> {
+  return invoke<SavedFolderDto>("save_cluster_cmd", { input, password });
 }
 
 /** Runs `kubectl` for a cluster that may not be saved yet. */
@@ -768,6 +763,54 @@ export async function probeCluster(
 
 export async function checkClusterHostKeys(input: ClusterDto): Promise<SshHostKeyCheckDto | null> {
   return invoke<SshHostKeyCheckDto | null>("check_cluster_host_keys_cmd", { input });
+}
+
+export async function getFolder(groupId: string): Promise<FolderDto> {
+  return invoke<FolderDto>("get_folder_cmd", { groupId });
+}
+
+export async function saveFolder(
+  input: FolderDto,
+  password: string | null,
+): Promise<SavedFolderDto> {
+  return invoke<SavedFolderDto>("save_folder_cmd", { input, password });
+}
+
+/** Lists what a folder that may not be saved yet would hold. */
+export async function probeFolder(
+  input: FolderDto,
+  password: string | null,
+): Promise<FolderProbeDto> {
+  return invoke<FolderProbeDto>("probe_folder_cmd", { input, password });
+}
+
+export async function checkFolderHostKeys(input: FolderDto): Promise<SshHostKeyCheckDto | null> {
+  return invoke<SshHostKeyCheckDto | null>("check_folder_host_keys_cmd", { input });
+}
+
+export function createEmptyFolder(
+  kind: FolderDto["kind"],
+  parentId: string | null = null,
+): FolderDto {
+  return {
+    id: null,
+    kind,
+    name: "",
+    icon: null,
+    parent_id: parentId,
+    description: null,
+    timeout_secs: 30,
+    host: "",
+    port: 22,
+    username: kind === "proxmox" ? "root" : null,
+    auth: "key",
+    key_path: null,
+    jump_host_id: null,
+    ssh_through_host: true,
+    serial_fallback: true,
+    script: "",
+    working_directory: null,
+  };
 }
 
 export async function listPodContainers(connectionId: string): Promise<ContainerDto[]> {

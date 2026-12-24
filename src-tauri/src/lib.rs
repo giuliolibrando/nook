@@ -22,6 +22,9 @@ mod e2e_extended_tests;
 #[cfg(test)]
 mod e2e_tests;
 mod extras;
+mod folder_source;
+#[cfg(test)]
+mod folder_source_tests;
 mod host_key;
 mod importers;
 mod inventory;
@@ -74,8 +77,7 @@ use inventory::{
 };
 use jump_proxy::{JumpHop, nested_proxy_command};
 use ops::{
-    CreateDynamicGroupInput, DynamicRefreshSummaryDto, MonitoringEventDto, MonitoringManager,
-    create_dynamic_group, refresh_dynamic_folder,
+    DynamicRefreshSummaryDto, MonitoringEventDto, MonitoringManager, refresh_dynamic_folder,
 };
 use pty::{
     LoginCheck, OwnLogFiles, PtyAttachSnapshot, PtyCommand, PtyLogConfig, PtyManager,
@@ -1560,12 +1562,6 @@ async fn stop_monitoring_cmd(
     Ok(())
 }
 
-/// Creates a Proxmox VE or custom script dynamic folder in `groups.toml`.
-#[tauri::command]
-fn create_dynamic_group_cmd(input: CreateDynamicGroupInput) -> Result<InventorySnapshot, String> {
-    create_dynamic_group(input)
-}
-
 /// Refreshes a Proxmox VE or script dynamic folder and updates its discovered hosts.
 #[tauri::command]
 async fn refresh_dynamic_folder_cmd(
@@ -1911,7 +1907,7 @@ async fn save_cluster_cmd(
     vault: State<'_, VaultState>,
     input: kubernetes::ClusterDto,
     password: Option<String>,
-) -> Result<Edited<kubernetes::SavedClusterDto>, String> {
+) -> Result<Edited<folder_source::SavedFolderDto>, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     let password = password.map(secrecy::SecretString::from);
     Box::pin(kubernetes::save_cluster(&vault, &cm, input, password)).await
@@ -1935,6 +1931,53 @@ async fn probe_cluster_cmd(
         contexts_only,
     ))
     .await
+}
+
+/// Checks the host keys on the way to the server of a folder that may not be saved yet.
+#[tauri::command]
+async fn check_folder_host_keys_cmd(
+    vault: State<'_, VaultState>,
+    pending: State<'_, PendingHostKeys>,
+    input: folder_source::FolderDto,
+) -> Result<Option<SshHostKeyCheckDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    match folder_source::host_key_launch(&cm, &input)? {
+        Some(launch) => check_launch_host_keys(&launch, &vault, &pending)
+            .await
+            .map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Reads a Proxmox VE or script folder for its wizard.
+#[tauri::command]
+fn get_folder_cmd(group_id: String) -> Result<folder_source::FolderDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    folder_source::get_folder(&cm, &group_id)
+}
+
+/// Creates or changes a Proxmox VE or script folder. `password` is the new SSH password, if any.
+#[tauri::command]
+async fn save_folder_cmd(
+    vault: State<'_, VaultState>,
+    input: folder_source::FolderDto,
+    password: Option<String>,
+) -> Result<Edited<folder_source::SavedFolderDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let password = password.map(secrecy::SecretString::from);
+    Box::pin(folder_source::save_folder(&vault, &cm, input, password)).await
+}
+
+/// Lists what a folder that may not be saved yet would hold.
+#[tauri::command]
+async fn probe_folder_cmd(
+    vault: State<'_, VaultState>,
+    input: folder_source::FolderDto,
+    password: Option<String>,
+) -> Result<folder_source::FolderProbeDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let password = password.map(secrecy::SecretString::from);
+    Box::pin(folder_source::probe_folder(&vault, &cm, &input, password)).await
 }
 
 /// Lists the containers of a pod.
@@ -2277,7 +2320,10 @@ pub fn run() {
             pick_directory_cmd,
             start_monitoring_cmd,
             stop_monitoring_cmd,
-            create_dynamic_group_cmd,
+            get_folder_cmd,
+            save_folder_cmd,
+            probe_folder_cmd,
+            check_folder_host_keys_cmd,
             refresh_dynamic_folder_cmd,
             get_cluster_cmd,
             save_cluster_cmd,

@@ -14,6 +14,7 @@
   import NewConnectionPickerModal from "./components/NewConnectionPickerModal.svelte";
   import ContainerPickerModal from "./components/ContainerPickerModal.svelte";
   import ConnectionModal from "./components/ConnectionModal.svelte";
+  import FolderModal from "./components/FolderModal.svelte";
   import GroupModal from "./components/GroupModal.svelte";
   import ImportModal from "./components/ImportModal.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
@@ -396,6 +397,7 @@
       store.newConnectionPickerOpen ||
       store.connectionModalOpen ||
       store.groupModalOpen ||
+      store.folderForm !== null ||
       store.importModalOpen ||
       store.commandPaletteOpen ||
       Boolean(store.connectionActionModal) ||
@@ -696,6 +698,7 @@
   <ConnectionModal />
   <ContainerPickerModal />
   <GroupModal />
+  <FolderModal />
   <ImportModal />
   <CommandPalette />
   <ConnectionContextMenu />

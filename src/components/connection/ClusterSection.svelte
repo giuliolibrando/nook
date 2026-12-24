@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { getSshAgentInfo } from "../../lib/api";
   import { store } from "../../lib/stores.svelte";
   import type { ClusterDto, ClusterProbeDto, ConnectionDetailDto } from "../../lib/types";
   import NumberStepper from "../settings/NumberStepper.svelte";
+  import SshLoginRows from "./SshLoginRows.svelte";
   import ToggleSwitch from "../settings/ToggleSwitch.svelte";
 
   interface Props {
@@ -34,7 +34,6 @@
     [900, "15 minutes"],
   ] as const;
 
-  let keyFiles = $state<string[]>([]);
   let namespacesOpen = $state(false);
   let typedNamespace = $state("");
   let actsAsOther = $state(false);
@@ -50,13 +49,6 @@
     [...new Set([...(probe?.namespaces ?? []), ...cluster.namespaces])].sort(),
   );
   const jumpHosts = $derived(store.connections.filter((c) => c.protocol === "ssh"));
-
-  $effect(() => {
-    if (part !== "server" || !cluster.remote || keyFiles.length > 0) return;
-    void getSshAgentInfo()
-      .then((info) => (keyFiles = info.available_keys.map((k) => k.path)))
-      .catch(() => {});
-  });
 
   function setRemote(remote: boolean): void {
     cluster.remote = remote;
@@ -167,60 +159,7 @@
     </div>
 
     {#if cluster.remote}
-      <div class="cm-row line">
-        <strong>Host</strong>
-        <input
-          type="text"
-          class="cm-input grow"
-          aria-label="Host"
-          placeholder="hostname or IP"
-          bind:value={cluster.host}
-        />
-        <strong class="inner">Port</strong>
-        <NumberStepper bind:value={cluster.port} min={1} max={65535} ariaLabel="SSH Port" />
-        <span class="hint">SSH Port</span>
-      </div>
-      <div class="cm-row line">
-        <strong>Username</strong>
-        <input
-          type="text"
-          class="cm-input grow"
-          aria-label="Username"
-          placeholder="username"
-          value={cluster.username ?? ""}
-          oninput={(e) => (cluster.username = e.currentTarget.value)}
-        />
-        <select class="cm-select auth" aria-label="SSH login with" bind:value={cluster.auth}>
-          <option value="key">SSH Key</option>
-          <option value="password">Password</option>
-          <option value="agent">SSH Agent</option>
-        </select>
-        {#if cluster.auth === "key"}
-          <input
-            type="text"
-            class="cm-input cred"
-            aria-label="SSH key file"
-            placeholder="default keys"
-            list="cluster-key-files"
-            value={cluster.key_path ?? ""}
-            oninput={(e) => (cluster.key_path = e.currentTarget.value)}
-          />
-          <datalist id="cluster-key-files">
-            {#each keyFiles as path (path)}
-              <option value={path}></option>
-            {/each}
-          </datalist>
-        {:else if cluster.auth === "password"}
-          <input
-            type="password"
-            class="cm-input cred"
-            aria-label="SSH password"
-            autocomplete="off"
-            placeholder={cluster.id ? "unchanged" : "password"}
-            bind:value={password}
-          />
-        {/if}
-      </div>
+      <SshLoginRows bind:login={cluster} bind:password keepsPassword={Boolean(cluster.id)} />
     {:else}
       <div class="cm-row">
         <div class="cm-meta"><strong>Kubeconfig Path</strong></div>
@@ -535,44 +474,6 @@
   .segmented button.on {
     background: var(--bg-active-row);
     color: var(--text-primary);
-  }
-
-  .line {
-    justify-content: flex-start;
-    gap: 10px;
-  }
-
-  .line strong {
-    width: 84px;
-    flex-shrink: 0;
-    font-size: 12.8px;
-    font-weight: 500;
-    color: var(--text-primary);
-  }
-
-  .line strong.inner {
-    width: auto;
-    margin-left: 6px;
-  }
-
-  .grow {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-
-  .line .cm-select.auth {
-    min-width: 0;
-    width: 112px;
-  }
-
-  .cred {
-    width: 176px;
-  }
-
-  .hint {
-    font-size: 11.5px;
-    color: var(--text-muted);
-    white-space: nowrap;
   }
 
   .top {

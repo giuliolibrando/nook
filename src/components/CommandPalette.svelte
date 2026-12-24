@@ -47,7 +47,7 @@
         label: "New Group",
         detail: "Create a folder to organize connections",
         badge: "Action",
-        run: () => (store.groupModalOpen = true),
+        run: () => store.openGroupModal(),
       },
       {
         id: "cmd-qc",

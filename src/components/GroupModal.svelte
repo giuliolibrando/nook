@@ -3,18 +3,11 @@
   import { store } from "../lib/stores.svelte";
   import IconPicker from "./connection/IconPicker.svelte";
 
-  let kind = $state<"standard" | "proxmox" | "script">("standard");
   let name = $state("");
   let icon = $state("");
   let iconPickerOpen = $state(false);
   let parentId = $state("");
   let description = $state("");
-  let pveHost = $state("");
-  let pvePort = $state(22);
-  let pveUser = $state("root");
-  let pveSshThrough = $state(true);
-  let pveSerialFallback = $state(true);
-  let scriptBody = $state("");
   let busy = $state(false);
   let inputEl = $state<HTMLInputElement | null>(null);
 
@@ -37,25 +30,17 @@
     if (store.groupModalOpen) {
       const editing = store.editingGroup;
       if (editing) {
-        kind = "standard";
         name = editing.name;
         icon = editing.icon ?? "";
         parentId = editing.parent_id ?? "";
         description = editing.description ?? "";
       } else {
-        kind = store.groupModalInitialKind;
         name = "";
         icon = "";
         parentId = store.groupModalInitialParentId ?? "";
         description = "";
       }
       iconPickerOpen = false;
-      pveHost = "";
-      pvePort = 22;
-      pveUser = "root";
-      pveSshThrough = true;
-      pveSerialFallback = true;
-      scriptBody = "";
       requestAnimationFrame(() => inputEl?.focus());
     }
   });
@@ -73,27 +58,13 @@
         description.trim() || null,
         icon.trim() || null,
       );
-    } else if (kind === "standard") {
+    } else {
       await store.addGroup(
         name,
         parentId || null,
         description.trim() || null,
         icon.trim() || null,
       );
-    } else {
-      await store.addDynamicGroup({
-        name: name.trim(),
-        parent_id: parentId || null,
-        description: description.trim() || null,
-        source_kind: kind,
-        proxmox_host: kind === "proxmox" ? pveHost.trim() || null : null,
-        proxmox_port: kind === "proxmox" ? Number(pvePort) || 22 : null,
-        proxmox_username: kind === "proxmox" ? pveUser.trim() || "root" : null,
-        proxmox_ssh_through_host: pveSshThrough,
-        proxmox_serial_fallback: pveSerialFallback,
-        script: kind === "script" ? scriptBody.trim() || null : null,
-        working_directory: null,
-      });
     }
     busy = false;
   }
@@ -119,30 +90,12 @@
         </button>
       </div>
 
-      {#if !isEdit}
-        <div class="kind-switch">
-          {#each [
-            { id: "standard", label: "Standard" },
-            { id: "proxmox", label: "Proxmox VE" },
-            { id: "script", label: "Dynamic Script" },
-          ] as const as opt (opt.id)}
-            <button
-              type="button"
-              class={["kind-btn", kind === opt.id && "active"]}
-              onclick={() => (kind = opt.id)}
-            >
-              {opt.label}
-            </button>
-          {/each}
-        </div>
-      {/if}
-
       <label class="field">
         <span>Group name</span>
         <input
           bind:this={inputEl}
           type="text"
-          placeholder={kind === "proxmox" ? "Proxmox Homelab" : "Production"}
+          placeholder="Production"
           bind:value={name}
           required
         />
@@ -201,45 +154,6 @@
           {/if}
         </div>
       </div>
-
-      {#if !isEdit && kind === "proxmox"}
-        <div class="grid-host">
-          <label class="field">
-            <span>Proxmox VE Node Host</span>
-            <input type="text" placeholder="192.168.1.10" bind:value={pveHost} required />
-          </label>
-          <label class="field">
-            <span>SSH Port</span>
-            <input type="number" min="1" max="65535" bind:value={pvePort} />
-          </label>
-        </div>
-
-        <label class="field">
-          <span>SSH Username (needs pct/qm/pvesh access)</span>
-          <input type="text" placeholder="root" bind:value={pveUser} />
-        </label>
-
-        <div class="check-row">
-          <label class="check">
-            <input type="checkbox" bind:checked={pveSshThrough} />
-            <span>Jump through PVE host</span>
-          </label>
-          <label class="check">
-            <input type="checkbox" bind:checked={pveSerialFallback} />
-            <span>Serial console fallback</span>
-          </label>
-        </div>
-      {:else if !isEdit && kind === "script"}
-        <label class="field">
-          <span>Discovery Command (outputs JSON array)</span>
-          <input
-            type="text"
-            placeholder="python3 ~/scripts/inventory.py"
-            bind:value={scriptBody}
-            required
-          />
-        </label>
-      {/if}
 
       <label class="field">
         <span>Parent group</span>
@@ -346,52 +260,6 @@
   .field input:focus,
   .field select:focus {
     border-color: var(--accent-blue);
-  }
-
-  .kind-switch {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 5px;
-  }
-
-  .kind-btn {
-    height: 30px;
-    border-radius: 6px;
-    background: var(--bg-app);
-    border: 1px solid var(--border-subtle);
-    color: var(--text-secondary);
-    font-size: 11.5px;
-    font-weight: 500;
-  }
-
-  .kind-btn.active {
-    background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
-    border-color: var(--accent-blue);
-    color: var(--text-primary);
-  }
-
-  .grid-host {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 92px;
-    gap: 8px;
-  }
-
-  .check-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-  }
-
-  .check {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--text-secondary);
-  }
-
-  .check input {
-    accent-color: var(--accent-blue);
   }
 
   .modal-footer {

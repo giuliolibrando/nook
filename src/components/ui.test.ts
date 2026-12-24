@@ -208,9 +208,9 @@ describe("Svelte 5 Component UI Tests", () => {
 
     expect(screen.getByText("New Connection")).toBeTruthy();
     expect(screen.getByText("SECURE SHELL")).toBeTruthy();
-    expect(screen.getByText("REMOTE DESKTOP")).toBeTruthy();
+    expect(screen.getByText("REMOTE DESKTOP & WEB")).toBeTruthy();
     expect(screen.getByText("TERMINAL & SHELL")).toBeTruthy();
-    expect(screen.getByText("INFRASTRUCTURE & OTHER")).toBeTruthy();
+    expect(screen.getByText("INFRASTRUCTURE")).toBeTruthy();
 
     const filterInput = screen.getByPlaceholderText("Filter protocols...");
     await fireEvent.input(filterInput, { target: { value: "kubernetes" } });
@@ -328,14 +328,14 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(store.importModalOpen).toBe(false);
   });
 
-  it("GroupModal switches between Create (Standard/Proxmox/Script) and Edit modes cleanly", async () => {
+  it("GroupModal creates and edits plain groups only", async () => {
     store.groups = [sampleGroup("g-parent", "Root Folder")];
-    store.groupModalInitialKind = "proxmox";
-    store.groupModalOpen = true;
+    store.openGroupModal();
     render(GroupModal);
 
-    expect(screen.getByRole("button", { name: "Proxmox VE" })).toBeTruthy();
-    expect(screen.getByText("Proxmox VE Node Host")).toBeTruthy();
+    expect(screen.getByText("New Group")).toBeTruthy();
+    expect(screen.queryByText("Proxmox VE")).toBeNull();
+    expect(screen.queryByText("Dynamic Script")).toBeNull();
 
     cleanup();
     store.editingGroup = sampleGroup("g-edit", "Homelab");
@@ -365,7 +365,7 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(store.contextMenu).toBeNull();
   });
 
-  it("GroupContextMenu shows Refresh Dynamic Folder for dynamic groups and opens Sub-Group modal", async () => {
+  it("GroupContextMenu shows Refresh Proxmox VE for its folder and opens Sub-Group modal", async () => {
     const dynGroup: GroupDto = {
       ...sampleGroup("g-pve", "Proxmox Casa"),
       is_dynamic: true,
@@ -374,7 +374,7 @@ describe("Svelte 5 Component UI Tests", () => {
     store.groupContextMenu = { x: 80, y: 80, group: dynGroup };
     render(GroupContextMenu);
 
-    expect(screen.getByText("Refresh Dynamic Folder")).toBeTruthy();
+    expect(screen.getByText("Refresh Proxmox VE")).toBeTruthy();
     await fireEvent.click(screen.getByText("New Sub-Group…"));
 
     expect(store.groupContextMenu).toBeNull();

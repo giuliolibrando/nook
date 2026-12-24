@@ -80,6 +80,7 @@
       store.selectedConnectionId &&
       !store.connectionModalOpen &&
       !store.groupModalOpen &&
+      !store.folderForm &&
       !store.quickConnectOpen &&
       !store.commandPaletteOpen &&
       !store.settingsOpen
@@ -438,7 +439,7 @@
             class="footer-btn"
             title="New Group"
             aria-label="New Group"
-            onclick={() => store.openGroupModal("standard")}
+            onclick={() => store.openGroupModal()}
           >
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
               <path d="M2 4.5A1.2 1.2 0 0 1 3.2 3.3h3l1.3 1.3h5.3A1.2 1.2 0 0 1 14 5.8v5.9a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.7V4.5Z" />

@@ -8,6 +8,8 @@ export interface GroupDto {
   description: string | null;
   is_dynamic: boolean;
   is_proxmox: boolean;
+  /** Whether the login of a dynamic folder has its password in the vault. */
+  uses_vault?: boolean;
   /** Set for a Kubernetes cluster. */
   cluster?: ClusterSummaryDto | null;
   dynamic_last_error: string | null;
@@ -58,7 +60,35 @@ export interface ClusterProbeDto {
   error: string | null;
 }
 
-export interface SavedClusterDto {
+/** A Proxmox VE or script folder in its wizard. */
+export interface FolderDto {
+  id: string | null;
+  kind: "proxmox" | "script";
+  name: string;
+  icon: string | null;
+  parent_id: string | null;
+  description: string | null;
+  timeout_secs: number;
+  host: string;
+  port: number;
+  username: string | null;
+  auth: "key" | "password" | "agent";
+  key_path: string | null;
+  jump_host_id: string | null;
+  /** Whether a VM without an address of its own is reached through the Proxmox host. */
+  ssh_through_host: boolean;
+  /** Whether a VM without SSH opens its serial console. */
+  serial_fallback: boolean;
+  script: string;
+  working_directory: string | null;
+}
+
+export interface FolderProbeDto {
+  names: string[];
+  warnings: string[];
+}
+
+export interface SavedFolderDto {
   group_id: string;
   inventory: InventorySnapshot;
   vault_warning?: string | null;
@@ -727,20 +757,6 @@ export type MonitoringEventDto =
     }
   | { type: "error"; message: string }
   | { type: "stopped" };
-
-export interface CreateDynamicGroupInput {
-  name: string;
-  parent_id: string | null;
-  description: string | null;
-  source_kind: "proxmox" | "script";
-  proxmox_host: string | null;
-  proxmox_port: number | null;
-  proxmox_username: string | null;
-  proxmox_ssh_through_host: boolean;
-  proxmox_serial_fallback: boolean;
-  script: string | null;
-  working_directory: string | null;
-}
 
 export interface DynamicRefreshSummaryDto {
   group_name: string;

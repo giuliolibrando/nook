@@ -26,6 +26,10 @@ use crate::vault::{parse_password_source, password_source_to_str};
 
 /// Lightweight group DTO sent to the frontend tree.
 #[derive(Debug, Clone, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says one thing about the group to the sidebar"
+)]
 pub(crate) struct GroupDto {
     pub(crate) id: String,
     pub(crate) name: String,
@@ -36,6 +40,8 @@ pub(crate) struct GroupDto {
     pub(crate) description: Option<String>,
     pub(crate) is_dynamic: bool,
     pub(crate) is_proxmox: bool,
+    /// Whether the login of a dynamic folder has its password in the vault.
+    pub(crate) uses_vault: bool,
     /// Set for a Kubernetes cluster.
     pub(crate) cluster: Option<ClusterSummaryDto>,
     pub(crate) dynamic_last_error: Option<String>,
@@ -306,6 +312,7 @@ pub(crate) fn load_inventory_with_cm(
             icon: g.icon,
             description: g.description,
             is_dynamic: g.dynamic_folder.is_some(),
+            uses_vault: g.password_source == Some(PasswordSource::Vault),
             is_proxmox: g
                 .dynamic_folder
                 .as_ref()

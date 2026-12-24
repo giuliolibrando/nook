@@ -13,7 +13,6 @@ import {
   closePty,
   copyConnectionPasswordNative,
   copyTextNative,
-  createDynamicGroup,
   createGroup,
   deleteConnection,
   deleteGroup,
@@ -40,6 +39,11 @@ import {
   moveConnection,
   openExternalUrl,
   refreshDynamicFolder,
+  checkFolderHostKeys,
+  createEmptyFolder,
+  getFolder,
+  probeFolder,
+  saveFolder,
   renameConnection,
   resetAllSettings,
   runImportSource,
@@ -79,7 +83,8 @@ import type {
   ConnectionDetailDto,
   ConnectionDto,
   ConnectionToolKind,
-  CreateDynamicGroupInput,
+  FolderDto,
+  FolderProbeDto,
   CustomLayoutNode,
   DesktopTabConfig,
   GroupDto,
@@ -239,7 +244,6 @@ class NookStore {
   commandPaletteOpen = $state(false);
   importModalOpen = $state(false);
   groupModalOpen = $state(false);
-  groupModalInitialKind = $state<"standard" | "proxmox" | "script">("standard");
   groupModalInitialParentId = $state<string | null>(null);
   editingGroup = $state<GroupDto | null>(null);
   workspaces = $state<WorkspaceDto[]>(loadStoredWorkspaces());
@@ -550,20 +554,36 @@ class NookStore {
     read.failures = error === null ? 0 : isFinal ? Number.MAX_SAFE_INTEGER : read.failures + 1;
   }
 
-  /** Asks for what the server of a cluster needs before `kubectl` runs there. */
-  private async prepareCluster(cluster: GroupDto, actionLabel: string): Promise<boolean> {
-    if (!cluster.cluster?.is_remote) return true;
-    for (const id of await jumpHostConnectionIds(cluster.id)) {
+  /** Asks for what the server of a dynamic folder needs before Nook logs in there. */
+  private async prepareServer(folder: GroupDto, actionLabel: string): Promise<boolean> {
+    if (!(folder.cluster ? folder.cluster.is_remote : folder.is_proxmox)) return true;
+    for (const id of await jumpHostConnectionIds(folder.id)) {
       const hop = this.connections.find((c) => c.id === id);
       if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
     }
+    const usesVault = folder.cluster ? folder.cluster.uses_vault : folder.uses_vault;
     const login = {
-      id: cluster.id,
-      name: cluster.name,
-      password_source: cluster.cluster.uses_vault ? "inherit" : "prompt",
+      id: folder.id,
+      name: folder.name,
+      password_source: usesVault ? "inherit" : "prompt",
     };
     if (!(await this.ensureConnectionVaultUnlocked(login, actionLabel))) return false;
-    return this.ensureHostKeysTrusted(() => checkConnectionHostKeys(cluster.id));
+    return this.ensureHostKeysTrusted(() => checkConnectionHostKeys(folder.id));
+  }
+
+  /** The same for a server that is not saved yet. */
+  private async trustServer(
+    jumpHostId: string | null,
+    check: () => Promise<SshHostKeyCheckDto | null>,
+    actionLabel: string,
+  ): Promise<boolean> {
+    const hop = this.connections.find((c) => c.id === jumpHostId);
+    if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
+    return this.ensureHostKeysTrusted(async () => {
+      const found = await check();
+      if (!found) throw new Error("Enter a host first");
+      return found;
+    });
   }
 
   /** Tries a cluster in the wizard. Returns null when the user stopped it. */
@@ -573,14 +593,8 @@ class NookStore {
     contextsOnly: boolean,
   ): Promise<ClusterProbeDto | null> {
     if (input.remote) {
-      const hop = this.connections.find((c) => c.id === input.jump_host_id);
-      if (hop && !(await this.ensureConnectionVaultUnlocked(hop, "test the cluster"))) return null;
-      const trusted = await this.ensureHostKeysTrusted(async () => {
-        const check = await checkClusterHostKeys(input);
-        if (!check) throw new Error("Enter a host first");
-        return check;
-      });
-      if (!trusted) return null;
+      const check = () => checkClusterHostKeys(input);
+      if (!(await this.trustServer(input.jump_host_id, check, "test the cluster"))) return null;
     }
     return probeCluster(input, password, contextsOnly);
   }
@@ -652,7 +666,7 @@ class NookStore {
       error: null,
     };
     try {
-      if (!(await this.prepareCluster(cluster, `connect to "${conn.name}"`))) {
+      if (!(await this.prepareServer(cluster, `connect to "${conn.name}"`))) {
         if (isCurrent()) this.resolveContainerPrompt(null);
         return await answer;
       }
@@ -1168,28 +1182,13 @@ class NookStore {
     }
   }
 
-  async addDynamicGroup(input: CreateDynamicGroupInput): Promise<boolean> {
-    try {
-      const snap = await createDynamicGroup(input);
-      this.applyInventory(snap);
-      this.groupModalOpen = false;
-      this.showToast(
-        `${input.source_kind === "proxmox" ? "Proxmox VE" : "Dynamic"} folder "${input.name.trim()}" created`,
-      );
-      return true;
-    } catch (err) {
-      this.showToast(err instanceof Error ? err.message : String(err), "error");
-      return false;
-    }
-  }
-
-  /** `quiet`: nobody asked for it, so it opens and says nothing. */
   async refreshDynamicFolderById(groupId: string, quiet = false): Promise<void> {
     if (this.refreshingGroups[groupId]) return;
-    const cluster = this.groups.find((g) => g.id === groupId && g.cluster);
+    const folder = this.groups.find((g) => g.id === groupId);
+    const cluster = folder?.cluster;
     this.refreshingGroups = { ...this.refreshingGroups, [groupId]: true };
     try {
-      if (cluster && !quiet && !(await this.prepareCluster(cluster, `refresh "${cluster.name}"`))) {
+      if (folder && !quiet && !(await this.prepareServer(folder, `refresh "${folder.name}"`))) {
         return;
       }
       const summary = await refreshDynamicFolder(groupId);
@@ -1506,14 +1505,50 @@ class NookStore {
     this.connectionModalOpen = true;
   }
 
-  openGroupModal(
-    kind: "standard" | "proxmox" | "script" = "standard",
-    parentId: string | null = null,
-  ): void {
+  openGroupModal(parentId: string | null = null): void {
     this.editingGroup = null;
-    this.groupModalInitialKind = kind;
     this.groupModalInitialParentId = parentId;
     this.groupModalOpen = true;
+  }
+
+  /** The Proxmox VE or script folder that is open in its wizard. */
+  folderForm = $state<FolderDto | null>(null);
+
+  openFolderForm(kind: FolderDto["kind"]): void {
+    this.folderForm = createEmptyFolder(kind, this.newConnectionInitialGroupId);
+  }
+
+  async openEditFolderForm(groupId: string): Promise<void> {
+    try {
+      this.folderForm = await getFolder(groupId);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  /** Tries a folder in its wizard. Returns null when the user stopped it. */
+  async probeFolder(input: FolderDto, password: string | null): Promise<FolderProbeDto | null> {
+    if (input.kind === "proxmox") {
+      const check = () => checkFolderHostKeys(input);
+      if (!(await this.trustServer(input.jump_host_id, check, `test "${input.host}"`))) return null;
+    }
+    return probeFolder(input, password);
+  }
+
+  async persistFolder(input: FolderDto, password: string | null): Promise<boolean> {
+    try {
+      const saved = await saveFolder(input, password);
+      this.applyInventory(saved.inventory);
+      this.folderForm = null;
+      this.showEdited(`${input.id ? "Updated" : "Added"} "${input.name}"`, saved);
+      if (this.expandedGroups[saved.group_id]) {
+        void this.refreshDynamicFolderById(saved.group_id);
+      }
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
   }
 
   openEditGroupModal(group: GroupDto): void {
@@ -1521,8 +1556,11 @@ class NookStore {
       this.openEditClusterModal(group.id);
       return;
     }
+    if (group.is_dynamic) {
+      void this.openEditFolderForm(group.id);
+      return;
+    }
     this.editingGroup = group;
-    this.groupModalInitialKind = "standard";
     this.groupModalInitialParentId = group.parent_id;
     this.groupModalOpen = true;
   }
@@ -2731,7 +2769,7 @@ class NookStore {
     const usesSsh = ["ssh", "sftp", "mosh"].includes(conn.protocol);
     try {
       const cluster = this.clusterOfPod(conn);
-      if (cluster) return await this.prepareCluster(cluster, actionLabel);
+      if (cluster) return await this.prepareServer(cluster, actionLabel);
       for (const id of usesSsh ? await jumpHostConnectionIds(conn.id) : []) {
         const hop = this.connections.find((c) => c.id === id);
         if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;

@@ -47,8 +47,8 @@
     },
     {
       id: "remote-desktop",
-      title: "REMOTE DESKTOP",
-      cols: 2,
+      title: "REMOTE DESKTOP & WEB",
+      cols: 3,
       items: [
         {
           id: "rdp",
@@ -63,6 +63,13 @@
           subtitle: "Screen sharing",
           defaultPort: 5900,
           keywords: "vnc screen sharing rfb remote desktop",
+        },
+        {
+          id: "web",
+          label: "Web",
+          subtitle: "Browser URL",
+          defaultPort: 443,
+          keywords: "web browser url http https bookmark ui dashboard",
         },
       ],
     },
@@ -103,7 +110,7 @@
     },
     {
       id: "infrastructure",
-      title: "INFRASTRUCTURE & OTHER",
+      title: "INFRASTRUCTURE",
       cols: 4,
       items: [
         {
@@ -121,18 +128,18 @@
           keywords: "zero trust aws ssm gcloud azure tailscale cloudflare teleport boundary hoop",
         },
         {
-          id: "web",
-          label: "Web",
-          subtitle: "Browser URL",
-          defaultPort: 443,
-          keywords: "web browser url http https bookmark ui dashboard",
-        },
-        {
           id: "proxmox",
           label: "Proxmox VE",
           subtitle: "VMs and containers",
           defaultPort: 22,
           keywords: "proxmox pve vm lxc container hypervisor dynamic folder",
+        },
+        {
+          id: "script",
+          label: "Dynamic Script",
+          subtitle: "From a command",
+          defaultPort: 0,
+          keywords: "dynamic script folder inventory json command discovery ansible",
         },
       ],
     },
@@ -180,8 +187,8 @@
 
   function chooseCard(card: ProtocolCard): void {
     close();
-    if (card.id === "proxmox") {
-      store.openGroupModal("proxmox");
+    if (card.id === "proxmox" || card.id === "script") {
+      store.openFolderForm(card.id);
       return;
     }
     store.openConnectionFormWithProtocol(card.id, card.defaultPort);
@@ -345,6 +352,11 @@
                         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
                           <circle cx="9" cy="9" r="6.2" />
                           <path d="M2.8 9h12.4M9 2.8a9 9 0 0 1 0 12.4M9 2.8a9 9 0 0 0 0 12.4" />
+                        </svg>
+                      {:else if card.id === "script"}
+                        <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M4.2 2.8h6.6l3 3v9.4H4.2V2.8Z" />
+                          <path d="M7.6 8 6 9.8l1.6 1.8M10.4 8l1.6 1.8-1.6 1.8" />
                         </svg>
                       {:else}
                         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5">

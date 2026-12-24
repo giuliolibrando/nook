@@ -4,7 +4,6 @@
 //! RouterOS) and `rustconn_core::dynamic_folder` + `rustconn_core::proxmox`.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
@@ -14,15 +13,13 @@ use rustconn_core::dynamic_folder::{
     self, descendant_group_ids, empty_dynamic_subgroup_ids, keep_user_credentials,
     plan_dynamic_refresh, settle_standalone, stable_subgroup_id, subgroup_icon_update,
 };
-use rustconn_core::models::{
-    Connection, ConnectionGroup, DynamicFolderConfig, ProtocolType, ProxmoxSource,
-};
+use rustconn_core::models::{Connection, ConnectionGroup, DynamicFolderConfig, ProtocolType};
 use rustconn_core::monitoring::{
     CollectorHandle, ExecTarget, JumpProxy, MetricsEvent, MonitoringSettings, RemoteOsType,
     SshExecSession, start_collector,
 };
 use rustconn_core::proxmox;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::ipc::Channel;
 use uuid::Uuid;
 
@@ -325,29 +322,6 @@ const fn os_type_label(os: RemoteOsType) -> &'static str {
     }
 }
 
-/// Input payload to create a Proxmox VE or custom script dynamic folder.
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct CreateDynamicGroupInput {
-    pub(crate) name: String,
-    pub(crate) parent_id: Option<String>,
-    pub(crate) description: Option<String>,
-    /// `"proxmox"` or `"script"`
-    pub(crate) source_kind: String,
-    pub(crate) proxmox_host: Option<String>,
-    pub(crate) proxmox_port: Option<u16>,
-    pub(crate) proxmox_username: Option<String>,
-    #[serde(default = "default_true")]
-    pub(crate) proxmox_ssh_through_host: bool,
-    #[serde(default = "default_true")]
-    pub(crate) proxmox_serial_fallback: bool,
-    pub(crate) script: Option<String>,
-    pub(crate) working_directory: Option<String>,
-}
-
-const fn default_true() -> bool {
-    true
-}
-
 /// Result of refreshing a dynamic folder (Proxmox VE or custom script).
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct DynamicRefreshSummaryDto {
@@ -357,12 +331,6 @@ pub(crate) struct DynamicRefreshSummaryDto {
     pub(crate) duration_ms: u64,
     pub(crate) warnings: Vec<String>,
     pub(crate) inventory: InventorySnapshot,
-}
-
-fn non_empty_trimmed(value: Option<String>) -> Option<String> {
-    value
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
 }
 
 /// An `ssh` for commands on the host of `conn`, logging in like its terminal does. `password`
@@ -414,93 +382,6 @@ pub(crate) async fn background_ssh(
     ))
 }
 
-/// Creates a new Proxmox VE or script-backed dynamic group in `groups.toml`.
-pub(crate) fn create_dynamic_group(
-    input: CreateDynamicGroupInput,
-) -> Result<InventorySnapshot, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    create_dynamic_group_with_cm(&cm, input)
-}
-
-pub(crate) fn create_dynamic_group_with_cm(
-    cm: &ConfigManager,
-    input: CreateDynamicGroupInput,
-) -> Result<InventorySnapshot, String> {
-    let clean_name = input.name.trim().to_string();
-    if clean_name.is_empty() {
-        return Err("Group name cannot be empty".to_string());
-    }
-
-    let parent_uuid = match non_empty_trimmed(input.parent_id) {
-        Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid parent ID: {e}"))?),
-        None => None,
-    };
-
-    let dynamic_cfg = match input.source_kind.trim().to_ascii_lowercase().as_str() {
-        "proxmox" => {
-            let host = non_empty_trimmed(input.proxmox_host)
-                .ok_or_else(|| "Proxmox VE host cannot be empty".to_string())?;
-            let port = input.proxmox_port.unwrap_or(22).max(1);
-            let username =
-                non_empty_trimmed(input.proxmox_username).or_else(|| Some("root".to_string()));
-            let source = ProxmoxSource {
-                host,
-                port,
-                username,
-                ssh_through_host: input.proxmox_ssh_through_host,
-                serial_fallback: input.proxmox_serial_fallback,
-            };
-            DynamicFolderConfig {
-                script: String::new(),
-                working_directory: None,
-                refresh_interval_secs: None,
-                timeout_secs: DynamicFolderConfig::default_timeout_secs(),
-                last_refreshed_at: None,
-                last_error: None,
-                proxmox: Some(source),
-                kubernetes: None,
-                standalone_connections: Vec::new(),
-            }
-        }
-        "script" => {
-            let script = non_empty_trimmed(input.script)
-                .ok_or_else(|| "Dynamic folder script cannot be empty".to_string())?;
-            DynamicFolderConfig {
-                script,
-                working_directory: non_empty_trimmed(input.working_directory).map(PathBuf::from),
-                refresh_interval_secs: None,
-                timeout_secs: DynamicFolderConfig::default_timeout_secs(),
-                last_refreshed_at: None,
-                last_error: None,
-                proxmox: None,
-                kubernetes: None,
-                standalone_connections: Vec::new(),
-            }
-        }
-        other => return Err(format!("Unsupported dynamic folder source: {other}")),
-    };
-
-    let _lock = config_write_lock();
-    let mut groups = cm
-        .load_groups()
-        .map_err(|e| format!("Failed to load groups: {e}"))?;
-
-    let mut group = ConnectionGroup::new(clean_name);
-    group.parent_id = parent_uuid;
-    group.expanded = true;
-    group.description = non_empty_trimmed(input.description);
-    if dynamic_cfg.proxmox.is_some() {
-        group.icon = Some("proxmox".to_string());
-    }
-    group.dynamic_folder = Some(dynamic_cfg);
-    groups.push(group);
-
-    cm.save_groups(&groups)
-        .map_err(|e| format!("Failed to save groups: {e}"))?;
-
-    load_inventory_with_cm(cm)
-}
-
 /// Refreshes a Proxmox VE or script-backed dynamic folder and persists updated hosts/subgroups.
 pub(crate) async fn refresh_dynamic_folder(
     vault: &VaultState,
@@ -541,8 +422,14 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
         let config = (&connections[..], &groups[..], &settings);
         crate::kubernetes::discover(vault, group, config).await
     } else {
-        discover_by_script_or_proxmox(vault, &cfg, base_id, (&connections, &groups, &settings))
-            .await
+        discover_by_script_or_proxmox(
+            vault,
+            &cfg,
+            base_id,
+            (&connections, &groups, &settings),
+            None,
+        )
+        .await
     };
 
     let result = match exec_result {
@@ -568,16 +455,20 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
     })
 }
 
-async fn discover_by_script_or_proxmox(
+pub(crate) async fn discover_by_script_or_proxmox(
     vault: &VaultState,
     cfg: &DynamicFolderConfig,
     base_id: Uuid,
     (connections, groups, settings): (&[Connection], &[ConnectionGroup], &AppSettings),
+    password: Option<secrecy::SecretString>,
 ) -> Result<rustconn_core::models::DynamicFolderResult, String> {
     let mut login = if let Some(ref source) = cfg.proxmox {
         let probe = proxmox::folder_probe(source, base_id);
         let mut l = proxmox::folder_login(&probe, groups, connections, &settings.network);
-        if let Ok(Some(creds)) = vault.resolve_for_connection(&probe, groups, settings).await {
+        l.password = password;
+        if l.password.is_none()
+            && let Ok(Some(creds)) = vault.resolve_for_connection(&probe, groups, settings).await
+        {
             l.password = creds.password;
         }
         l

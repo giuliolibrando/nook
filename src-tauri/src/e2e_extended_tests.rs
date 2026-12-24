@@ -1086,9 +1086,9 @@ async fn live_docker_proxmox_ops_full_refresh_and_persist() {
     use rustconn_core::config::ConfigManager;
     use tokio::process::Command;
 
-    use crate::ops::{
-        CreateDynamicGroupInput, create_dynamic_group_with_cm, refresh_dynamic_folder_with_cm,
-    };
+    use crate::folder_source::{FolderDto, save_folder};
+    use crate::folder_source_tests::proxmox_folder;
+    use crate::ops::refresh_dynamic_folder_with_cm;
     use crate::vault::VaultState;
 
     let _ = Command::new("ssh-keygen")
@@ -1124,32 +1124,18 @@ async fn live_docker_proxmox_ops_full_refresh_and_persist() {
         String::from_utf8_lossy(&seed.stderr)
     );
 
-    let created = create_dynamic_group_with_cm(
-        &cm,
-        CreateDynamicGroupInput {
-            name: "Proxmox Live Ops".to_string(),
-            parent_id: None,
-            description: Some("Live fakepve test".to_string()),
-            source_kind: "proxmox".to_string(),
-            proxmox_host: Some("127.0.0.1".to_string()),
-            proxmox_port: Some(22223),
-            proxmox_username: Some("root".to_string()),
-            proxmox_ssh_through_host: true,
-            proxmox_serial_fallback: true,
-            script: None,
-            working_directory: None,
-        },
-    )
-    .expect("create proxmox dynamic group");
-    let group_id = created.groups[0].id.clone();
-
-    // Attach the test SSH key to the group so `proxmox::folder_login` inherits it
-    let mut persisted_groups = cm.load_groups().expect("load groups");
-    persisted_groups[0].ssh_key_path = Some(PathBuf::from("/tmp/nook_e2e_pve_key"));
-    cm.save_groups(&persisted_groups)
-        .expect("save group ssh_key_path");
-
     let vault = VaultState::new();
+    let input = FolderDto {
+        port: 22223,
+        key_path: Some("/tmp/nook_e2e_pve_key".to_string()),
+        ..proxmox_folder("127.0.0.1")
+    };
+    let group_id = save_folder(&vault, &cm, input, None)
+        .await
+        .expect("create proxmox dynamic group")
+        .result
+        .group_id;
+
     let summary = refresh_dynamic_folder_with_cm(&cm, &vault, &group_id)
         .await
         .expect("refresh live Proxmox folder");
