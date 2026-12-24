@@ -269,7 +269,9 @@
         break;
       }
       case "display_control_unavailable": {
-        displayControlReady = false;
+        // A server that ignored one size still has the channel open. Without it, a change made
+        // while this tab was hidden would be the last one ever asked for.
+        displayControlReady = ev.layout_ignored;
         if (ev.width > 0 && ev.height > 0) {
           scheduleResizeReconnect(ev.width, ev.height);
         }

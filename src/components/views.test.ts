@@ -56,6 +56,7 @@ const mockedApi = vi.hoisted(() => ({
   ),
   closeDesktopSession: vi.fn().mockResolvedValue(undefined),
   desktopRefresh: vi.fn().mockResolvedValue(undefined),
+  desktopResize: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../lib/api", async (importOriginal) => {
@@ -142,6 +143,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     sftpChmodRemote: mockedApi.sftpChmodRemote,
     startDesktopSession: mockedApi.startDesktopSession,
     desktopRefresh: mockedApi.desktopRefresh,
+    desktopResize: mockedApi.desktopResize,
   };
 });
 
@@ -317,6 +319,47 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     };
     expect(secondCallInput.width).toBe(1440);
     expect(secondCallInput.height).toBe(900);
+  });
+
+  it("asks for the right size again when the tab was hidden during a resize the server ignored", async () => {
+    const tab: AppTab = {
+      id: "desk-tab-2",
+      kind: "desktop",
+      title: "xrdp",
+      protocol: "rdp",
+      status: "connecting",
+      desktopConfig: {
+        connectionId: null,
+        protocol: "rdp",
+        host: "10.0.1.51",
+        port: 3389,
+        username: "ops",
+        domain: null,
+        ignoreCertificate: true,
+        nlaEnabled: true,
+        viewOnly: false,
+        scaleToFit: true,
+      },
+    };
+    store.tabs = [...store.tabs, tab];
+    mockedApi.startDesktopSession.mockClear();
+    mockedApi.desktopResize.mockClear();
+    const view = render(RemoteDesktopView, { props: { tab, visible: true, focused: true } });
+    await fireEvent.click(screen.getByRole("button", { name: /Connect/i }));
+    await vi.waitFor(() => expect(mockedApi.startDesktopSession).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 10));
+    const onEvent = mockedApi.startDesktopSession.mock.calls[0][2] as (ev: unknown) => void;
+    onEvent({ type: "connected", width: 800, height: 600, protocol: "rdp" });
+    onEvent({ type: "display_control_ready" });
+    await vi.waitFor(() => expect(mockedApi.desktopResize).toHaveBeenCalledTimes(1));
+
+    await view.rerender({ visible: false });
+    onEvent({ type: "display_control_unavailable", width: 1280, height: 720, layout_ignored: true });
+    await new Promise((r) => setTimeout(r, 450));
+    expect(mockedApi.startDesktopSession).toHaveBeenCalledTimes(1);
+
+    await view.rerender({ visible: true });
+    await vi.waitFor(() => expect(mockedApi.desktopResize).toHaveBeenCalledTimes(2));
   });
 
   it("ConnAutomationSection edits Pre-Connect and Post-Disconnect hooks", async () => {
