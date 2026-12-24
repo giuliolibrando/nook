@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use rustconn_core::ssh_tunnel::{
-    askpass_disabled_proxy_prefix, askpass_proxy_prefix, shell_single_quote, shell_word,
+    askpass_disabled_proxy_prefix, askpass_proxy_prefix, jump_host_pw_env_name, shell_single_quote,
+    shell_word,
 };
 
 /// One jump host of a chain, with only the credentials that belong to it.
@@ -60,6 +61,16 @@ pub(crate) fn nested_proxy_command(
         || askpass_disabled_proxy_prefix(total),
         |script| askpass_proxy_prefix(script, offset, total),
     );
+    // The prefix clears the password files of the other hops. This `ssh` starts the deeper ones,
+    // so it has to pass theirs on: only their own helper reads them.
+    for (index, _) in deeper
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.askpass.is_some())
+    {
+        let cleared = format!("{}=", jump_host_pw_env_name(offset + 1 + index));
+        parts.retain(|part| *part != cleared);
+    }
     parts.extend(["ssh", "-W", "%h:%p"].map(String::from));
     // The askpass helper would answer the question about an unknown key with the password. The
     // key was already shown to the user, see `host_key`.
@@ -120,5 +131,21 @@ mod tests {
         assert!(near.contains("-W %h:%p"));
         assert!(middle.contains("-W %%h:%%p"));
         assert!(far.contains("-W %%%%h:%%%%p"));
+    }
+    #[test]
+    fn the_password_file_of_a_deeper_hop_is_passed_on() {
+        let hop = |spec: &str, askpass: Option<&str>| JumpHop {
+            spec: spec.to_string(),
+            identity: None,
+            askpass: askpass.map(Into::into),
+        };
+        for near in [None, Some("/ask-0")] {
+            let hops = [hop("near", near), hop("far", Some("/ask-1"))];
+            let command = nested_proxy_command(&hops, 0, 2, true);
+            let (outer, inner) = command.split_once("ProxyCommand=").expect("nested");
+            assert!(!command.contains("_RC_JH_PW_FILE_1="), "{command}");
+            assert!(outer.contains("_RC_TGT_PW_FILE=") && inner.contains("_RC_TGT_PW_FILE="));
+            assert!(inner.contains("_RC_JH_PW_FILE= "), "{command}");
+        }
     }
 }

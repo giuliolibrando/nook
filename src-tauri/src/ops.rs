@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use rustconn_core::config::{AppSettings, ConfigManager};
-use rustconn_core::connection::resolve_proxy_jump_value;
 use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
 use rustconn_core::dynamic_folder::{
     self, descendant_group_ids, empty_dynamic_subgroup_ids, keep_user_credentials,
@@ -19,15 +18,17 @@ use rustconn_core::models::{
     Connection, ConnectionGroup, DynamicFolderConfig, ProtocolType, ProxmoxSource,
 };
 use rustconn_core::monitoring::{
-    CollectorHandle, MetricsEvent, MonitoringSettings, RemoteOsType, ssh_exec_factory,
-    start_collector,
+    CollectorHandle, ExecTarget, JumpProxy, MetricsEvent, MonitoringSettings, RemoteOsType,
+    SshExecSession, start_collector,
 };
 use rustconn_core::proxmox;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use uuid::Uuid;
 
-use crate::inventory::{InventorySnapshot, load_inventory_with_cm};
+use crate::JumpHops;
+use crate::inventory::{InventorySnapshot, build_jump_launch_context, load_inventory_with_cm};
+use crate::jump_proxy::nested_proxy_command;
 use crate::vault::VaultState;
 
 /// Structured monitoring updates streamed to the terminal's bottom bar.
@@ -64,9 +65,34 @@ pub(crate) enum MonitoringEventDto {
     Stopped,
 }
 
+/// The collector of one terminal session and the `ssh` connection it polls through.
+struct Monitor {
+    collector: CollectorHandle,
+    ssh: SshExecSession,
+}
+
+impl Monitor {
+    async fn stop(&self) {
+        // First, so that the end of the running command does not count as an error.
+        self.collector.stop().await;
+        self.ssh.close().await;
+    }
+}
+
+/// The route through `jump`, or `None` without jump hosts.
+///
+/// The polls run in the background, so no hop may ask anything or accept a new key.
+fn monitoring_proxy(jump: JumpHops) -> Option<JumpProxy> {
+    let JumpHops { hops, passwords } = jump;
+    (!hops.is_empty()).then(|| JumpProxy {
+        command: nested_proxy_command(&hops, 0, hops.len(), true),
+        passwords,
+    })
+}
+
 /// Manages active SSH remote host metrics collectors keyed by terminal session ID.
 pub(crate) struct MonitoringManager {
-    collectors: Arc<Mutex<HashMap<String, CollectorHandle>>>,
+    monitors: Arc<Mutex<HashMap<String, Arc<Monitor>>>>,
 }
 
 impl Default for MonitoringManager {
@@ -80,7 +106,7 @@ impl MonitoringManager {
     #[must_use]
     pub(crate) fn new() -> Self {
         Self {
-            collectors: Arc::new(Mutex::new(HashMap::new())),
+            monitors: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -129,7 +155,8 @@ impl MonitoringManager {
             .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
         let identity_file =
             resolve_ssh_key_path(&conn, &groups).map(|p| p.to_string_lossy().into_owned());
-        let jump_host = resolve_proxy_jump_value(&conn, &connections, &groups, &settings.network);
+        let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network);
+        let jump = crate::resolve_jump_hops(jump.as_ref(), &groups, &settings, vault).await?;
         let agent_socket = resolve_ssh_agent_socket(&conn, &groups);
         let password = vault_creds.and_then(|c| c.password);
 
@@ -144,37 +171,45 @@ impl MonitoringManager {
             ..MonitoringSettings::default()
         };
 
-        let exec = ssh_exec_factory(
-            conn.host.clone(),
-            conn.port,
+        let target = ExecTarget {
+            host: conn.host.clone(),
+            port: conn.port,
             username,
             identity_file,
-            password,
-            jump_host,
+            jump_host: None,
             agent_socket,
-        );
+        };
+        let ssh = SshExecSession::new(target, password, monitoring_proxy(jump));
 
-        let (handle, mut rx) = start_collector(mon_settings, exec);
+        let exec = {
+            let ssh = ssh.clone();
+            move |command| {
+                let ssh = ssh.clone();
+                async move { ssh.exec(command).await }
+            }
+        };
+        let (collector, mut rx) = start_collector(mon_settings, exec);
+        let monitor = Arc::new(Monitor { collector, ssh });
 
-        {
-            let mut guard = self
-                .collectors
-                .lock()
-                .map_err(|_| "Monitoring registry lock poisoned".to_string())?;
-            guard.insert(session_id.clone(), handle);
-        }
+        self.monitors
+            .lock()
+            .map_err(|_| "Monitoring registry lock poisoned".to_string())?
+            .insert(session_id.clone(), Arc::clone(&monitor));
 
-        let collectors_ref = Arc::clone(&self.collectors);
-        let sid_task = session_id;
+        let monitors = Arc::clone(&self.monitors);
         tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {
                 if on_event.send(metrics_event_to_dto(ev)).is_err() {
                     break;
                 }
             }
-            if let Ok(mut guard) = collectors_ref.lock() {
-                guard.remove(&sid_task);
+            if let Ok(mut guard) = monitors.lock()
+                // Not the one that has replaced it since.
+                && guard.get(&session_id).is_some_and(|m| Arc::ptr_eq(m, &monitor))
+            {
+                guard.remove(&session_id);
             }
+            monitor.stop().await;
         });
 
         Ok(())
@@ -182,27 +217,29 @@ impl MonitoringManager {
 
     /// Stops an active host metrics collector for `session_id`.
     pub(crate) async fn stop(&self, session_id: &str) {
-        let handle = self
-            .collectors
+        let monitor = self
+            .monitors
             .lock()
             .ok()
             .and_then(|mut guard| guard.remove(session_id));
-        if let Some(h) = handle {
-            h.stop().await;
+        if let Some(monitor) = monitor {
+            monitor.stop().await;
         }
     }
 
-    /// Stops every active host metrics collector (and its ControlMaster SSH process) on app exit.
+    /// Stops every active host metrics collector, with its `ssh` processes, on app exit.
     pub(crate) async fn stop_all(&self) {
-        let handles: Vec<CollectorHandle> = {
-            let Ok(mut guard) = self.collectors.lock() else {
+        let monitors: Vec<Arc<Monitor>> = {
+            let Ok(mut guard) = self.monitors.lock() else {
                 return;
             };
-            guard.drain().map(|(_, h)| h).collect()
+            guard.drain().map(|(_, m)| m).collect()
         };
-        for h in handles {
-            h.stop().await;
+        let mut stopping = tokio::task::JoinSet::new();
+        for monitor in monitors {
+            stopping.spawn(async move { monitor.stop().await });
         }
+        while stopping.join_next().await.is_some() {}
     }
 }
 
@@ -546,4 +583,58 @@ fn resolve_effective_username(
         current = group.parent_id;
     }
     None
+}
+
+#[cfg(test)]
+mod monitoring_tests {
+    use rustconn_core::config::AppSettings;
+    use rustconn_core::models::{Connection, ProtocolConfig, SshConfig};
+
+    use super::monitoring_proxy;
+    use crate::inventory::build_jump_launch_context;
+    use crate::vault::VaultState;
+
+    fn server(host: &str, jump: Option<&Connection>) -> Connection {
+        let ssh = SshConfig {
+            key_path: Some(format!("/keys/{host}").into()),
+            jump_host_id: jump.map(|j| j.id),
+            ..SshConfig::default()
+        };
+        Connection::new(host.into(), host.into(), 22, ProtocolConfig::Ssh(ssh))
+    }
+
+    #[tokio::test]
+    async fn monitoring_goes_through_every_jump_host_with_its_own_key() {
+        let first = server("first", None);
+        let second = server("second", Some(&first));
+        let target = server("target", Some(&second));
+        let connections = [first, second, target.clone()];
+        let settings = AppSettings::default();
+
+        let jump = build_jump_launch_context(&target, &connections, &[], &settings.network);
+        let hops = crate::resolve_jump_hops(jump.as_ref(), &[], &settings, &VaultState::new())
+            .await
+            .expect("hops");
+        let command = monitoring_proxy(hops).expect("a proxy").command;
+
+        // The command that reaches the target runs on `second`, and is itself reached through
+        // `first`. The `%` tokens of the inner one are for the next `ssh`.
+        let (outer, inner) = command.split_once("ProxyCommand=").expect("nested");
+        assert!(outer.contains("-W %h:%p") && outer.contains("-i /keys/second"));
+        assert!(inner.contains("-W %%h:%%p") && inner.contains("-i /keys/first"));
+        assert!(inner.ends_with("first' second"), "{inner}");
+        // Nothing can be asked, or accepted, in the background.
+        for part in [outer, inner] {
+            assert!(part.contains("StrictHostKeyChecking=yes") && part.contains("BatchMode=yes"));
+        }
+    }
+
+    #[tokio::test]
+    async fn monitoring_without_jump_hosts_has_no_proxy() {
+        let settings = AppSettings::default();
+        let hops = crate::resolve_jump_hops(None, &[], &settings, &VaultState::new())
+            .await
+            .expect("no hops");
+        assert!(monitoring_proxy(hops).is_none());
+    }
 }

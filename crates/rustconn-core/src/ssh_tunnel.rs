@@ -1798,6 +1798,16 @@ pub fn build_nested_proxy_command_with_askpass(
     )
 }
 
+/// The `ProxyCommand` option that carries `inner`, for an `ssh` that is itself in a `ProxyCommand`.
+///
+/// The `ssh` that runs the outer command expands the `%` tokens of the whole value, `inner`
+/// included, so those of `inner` are escaped. Otherwise every hop would forward to the target
+/// instead of the next hop.
+pub(crate) fn nested_proxy_option(inner: &str) -> String {
+    let inner = inner.replace('%', "%%");
+    format!("ProxyCommand={}", shell_single_quote(&inner))
+}
+
 fn build_nested_proxy_command_inner(
     hops: &[&str],
     identity_file: Option<&str>,
@@ -1859,7 +1869,7 @@ fn build_nested_proxy_command_inner(
             (hop_scope.0 + 1, hop_scope.1),
         );
         parts.push("-o".to_string());
-        parts.push(format!("ProxyCommand={}", shell_single_quote(&inner)));
+        parts.push(nested_proxy_option(&inner));
     }
 
     append_proxy_command_destination(&mut parts, hops[0]);
@@ -2306,7 +2316,7 @@ mod tests {
         assert_eq!(
             cmd,
             "ssh -W %h:%p -o StrictHostKeyChecking=yes \
-             -o ProxyCommand='ssh -W %h:%p -o StrictHostKeyChecking=yes far' near"
+             -o ProxyCommand='ssh -W %%h:%%p -o StrictHostKeyChecking=yes far' near"
         );
         assert!(!cmd.contains("accept-new"));
     }
@@ -2334,7 +2344,10 @@ mod tests {
         // it is reached THROUGH `hops[1]` via the nested, single-quoted
         // ProxyCommand. Reversing this would break double-jump chains (#191).
         let cmd = build_nested_proxy_command(&["near", "far"], None, None, HopHostKeys::UserConfig);
-        assert_eq!(cmd, "ssh -W %h:%p -o ProxyCommand='ssh -W %h:%p far' near");
+        assert_eq!(
+            cmd,
+            "ssh -W %h:%p -o ProxyCommand='ssh -W %%h:%%p far' near"
+        );
     }
 
     #[test]
@@ -2345,7 +2358,7 @@ mod tests {
             build_nested_proxy_command(&["h0", "h1", "h2"], None, None, HopHostKeys::UserConfig);
         assert_eq!(
             cmd,
-            "ssh -W %h:%p -o ProxyCommand='ssh -W %h:%p -o ProxyCommand='\\''ssh -W %h:%p h2'\\'' h1' h0"
+            "ssh -W %h:%p -o ProxyCommand='ssh -W %%h:%%p -o ProxyCommand='\\''ssh -W %%%%h:%%%%p h2'\\'' h1' h0"
         );
     }
 
@@ -2568,7 +2581,7 @@ mod tests {
             "env _RC_TGT_PW_FILE= _RC_JH_PW_FILE= _RC_JH_PW_FILE_1= _RC_TUN_PW_FILE= SSH_ASKPASS= \
              SSH_ASKPASS_REQUIRE= ssh -W %h:%p \
              -o ProxyCommand='env _RC_TGT_PW_FILE= _RC_JH_PW_FILE= _RC_JH_PW_FILE_1= _RC_TUN_PW_FILE= SSH_ASKPASS= \
-             SSH_ASKPASS_REQUIRE= ssh -W %h:%p far' near"
+             SSH_ASKPASS_REQUIRE= ssh -W %%h:%%p far' near"
         );
     }
 
@@ -2595,7 +2608,7 @@ mod tests {
              SSH_ASKPASS=/run/user/1000/rustconn-jh-askpass.sh \
              SSH_ASKPASS_REQUIRE=force ssh -W %h:%p -o StrictHostKeyChecking=accept-new \
              -o ProxyCommand='env _RC_TGT_PW_FILE= _RC_JH_PW_FILE= _RC_JH_PW_FILE_1= _RC_TUN_PW_FILE= SSH_ASKPASS= \
-             SSH_ASKPASS_REQUIRE= ssh -W %h:%p far' near"
+             SSH_ASKPASS_REQUIRE= ssh -W %%h:%%p far' near"
         );
     }
 
@@ -2622,7 +2635,7 @@ mod tests {
              SSH_ASKPASS_REQUIRE= ssh -W %h:%p \
              -o ProxyCommand='env _RC_TGT_PW_FILE= _RC_JH_PW_FILE= \
              SSH_ASKPASS=/run/user/1000/rustconn-jh-askpass-1.sh \
-             SSH_ASKPASS_REQUIRE=force ssh -W %h:%p -o StrictHostKeyChecking=accept-new far' near"
+             SSH_ASKPASS_REQUIRE=force ssh -W %%h:%%p -o StrictHostKeyChecking=accept-new far' near"
         );
     }
 
@@ -2646,7 +2659,7 @@ mod tests {
              SSH_ASKPASS=/run/user/1000/rustconn-jh-askpass.sh \
              SSH_ASKPASS_REQUIRE=force ssh -W %h:%p -o StrictHostKeyChecking=yes \
              -o ProxyCommand='env _RC_TGT_PW_FILE= _RC_JH_PW_FILE= _RC_JH_PW_FILE_1= _RC_TUN_PW_FILE= SSH_ASKPASS= \
-             SSH_ASKPASS_REQUIRE= ssh -W %h:%p -o StrictHostKeyChecking=yes far' near"
+             SSH_ASKPASS_REQUIRE= ssh -W %%h:%%p -o StrictHostKeyChecking=yes far' near"
         );
         assert!(!cmd.contains("accept-new"), "{cmd}");
     }
