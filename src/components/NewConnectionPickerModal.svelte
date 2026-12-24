@@ -12,7 +12,7 @@
   interface ProtocolSection {
     id: string;
     title: string;
-    cols: 3 | 4;
+    cols: 2 | 3 | 4;
     items: ProtocolCard[];
   }
 
@@ -48,7 +48,7 @@
     {
       id: "remote-desktop",
       title: "REMOTE DESKTOP",
-      cols: 3,
+      cols: 2,
       items: [
         {
           id: "rdp",
@@ -63,13 +63,6 @@
           subtitle: "Screen sharing",
           defaultPort: 5900,
           keywords: "vnc screen sharing rfb remote desktop",
-        },
-        {
-          id: "spice",
-          label: "SPICE",
-          subtitle: "VM display",
-          defaultPort: 5900,
-          keywords: "spice vm display qemu kvm virt-viewer",
         },
       ],
     },
@@ -275,7 +268,7 @@
           {#each visibleSections as section (section.id)}
             <div class="proto-section">
               <div class="section-label">{section.title}</div>
-              <div class={["card-grid", section.cols === 3 ? "cols-3" : "cols-4"]}>
+              <div class={["card-grid", section.cols === 2 ? "cols-2" : section.cols === 3 ? "cols-3" : "cols-4"]}>
                 {#each section.items as card (card.id)}
                   <button
                     type="button"
@@ -311,12 +304,6 @@
                           <rect x="2.2" y="3" width="13.6" height="9.4" rx="1.6" />
                           <rect x="5" y="5.5" width="4.2" height="3.2" rx="0.6" />
                           <path d="M11 7.8h2.2M6.2 15h5.6M9 12.4V15" stroke-linecap="round" />
-                        </svg>
-                      {:else if card.id === "spice"}
-                        <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
-                          <rect x="2.2" y="3" width="13.6" height="9.4" rx="1.6" />
-                          <circle cx="9" cy="7.7" r="1.8" />
-                          <path d="M6.2 15h5.6M9 12.4V15" stroke-linecap="round" />
                         </svg>
                       {:else if card.id === "telnet"}
                         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
@@ -542,6 +529,10 @@
   .card-grid {
     display: grid;
     gap: 9px;
+  }
+
+  .card-grid.cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .card-grid.cols-3 {

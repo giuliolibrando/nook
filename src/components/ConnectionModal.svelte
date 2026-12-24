@@ -24,7 +24,6 @@
     { id: "mosh", label: "MOSH", port: 22, hint: "MOSH handshake" },
     { id: "rdp", label: "RDP", port: 3389, hint: "RDP, Well-Known" },
     { id: "vnc", label: "VNC", port: 5900, hint: "RFB / VNC" },
-    { id: "spice", label: "SPICE", port: 5900, hint: "SPICE Display" },
     { id: "telnet", label: "Telnet", port: 23, hint: "Telnet, Unencrypted" },
     { id: "winrm", label: "WinRM", port: 5985, hint: "WinRM HTTP" },
     { id: "serial", label: "Serial", port: 0, hint: "Console Port" },
