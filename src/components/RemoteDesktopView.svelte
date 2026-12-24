@@ -3,6 +3,7 @@
   import {
     checkConnectionSecret,
     closeDesktopSession,
+    copyTextNative,
     desktopClipboardSet,
     desktopCtrlAltDel,
     desktopKey,
@@ -13,6 +14,7 @@
     desktopSetViewOnly,
     desktopTypeText,
     desktopWheel,
+    readTextNative,
     startDesktopSession,
   } from "../lib/api";
   import {
@@ -76,6 +78,8 @@
   let isFullscreen = $state(false);
   let hasFrames = $state(false);
   let clipboardSyncEnabled = $state(true);
+  /** The failure is reported once, not for every copy on the remote side. */
+  let clipboardFailureShown = false;
 
   const MODIFIER_CODES = new Set([
     "ControlLeft",
@@ -252,8 +256,19 @@
         break;
       }
       case "clipboard_text": {
-        if (clipboardSyncEnabled && ev.text && navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(ev.text).catch(() => {});
+        // The web view only lets a page write the clipboard right after a click or a key.
+        if (clipboardSyncEnabled && ev.text) {
+          copyTextNative(ev.text).then(
+            () => (clipboardFailureShown = false),
+            (err) => {
+              if (clipboardFailureShown) return;
+              clipboardFailureShown = true;
+              store.showToast(
+                `The remote clipboard was not copied here: ${err instanceof Error ? err.message : String(err)}`,
+                "error",
+              );
+            },
+          );
         }
         break;
       }
@@ -538,7 +553,7 @@
   async function pushLocalClipboard(typeDirectly = false): Promise<void> {
     if (!sessionId) return;
     try {
-      const text = await navigator.clipboard.readText();
+      const text = await readTextNative();
       if (!text) {
         store.showToast("Local clipboard is empty");
         return;
@@ -552,7 +567,7 @@
       }
     } catch (err) {
       store.showToast(
-        err instanceof Error ? err.message : "Could not read local clipboard",
+        err instanceof Error ? err.message : String(err),
         "error",
       );
     }

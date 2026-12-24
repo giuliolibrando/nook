@@ -11,6 +11,7 @@ import type {
 
 const mockedApi = vi.hoisted(() => ({
   openExternalUrl: vi.fn().mockResolvedValue(undefined),
+  copyTextNative: vi.fn().mockResolvedValue(undefined),
   sftpListLocal: vi.fn().mockResolvedValue({
     path: "/tmp/local",
     parent: "/tmp",
@@ -142,6 +143,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     stopMonitoring: vi.fn().mockResolvedValue(undefined),
     setGroupExpanded: vi.fn().mockResolvedValue(undefined),
     openExternalUrl: mockedApi.openExternalUrl,
+    copyTextNative: mockedApi.copyTextNative,
     sftpListLocal: mockedApi.sftpListLocal,
     sftpListRemote: mockedApi.sftpListRemote,
     sftpTransfer: mockedApi.sftpTransfer,
@@ -454,6 +456,12 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     };
     expect(secondCallInput.width).toBe(1440);
     expect(secondCallInput.height).toBe(900);
+
+    // Text copied on the remote side reaches the clipboard, or the user is told.
+    mockedApi.copyTextNative.mockRejectedValueOnce("no clipboard");
+    onEvent({ type: "clipboard_text", text: "one" });
+    await vi.waitFor(() => expect(store.toast?.message).toContain("no clipboard"));
+    expect(mockedApi.copyTextNative).toHaveBeenCalledWith("one");
   });
 
   it("asks for the right size again when the tab was hidden during a resize the server ignored", async () => {
