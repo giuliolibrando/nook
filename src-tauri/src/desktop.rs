@@ -90,6 +90,11 @@ pub(crate) enum DesktopEvent {
         rtt_ms: u32,
     },
     DisplayControlReady,
+    DisplayControlUnavailable {
+        width: u32,
+        height: u32,
+        layout_ignored: bool,
+    },
     CertificateChanged {
         host: String,
         port: u16,
@@ -783,6 +788,10 @@ fn encode_copy_rect(dst_x: u16, dst_y: u16, w: u16, h: u16, src_x: u16, src_y: u
     packet
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "explicitly enumerates every RdpClientEvent variant without a wildcard catch-all"
+)]
 fn pump_rdp_events(
     mut client: RdpClient,
     cmd_tx: &RdpCommandSender,
@@ -800,6 +809,9 @@ fn pump_rdp_events(
                         height: u32::from(height),
                         protocol: "rdp".to_string(),
                     });
+                    // Safety net for first-login black screen (e.g. xrdp): request a full refresh
+                    // immediately after the session reports connected.
+                    let _ = cmd_tx.send(RdpClientCommand::RefreshScreen);
                 }
                 RdpClientEvent::ResolutionChanged { width, height } => {
                     let _ = on_event.send(DesktopEvent::ResolutionChanged {
@@ -850,6 +862,17 @@ fn pump_rdp_events(
                 RdpClientEvent::DisplayControlReady => {
                     let _ = on_event.send(DesktopEvent::DisplayControlReady);
                 }
+                RdpClientEvent::DisplayControlUnavailable {
+                    width,
+                    height,
+                    layout_ignored,
+                } => {
+                    let _ = on_event.send(DesktopEvent::DisplayControlUnavailable {
+                        width: u32::from(width),
+                        height: u32::from(height),
+                        layout_ignored,
+                    });
+                }
                 RdpClientEvent::CertificateChanged {
                     host,
                     port,
@@ -874,7 +897,35 @@ fn pump_rdp_events(
                     });
                     break;
                 }
-                _ => {}
+                // Intentionally ignored auxiliary RDP events (explicitly enumerated so new core
+                // variants produce a compile error until reviewed).
+                RdpClientEvent::CursorUpdate { .. }
+                | RdpClientEvent::CursorPosition { .. }
+                | RdpClientEvent::CursorDefault
+                | RdpClientEvent::CursorHidden
+                | RdpClientEvent::ClipboardInitiateCopy(_)
+                | RdpClientEvent::ClipboardDataRequest(_)
+                | RdpClientEvent::ClipboardDataReady { .. }
+                | RdpClientEvent::ClipboardPasteRequest(_)
+                | RdpClientEvent::ClipboardFileList(_)
+                | RdpClientEvent::ClipboardFileContents { .. }
+                | RdpClientEvent::ClipboardFileSize { .. }
+                | RdpClientEvent::ClipboardFileError { .. }
+                | RdpClientEvent::AuthRequired
+                | RdpClientEvent::ServerMessage(_)
+                | RdpClientEvent::AudioFormatChanged(_)
+                | RdpClientEvent::AudioData { .. }
+                | RdpClientEvent::AudioVolume { .. }
+                | RdpClientEvent::AudioClose
+                | RdpClientEvent::MicrophoneOpened { .. }
+                | RdpClientEvent::MicrophoneClosed
+                | RdpClientEvent::GraphicsModeActive { .. }
+                | RdpClientEvent::FileClipboardUnsupported
+                | RdpClientEvent::SharedFolderRejected { .. }
+                | RdpClientEvent::H264Unavailable { .. }
+                | RdpClientEvent::GfxDecodeFailure { .. }
+                | RdpClientEvent::GfxUnsupportedCodec { .. }
+                | RdpClientEvent::FileContentsRequested { .. } => {}
             }
         }
     }

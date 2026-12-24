@@ -749,6 +749,7 @@ export type DesktopEvent =
   | { type: "clipboard_text"; text: string }
   | { type: "rtt"; rtt_ms: number }
   | { type: "display_control_ready" }
+  | { type: "display_control_unavailable"; width: number; height: number; layout_ignored: boolean }
   | {
       type: "certificate_changed";
       host: string;

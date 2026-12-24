@@ -169,6 +169,27 @@
     }
   }
 
+  let firstFrameRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectResizeTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectingForResize = false;
+
+  function scheduleResizeReconnect(width: number, height: number): void {
+    if (reconnectResizeTimer) clearTimeout(reconnectResizeTimer);
+    reconnectResizeTimer = setTimeout(() => {
+      reconnectResizeTimer = null;
+      if (!sessionId || phase !== "connected") return;
+      reconnectingForResize = true;
+      const oldSid = sessionId;
+      sessionId = null;
+      void closeDesktopSession(oldSid)
+        .catch(() => {})
+        .finally(() => {
+          reconnectingForResize = false;
+          void connect(undefined, false, { width, height });
+        });
+    }, 350);
+  }
+
   function handleDesktopEvent(ev: DesktopEvent): void {
     switch (ev.type) {
       case "connected": {
@@ -176,10 +197,17 @@
         errorMessage = null;
         certMismatch = null;
         if (ev.width > 0 && ev.height > 0) {
-          resizeCanvas(ev.width, ev.height, false);
+          resizeCanvas(ev.width, ev.height, hasFrames);
         }
         store.updateTabState(tab.id, { status: "connected" });
         void store.loadHistory();
+        if (firstFrameRefreshTimer) clearTimeout(firstFrameRefreshTimer);
+        firstFrameRefreshTimer = setTimeout(() => {
+          firstFrameRefreshTimer = null;
+          if (!hasFrames && sessionId && phase === "connected") {
+            void desktopRefresh(sessionId);
+          }
+        }, 600);
         requestAnimationFrame(() => canvasEl?.focus());
         break;
       }
@@ -206,6 +234,13 @@
         }
         break;
       }
+      case "display_control_unavailable": {
+        displayControlReady = false;
+        if (ev.width > 0 && ev.height > 0) {
+          scheduleResizeReconnect(ev.width, ev.height);
+        }
+        break;
+      }
       case "certificate_changed": {
         certMismatch = {
           host: ev.host,
@@ -221,9 +256,14 @@
         break;
       }
       case "disconnected": {
+        if (reconnectingForResize) break;
         const wasConnected = phase === "connected";
         if (ev.reason && !errorMessage) {
           errorMessage = ev.reason;
+        }
+        if (firstFrameRefreshTimer) {
+          clearTimeout(firstFrameRefreshTimer);
+          firstFrameRefreshTimer = null;
         }
         sessionId = null;
         displayControlReady = false;
@@ -235,7 +275,11 @@
     }
   }
 
-  async function connect(overrideIgnoreCert?: boolean, useVault = false): Promise<void> {
+  async function connect(
+    overrideIgnoreCert?: boolean,
+    useVault = false,
+    explicitSize?: { width: number; height: number },
+  ): Promise<void> {
     if (!cfg || phase === "connecting") return;
     if (overrideIgnoreCert !== undefined) {
       ignoreCertificate = overrideIgnoreCert;
@@ -249,7 +293,7 @@
     phase = "connecting";
     store.updateTabState(tab.id, { status: "connecting" });
 
-    const { width, height } = desiredViewportResolution();
+    const { width, height } = explicitSize ?? desiredViewportResolution();
     resizeCanvas(width, height, false);
 
     const typedPassword = password || null;
@@ -547,6 +591,8 @@
     document.removeEventListener("fullscreenchange", handleFullscreenChange);
     resizeObserver?.disconnect();
     if (resizeTimer) clearTimeout(resizeTimer);
+    if (firstFrameRefreshTimer) clearTimeout(firstFrameRefreshTimer);
+    if (reconnectResizeTimer) clearTimeout(reconnectResizeTimer);
     if (moveRafId !== null) cancelAnimationFrame(moveRafId);
     if (sessionId) {
       void closeDesktopSession(sessionId);

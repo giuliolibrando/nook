@@ -49,11 +49,13 @@ const mockedApi = vi.hoisted(() => ({
   sftpReadRemoteFile: vi.fn().mockResolvedValue("#!/bin/sh\necho hi\n"),
   sftpChmodRemote: vi.fn().mockResolvedValue(undefined),
   startDesktopSession: vi.fn().mockImplementation(
-    async (_input: unknown, onEvent: (ev: DesktopEvent) => void) => {
+    async (_input: unknown, _onFrame: unknown, onEvent: (ev: DesktopEvent) => void) => {
       onEvent({ type: "connected", width: 1280, height: 720, protocol: "rdp" });
       return { session_id: "desk-1", protocol: "rdp" };
     },
   ),
+  closeDesktopSession: vi.fn().mockResolvedValue(undefined),
+  desktopRefresh: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../lib/api", async (importOriginal) => {
@@ -139,6 +141,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     sftpReadRemoteFile: mockedApi.sftpReadRemoteFile,
     sftpChmodRemote: mockedApi.sftpChmodRemote,
     startDesktopSession: mockedApi.startDesktopSession,
+    desktopRefresh: mockedApi.desktopRefresh,
   };
 });
 
@@ -294,6 +297,26 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     await vi.waitFor(() => {
       expect(mockedApi.startDesktopSession).toHaveBeenCalledTimes(1);
     });
+    // Allow startDesktopSession promise resolution microtask to assign sessionId
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Simulate connected + display_control_unavailable (e.g. xrdp resize fallback)
+    const onEvent = mockedApi.startDesktopSession.mock.calls[0][2] as (ev: unknown) => void;
+    onEvent({ type: "connected", width: 1280, height: 720, protocol: "rdp" });
+    onEvent({ type: "display_control_unavailable", width: 1440, height: 900, layout_ignored: true });
+
+    await vi.waitFor(
+      () => {
+        expect(mockedApi.startDesktopSession).toHaveBeenCalledTimes(2);
+      },
+      { timeout: 1500 },
+    );
+    const secondCallInput = mockedApi.startDesktopSession.mock.calls[1][0] as {
+      width: number;
+      height: number;
+    };
+    expect(secondCallInput.width).toBe(1440);
+    expect(secondCallInput.height).toBe(900);
   });
 
   it("ConnAutomationSection adds Expect Rules and evaluates live Pattern Tester regex", async () => {
