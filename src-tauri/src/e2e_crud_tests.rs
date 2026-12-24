@@ -916,10 +916,11 @@ fn cloud_sync_status_session_logs_and_zip_backup_restore_settings_ext() {
     assert!(archive_path.is_file());
 
     let restore_tmp = TempConfigDir::new("settings-ext-restore");
-    let restored_count =
+    let restored =
         restore_settings_archive_with_cm(&restore_tmp.cm, &archive_path.display().to_string())
             .expect("restore archive");
-    assert!(restored_count >= 2);
+    assert!(restored.files_count >= 2);
+    assert_eq!(restored.previous_path, None);
     assert_eq!(
         restore_tmp
             .cm

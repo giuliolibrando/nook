@@ -31,6 +31,11 @@ const TRASH_FILE: &str = "trash.toml";
 const WORKSPACE_PROFILES_FILE: &str = "workspace_profiles.toml";
 const TOMBSTONES_FILE: &str = "tombstones.toml";
 const CONFIG_FILE: &str = "config.toml";
+const WORKSPACES_FILE: &str = "workspaces.json";
+const CUSTOM_THEMES_FILE: &str = "custom_themes.json";
+const CONNECTION_ROUTES_FILE: &str = "connection-routes.json";
+/// The portable vault, when the settings name no other file for it.
+const PORTABLE_VAULT_FILE: &str = "portable-vault.enc";
 /// The secret backend profiles, apart from `config.toml`: see
 /// [`super::settings::BackendProfilesFile`].
 const PROFILES_FILE: &str = "secret_backends.toml";
@@ -1814,6 +1819,8 @@ impl ConfigManager {
     // ========== Backup / Restore ==========
 
     /// Files included in a settings backup archive.
+    ///
+    /// `trash.toml` is left out on purpose: it holds only what the user deleted.
     const BACKUP_FILES: &[&str] = &[
         CONNECTIONS_FILE,
         GROUPS_FILE,
@@ -1821,65 +1828,136 @@ impl ConfigManager {
         CLUSTERS_FILE,
         TEMPLATES_FILE,
         HISTORY_FILE,
+        WORKSPACE_PROFILES_FILE,
         CONFIG_FILE,
         PROFILES_FILE,
-        "workspaces.json",
+        WORKSPACES_FILE,
+        CUSTOM_THEMES_FILE,
+        CONNECTION_ROUTES_FILE,
+        PORTABLE_VAULT_FILE,
     ];
 
-    /// Creates a ZIP backup of all configuration files.
+    /// Directories whose files are included in a backup archive, without their subdirectories.
+    const BACKUP_DIRS: &[&str] = &["scripts", "vaults", "certs"];
+
+    /// The largest file a backup may hold, so that a crafted archive cannot fill the memory.
+    const MAX_BACKUP_ENTRY: u64 = 64 * 1024 * 1024;
+
+    /// Whether an archive entry is one that [`Self::backup_to_archive`] writes: a known file, or a
+    /// plain file name in a known directory.
+    fn is_backup_entry(name: &str) -> bool {
+        Self::BACKUP_FILES.contains(&name)
+            || name.split_once('/').is_some_and(|(dir, file)| {
+                Self::BACKUP_DIRS.contains(&dir)
+                    && !file.is_empty()
+                    && !file.starts_with('.')
+                    && !file.contains(['/', '\\', ':'])
+            })
+    }
+
+    /// The archive names of the files of this configuration that a backup includes.
+    fn backup_entries(&self) -> Vec<String> {
+        let mut names: Vec<String> = Self::BACKUP_FILES
+            .iter()
+            .filter(|name| self.config_dir.join(name).is_file())
+            .map(ToString::to_string)
+            .collect();
+        for dir in Self::BACKUP_DIRS {
+            let Ok(entries) = fs::read_dir(self.config_dir.join(dir)) else {
+                continue;
+            };
+            let mut files: Vec<String> = entries
+                .flatten()
+                .filter(|entry| entry.path().is_file())
+                .filter_map(|entry| Some(format!("{dir}/{}", entry.file_name().to_str()?)))
+                .filter(|name| Self::is_backup_entry(name))
+                .collect();
+            files.sort();
+            names.append(&mut files);
+        }
+        names
+    }
+
+    /// Creates a ZIP backup of all configuration files, readable only by its owner.
     ///
     /// Only files that exist on disk are included. The archive can be
-    /// restored with [`Self::restore_from_archive`].
+    /// restored with [`Self::restore_from_archive`]. It can hold secrets, such as
+    /// the values of local variables.
     ///
     /// # Errors
     ///
     /// Returns an error if the archive cannot be created or written.
     pub fn backup_to_archive(&self, dest: &Path) -> ConfigResult<u32> {
-        let file = fs::File::create(dest).map_err(|e| {
-            ConfigError::Write(format!(
-                "Failed to create backup file {}: {e}",
-                dest.display()
-            ))
-        })?;
-        let mut zip = zip::ZipWriter::new(file);
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
+            .compression_method(zip::CompressionMethod::Deflated)
+            .unix_permissions(crate::fs_atomic::MODE_PRIVATE);
 
         let mut count = 0u32;
-        for name in Self::BACKUP_FILES {
-            let path = self.config_dir.join(name);
-            if path.exists() {
-                let content = fs::read(&path).map_err(|e| {
-                    ConfigError::Parse(format!("Failed to read {}: {e}", path.display()))
-                })?;
-                zip.start_file(*name, options).map_err(|e| {
-                    ConfigError::Write(format!("Failed to add {name} to archive: {e}"))
-                })?;
-                std::io::Write::write_all(&mut zip, &content).map_err(|e| {
-                    ConfigError::Write(format!("Failed to write {name} to archive: {e}"))
-                })?;
-                count += 1;
-            }
+        for name in self.backup_entries() {
+            let path = self.config_dir.join(&name);
+            let content = fs::read(&path).map_err(|e| {
+                ConfigError::Parse(format!("Failed to read {}: {e}", path.display()))
+            })?;
+            zip.start_file(name.as_str(), options)
+                .map_err(|e| ConfigError::Write(format!("Failed to add {name} to archive: {e}")))?;
+            std::io::Write::write_all(&mut zip, &content).map_err(|e| {
+                ConfigError::Write(format!("Failed to write {name} to archive: {e}"))
+            })?;
+            count += 1;
         }
 
-        zip.finish()
-            .map_err(|e| ConfigError::Write(format!("Failed to finalize backup archive: {e}")))?;
+        let bytes = zip
+            .finish()
+            .map_err(|e| ConfigError::Write(format!("Failed to finalize backup archive: {e}")))?
+            .into_inner();
+        crate::fs_atomic::atomic_write(dest, &bytes, crate::fs_atomic::MODE_PRIVATE).map_err(
+            |e| {
+                ConfigError::Write(format!(
+                    "Failed to create backup file {}: {e}",
+                    dest.display()
+                ))
+            },
+        )?;
 
         tracing::info!(path = %dest.display(), files = count, "Settings backup created");
         Ok(count)
     }
 
-    /// Restores configuration files from a ZIP backup archive.
-    ///
-    /// Only known configuration file names are extracted; unknown entries
-    /// are silently skipped. Existing files are overwritten.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the archive cannot be read or files cannot be written.
-    pub fn restore_from_archive(&self, src: &Path) -> ConfigResult<u32> {
-        self.ensure_config_dir()?;
+    /// Checks that a file from a backup can be read as what its name says.
+    fn validate_backup_entry(name: &str, content: &[u8]) -> ConfigResult<()> {
+        fn toml<T: serde::de::DeserializeOwned>(name: &str, text: &str) -> ConfigResult<()> {
+            ConfigManager::parse_toml::<T>(text, Path::new(name)).map(|_| ())
+        }
+        fn json<T: serde::de::DeserializeOwned>(name: &str, text: &str) -> ConfigResult<()> {
+            serde_json::from_str::<T>(text)
+                .map(|_| ())
+                .map_err(|e| ConfigError::Deserialize(format!("Backup entry {name}: {e}")))
+        }
+        if name == PORTABLE_VAULT_FILE || name.contains('/') {
+            return Ok(());
+        }
+        let text = std::str::from_utf8(content).map_err(|e| {
+            ConfigError::Deserialize(format!("Backup entry {name} is not valid UTF-8: {e}"))
+        })?;
+        match name {
+            CONNECTIONS_FILE => toml::<ConnectionsFile>(name, text),
+            GROUPS_FILE => toml::<GroupsFile>(name, text),
+            SNIPPETS_FILE => toml::<SnippetsFile>(name, text),
+            CLUSTERS_FILE => toml::<ClustersFile>(name, text),
+            TEMPLATES_FILE => toml::<TemplatesFile>(name, text),
+            HISTORY_FILE => toml::<HistoryFile>(name, text),
+            WORKSPACE_PROFILES_FILE => toml::<WorkspaceProfilesFile>(name, text),
+            CONFIG_FILE => toml::<AppSettings>(name, text),
+            PROFILES_FILE => toml::<super::settings::BackendProfilesFile>(name, text),
+            WORKSPACES_FILE => json::<Vec<serde_json::Value>>(name, text),
+            CUSTOM_THEMES_FILE => json::<Vec<crate::terminal_themes::TerminalTheme>>(name, text),
+            _ => json::<serde_json::Value>(name, text),
+        }
+    }
 
+    /// Reads and checks every known file of a backup archive. Unknown entries are skipped.
+    fn read_archive(src: &Path) -> ConfigResult<Vec<(String, Vec<u8>)>> {
         let file = fs::File::open(src).map_err(|e| {
             ConfigError::Parse(format!("Failed to open backup file {}: {e}", src.display()))
         })?;
@@ -1887,49 +1965,137 @@ impl ConfigManager {
             ConfigError::Deserialize(format!("Invalid backup archive {}: {e}", src.display()))
         })?;
 
-        let allowed: std::collections::HashSet<&str> = Self::BACKUP_FILES.iter().copied().collect();
-
-        let mut count = 0u32;
+        let mut entries = Vec::new();
         for i in 0..archive.len() {
-            let mut entry = archive.by_index(i).map_err(|e| {
+            let entry = archive.by_index(i).map_err(|e| {
                 ConfigError::Parse(format!("Failed to read archive entry {i}: {e}"))
             })?;
-            let Some(name) = entry.enclosed_name() else {
+            let Ok(name) = entry.name().map(std::borrow::Cow::into_owned) else {
                 continue;
             };
-            let name_str = name.to_string_lossy();
-            if !allowed.contains(name_str.as_ref()) {
+            if !entry.is_file() || !Self::is_backup_entry(&name) {
                 continue;
             }
-            let dest_path = self.config_dir.join(&*name_str);
             let mut content = Vec::new();
-            std::io::Read::read_to_end(&mut entry, &mut content).map_err(|e| {
-                ConfigError::Parse(format!("Failed to read {name_str} from archive: {e}"))
+            let mut limited = std::io::Read::take(entry, Self::MAX_BACKUP_ENTRY + 1);
+            std::io::Read::read_to_end(&mut limited, &mut content).map_err(|e| {
+                ConfigError::Parse(format!("Failed to read {name} from archive: {e}"))
             })?;
-            // The backup files are all RustConn's own TOML config files (text),
-            // so decode to UTF-8 and route through the atomic write path
-            // (temp file + owner-only perms + fsync + rename) instead of a bare
-            // fs::write. A raw write left a half-written config on disk if the
-            // process died mid-restore, and skipped the 0600 permissioning that
-            // every other config write gets.
-            let text = String::from_utf8(content).map_err(|e| {
-                ConfigError::Deserialize(format!("Backup entry {name_str} is not valid UTF-8: {e}"))
-            })?;
-            self.write_locked(&dest_path, &text)?;
-            count += 1;
-            // ponytail: frozen until restart, no live reload; see issue #470.
-            // Only config.toml holds what the stale in-memory settings would
-            // overwrite; the other files are merged on save.
-            if (name_str == CONFIG_FILE || name_str == PROFILES_FILE)
-                && let Ok(mut dirs) = RESTORED_DIRS.lock()
-            {
-                dirs.insert(self.config_dir.clone());
+            if content.len() as u64 > Self::MAX_BACKUP_ENTRY {
+                return Err(ConfigError::Parse(format!(
+                    "{name} in the archive is too large"
+                )));
             }
+            Self::validate_backup_entry(&name, &content)?;
+            entries.push((name, content));
+        }
+        if entries.is_empty() {
+            return Err(ConfigError::Deserialize(format!(
+                "{} contains no configuration files",
+                src.display()
+            )));
+        }
+        Ok(entries)
+    }
+
+    /// Restores configuration files from a ZIP backup archive.
+    ///
+    /// Only known configuration files are extracted; unknown entries are
+    /// skipped. Everything is checked before anything is replaced, the current
+    /// files are first saved to an archive of their own beside them, and a
+    /// failed write puts them back. Files the archive does not hold are kept.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the archive cannot be read, holds a damaged or no
+    /// configuration file, or files cannot be written.
+    pub fn restore_from_archive(&self, src: &Path) -> ConfigResult<RestoredBackup> {
+        let entries = Self::read_archive(src)?;
+        self.ensure_config_dir()?;
+
+        let previous = if self.backup_entries().is_empty() {
+            None
+        } else {
+            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%3f");
+            let path = self.config_dir.join(format!("before-restore-{stamp}.zip"));
+            self.backup_to_archive(&path)?;
+            Some(path)
+        };
+
+        self.with_write_lock(|manager| {
+            let mut replaced: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+            for (name, content) in &entries {
+                let path = manager.config_dir.join(name);
+                let old = fs::read(&path).ok();
+                let result = manager.write_restored(&path, content);
+                replaced.push((path, old));
+                if let Err(error) = result {
+                    for (path, old) in replaced {
+                        let undone = match old {
+                            Some(bytes) => manager.write_restored(&path, &bytes),
+                            None => fs::remove_file(&path)
+                                .map_err(|e| ConfigError::Write(e.to_string())),
+                        };
+                        if let Err(e) = undone {
+                            tracing::warn!(path = %path.display(), %e, "Restore not undone");
+                        }
+                    }
+                    return Err(error);
+                }
+            }
+            Ok(())
+        })?;
+
+        // ponytail: frozen until restart, no live reload; see issue #470.
+        // Only config.toml holds what the stale in-memory settings would
+        // overwrite; the other files are merged on save.
+        if entries
+            .iter()
+            .any(|(name, _)| name == CONFIG_FILE || name == PROFILES_FILE)
+            && let Ok(mut dirs) = RESTORED_DIRS.lock()
+        {
+            dirs.insert(self.config_dir.clone());
         }
 
-        tracing::info!(path = %src.display(), files = count, "Settings restored from backup");
-        Ok(count)
+        let files = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+        tracing::info!(path = %src.display(), files, "Settings restored from backup");
+        Ok(RestoredBackup { files, previous })
     }
+
+    /// Writes one restored file atomically, creating its directory. Inside [`Self::with_write_lock`].
+    fn write_restored(&self, path: &Path, content: &[u8]) -> ConfigResult<()> {
+        if let Some(dir) = path.parent().filter(|dir| *dir != self.config_dir) {
+            fs::create_dir_all(dir).map_err(|e| {
+                ConfigError::Write(format!("Failed to create {}: {e}", dir.display()))
+            })?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+            }
+        }
+        // Scripts are saved as programs.
+        let is_script = path.parent().is_some_and(|dir| dir.ends_with("scripts"));
+        let mode = if is_script {
+            0o700
+        } else {
+            crate::fs_atomic::MODE_PRIVATE
+        };
+        self.back_up_newer_file(path)?;
+        crate::fs_atomic::atomic_write(path, content, mode)
+            .map_err(|e| ConfigError::Write(format!("Failed to write {}: {e}", path.display())))?;
+        super::watch::record_own_write(path, content);
+        Ok(())
+    }
+}
+
+/// What [`ConfigManager::restore_from_archive`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredBackup {
+    /// How many files were replaced or added.
+    pub files: u32,
+    /// The archive with the files as they were before, unless there were none.
+    pub previous: Option<PathBuf>,
 }
 
 /// Config directories restored from a backup in this process. Keyed by
@@ -2411,7 +2577,7 @@ mod tests {
         // Restore goes through the atomic write path; content must come back
         // intact and no leftover .tmp file must remain.
         let restored = manager.restore_from_archive(&archive).unwrap();
-        assert!(restored >= 1);
+        assert!(restored.files >= 1);
         let loaded = manager.load_connections().unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].name, "Backup Me");
@@ -2419,6 +2585,121 @@ mod tests {
             !conn_file.with_extension("tmp").exists(),
             "atomic restore must not leave a .tmp file behind"
         );
+    }
+
+    #[test]
+    fn a_backup_holds_every_file_and_is_private() {
+        let (manager, temp) = create_test_manager();
+        let dir = manager.config_dir();
+        manager.save_settings(&AppSettings::default()).unwrap();
+        manager.save_connections(&many_connections(2)).unwrap();
+        for sub in ["scripts", "vaults", "certs"] {
+            fs::create_dir(dir.join(sub)).unwrap();
+        }
+        let files = [
+            ("custom_themes.json", "[]"),
+            ("connection-routes.json", "{}"),
+            ("portable-vault.enc", "sealed"),
+            ("scripts/update.sh", "uptime"),
+            ("vaults/portable-1.enc", "sealed too"),
+            ("certs/ca-1.pem", "pem"),
+        ];
+        for (name, content) in files {
+            fs::write(dir.join(name), content).unwrap();
+        }
+        fs::write(dir.join("scripts/.hidden"), "no").unwrap();
+        fs::write(dir.join("other.txt"), "no").unwrap();
+
+        let archive = temp.path().join("backup.zip");
+        assert_eq!(manager.backup_to_archive(&archive).unwrap(), 8);
+
+        let (target, _t) = create_test_manager();
+        let restored = target.restore_from_archive(&archive).unwrap();
+        assert_eq!(restored.files, 8);
+        assert_eq!(restored.previous, None);
+        for (name, content) in files {
+            let path = target.config_dir().join(name);
+            assert_eq!(fs::read_to_string(&path).unwrap(), content);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&archive), 0o600);
+            assert_eq!(mode(&target.config_dir().join("portable-vault.enc")), 0o600);
+            assert_eq!(mode(&target.config_dir().join("scripts/update.sh")), 0o700);
+        }
+    }
+
+    fn write_zip(path: &Path, entries: &[(&str, &str)]) {
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, content) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut zip, content.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn a_damaged_backup_replaces_nothing() {
+        let (manager, temp) = create_test_manager();
+        manager.save_connections(&many_connections(1)).unwrap();
+        let path = manager.config_dir().join(CONNECTIONS_FILE);
+        let before = fs::read(&path).unwrap();
+        let archive = temp.path().join("backup.zip");
+        for entries in [
+            &[(CONNECTIONS_FILE, ""), (GROUPS_FILE, "groups = [")][..],
+            &[(CONNECTIONS_FILE, ""), (WORKSPACES_FILE, "{}")],
+            &[("notes.txt", "x")],
+        ] {
+            write_zip(&archive, entries);
+            assert!(manager.restore_from_archive(&archive).is_err());
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+        // Nothing was restored, so settings can still be saved.
+        manager.save_settings(&AppSettings::default()).unwrap();
+    }
+
+    #[test]
+    fn a_restore_keeps_the_files_it_replaces_and_ignores_unknown_entries() {
+        let (manager, temp) = create_test_manager();
+        manager.save_connections(&many_connections(3)).unwrap();
+        let archive = temp.path().join("backup.zip");
+        write_zip(
+            &archive,
+            &[
+                (CONNECTIONS_FILE, ""),
+                ("../outside.toml", "x"),
+                ("scripts/../escape.sh", "x"),
+                ("scripts/deep/er.sh", "x"),
+                ("scripts/a\\b.sh", "x"),
+                ("trash.toml", ""),
+                ("bin/tool", "x"),
+            ],
+        );
+        let restored = manager.restore_from_archive(&archive).unwrap();
+        assert_eq!(restored.files, 1);
+        assert!(manager.load_connections().unwrap().is_empty());
+        assert!(!manager.config_dir().join("scripts").exists());
+        assert!(!manager.config_dir().join("escape.sh").exists());
+
+        manager
+            .restore_from_archive(&restored.previous.expect("a copy of the old files"))
+            .unwrap();
+        assert_eq!(manager.load_connections().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_failed_restore_puts_the_old_files_back() {
+        let (manager, temp) = create_test_manager();
+        manager.save_connections(&many_connections(1)).unwrap();
+        // A directory where a file belongs cannot be replaced.
+        fs::create_dir_all(manager.config_dir().join(GROUPS_FILE).join("x")).unwrap();
+        let archive = temp.path().join("backup.zip");
+        write_zip(&archive, &[(CONNECTIONS_FILE, ""), (GROUPS_FILE, "")]);
+        assert!(manager.restore_from_archive(&archive).is_err());
+        assert_eq!(manager.load_connections().unwrap().len(), 1);
     }
 
     #[test]
@@ -2466,7 +2747,7 @@ mod tests {
         source.backup_to_archive(&archive).unwrap();
 
         let (target, _t) = create_test_manager();
-        assert_eq!(target.restore_from_archive(&archive).unwrap(), 1);
+        assert_eq!(target.restore_from_archive(&archive).unwrap().files, 1);
         let mut settings = AppSettings::default();
         settings.secrets.kdbx_enabled = true;
         target.save_settings(&settings).unwrap();

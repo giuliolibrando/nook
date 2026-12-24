@@ -79,12 +79,13 @@ use secrecy::SecretString;
 use session_record::{PendingLaunches, SessionRecord};
 use settings_ext::{
     BackupArchiveResultDto, ClientsToolsDto, CloudSyncStatusDto, HostOnlineCheckDto,
-    KeybindingGroupDto, SessionLogsDto, SshAgentInfoDto, TerminalThemePaletteDto, UpdateCheckDto,
-    add_ssh_agent_key, backup_settings_archive, check_connection_online, check_for_updates,
-    detect_clients_and_tools, get_cloud_sync_status, get_ssh_agent_info, list_keybindings,
-    list_terminal_themes, load_workspaces_json, read_connection_session_logs, remove_ssh_agent_key,
-    reset_all_keybindings, reset_all_settings, reset_monitoring_overrides, resolve_terminal_theme,
-    restore_settings_archive, save_workspaces_json, set_keybinding_override, start_ssh_agent,
+    KeybindingGroupDto, RestoreArchiveResultDto, SessionLogsDto, SshAgentInfoDto,
+    TerminalThemePaletteDto, UpdateCheckDto, add_ssh_agent_key, backup_settings_archive,
+    check_connection_online, check_for_updates, detect_clients_and_tools, get_cloud_sync_status,
+    get_ssh_agent_info, list_keybindings, list_terminal_themes, load_workspaces_json,
+    read_connection_session_logs, remove_ssh_agent_key, reset_all_keybindings, reset_all_settings,
+    reset_monitoring_overrides, resolve_terminal_theme, restore_settings_archive,
+    save_workspaces_json, set_keybinding_override, start_ssh_agent,
 };
 use sftp_browser::{
     DirListingDto, chmod_local, chmod_remote, delete_local, list_local_dir, list_remote_dir,
@@ -1518,7 +1519,7 @@ fn backup_settings_archive_cmd(
 
 /// Restores configuration files from a ZIP backup archive.
 #[tauri::command]
-fn restore_settings_archive_cmd(src_path: String) -> Result<u32, String> {
+fn restore_settings_archive_cmd(src_path: String) -> Result<RestoreArchiveResultDto, String> {
     restore_settings_archive(&src_path)
 }
 

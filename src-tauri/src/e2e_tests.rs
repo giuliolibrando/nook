@@ -255,7 +255,7 @@ fn backup_and_restore_archive_roundtrip_isolated() {
     let restored_dir = dir.join("restored");
     let cm_restored = ConfigManager::with_config_dir(restored_dir);
     let restored_files = cm_restored.restore_from_archive(&archive_path).unwrap();
-    assert!(restored_files >= 2);
+    assert!(restored_files.files >= 2);
     let loaded_conns = cm_restored.load_connections().unwrap();
     let loaded_groups = cm_restored.load_groups().unwrap();
     assert_eq!(loaded_conns.len(), 1);

@@ -156,6 +156,8 @@ class NookStore {
   loadError = $state<string | null>(null);
   /** What went wrong before the window opened, such as a failed import from RustConn. */
   startupProblem = $state<string | null>(null);
+  /** Set once a backup was restored: settings are not saved until the app starts again. */
+  restartNotice = $state<string | null>(null);
   /** Why the settings files could not be read. Nothing is saved over them while this is set. */
   settingsError = $state<string | null>(null);
   /** Why `workspaces.json` could not be read. Nothing is saved over it while this is set. */

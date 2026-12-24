@@ -115,6 +115,14 @@ pub(crate) struct BackupArchiveResultDto {
     pub(crate) files_count: u32,
 }
 
+/// Result of restoring a backup archive.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct RestoreArchiveResultDto {
+    pub(crate) files_count: u32,
+    /// The archive with the files as they were before, unless there were none.
+    pub(crate) previous_path: Option<String>,
+}
+
 fn info_to_dto(id: &str, label: &str, info: ClientInfo) -> DetectedToolDto {
     DetectedToolDto {
         id: id.to_string(),
@@ -515,7 +523,7 @@ fn default_backup_path() -> PathBuf {
 }
 
 /// Restores configuration files from a ZIP backup archive.
-pub(crate) fn restore_settings_archive(src_path: &str) -> Result<u32, String> {
+pub(crate) fn restore_settings_archive(src_path: &str) -> Result<RestoreArchiveResultDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     restore_settings_archive_with_cm(&cm, src_path)
 }
@@ -574,13 +582,19 @@ pub(crate) fn save_workspaces_json_with_cm(cm: &ConfigManager, json: &str) -> Re
 pub(crate) fn restore_settings_archive_with_cm(
     cm: &ConfigManager,
     src_path: &str,
-) -> Result<u32, String> {
+) -> Result<RestoreArchiveResultDto, String> {
     let src = Path::new(src_path.trim());
     if !src.is_file() {
         return Err(format!("Backup archive not found: {}", src.display()));
     }
-    cm.restore_from_archive(src)
-        .map_err(|e| format!("Restore failed: {e}"))
+    let _lock = config_write_lock();
+    let restored = cm
+        .restore_from_archive(src)
+        .map_err(|e| format!("Nothing was restored: {e}"))?;
+    Ok(RestoreArchiveResultDto {
+        files_count: restored.files,
+        previous_path: restored.previous.map(|p| p.display().to_string()),
+    })
 }
 
 /// Resets the preferences in `config.toml` to factory defaults.
@@ -1049,7 +1063,7 @@ mod update_version_tests {
 
         let restored = restore_settings_archive_with_cm(&cm_b, &archive.display().to_string())
             .expect("restore");
-        assert!(restored >= 1);
+        assert!(restored.files_count >= 1);
         assert_eq!(
             load_workspaces_json_with_cm(&cm_b)
                 .expect("restored")

@@ -5,6 +5,7 @@
     resetMonitoringOverrides,
     restoreSettingsArchive,
   } from "../../lib/api";
+  import { dialogs } from "../../lib/dialogs.svelte";
   import { store } from "../../lib/stores.svelte";
   import type { SettingsDto } from "../../lib/types";
   import NumberStepper from "./NumberStepper.svelte";
@@ -75,11 +76,26 @@
     if (!restorePath.trim()) return;
     busy = true;
     try {
-      const count = await restoreSettingsArchive(restorePath.trim());
+      const ok = await dialogs.confirm({
+        title: "Restore this backup?",
+        message:
+          "The connections, groups, settings and other files in the archive replace the current " +
+          "ones. The current files are first saved to an archive in the configuration folder. " +
+          "Nook must be restarted afterwards.",
+        detail: restorePath.trim(),
+        confirmLabel: "Restore",
+        danger: true,
+      });
+      if (!ok) return;
+      const res = await restoreSettingsArchive(restorePath.trim());
+      store.restartNotice =
+        "A backup was restored. Quit and reopen Nook to use it: until then, changes to settings " +
+        "are not saved." +
+        (res.previous_path ? ` The previous files are in ${res.previous_path}` : "");
       await store.bootstrap();
       showRestoreInput = false;
       restorePath = "";
-      store.showToast(`Restored ${count} config files from archive`);
+      store.showToast(`Restored ${res.files_count} files. Quit and reopen Nook to use them`);
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -197,7 +213,13 @@
     <div class="s-card-title">Archive</div>
     <div class="s-row">
       <div class="s-meta">
-        <strong>Export or import all settings as a ZIP archive</strong>
+        <strong>Export or import connections, settings, scripts and history as a ZIP archive</strong>
+        <span>
+          The archive is not encrypted and can contain secrets, such as variables and automated
+          responses: keep it in a safe place. A portable vault in the config directory is included
+          and stays encrypted. Passwords in other vaults, and vault files stored elsewhere, are not
+          included.
+        </span>
         <span>Config directory: {draft.config_dir || "(default)"}</span>
       </div>
       <div class="archive-btns">

@@ -310,6 +310,12 @@ export interface BackupArchiveResultDto {
   files_count: number;
 }
 
+export interface RestoreArchiveResultDto {
+  files_count: number;
+  /** The archive with the files as they were before, unless there were none. */
+  previous_path: string | null;
+}
+
 export interface HostOnlineCheckDto {
   online: boolean;
   latency_ms: number;

@@ -999,7 +999,7 @@ proptest! {
         // Restore to a different directory
         let restore_count = restore_mgr.restore_from_archive(&backup_file)
             .expect("Failed to restore backup");
-        prop_assert_eq!(backup_count, restore_count, "Restore count should match backup count");
+        prop_assert_eq!(backup_count, restore_count.files, "Restore count should match backup count");
 
         // Load from restored directory and verify
         let loaded_settings = restore_mgr.load_settings()

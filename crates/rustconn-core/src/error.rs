@@ -83,7 +83,7 @@ pub enum ConfigError {
 
     /// Settings were not saved because a backup was restored in this run
     #[error(
-        "Settings are not saved until RustConn is restarted, because a restored backup must not be overwritten"
+        "Settings are not saved until the application is restarted, because a restored backup must not be overwritten"
     )]
     RestoredPendingRestart,
 }
