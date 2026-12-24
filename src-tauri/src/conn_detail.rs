@@ -771,7 +771,9 @@ fn resolve_saved_secret_backend(
     };
     if let Some(target_backend) = synthetic_backend {
         let groups = cm.load_groups().unwrap_or_default();
-        let settings = cm.load_settings().unwrap_or_default();
+        let settings = cm
+            .load_settings()
+            .map_err(|e| format!("Settings could not be read: {e}"))?;
         let group_overrides =
             rustconn_core::secret::resolve_group_secret_backend(group_uuid, &groups).is_some();
         if !group_overrides && settings.secrets.preferred_backend == target_backend {

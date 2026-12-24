@@ -352,7 +352,7 @@ pub(crate) fn set_keybinding_override_with_cm(
 ) -> Result<Vec<KeybindingGroupDto>, String> {
     let mut settings = cm
         .load_settings()
-        .unwrap_or_else(|_| AppSettings::default());
+        .map_err(|e| format!("Settings could not be read: {e}"))?;
 
     if let Some(value) = accel
         .map(|v| v.trim().to_string())
@@ -382,7 +382,7 @@ pub(crate) fn reset_all_keybindings_with_cm(
 ) -> Result<Vec<KeybindingGroupDto>, String> {
     let mut settings = cm
         .load_settings()
-        .unwrap_or_else(|_| AppSettings::default());
+        .map_err(|e| format!("Settings could not be read: {e}"))?;
     settings.keybindings.reset_all();
     cm.save_settings(&settings)
         .map_err(|e| format!("Failed to save keybindings: {e}"))?;
@@ -531,6 +531,12 @@ pub(crate) fn load_workspaces_json_with_cm(cm: &ConfigManager) -> Result<Option<
     }
     let content = std::fs::read_to_string(&path)
         .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    serde_json::from_str::<Vec<serde_json::Value>>(&content).map_err(|e| {
+        format!(
+            "{} is damaged and was left unchanged. Repair or remove it, then restart ({e})",
+            path.display()
+        )
+    })?;
     Ok(Some(content))
 }
 
@@ -546,6 +552,12 @@ pub(crate) fn save_workspaces_json_with_cm(cm: &ConfigManager, json: &str) -> Re
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("Failed to create config dir {}: {e}", dir.display()))?;
     let target = dir.join(WORKSPACES_FILE);
+    // Fails on a damaged file: replacing it would lose every workspace it still holds.
+    if load_workspaces_json_with_cm(cm)?.is_some() {
+        let previous = dir.join(format!("{WORKSPACES_FILE}.prev"));
+        std::fs::copy(&target, &previous)
+            .map_err(|e| format!("Failed to write {}: {e}", previous.display()))?;
+    }
     let tmp = dir.join(format!("{WORKSPACES_FILE}.tmp"));
     std::fs::write(&tmp, json.as_bytes())
         .map_err(|e| format!("Failed to write {}: {e}", tmp.display()))?;
@@ -991,5 +1003,77 @@ mod update_version_tests {
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
         let _ = std::fs::remove_file(&archive);
+    }
+
+    /// Runs every action that saves settings or workspaces and ignores what they return.
+    async fn save_everything(cm: &rustconn_core::config::ConfigManager) {
+        use crate::extras::{load_settings_with_cm, save_settings_with_cm};
+        use crate::vault::{SaveVaultProfileInput, SaveVaultSettingsInput, VaultState};
+
+        let vault = VaultState::new();
+        let _ = save_settings_with_cm(cm, load_settings_with_cm(cm));
+        let _ = super::reset_all_settings_with_cm(cm);
+        let _ = super::set_keybinding_override_with_cm(cm, "win.x", Some("<Ctrl>x".to_string()));
+        let _ = super::reset_all_keybindings_with_cm(cm);
+        let _ = Box::pin(vault.save_settings_with_cm(
+            cm,
+            SaveVaultSettingsInput {
+                preferred_backend: "bitwarden".to_string(),
+                enable_fallback: true,
+                kdbx_enabled: false,
+                kdbx_path: None,
+                bitwarden_server_url: None,
+                pass_store_dir: None,
+            },
+        ))
+        .await;
+        let _ = Box::pin(vault.save_profile_with_cm(
+            cm,
+            SaveVaultProfileInput {
+                id: None,
+                name: "New".to_string(),
+                backend_type: "portable_encrypted_file".to_string(),
+                kdbx_path: None,
+                bitwarden_server_url: None,
+                pass_store_dir: None,
+                portable_file_path: None,
+            },
+        ))
+        .await;
+        let _ = super::save_workspaces_json_with_cm(cm, "[]");
+    }
+
+    #[tokio::test]
+    async fn a_damaged_settings_or_workspaces_file_is_never_overwritten() {
+        use rustconn_core::config::{AppSettings, ConfigManager};
+
+        for damaged in ["config.toml", "secret_backends.toml", "workspaces.json"] {
+            let dir = std::env::temp_dir().join(format!("nook-damaged-{}", uuid::Uuid::new_v4()));
+            let cm = ConfigManager::with_config_dir(dir.clone());
+            cm.save_settings(&AppSettings::default()).expect("seed");
+            // Twice: the first round creates the files, the second replaces them.
+            save_everything(&cm).await;
+            save_everything(&cm).await;
+            for name in ["config.toml", "secret_backends.toml", "workspaces.json"] {
+                assert!(dir.join(name).is_file(), "{name} not seeded");
+                assert!(
+                    dir.join(format!("{name}.prev")).is_file(),
+                    "{name}: no copy kept"
+                );
+            }
+
+            let path = dir.join(damaged);
+            let mut broken = std::fs::read(&path).expect("read");
+            broken.extend_from_slice(b"\nbroken = [\n");
+            std::fs::write(&path, &broken).expect("damage");
+
+            save_everything(&cm).await;
+            assert_eq!(
+                std::fs::read(&path).expect("read again"),
+                broken,
+                "{damaged} was rewritten"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

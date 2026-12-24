@@ -9,6 +9,7 @@ vi.mock("./api", async (importOriginal) => {
     closePty: vi.fn().mockResolvedValue(undefined),
     stopMonitoring: vi.fn().mockResolvedValue(undefined),
     getSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
+    getWorkspacesJson: vi.fn().mockResolvedValue(null),
     setGroupExpanded: vi.fn().mockResolvedValue(undefined),
     deleteConnection: vi.fn().mockResolvedValue({
       config_dir: "/tmp",
@@ -471,6 +472,35 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(store.tabs).toHaveLength(before);
     expect(await answering(() => store.closeAllTabs(), true)).toHaveLength(1);
     expect(store.activeSessionCount()).toBe(0);
+  });
+
+  it("does not change or save workspaces while workspaces.json is damaged", async () => {
+    const api = await import("./api");
+    const ws = store.saveWorkspace({ name: "Pair", layout: "dual_horizontal", connectionIds: [] });
+    const before = store.workspaces;
+    vi.mocked(api.getWorkspacesJson).mockRejectedValueOnce(new Error("workspaces.json is damaged"));
+    await store.loadWorkspacesFromDisk();
+    expect(store.workspacesError).toContain("damaged");
+
+    store.toggleWorkspaceFavorite(ws!.id);
+    expect(store.cloneWorkspace(ws!)).toBeNull();
+    store.deleteWorkspace(ws!.id);
+    expect(store.workspaces).toEqual(before);
+    expect(() => store.importWorkspacesFromJson(JSON.stringify(ws))).toThrow("damaged");
+
+    vi.mocked(api.getWorkspacesJson).mockResolvedValueOnce(null);
+    await store.loadWorkspacesFromDisk();
+    expect(store.workspacesError).toBeNull();
+    store.deleteWorkspace(ws!.id);
+  });
+
+  it("reports unreadable settings instead of silently using the defaults", async () => {
+    const api = await import("./api");
+    vi.mocked(api.getSettings).mockRejectedValueOnce("config.toml is damaged");
+    await store.loadSettings();
+    expect(store.settingsError).toBe("config.toml is damaged");
+    await store.loadSettings();
+    expect(store.settingsError).toBeNull();
   });
 
   it("asks before quitting only while sessions are live, once for repeated requests", async () => {

@@ -163,14 +163,14 @@
 
   function finish(): void {
     if (selectedIds.length !== activeLayout.maxHosts) return;
-    store.saveWorkspace({
+    const saved = store.saveWorkspace({
       id: editing?.id ?? null,
       name: name.trim() || activeLayout.title,
       layout,
       customLayout: layout === "custom" ? customLayout : undefined,
       connectionIds: selectedIds,
     });
-    store.closeWorkspaceModal();
+    if (saved) store.closeWorkspaceModal();
   }
 </script>
 

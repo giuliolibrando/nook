@@ -783,7 +783,7 @@ impl VaultState {
         let groups = cm.load_groups().unwrap_or_default();
         let settings = cm
             .load_settings()
-            .unwrap_or_else(|_| AppSettings::default());
+            .map_err(|e| format!("Settings could not be read: {e}"))?;
 
         let conn_idx = connections
             .iter()
@@ -835,7 +835,7 @@ impl VaultState {
         let groups = cm.load_groups().unwrap_or_default();
         let settings = cm
             .load_settings()
-            .unwrap_or_else(|_| AppSettings::default());
+            .map_err(|e| format!("Settings could not be read: {e}"))?;
 
         let conn_idx = connections
             .iter()
@@ -1298,7 +1298,7 @@ impl VaultState {
         {
             let mut settings = cm
                 .load_settings()
-                .unwrap_or_else(|_| AppSettings::default());
+                .map_err(|e| format!("Settings could not be read: {e}"))?;
 
             let backend = parse_backend_type(&input.preferred_backend);
             settings.secrets.preferred_backend = backend;
@@ -1346,7 +1346,7 @@ impl VaultState {
 
         let mut app_settings = cm
             .load_settings()
-            .unwrap_or_else(|_| AppSettings::default());
+            .map_err(|e| format!("Settings could not be read: {e}"))?;
 
         let parsed_backend = match backend.trim().to_ascii_lowercase().as_str() {
             "bitwarden" => SecretBackendType::Bitwarden,
@@ -1447,7 +1447,7 @@ impl VaultState {
         {
             let mut settings = cm
                 .load_settings()
-                .unwrap_or_else(|_| AppSettings::default());
+                .map_err(|e| format!("Settings could not be read: {e}"))?;
 
             if let Some(raw_id) = input.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 let target_id =
@@ -1508,7 +1508,7 @@ impl VaultState {
         {
             let mut settings = cm
                 .load_settings()
-                .unwrap_or_else(|_| AppSettings::default());
+                .map_err(|e| format!("Settings could not be read: {e}"))?;
             let before = settings.secrets.backend_profiles.len();
             settings
                 .secrets
@@ -1555,7 +1555,7 @@ impl VaultState {
             Uuid::parse_str(profile_id).map_err(|e| format!("Invalid profile ID: {e}"))?;
         let mut settings = cm
             .load_settings()
-            .unwrap_or_else(|_| AppSettings::default());
+            .map_err(|e| format!("Settings could not be read: {e}"))?;
         let (profile_name, effective) = {
             let profile = settings
                 .secrets
@@ -1609,7 +1609,7 @@ impl VaultState {
         let (backend_type, bw_dir) = {
             let settings = cm
                 .load_settings()
-                .unwrap_or_else(|_| AppSettings::default());
+                .map_err(|e| format!("Settings could not be read: {e}"))?;
             let profile = settings
                 .secrets
                 .backend_profiles

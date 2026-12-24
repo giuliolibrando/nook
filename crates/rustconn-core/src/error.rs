@@ -56,6 +56,15 @@ pub enum ConfigError {
     #[error("Configuration file not found: {0}")]
     NotFound(PathBuf),
 
+    /// The file on disk cannot be read, so it is not overwritten
+    #[error("{} is damaged and was left unchanged. Repair or remove it, then restart ({reason})", path.display())]
+    Damaged {
+        /// The file that cannot be read
+        path: PathBuf,
+        /// Why it cannot be read
+        reason: String,
+    },
+
     /// Failed to write configuration file
     #[error("Failed to write configuration: {0}")]
     Write(String),

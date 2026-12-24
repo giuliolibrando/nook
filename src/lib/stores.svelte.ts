@@ -141,25 +141,15 @@ function loadStoredWorkspaces(): WorkspaceDto[] {
   }
 }
 
-function persistStoredWorkspaces(list: WorkspaceDto[]): void {
-  const serialized = JSON.stringify(list);
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(WORKSPACES_STORAGE_KEY, serialized);
-    } catch {
-      // Ignore storage failures.
-    }
-  }
-  void saveWorkspacesJson(serialized).catch(() => {
-    // Ignore when running outside Tauri (e.g. unit tests).
-  });
-}
-
 class NookStore {
   configDir = $state("");
   platform = $state("macos");
   loading = $state(true);
   loadError = $state<string | null>(null);
+  /** Why the settings files could not be read. Nothing is saved over them while this is set. */
+  settingsError = $state<string | null>(null);
+  /** Why `workspaces.json` could not be read. Nothing is saved over it while this is set. */
+  workspacesError = $state<string | null>(null);
   toast = $state<{ message: string; kind: "info" | "error" } | null>(null);
 
   groups = $state<GroupDto[]>([]);
@@ -429,7 +419,32 @@ class NookStore {
     this.expandedGroups = expanded;
   }
 
+  /** Applies and saves a new workspace list; refuses while the file on disk is damaged. */
+  private commitWorkspaces(list: WorkspaceDto[]): boolean {
+    if (this.workspacesError) {
+      this.showToast(this.workspacesError, "error");
+      return false;
+    }
+    this.workspaces = list;
+    const serialized = JSON.stringify(list);
+    try {
+      window.localStorage.setItem(WORKSPACES_STORAGE_KEY, serialized);
+    } catch {
+      // The local copy is only a cache of workspaces.json.
+    }
+    if (isTauriRuntime()) {
+      void saveWorkspacesJson(serialized).catch((err) => {
+        this.showToast(
+          `Workspaces not saved: ${err instanceof Error ? err.message : String(err)}`,
+          "error",
+        );
+      });
+    }
+    return true;
+  }
+
   async loadWorkspacesFromDisk(): Promise<void> {
+    this.workspacesError = null;
     try {
       const diskJson = await getWorkspacesJson();
       if (diskJson !== null) {
@@ -446,8 +461,9 @@ class NookStore {
         // Migrate legacy localStorage workspaces to workspaces.json on first run.
         void saveWorkspacesJson(JSON.stringify(this.workspaces)).catch(() => {});
       }
-    } catch {
-      // Fall back to localStorage cache when backend is unavailable.
+    } catch (err) {
+      // Keep showing the cached list, read-only, until the file is repaired.
+      this.workspacesError = err instanceof Error ? err.message : String(err);
     }
   }
 
@@ -568,10 +584,11 @@ class NookStore {
   async loadSettings(): Promise<void> {
     try {
       this.settings = await getSettings();
-      this.applyAppearanceSettings(this.settings);
-    } catch {
-      this.applyAppearanceSettings(this.settings);
+      this.settingsError = null;
+    } catch (err) {
+      this.settingsError = err instanceof Error ? err.message : String(err);
     }
+    this.applyAppearanceSettings(this.settings);
   }
 
   async loadVaultStatus(): Promise<void> {
@@ -1993,7 +2010,7 @@ class NookStore {
     layout: WorkspaceLayout;
     customLayout?: CustomLayoutNode;
     connectionIds: string[];
-  }): WorkspaceDto {
+  }): WorkspaceDto | null {
     const trimmed = input.name.trim() || "Untitled Workspace";
     const customLayout = input.layout === "custom" ? input.customLayout : undefined;
     if (input.id) {
@@ -2008,8 +2025,7 @@ class NookStore {
             }
           : w,
       );
-      this.workspaces = updated;
-      persistStoredWorkspaces(updated);
+      if (!this.commitWorkspaces(updated)) return null;
       const found = updated.find((w) => w.id === input.id)!;
       this.showToast(`Workspace "${trimmed}" updated`);
       return found;
@@ -2022,13 +2038,12 @@ class NookStore {
       connectionIds: [...input.connectionIds],
       favorite: false,
     };
-    this.workspaces = [...this.workspaces, created];
-    persistStoredWorkspaces(this.workspaces);
+    if (!this.commitWorkspaces([...this.workspaces, created])) return null;
     this.showToast(`Workspace "${trimmed}" created`);
     return created;
   }
 
-  cloneWorkspace(ws: WorkspaceDto): WorkspaceDto {
+  cloneWorkspace(ws: WorkspaceDto): WorkspaceDto | null {
     const cloned: WorkspaceDto = {
       id: `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name: `${ws.name} (Copy)`,
@@ -2037,33 +2052,25 @@ class NookStore {
       connectionIds: [...ws.connectionIds],
       favorite: false,
     };
-    this.workspaces = [...this.workspaces, cloned];
-    persistStoredWorkspaces(this.workspaces);
+    if (!this.commitWorkspaces([...this.workspaces, cloned])) return null;
     this.showToast(`Cloned workspace "${ws.name}"`);
     return cloned;
   }
 
   toggleWorkspaceFavorite(id: string): void {
-    let targetName = "";
-    let nextFav = false;
-    this.workspaces = this.workspaces.map((w) => {
-      if (w.id !== id) return w;
-      targetName = w.name;
-      nextFav = !w.favorite;
-      return { ...w, favorite: nextFav };
-    });
-    persistStoredWorkspaces(this.workspaces);
-    if (targetName) {
-      this.showToast(
-        nextFav ? `Added "${targetName}" to favorites` : `Removed "${targetName}" from favorites`,
-      );
-    }
+    const target = this.workspaces.find((w) => w.id === id);
+    if (!target) return;
+    const favorite = !target.favorite;
+    const next = this.workspaces.map((w) => (w.id === id ? { ...w, favorite } : w));
+    if (!this.commitWorkspaces(next)) return;
+    this.showToast(
+      favorite ? `Added "${target.name}" to favorites` : `Removed "${target.name}" from favorites`,
+    );
   }
 
   deleteWorkspace(id: string): void {
     const target = this.workspaces.find((w) => w.id === id);
-    this.workspaces = this.workspaces.filter((w) => w.id !== id);
-    persistStoredWorkspaces(this.workspaces);
+    if (!this.commitWorkspaces(this.workspaces.filter((w) => w.id !== id))) return;
     if (target) {
       this.showToast(`Deleted workspace "${target.name}"`);
     }
@@ -2179,9 +2186,8 @@ class NookStore {
         favorite: Boolean(item.favorite),
       });
     }
-    if (added.length > 0) {
-      this.workspaces = [...this.workspaces, ...added];
-      persistStoredWorkspaces(this.workspaces);
+    if (added.length > 0 && !this.commitWorkspaces([...this.workspaces, ...added])) {
+      throw new Error(this.workspacesError ?? "Workspaces cannot be saved");
     }
     return added.length;
   }
@@ -2381,10 +2387,11 @@ class NookStore {
     // Persist the new pane order on the saved workspace so future launches keep it.
     if (updatedWorkspaceId && nextConnectionOrder) {
       const order = nextConnectionOrder;
-      this.workspaces = this.workspaces.map((w) =>
-        w.id === updatedWorkspaceId ? { ...w, connectionIds: order } : w,
+      this.commitWorkspaces(
+        this.workspaces.map((w) =>
+          w.id === updatedWorkspaceId ? { ...w, connectionIds: order } : w,
+        ),
       );
-      persistStoredWorkspaces(this.workspaces);
     }
   }
 

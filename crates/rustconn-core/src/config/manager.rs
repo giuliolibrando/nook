@@ -1448,6 +1448,11 @@ impl ConfigManager {
         }
         self.ensure_config_dir()?;
         let path = self.config_dir.join(CONFIG_FILE);
+        let profiles_path = self.config_dir.join(PROFILES_FILE);
+        // Both files are checked before either is written, so a damaged one is
+        // never replaced by the defaults a failed load left in memory.
+        Self::refuse_to_replace_damaged::<AppSettings>(&path)?;
+        Self::refuse_to_replace_damaged::<super::settings::BackendProfilesFile>(&profiles_path)?;
         // Stamped on a copy, never on `settings`: the caller's value keeps the
         // marker it was loaded with, so a save cannot make two in-memory settings
         // compare unequal and send a "settings changed" check round again.
@@ -1458,11 +1463,47 @@ impl ConfigManager {
         // The profiles go to their own file, written first: if writing
         // `config.toml` then fails, the profiles it no longer lists are kept.
         let profiles = stamped.secrets.take_profiles();
-        let profiles_path = self.config_dir.join(PROFILES_FILE);
         if !profiles.is_empty() || profiles_path.exists() {
+            Self::keep_previous_copy(&profiles_path)?;
             self.save_toml_file(&profiles_path, &profiles)?;
         }
+        Self::keep_previous_copy(&path)?;
         self.save_toml_file(&path, &stamped)
+    }
+
+    /// Fails when the file at `path` exists but cannot be read as a `T`.
+    ///
+    /// Such a file still holds the user's settings: only the user can decide to
+    /// repair or remove it.
+    fn refuse_to_replace_damaged<T>(path: &Path) -> ConfigResult<()>
+    where
+        T: serde::de::DeserializeOwned + Default,
+    {
+        Self::load_toml_file::<T>(path)
+            .map(|_| ())
+            .map_err(|e| ConfigError::Damaged {
+                path: path.to_path_buf(),
+                reason: e.to_string(),
+            })
+    }
+
+    /// Copies the file at `path` to `<file>.prev` (owner-only) before it is overwritten.
+    fn keep_previous_copy(path: &Path) -> ConfigResult<()> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                return Err(ConfigError::Write(format!(
+                    "Failed to read {} to copy it: {e}",
+                    path.display()
+                )));
+            }
+        };
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(".prev");
+        let copy = path.with_file_name(name);
+        version_skew::write_owner_only(&copy, &bytes, Existing::Replace)
+            .map_err(|e| ConfigError::Write(format!("Failed to write {}: {e}", copy.display())))
     }
 
     /// True when [`Self::restore_from_archive`] wrote files into this directory

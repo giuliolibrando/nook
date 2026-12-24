@@ -372,6 +372,9 @@
       for (const unlisten of unlisteners) unlisten();
     };
   });
+  const configProblems = $derived(
+    [store.settingsError, store.workspacesError].filter((p): p is string => Boolean(p)),
+  );
   const hasOpenModal = $derived(
     dialogs.current !== null ||
       store.quickConnectOpen ||
@@ -396,6 +399,13 @@
 
 <div class="shell">
   <TitleBar />
+
+  {#each configProblems as problem (problem)}
+    <div class="config-problem" role="alert">
+      <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+      <span>{problem}</span>
+    </div>
+  {/each}
 
   <div class="workspace" inert={hasOpenModal}>
     <ActivityRail />
@@ -726,6 +736,24 @@
     display: flex;
     min-height: 0;
     min-width: 0;
+  }
+
+  .config-problem {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 14px;
+    font-size: 12.5px;
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--status-red) 16%, var(--bg-chrome));
+    border-bottom: 1px solid color-mix(in srgb, var(--status-red) 45%, transparent);
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .config-problem i {
+    color: var(--status-red);
   }
 
   .settings-stage {

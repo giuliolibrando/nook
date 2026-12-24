@@ -627,6 +627,8 @@ fn str_to_monitor_mode(s: &str) -> MonitorMode {
 /// Loads Nook settings from RustConn's `config.toml`.
 pub(crate) fn load_settings() -> Result<SettingsDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    // Reported instead of replaced with defaults, so the user learns the file needs repair.
+    cm.load_settings().map_err(|e| e.to_string())?;
     Ok(load_settings_with_cm(&cm))
 }
 
@@ -902,7 +904,7 @@ pub(crate) fn save_settings_with_cm(
 ) -> Result<SettingsDto, String> {
     let mut current = cm
         .load_settings()
-        .unwrap_or_else(|_| AppSettings::default());
+        .map_err(|e| format!("Settings could not be read: {e}"))?;
 
     apply_ui_settings(&mut current, &input);
     apply_terminal_and_logs(&mut current, &input)?;
