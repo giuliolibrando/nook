@@ -82,6 +82,7 @@ import type {
   AppTab,
   ConnectionDetailDto,
   ConnectionDto,
+  ExpandedScript,
   ConnectionToolKind,
   FolderDto,
   FolderProbeDto,
@@ -2519,6 +2520,9 @@ class NookStore {
     this.editingWorkspace = ws;
     this.workspaceModalOpen = true;
   }
+
+  /** The script shown in the large editor; it writes to the draft of the small one. */
+  expandedScript = $state.raw<ExpandedScript | null>(null);
 
   /** An assistant waits for the user to allow or deny something; shown above everything else. */
   mcpApprovalOpen = $state(false);

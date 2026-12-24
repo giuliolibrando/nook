@@ -1011,3 +1011,15 @@ export interface UpdateCheckDto {
   release_name: string | null;
   current_notes: string | null;
 }
+
+/** The draft of the script editor of the sidebar, for the large editor. */
+export interface ExpandedScript {
+  name: string;
+  content: string;
+  readonly isNew: boolean;
+  readonly busy: boolean;
+  readonly placeholder: string;
+  readonly namePlaceholder: string;
+  save: () => void;
+  cancel: () => void;
+}

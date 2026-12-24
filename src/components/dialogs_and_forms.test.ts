@@ -7,6 +7,8 @@ vi.mock("../lib/api", async (importOriginal) => {
   return {
     ...actual,
     saveSnippet: vi.fn().mockResolvedValue([]),
+    saveScript: vi.fn().mockResolvedValue([]),
+    getScripts: vi.fn().mockResolvedValue([]),
     getConnectionDetail: vi.fn(),
     getVaultStatus: vi.fn().mockRejectedValue(new Error("not available")),
     checkConnectionSecret: vi.fn().mockRejectedValue(new Error("not available")),
@@ -26,6 +28,7 @@ import GroupModal from "./GroupModal.svelte";
 import HostKeyModal from "./HostKeyModal.svelte";
 import McpApprovalModal from "./McpApprovalModal.svelte";
 import QuickConnectModal from "./QuickConnectModal.svelte";
+import ScriptEditorModal from "./ScriptEditorModal.svelte";
 import SnippetsPanel from "./SnippetsPanel.svelte";
 import WorkspaceModal from "./WorkspaceModal.svelte";
 
@@ -141,6 +144,36 @@ describe("Snippets", () => {
         confirm_before_run: true,
       }),
     );
+  });
+});
+
+describe("Large script editor", () => {
+  it("shares the text with the small editor, shrinks on Escape and saves", async () => {
+    mockedApi.getScripts.mockResolvedValue([
+      { id: "deploy.sh", kind: "bash", content: "echo one", path: "" },
+    ]);
+    render(SnippetsPanel);
+    render(ScriptEditorModal);
+    await fireEvent.click(screen.getByText("Scripts"));
+    await fireEvent.click(await screen.findByLabelText("Edit deploy.sh"));
+    await fireEvent.click(screen.getByLabelText("Expand editor"));
+
+    const large = screen.getByLabelText<HTMLTextAreaElement>("Script Source");
+    expect(large.value).toBe("echo one");
+    await fireEvent.input(large, { target: { value: "echo two" } });
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByDisplayValue("echo two")).toBeTruthy();
+
+    await fireEvent.click(screen.getByLabelText("Expand editor"));
+    await fireEvent.click(screen.getAllByRole("button", { name: "Update" }).at(-1)!);
+    expect(mockedApi.saveScript).toHaveBeenCalledWith({
+      id: "deploy.sh",
+      content: "echo two",
+      create: false,
+    });
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByLabelText("Expand editor")).toBeNull();
   });
 });
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { store } from "../lib/stores.svelte";
   import type { ScriptDto, SnippetDto } from "../lib/types";
 
@@ -244,8 +245,47 @@
     scriptEditorOpen = true;
   }
 
-  async function saveScriptForm(e: Event): Promise<void> {
-    e.preventDefault();
+  function closeScriptEditor(): void {
+    scriptEditorOpen = false;
+    store.expandedScript = null;
+  }
+
+  function expandScript(): void {
+    store.expandedScript = {
+      get name() {
+        return scriptIdInput;
+      },
+      set name(value) {
+        scriptIdInput = value;
+      },
+      get content() {
+        return scriptContentInput;
+      },
+      set content(value) {
+        scriptContentInput = value;
+      },
+      get isNew() {
+        return editingScriptId === null;
+      },
+      get busy() {
+        return scriptBusy;
+      },
+      get placeholder() {
+        return SCRIPT_TEMPLATES[scriptTypeInput].template;
+      },
+      get namePlaceholder() {
+        return SCRIPT_TEMPLATES[scriptTypeInput].placeholder;
+      },
+      save: () => void saveScript(),
+      cancel: closeScriptEditor,
+    };
+  }
+
+  onDestroy(() => {
+    store.expandedScript = null;
+  });
+
+  async function saveScript(): Promise<void> {
     let id = (editingScriptId ?? scriptIdInput).trim();
     if (!id || !scriptContentInput.trim() || scriptBusy) return;
     if (!editingScriptId && !id.includes(".")) {
@@ -260,7 +300,7 @@
       if (cat) {
         collapsedScriptFolders = { ...collapsedScriptFolders, [cat]: false };
       }
-      scriptEditorOpen = false;
+      closeScriptEditor();
       editingScriptId = null;
     }
   }
@@ -713,7 +753,11 @@
 
   {#if activeTab === "scripts"}
     {#if scriptEditorOpen}
-      <form class="editor" onsubmit={saveScriptForm}>
+      <form class="editor" onsubmit={(e) => {
+          e.preventDefault();
+          void saveScript();
+        }}
+      >
         {#if !editingScriptId}
           <span class="field-lbl">Type</span>
           <div class="script-type-row" role="radiogroup" aria-label="Script type">
@@ -750,7 +794,20 @@
             <option value={f}></option>
           {/each}
         </datalist>
-        <span class="field-lbl">Script Source</span>
+        <div class="source-head">
+          <span class="field-lbl">Script Source</span>
+          <button
+            type="button"
+            class="mini-btn"
+            title="Expand editor"
+            aria-label="Expand editor"
+            onclick={expandScript}
+          >
+            <svg viewBox="0 0 16 16" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9.6 2.8h3.6v3.6M13.2 2.8 9.4 6.6M6.4 13.2H2.8V9.6M2.8 13.2l3.8-3.8" />
+            </svg>
+          </button>
+        </div>
         <textarea
           rows="7"
           placeholder={SCRIPT_TEMPLATES[scriptTypeInput].template}
@@ -758,7 +815,7 @@
           required
         ></textarea>
         <div class="editor-actions">
-          <button type="button" class="btn-ghost" onclick={() => (scriptEditorOpen = false)}>
+          <button type="button" class="btn-ghost" onclick={closeScriptEditor}>
             Cancel
           </button>
           <button type="submit" class="btn-primary" disabled={scriptBusy}>
@@ -1227,6 +1284,12 @@
     font-weight: 500;
     color: var(--text-secondary);
     margin-top: 1px;
+  }
+
+  .source-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
   }
 
   .editor input,

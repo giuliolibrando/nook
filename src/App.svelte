@@ -27,6 +27,7 @@
   import McpApprovalModal from "./components/McpApprovalModal.svelte";
   import VaultUnlockModal from "./components/VaultUnlockModal.svelte";
   import HostKeyModal from "./components/HostKeyModal.svelte";
+  import ScriptEditorModal from "./components/ScriptEditorModal.svelte";
   import WorkspaceModal from "./components/WorkspaceModal.svelte";
   import WorkspacesHomeView from "./components/WorkspacesHomeView.svelte";
   import WorkspaceView from "./components/WorkspaceView.svelte";
@@ -406,7 +407,8 @@
       Boolean(store.hostKeyPrompt) ||
       Boolean(store.containerPrompt) ||
       store.mcpApprovalOpen ||
-      store.workspaceModalOpen,
+      store.workspaceModalOpen ||
+      store.expandedScript !== null,
   );
 </script>
 
@@ -709,6 +711,7 @@
   <McpApprovalModal />
   <VaultUnlockModal />
   <HostKeyModal />
+  <ScriptEditorModal />
   <WorkspaceModal />
   <DialogHost />
 
