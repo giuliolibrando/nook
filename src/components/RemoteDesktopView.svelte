@@ -639,7 +639,8 @@
       void checkConnectionSecret(cfg.connectionId)
         .then((info) => {
           vaultHasPassword = info.has_password;
-          vaultBackendLabel = info.backend_label;
+          // A password can also come from a script, a variable or the group.
+          vaultBackendLabel = info.password_source === "vault" ? info.backend_label : "";
           if (!username && info.username) username = info.username;
           if (!domain && info.domain) domain = info.domain;
           if (info.has_password && phase === "auth") {
@@ -910,7 +911,7 @@
           <label class="field">
             <span>
               {vaultHasPassword
-                ? `Password (stored in ${vaultBackendLabel || "Vault"} — leave empty to use it)`
+                ? `Password (${vaultBackendLabel ? `stored in ${vaultBackendLabel}` : "one is already set"} — leave empty to use it)`
                 : protocol === "vnc"
                   ? "Password (leave empty if none)"
                   : "Password"}
@@ -918,7 +919,7 @@
             <input
               bind:this={passwordInputEl}
               type="password"
-              placeholder={vaultHasPassword ? "Using stored vault password" : "Enter password"}
+              placeholder={vaultHasPassword ? "Using the saved password" : "Enter password"}
               autocomplete="current-password"
               bind:value={password}
             />
@@ -950,7 +951,9 @@
           <div class="card-footer">
             <span class="hint">
               {vaultHasPassword
-                ? `Vault ready (${vaultBackendLabel || "Keyring"})`
+                ? vaultBackendLabel
+                  ? `Vault ready (${vaultBackendLabel})`
+                  : "Saved password ready"
                 : "Passwords never touch config files"}
             </span>
             <div class="card-actions">
@@ -958,7 +961,7 @@
                 Close
               </button>
               <button type="submit" class="btn primary">
-                {vaultHasPassword && !password ? "Connect with Vault" : "Connect"}
+                {vaultHasPassword && !password ? "Connect with saved password" : "Connect"}
               </button>
             </div>
           </div>
@@ -1082,12 +1085,12 @@
 
   .proto-pill.rdp {
     background: rgba(47, 109, 246, 0.22);
-    color: #7aa7ff;
+    color: color-mix(in srgb, var(--accent-blue) 65%, var(--text-primary));
   }
 
   .proto-pill.vnc {
     background: rgba(56, 211, 153, 0.18);
-    color: #5eead4;
+    color: var(--status-green);
   }
 
   .meta-text {
@@ -1360,7 +1363,7 @@
   .status-card {
     min-width: 300px;
     max-width: 440px;
-    background: #18181d;
+    background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     border-radius: 12px;
     padding: 20px 22px;
@@ -1393,7 +1396,7 @@
     width: 26px;
     height: 26px;
     border-radius: 50%;
-    border: 2.5px solid rgba(255, 255, 255, 0.14);
+    border: 2.5px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
     border-top-color: var(--accent-blue);
     animation: spin 0.75s linear infinite;
   }
@@ -1416,7 +1419,7 @@
   }
 
   .btn:hover {
-    background: #2c2c34;
+    background: var(--bg-active-row);
   }
 
   .btn.primary {
@@ -1433,6 +1436,6 @@
     align-self: flex-start;
     background: rgba(245, 185, 66, 0.22);
     border-color: rgba(245, 185, 66, 0.5);
-    color: #fde68a;
+    color: var(--text-primary);
   }
 </style>
