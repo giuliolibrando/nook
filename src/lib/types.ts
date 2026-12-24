@@ -801,6 +801,8 @@ export interface StartedDesktopSession {
   title: string;
   protocol: "rdp" | "vnc" | string;
   target_preview: string;
+  /** Why the typed password was not saved, when that was asked for. */
+  vault_warning?: string | null;
 }
 
 export type DesktopEvent =
