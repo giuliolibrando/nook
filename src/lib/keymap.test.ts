@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  WheelNotches,
   domButtonToRdp,
   domButtonsToVncMask,
   domCodeToRdpScancode,
@@ -104,5 +105,23 @@ describe("keymap — mouse button mappings", () => {
     expect(domButtonsToVncMask(2)).toBe(4); // Right -> bit 2
     expect(domButtonsToVncMask(1 | 2)).toBe(1 | 4); // Left + Right
     expect(domButtonsToVncMask(1 | 2 | 4)).toBe(7); // All three
+  });
+});
+
+describe("WheelNotches", () => {
+  const scroll = (wheel: WheelNotches, timeStamp: number, deltaY: number, deltaX = 0) =>
+    wheel.add({ deltaX, deltaY, deltaMode: 0, timeStamp });
+
+  it("sends one notch for each click of a wheel, however few pixels it moves", () => {
+    const wheel = new WheelNotches();
+    expect([0, 100, 200].map((t) => scroll(wheel, t, 4).vertical)).toEqual([-120, -120, -120]);
+    expect([210, 220].map((t) => scroll(wheel, t, -120).vertical)).toEqual([120, 120]);
+  });
+
+  it("adds up the small steps of a trackpad", () => {
+    const wheel = new WheelNotches();
+    const sent = Array.from({ length: 41 }, (_, i) => scroll(wheel, i * 10, 5, 1));
+    expect(sent.filter((s) => s.vertical !== 0)).toHaveLength(5);
+    expect(sent.every((s) => s.vertical <= 0 && s.horizontal === 0)).toBe(true);
   });
 });

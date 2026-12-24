@@ -226,3 +226,40 @@ export function domButtonsToVncMask(buttons: number): number {
   if (buttons & 2) mask |= 4; // Right
   return mask;
 }
+
+/** One notch of a mouse wheel, as RDP counts it. */
+const WHEEL_NOTCH = 120;
+/** How far a trackpad scrolls for one notch, in pixels. */
+const PIXELS_PER_NOTCH = 50;
+/** A trackpad reports more often than this while it scrolls; the clicks of a wheel are further apart. */
+const WHEEL_GAP_MS = 50;
+
+/**
+ * Turns scrolling into notches of a wheel, at most one per event: a trackpad sends many small
+ * events, and one notch for each would scroll much too fast.
+ */
+export class WheelNotches {
+  private last = -Infinity;
+  private sum = { x: 0, y: 0 };
+
+  add(e: Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode" | "timeStamp">): { horizontal: number; vertical: number } {
+    const starts = e.timeStamp - this.last > WHEEL_GAP_MS;
+    this.last = e.timeStamp;
+    if (starts) this.sum = { x: 0, y: 0 };
+    const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+    // The first event always counts: a slow click of a wheel moves by few pixels.
+    const x = this.notch("x", e.deltaX, e.deltaMode !== 0 || (starts && sideways));
+    const y = this.notch("y", e.deltaY, e.deltaMode !== 0 || (starts && !sideways));
+    // DOM deltaY > 0 is scroll down; RDP positive vertical is scroll up.
+    return { horizontal: x * WHEEL_NOTCH, vertical: y === 0 ? 0 : -y * WHEEL_NOTCH };
+  }
+
+  private notch(axis: "x" | "y", delta: number, atOnce: boolean): number {
+    if (delta === 0) return 0;
+    if (this.sum[axis] * delta < 0) this.sum[axis] = 0;
+    this.sum[axis] += delta;
+    if (!atOnce && Math.abs(this.sum[axis]) < PIXELS_PER_NOTCH) return 0;
+    this.sum[axis] = 0;
+    return Math.sign(delta);
+  }
+}

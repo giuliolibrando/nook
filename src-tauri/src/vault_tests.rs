@@ -282,6 +282,7 @@ async fn the_password_follows_renames_and_moves() {
                 "RustConn/Prod/Inner/db (ssh)",
             ),
             1 => {
+                let no_login = crate::group_login::GroupLoginDto::default();
                 let input = GroupEdit {
                     name: "Live".to_string(),
                     parent_id: None,
@@ -289,10 +290,18 @@ async fn the_password_follows_renames_and_moves() {
                     icon: None,
                 };
                 (
-                    update_group(&f.vault, &f.cm, &prod.id.to_string(), input, false)
-                        .await
-                        .expect("rename group")
-                        .vault_warning,
+                    update_group(
+                        &f.vault,
+                        &f.cm,
+                        &prod.id.to_string(),
+                        input,
+                        &no_login,
+                        None,
+                        false,
+                    )
+                    .await
+                    .expect("rename group")
+                    .vault_warning,
                     "RustConn/Live/Inner/db (ssh)",
                 )
             }
@@ -627,6 +636,73 @@ async fn a_connection_logs_in_with_the_login_of_its_group() {
         assert_eq!(inherited().await.is_some(), has_password);
     }
     assert!(f.keyring.entries.lock().expect("entries").is_empty());
+}
+
+/// An edit of a group that cannot save its password changes nothing, and one that can saves all.
+#[tokio::test]
+async fn a_group_is_edited_as_a_whole() {
+    use crate::group_login::{self, GroupLoginDto};
+
+    let group = ConnectionGroup::new("Old".to_string());
+    let id = group.id.to_string();
+    let mut heir = ssh("web", Some(&group));
+    heir.password_source = PasswordSource::Inherit;
+    let mut f = Fixture::keyring(&[heir.clone()], std::slice::from_ref(&group));
+    let edit = |name: &str| GroupEdit {
+        name: name.to_string(),
+        parent_id: None,
+        description: None,
+        icon: None,
+    };
+    let login = GroupLoginDto {
+        username: Some("deploy".to_string()),
+        has_password: true,
+        ..GroupLoginDto::default()
+    };
+    let secret = |text: &str| Some(SecretString::from(text.to_string()));
+    let saved = |f: &Fixture| {
+        let group = f.cm.load_groups().expect("groups").remove(0);
+        (group.name, group.username, group.password_source)
+    };
+
+    let update = group_login::update_group(&f.vault, &f.cm, &id, edit("New"), &login, None, false);
+    assert!(update.await.is_err(), "no password was given");
+    assert_eq!(saved(&f), ("Old".to_string(), None, None));
+
+    let working = f.cm.load_settings().expect("settings");
+    let mut locked = working.clone();
+    locked.secrets.preferred_backend = SecretBackendType::PortableEncryptedFile;
+    locked.secrets.portable_file_path = Some(f.dir.join("portable.enc"));
+    locked.secrets.keyring_scope = Some(Uuid::new_v4().to_string());
+    f.cm.save_settings(&locked).expect("settings");
+    let password = secret("first");
+    let update =
+        group_login::update_group(&f.vault, &f.cm, &id, edit("New"), &login, password, false);
+    assert!(update.await.is_err(), "the vault is locked");
+    assert_eq!(saved(&f), ("Old".to_string(), None, None));
+    f.cm.save_settings(&working).expect("settings");
+    f.vault = VaultState::with_test_keyring(Arc::clone(&f.keyring) as Arc<dyn SecretBackend>);
+
+    for (name, password) in [("New", "first"), ("Newer", "second")] {
+        let given = secret(password);
+        let update =
+            group_login::update_group(&f.vault, &f.cm, &id, edit(name), &login, given, false);
+        assert_eq!(update.await.expect("update").vault_warning, None);
+        let vault = Some(PasswordSource::Vault);
+        assert_eq!(
+            saved(&f),
+            (name.to_string(), Some("deploy".to_string()), vault)
+        );
+        let groups = f.cm.load_groups().expect("groups");
+        let found = f
+            .vault
+            .resolve_for_connection(&heir, &groups, &working)
+            .await
+            .expect("resolve")
+            .expect("credentials");
+        assert_eq!(found.expose_password(), Some(password));
+        assert_eq!(f.keyring.entries.lock().expect("entries").len(), 1);
+    }
 }
 
 /// Everything goes from one computer to another in an encrypted file, and nothing without its

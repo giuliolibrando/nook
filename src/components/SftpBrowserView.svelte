@@ -301,6 +301,13 @@
     });
   }
 
+  /** While it is on, closing the tab asks first and moving it to another window is refused. */
+  function setWorking(on: boolean): void {
+    transferBusy = on;
+    const others = store.sftpTransferTabs.filter((t) => t !== tab.id);
+    store.sftpTransferTabs = on ? [...others, tab.id] : others;
+  }
+
   async function startTransfer(
     direction: SftpDirection,
     entries: FileEntryDto[],
@@ -319,17 +326,15 @@
     const run = async (overwrite: boolean): Promise<SftpTransferResultDto> => {
       const id = crypto.randomUUID();
       transfer = { id, direction, label: describeEntries(entries), progress: null, cancelling: false };
-      store.sftpTransferTabs = [...store.sftpTransferTabs, tab.id];
       try {
         return await sftpTransfer(browser, id, direction, items, destDir, overwrite, (progress) => {
           if (transfer?.id === id) transfer.progress = progress;
         });
       } finally {
         transfer = null;
-        store.sftpTransferTabs = store.sftpTransferTabs.filter((t) => t !== tab.id);
       }
     };
-    transferBusy = true;
+    setWorking(true);
     try {
       let result = await run(false);
       if (result.conflicts.length > 0) {
@@ -357,7 +362,7 @@
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
-      transferBusy = false;
+      setWorking(false);
       // Also after a failure: some of the files may be there.
       if (upload && destDir === remoteListing?.path) await refreshRemote();
       if (!upload && destDir === localListing?.path) await refreshLocal();
@@ -570,17 +575,18 @@
     // Where the user let go, even if another folder is opened while the files are read.
     const destDir = remoteListing?.path;
     let copied;
-    transferBusy = true;
+    setWorking(true);
     try {
       copied = await copyDropped(dropped, (name) => (transferNote = tr("Reading {name}…", { name })));
     } catch (err) {
       store.showToast(tr("Could not read the dropped files: {error}", { error: err instanceof Error ? err.message : String(err) }), "error");
       return;
     } finally {
-      transferBusy = false;
+      setWorking(false);
       transferNote = null;
     }
-    await startTransfer("upload", copied.entries, destDir);
+    // Nothing is sent for a tab that was closed meanwhile.
+    if (!closed) await startTransfer("upload", copied.entries, destDir);
     await copied.release().catch(() => undefined);
   }
 
@@ -650,7 +656,11 @@
   });
 
   // Also stops a transfer that is still running.
-  onDestroy(() => void sftpClose(browserId));
+  let closed = false;
+  onDestroy(() => {
+    closed = true;
+    void sftpClose(browserId);
+  });
 </script>
 
 <svelte:window

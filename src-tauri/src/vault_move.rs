@@ -16,6 +16,7 @@ use rustconn_core::secret::{
     resolve_group_kdbx_path_override, resolve_group_secret_backend, resolve_kdbx_path_override,
     resolve_secret_backend,
 };
+use secrecy::SecretString;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -23,9 +24,11 @@ use crate::conn_detail::{
     ConnectionDetailDto, SaveConnectionDetailResult, preview_connection_detail,
     save_connection_copy_with_cm,
 };
+use crate::folder_source::store_password;
+use crate::group_login::GroupLoginDto;
 use crate::inventory::{
-    InventorySnapshot, delete_connection_with_cm, delete_group_with_cm, move_connection_with_cm,
-    rename_connection_with_cm, update_group_with_cm,
+    InventorySnapshot, delete_connection_with_cm, delete_group_with_cm, edit_group,
+    move_connection_with_cm, rename_connection_with_cm, update_group_with_cm,
 };
 use crate::vault::{VaultState, find_connection, load_config};
 
@@ -228,6 +231,18 @@ pub(crate) async fn edit<T>(
     preview: impl FnOnce(&mut [Connection], &mut Vec<ConnectionGroup>) -> Result<(), String>,
     apply: impl FnOnce() -> Result<T, String>,
 ) -> Result<Edited<T>, String> {
+    edit_after(vault, cm, force, preview, async { Ok(()) }, apply).await
+}
+
+/// The same, with something to do once the passwords are copied. If `first` fails, nothing changes.
+async fn edit_after<T>(
+    vault: &VaultState,
+    cm: &ConfigManager,
+    force: bool,
+    preview: impl FnOnce(&mut [Connection], &mut Vec<ConnectionGroup>) -> Result<(), String>,
+    first: impl Future<Output = Result<(), String>>,
+    apply: impl FnOnce() -> Result<T, String>,
+) -> Result<Edited<T>, String> {
     let (connections, groups, settings) = load_config(cm)?;
     let (mut new_connections, mut new_groups) = (connections.clone(), groups.clone());
     preview(&mut new_connections, &mut new_groups)?;
@@ -295,7 +310,7 @@ pub(crate) async fn edit<T>(
         mover.roll_back().await;
         return Err(format!("{BLOCKED}{}", mover.blocked.join("\n")));
     }
-    let result = match apply() {
+    let result = match first.await.and_then(|()| apply()) {
         Ok(result) => result,
         Err(e) => {
             mover.roll_back().await;
@@ -380,7 +395,7 @@ pub(crate) async fn move_connection(
 }
 
 /// The editable fields of a group, without its login.
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 pub(crate) struct GroupEdit {
     pub(crate) name: String,
     pub(crate) parent_id: Option<String>,
@@ -393,12 +408,26 @@ pub(crate) async fn update_group(
     cm: &ConfigManager,
     group_id: &str,
     input: GroupEdit,
+    login: &GroupLoginDto,
+    password: Option<SecretString>,
     force: bool,
 ) -> Result<Edited<InventorySnapshot>, String> {
+    // The password goes under the new name, after the old one was copied there.
+    let changed = input.clone();
+    let save_password = async {
+        if password.is_none() {
+            return Ok(());
+        }
+        let (_, mut groups, settings) = load_config(cm)?;
+        let group = edit_group(&mut groups, group_id, changed, Some(login))?.clone();
+        store_password(vault, &group, &groups, &settings, password)
+            .await
+            .map_err(|e| format!("The password could not be saved: {e}"))
+    };
     let id = parse_id(Some(group_id));
     let name = input.name.trim().to_string();
     let parent = parse_id(input.parent_id.as_deref());
-    edit(
+    edit_after(
         vault,
         cm,
         force,
@@ -412,6 +441,7 @@ pub(crate) async fn update_group(
             }
             Ok(())
         },
+        save_password,
         || {
             update_group_with_cm(
                 cm,
@@ -420,6 +450,7 @@ pub(crate) async fn update_group(
                 input.parent_id,
                 input.description,
                 input.icon,
+                Some(login),
             )
         },
     )

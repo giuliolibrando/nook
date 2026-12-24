@@ -19,6 +19,7 @@
     startDesktopSession,
   } from "../lib/api";
   import {
+    WheelNotches,
     domButtonToRdp,
     domButtonsToVncMask,
     domCodeToRdpScancode,
@@ -508,13 +509,14 @@
     void desktopMouseButton(sessionId, x, y, rdpBtn, false, vncMask);
   }
 
+  const wheelNotches = new WheelNotches();
+
   function handleWheel(e: WheelEvent): void {
     if (!sessionId || phase !== "connected" || viewOnly) return;
     e.preventDefault();
     const [x, y] = canvasCoords(e);
-    // DOM deltaY > 0 is scroll down; RDP positive vertical is scroll up.
-    const vertical = e.deltaY === 0 ? 0 : e.deltaY < 0 ? 120 : -120;
-    const horizontal = e.deltaX === 0 ? 0 : e.deltaX > 0 ? 120 : -120;
+    const { horizontal, vertical } = wheelNotches.add(e);
+    if (horizontal === 0 && vertical === 0) return;
     const vncMask = domButtonsToVncMask(e.buttons);
     void desktopWheel(sessionId, x, y, horizontal, vertical, vncMask);
   }

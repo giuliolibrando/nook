@@ -299,9 +299,16 @@ fn group_hierarchy_cycle_guard_and_delete_promotion() {
         .clone();
 
     // Moving Root into Leaf must be rejected to prevent a cycle
-    let cycle_err =
-        update_group_with_cm(&tmp.cm, &root_id, "Root", Some(leaf_id.clone()), None, None)
-            .expect_err("cycle must fail");
+    let cycle_err = update_group_with_cm(
+        &tmp.cm,
+        &root_id,
+        "Root",
+        Some(leaf_id.clone()),
+        None,
+        None,
+        None,
+    )
+    .expect_err("cycle must fail");
     assert!(cycle_err.to_lowercase().contains("inside itself"));
 
     // Place a connection inside Child, then delete Child -> Leaf & connection promoted to Root
@@ -1929,7 +1936,7 @@ fn pre_connect_post_disconnect_local_vars_and_per_connection_logging_work() {
         .expect("saved conn");
 
     // 1. Pre-connect hook receives NOOK_HOST + local_variables (ENV=production) and executes.
-    let env = crate::build_connection_task_env(conn);
+    let env = crate::build_connection_task_env(conn, &[]);
     assert_eq!(
         env.get("NOOK_HOST").map(String::as_str),
         Some("10.20.30.40")

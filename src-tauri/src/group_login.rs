@@ -8,11 +8,8 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::config_write::config_write_lock;
 use crate::folder_source::{forget_password, is_given, non_empty, parse_id, store_password};
-use crate::inventory::{
-    InventorySnapshot, add_group, load_inventory_with_cm, new_group, refuse_option_as_destination,
-};
+use crate::inventory::{InventorySnapshot, add_group, new_group, refuse_option_as_destination};
 use crate::vault::{VaultState, load_config};
 use crate::vault_move::{self, Edited, GroupEdit};
 
@@ -44,7 +41,7 @@ fn has_password(group: &ConnectionGroup) -> bool {
 }
 
 impl GroupLoginDto {
-    fn apply(&self, group: &mut ConnectionGroup) -> Result<(), String> {
+    pub(crate) fn apply(&self, group: &mut ConnectionGroup) -> Result<(), String> {
         let username = non_empty(self.username.as_deref());
         refuse_option_as_destination("", username.as_deref())?;
         group.username = username;
@@ -61,7 +58,20 @@ impl GroupLoginDto {
     }
 }
 
-/// Changes the login of `group` to `login` and saves a new password in the vault.
+/// Whether there is a password to save. Refuses a login that needs one and has none.
+fn has_new_password(
+    login: &GroupLoginDto,
+    had_password: bool,
+    password: Option<&SecretString>,
+) -> Result<bool, String> {
+    let given = login.has_password && is_given(password);
+    if login.has_password && !given && !had_password {
+        return Err("Enter the password for the connections of the group".to_string());
+    }
+    Ok(given)
+}
+
+/// Changes the login of `group`, a new one, to `login` and saves a new password in the vault.
 ///
 /// This comes before the group is saved, so that a locked vault leaves everything as it was.
 async fn prepare(
@@ -73,21 +83,11 @@ async fn prepare(
 ) -> Result<(), String> {
     let had_password = has_password(group);
     login.apply(group)?;
-    if !login.has_password {
+    if !has_new_password(login, had_password, password.as_ref())? {
         return Ok(());
     }
-    if !is_given(password.as_ref()) {
-        return if had_password {
-            Ok(())
-        } else {
-            Err("Enter the password for the connections of the group".to_string())
-        };
-    }
     let (_, mut groups, settings) = load_config(cm)?;
-    match groups.iter_mut().find(|g| g.id == group.id) {
-        Some(current) => *current = group.clone(),
-        None => groups.push(group.clone()),
-    }
+    groups.push(group.clone());
     store_password(vault, group, &groups, &settings, password)
         .await
         .map_err(|e| format!("The password could not be saved: {e}"))
@@ -114,31 +114,37 @@ pub(crate) async fn update_group(
     password: Option<SecretString>,
     force: bool,
 ) -> Result<Edited<InventorySnapshot>, String> {
-    // Refused before the name changes, not after.
-    login.apply(&mut ConnectionGroup::new(String::new()))?;
-    let mut edited = Box::pin(vault_move::update_group(vault, cm, group_id, input, force)).await?;
-
     let id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
     let deleted = || format!("Group not found: {group_id}");
-    let (_, groups, settings) = load_config(cm)?;
-    let before = groups.iter().find(|g| g.id == id).ok_or_else(deleted)?;
-    let mut group = before.clone();
-    prepare(vault, cm, &mut group, login, password).await?;
-    {
-        let _lock = config_write_lock();
-        let mut groups = cm
-            .load_groups()
-            .map_err(|e| format!("Failed to load groups: {e}"))?;
-        login.apply(groups.iter_mut().find(|g| g.id == id).ok_or_else(deleted)?)?;
-        cm.save_groups(&groups)
-            .map_err(|e| format!("Failed to save groups: {e}"))?;
+    let had_password = has_password(
+        cm.load_groups()
+            .map_err(|e| format!("Failed to load groups: {e}"))?
+            .iter()
+            .find(|g| g.id == id)
+            .ok_or_else(deleted)?,
+    );
+    let given = has_new_password(login, had_password, password.as_ref())?;
+    // Refused before anything is written to the vault.
+    login.apply(&mut ConnectionGroup::new(String::new()))?;
+    let password = password.filter(|_| given);
+    let mut edited = Box::pin(vault_move::update_group(
+        vault, cm, group_id, input, login, password, force,
+    ))
+    .await?;
+
+    if had_password && !login.has_password {
+        let (_, groups, settings) = load_config(cm)?;
+        // As it was, or its password would not be looked for.
+        let mut before = groups
+            .iter()
+            .find(|g| g.id == id)
+            .ok_or_else(deleted)?
+            .clone();
+        before.password_source = Some(PasswordSource::Vault);
+        if let Some(warning) = forget_password(vault, &before, &groups, &settings).await {
+            let old = edited.vault_warning.into_iter();
+            edited.vault_warning = Some(old.chain([warning]).collect::<Vec<_>>().join("\n"));
+        }
     }
-    if !login.has_password
-        && let Some(warning) = forget_password(vault, before, &groups, &settings).await
-    {
-        let old = edited.vault_warning.into_iter();
-        edited.vault_warning = Some(old.chain([warning]).collect::<Vec<_>>().join("\n"));
-    }
-    edited.result = load_inventory_with_cm(cm)?;
     Ok(edited)
 }

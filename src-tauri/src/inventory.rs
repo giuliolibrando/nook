@@ -21,8 +21,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::config_write::config_write_lock;
+use crate::group_login::GroupLoginDto;
 use crate::kubernetes::{PodSession, find_target, pod_session};
 use crate::vault::{parse_password_source, password_source_to_str};
+use crate::vault_move::GroupEdit;
 
 /// Lightweight group DTO sent to the frontend tree.
 #[derive(Debug, Clone, Serialize)]
@@ -594,22 +596,42 @@ pub(crate) fn update_group_with_cm(
     parent_id: Option<String>,
     description: Option<String>,
     icon: Option<String>,
+    login: Option<&GroupLoginDto>,
 ) -> Result<InventorySnapshot, String> {
-    let target_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
-    let clean_name = name.trim().to_string();
-    if clean_name.is_empty() {
-        return Err("Group name cannot be empty".to_string());
-    }
-
-    let parent_uuid = match non_empty(parent_id) {
-        Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid parent ID: {e}"))?),
-        None => None,
+    let edit = GroupEdit {
+        name: name.to_string(),
+        parent_id,
+        description,
+        icon,
     };
-
     let _lock = config_write_lock();
     let mut groups = cm
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
+    edit_group(&mut groups, group_id, edit, login)?;
+    cm.save_groups(&groups)
+        .map_err(|e| format!("Failed to save groups: {e}"))?;
+
+    load_inventory_with_cm(cm)
+}
+
+/// Makes the changes of [`update_group_with_cm`] in `groups` only. Returns the changed group.
+pub(crate) fn edit_group<'a>(
+    groups: &'a mut [ConnectionGroup],
+    group_id: &str,
+    edit: GroupEdit,
+    login: Option<&GroupLoginDto>,
+) -> Result<&'a ConnectionGroup, String> {
+    let target_id = Uuid::parse_str(group_id).map_err(|e| format!("Invalid group ID: {e}"))?;
+    let clean_name = edit.name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Group name cannot be empty".to_string());
+    }
+
+    let parent_uuid = match non_empty(edit.parent_id) {
+        Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid parent ID: {e}"))?),
+        None => None,
+    };
 
     // Guard against moving a group into itself or one of its descendants.
     if let Some(mut cursor) = parent_uuid {
@@ -635,13 +657,12 @@ pub(crate) fn update_group_with_cm(
         .ok_or_else(|| format!("Group not found: {group_id}"))?;
     group.name = clean_name;
     group.parent_id = parent_uuid;
-    group.description = non_empty(description);
-    group.icon = non_empty(icon);
-
-    cm.save_groups(&groups)
-        .map_err(|e| format!("Failed to save groups: {e}"))?;
-
-    load_inventory_with_cm(cm)
+    group.description = non_empty(edit.description);
+    group.icon = non_empty(edit.icon);
+    if let Some(login) = login {
+        login.apply(group)?;
+    }
+    Ok(group)
 }
 
 /// Deletes a group while promoting any direct child groups and connections to its parent.

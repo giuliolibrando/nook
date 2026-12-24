@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 
 use rustconn_core::automation::{ExpectEngine, ExpectRule, builtin_templates};
 use rustconn_core::config::AppSettings;
-use rustconn_core::models::Connection;
+use rustconn_core::models::{Connection, ConnectionGroup};
 use serde::Serialize;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::conn_detail::ExpectRuleDto;
+use crate::inventory::resolve_username;
 
 /// The most of a line without an end that is kept.
 const MAX_LINE: usize = 4096;
@@ -42,11 +43,12 @@ impl AutoReplies {
     /// a rule needs it.
     pub(crate) fn new(
         connection: &Connection,
+        groups: &[ConnectionGroup],
         settings: &AppSettings,
         password: Option<&str>,
         armed: bool,
     ) -> Option<Self> {
-        let values = values_of(connection, settings, password);
+        let values = values_of(connection, groups, settings, password);
         let mut engine = ExpectEngine::new();
         for rule in connection
             .automation
@@ -148,6 +150,7 @@ impl AutoReplies {
 /// The names that a reply can use, as `${name}`.
 fn values_of(
     connection: &Connection,
+    groups: &[ConnectionGroup],
     settings: &AppSettings,
     password: Option<&str>,
 ) -> HashMap<String, Zeroizing<String>> {
@@ -163,7 +166,7 @@ fn values_of(
         ("name", Some(connection.name.clone())),
         ("host", Some(connection.host.clone())),
         ("port", Some(connection.port.to_string())),
-        ("username", connection.username.clone()),
+        ("username", resolve_username(connection, groups)),
         ("password", password.map(str::to_string)),
     ];
     for (name, value) in own {
@@ -251,7 +254,7 @@ mod tests {
         conn.local_variables
             .insert("pin".into(), Variable::new("pin", "12\\n34"));
         conn.automation.expect_rules = rules;
-        AutoReplies::new(&conn, &AppSettings::default(), Some("s3cret"), armed).expect("rules")
+        AutoReplies::new(&conn, &[], &AppSettings::default(), Some("s3cret"), armed).expect("rules")
     }
 
     fn texts(found: Vec<Reply>) -> Vec<String> {
@@ -291,6 +294,21 @@ mod tests {
         );
         let values = HashMap::new();
         assert_eq!(expand("${password}\n", &values), None);
+    }
+
+    #[test]
+    fn the_user_name_can_come_from_the_group() {
+        let mut group = ConnectionGroup::new("Prod".into());
+        group.username = Some("deploy".into());
+        let mut conn = Connection::new_ssh("web".into(), "192.0.2.1".into(), 22);
+        conn.group_id = Some(group.id);
+        conn.automation.expect_rules = vec![ExpectRule::new("login:", "${username}\n")];
+        let groups = [group];
+        let mut session =
+            AutoReplies::new(&conn, &groups, &AppSettings::default(), None, true).expect("rules");
+        assert_eq!(texts(session.feed("login: ")), ["deploy\r"]);
+        let env = crate::build_connection_task_env(&conn, &groups);
+        assert_eq!(env.get("NOOK_USER").map(String::as_str), Some("deploy"));
     }
 
     #[test]

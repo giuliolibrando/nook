@@ -66,6 +66,19 @@ it("saves the login of a group and leaves an untouched password alone", async ()
   ]);
 });
 
+it("offers only groups that are not inside the edited one as its parent", async () => {
+  store.groups = [
+    { ...GROUP, id: "leaf", name: "Leaf", parent_id: "child" },
+    GROUP,
+    { ...GROUP, id: "child", name: "Child", parent_id: "g" },
+    { ...GROUP, id: "other", name: "Other" },
+  ];
+  render(GroupModal);
+  store.openEditGroupModal(GROUP);
+  const parent = await screen.findByLabelText<HTMLSelectElement>("Parent group");
+  expect([...parent.options].map((o) => o.value)).toEqual(["", "other"]);
+});
+
 it("starts a connection in the group with the login of the group", async () => {
   store.newConnectionInitialGroupId = "g";
   store.newConnectionInitialProtocol = { id: "ssh", port: 22 };

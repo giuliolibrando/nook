@@ -50,9 +50,15 @@
     return null;
   });
 
-  const parentCandidates = $derived(
-    store.groups.filter((g) => g.id !== store.editingGroup?.id),
-  );
+  /** The groups that this one can go in: not itself, nor one inside it. */
+  const parentCandidates = $derived.by(() => {
+    const own = new Set<string | null>(store.editingGroup ? [store.editingGroup.id] : []);
+    for (let before = -1; before !== own.size; ) {
+      before = own.size;
+      for (const g of store.groups) if (own.has(g.parent_id)) own.add(g.id);
+    }
+    return store.groups.filter((g) => !own.has(g.id));
+  });
 
   $effect(() => {
     if (store.groupModalOpen) {

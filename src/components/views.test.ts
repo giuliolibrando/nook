@@ -52,6 +52,9 @@ const mockedApi = vi.hoisted(() => ({
     ],
   }),
   sftpTransfer: vi.fn(),
+  beginDrop: vi.fn(),
+  addDroppedPart: vi.fn().mockResolvedValue(undefined),
+  endDrop: vi.fn().mockResolvedValue(undefined),
   sftpRenameLocal: vi.fn().mockResolvedValue(true),
   sftpCancelTransfer: vi.fn().mockResolvedValue(true),
   sftpClose: vi.fn().mockResolvedValue(undefined),
@@ -74,6 +77,9 @@ vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
   return {
     ...actual,
+    beginDrop: mockedApi.beginDrop,
+    addDroppedPart: mockedApi.addDroppedPart,
+    endDrop: mockedApi.endDrop,
     getConnectionDetail: vi.fn().mockRejectedValue(new Error("not found")),
     getInventory: vi.fn().mockResolvedValue({
       config_dir: "/tmp/nook-test",
@@ -339,6 +345,36 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
       expect(screen.getByText("Cancelling…")).toBeTruthy();
       finish({ files_done: 1, files_total: 4, skipped: 0, cancelled: true, conflicts: [] });
       await vi.waitFor(() => expect(screen.queryByText("Cancelling…")).toBeNull());
+      expect(store.sftpTransferTabs).toEqual([]);
+    });
+
+    it("is busy while it reads dropped files, and sends nothing once the tab is closed", async () => {
+      let ready: (dir: string) => void = () => {};
+      mockedApi.beginDrop.mockImplementation(() => new Promise((resolve) => (ready = resolve)));
+      const sent = { files_done: 1, files_total: 1, skipped: 0, cancelled: false, conflicts: [] };
+      mockedApi.sftpTransfer.mockResolvedValueOnce(sent);
+      const file = { name: "new.txt", size: 0, slice: () => ({ arrayBuffer: async () => new ArrayBuffer(0) }) };
+      const drop = async (row: string) => {
+        const items = [{ kind: "file", webkitGetAsEntry: () => null, getAsFile: () => file }];
+        const event = new Event("drop", { bubbles: true, cancelable: true });
+        Object.assign(event, { dataTransfer: { types: ["Files"], items } });
+        await fireEvent(await screen.findByText(row), event);
+      };
+
+      const view = await openBrowser();
+      await drop("a.txt");
+      expect(store.sftpTransferTabs).toEqual(["sftp-many"]);
+      ready("/tmp/drop");
+      await vi.waitFor(() => expect(mockedApi.sftpTransfer).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(store.sftpTransferTabs).toEqual([]));
+
+      mockedApi.endDrop.mockClear();
+      // The list was read again after the upload.
+      await drop("deploy.sh");
+      view.unmount();
+      ready("/tmp/drop");
+      await vi.waitFor(() => expect(mockedApi.endDrop).toHaveBeenCalledOnce());
+      expect(mockedApi.sftpTransfer).toHaveBeenCalledOnce();
       expect(store.sftpTransferTabs).toEqual([]);
     });
 

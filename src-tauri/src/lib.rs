@@ -134,13 +134,14 @@ struct CopyPasswordResultDto {
 
 pub(crate) fn build_connection_task_env(
     conn: &rustconn_core::models::Connection,
+    groups: &[rustconn_core::models::ConnectionGroup],
 ) -> std::collections::HashMap<String, String> {
     let mut env = std::collections::HashMap::new();
     env.insert("NOOK_NAME".to_string(), conn.name.clone());
     env.insert("NOOK_HOST".to_string(), conn.host.clone());
     env.insert("NOOK_PORT".to_string(), conn.port.to_string());
-    if let Some(ref user) = conn.username {
-        env.insert("NOOK_USER".to_string(), user.clone());
+    if let Some(user) = inventory::resolve_username(conn, groups) {
+        env.insert("NOOK_USER".to_string(), user);
     }
     for var in conn.local_variables.values() {
         let key = var.name.trim();
@@ -729,8 +730,8 @@ async fn launch_connection(
 ) -> Result<SpawnedSession, String> {
     let mut record = SessionRecord::default();
     let mut log = None;
-    if let Some((conn, _, _)) = launch.vault_context.clone() {
-        let task_env = build_connection_task_env(&conn);
+    if let Some((conn, groups, _)) = launch.vault_context.clone() {
+        let task_env = build_connection_task_env(&conn, &groups);
         for (k, v) in &task_env {
             launch.env.entry(k.clone()).or_insert_with(|| v.clone());
         }
@@ -798,6 +799,7 @@ async fn auto_replies(
     };
     AutoReplies::new(
         conn,
+        groups,
         settings,
         password.as_ref().map(ExposeSecret::expose_secret),
         login != LoginCheck::RawMode,
