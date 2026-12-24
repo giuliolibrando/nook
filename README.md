@@ -5,7 +5,7 @@
 <h1 align="center">Nook</h1>
 
 <p align="center">
-  <strong>Cross-platform connection manager for SSH, RDP, VNC, SPICE, MOSH, Telnet, Serial, Kubernetes, Proxmox VE, and Zero Trust — with built-in MCP support for AI agents.</strong>
+  <strong>Cross-platform connection manager for SSH, SFTP, RDP, VNC, Mosh, Telnet, Serial, WinRM, Kubernetes and Proxmox VE — with terminals you can share with an AI assistant.</strong>
 </p>
 
 <p align="center">
@@ -25,13 +25,38 @@
 
 ## What it does
 
-- **Protocols:** SSH, SFTP (dual-pane), RDP, VNC, MOSH, SPICE, Telnet/Serial, WinRM, Kubernetes, and custom/zero-trust CLI sessions.
-- **MCP Server for AI Agents:** Expose your connections and sessions to AI agents via the Model Context Protocol (MCP) so they can query infrastructure and run tasks through Nook.
-- **Dynamic Infrastructure:** Auto-discover Proxmox VE nodes, VMs, and LXC containers (or use custom discovery scripts).
-- **Kubernetes Clusters:** Browse namespaces and pods through `kubectl` on this computer or on an SSH server, and open a shell in the container you choose.
-- **Unified Workspace:** Tabs, split panes, broadcast input, snippets, command palette (`Cmd/Ctrl+P`), and live host monitoring.
-- **Vaults & Sync:** macOS Keychain, Linux `libsecret`, KeePassXC, Bitwarden, 1Password, `pass`, Passbolt, Proton Pass, and folder-based cloud sync.
-- **Import / Backup:** Import from SSH Config (`~/.ssh/config`), Ansible Inventory, Remmina, Asbru-CM, Royal TS, MobaXterm, PuTTY, mRemoteNG, `.rdp` files, CSV, and native `.rcn` archives.
+### Connections
+
+- **Protocols:** SSH, SFTP, Mosh, RDP, VNC, Telnet, Serial, WinRM, web pages, and any command-line tool as a Custom Command.
+- **Kubernetes:** browse the namespaces and pods of a cluster through `kubectl`, on this computer or on an SSH server, and open a shell in the container you choose.
+- **Proxmox VE:** list the VMs and containers of a server over SSH, with a wizard that tests the connection before saving it.
+- **Dynamic scripts:** fill a folder with the hosts that your own script prints as JSON.
+- **SSH logins:** keys, agent or password, chains of jump hosts, and host key checks on every hop.
+- **Import:** SSH config, Ansible, PuTTY, MobaXterm, mRemoteNG, Remmina, Royal TS, Remote Desktop Manager, SecureCRT, Asbru-CM, libvirt, `.rdp`, `.vv`, CSV and RustConn `.rcn` files.
+
+### Sessions
+
+- **Workspaces:** open several sessions together in a saved layout, with split panes and input broadcast to all of them.
+- **SFTP browser:** two panes, multi-select, and transfers with progress and a Cancel button.
+- **Monitoring:** CPU, memory, load and network of the host under its terminal, and a mark on background tabs with new output.
+- **Snippets and scripts:** reusable commands with variables, and an optional confirmation before they run.
+- **Recording and logs:** record a terminal session, or keep a log for each connection.
+- **Keyboard:** a command palette (`Cmd/Ctrl+P`) and shortcuts you can change.
+
+### Security
+
+- **Vaults:** macOS Keychain, Linux Secret Service, KeePass (`.kdbx`) and KeePassXC, Bitwarden, 1Password, `pass`, Passbolt, Proton Pass, or an encrypted file.
+- **Backup:** save the configuration to an archive, which is checked before it is restored.
+
+### Share with AI
+
+Share a terminal, or all the terminals of a workspace, with an AI assistant over the Model Context Protocol (MCP):
+
+- Nothing is shared until you choose it, as **read-only** or **read and write**.
+- Nook asks before an assistant types into a terminal: allow once, allow all, or deny.
+- One switch in **Settings → General & Appearance** turns the whole feature off.
+
+The assistant connects through `rustconn-cli mcp --allow-terminals`. This program is not part of Nook: it comes with the [RustConn fork](https://github.com/giuliolibrando/RustConn/releases). Sharing works on macOS and Linux, not on Windows.
 
 ## Screenshots
 
@@ -51,9 +76,9 @@
 
 Download the latest build from [GitHub Releases](https://github.com/giuliolibrando/nook/releases):
 
-- **macOS (Apple Silicon):** Open `Nook_0.1.01_aarch64.dmg` and drag Nook to `/Applications`.  
+- **macOS (Apple Silicon):** Open the `.dmg` and drag Nook to `/Applications`.  
   *(Unsigned build: if Gatekeeper blocks it, run `xattr -cr /Applications/Nook.app`.)*
-- **Linux (`x86_64`):** Install `.deb` (`sudo apt install ./Nook_0.1.01_amd64.deb`) or run the `.AppImage`.
+- **Linux (`x86_64`):** Install the `.deb` (`sudo apt install ./Nook_*_amd64.deb`) or run the `.AppImage`.
 - **Windows (`x86_64`):** Run the `.msi` installer or `.exe` setup.
 
 ## Development
@@ -61,7 +86,7 @@ Download the latest build from [GitHub Releases](https://github.com/giuliolibran
 Requires **Rust** `1.99+` and **Node.js** `22+`.
 
 ```bash
-git clone [https://github.com/giuliolibrando/nook.git](https://github.com/giuliolibrando/nook.git)
+git clone https://github.com/giuliolibrando/nook.git
 cd nook
 npm ci
 npm run tauri dev
