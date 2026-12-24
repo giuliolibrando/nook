@@ -1721,6 +1721,13 @@ async fn check_connection_host_keys_cmd(
     result
 }
 
+/// The jump hosts on the way to a connection, whose vaults must be unlocked to go through them.
+#[tauri::command]
+fn jump_host_connection_ids_cmd(connection_id: String) -> Result<Vec<String>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    inventory::jump_host_connection_ids(&cm, &connection_id)
+}
+
 /// Checks the host key of a Quick Connect target.
 #[tauri::command]
 async fn check_quick_connect_host_key_cmd(
@@ -2051,6 +2058,7 @@ pub fn run() {
             list_import_sources_cmd,
             pick_import_file_cmd,
             export_text_file_cmd,
+            jump_host_connection_ids_cmd,
             check_connection_host_keys_cmd,
             check_quick_connect_host_key_cmd,
             accept_ssh_host_key_cmd,

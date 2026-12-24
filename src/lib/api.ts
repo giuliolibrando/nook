@@ -1026,6 +1026,12 @@ const KNOWN_HOST_KEY: SshHostKeyCheckDto = {
   detail: null,
 };
 
+/** The saved connections that are jump hosts on the way to a connection, the first hop first. */
+export async function jumpHostConnectionIds(connectionId: string): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>("jump_host_connection_ids_cmd", { connectionId });
+}
+
 /** The first host key on the way to a connection that needs the user, jump hosts included. */
 export async function checkConnectionHostKeys(connectionId: string): Promise<SshHostKeyCheckDto> {
   if (!isTauriRuntime()) return KNOWN_HOST_KEY;

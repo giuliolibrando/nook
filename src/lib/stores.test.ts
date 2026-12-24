@@ -717,6 +717,48 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     accept.mockRestore();
   });
 
+  it("unlocks the vaults of the jump host and of the server before it checks the host keys", async () => {
+    const api = await import("./api");
+    const bastion = makeConn({
+      id: "bastion",
+      name: "bastion",
+      protocol: "ssh",
+      password_source: "vault",
+    });
+    // The server itself needs no vault: only the way to it does.
+    const inner = makeConn({ id: "inner", name: "inner", protocol: "sftp", password_source: "none" });
+    store.connections = [bastion, inner];
+    store.tabs = [];
+    let locked = true;
+    const hops = vi.spyOn(api, "jumpHostConnectionIds").mockResolvedValue(["bastion"]);
+    const secret = vi
+      .spyOn(api, "checkConnectionSecret")
+      .mockImplementation(async () => ({ needs_unlock: locked, backend_label: "Vault" }) as never);
+    const check = vi
+      .spyOn(api, "checkConnectionHostKeys")
+      .mockResolvedValue({ status: "known" } as never);
+    check.mockClear();
+
+    const cancelled = store.openConnection(inner);
+    await until(() => store.vaultUnlockPrompt !== null);
+    expect(store.vaultUnlockPrompt?.actionLabel).toBe('connect to "inner"');
+    expect(check).not.toHaveBeenCalled();
+    store.resolveVaultUnlockPrompt(false);
+    await cancelled;
+    expect(check).not.toHaveBeenCalled();
+    expect(store.tabs).toHaveLength(0);
+
+    const opening = store.openConnection(inner);
+    await until(() => store.vaultUnlockPrompt !== null);
+    locked = false;
+    store.resolveVaultUnlockPrompt(true);
+    await opening;
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(store.tabs.map((t) => t.kind)).toEqual(["sftp"]);
+
+    for (const spy of [hops, secret, check]) spy.mockRestore();
+  });
+
   it("prompts for ${var} placeholders in snippets and substitutes entered values", async () => {
     const api = await import("./api");
     vi.mocked(api.writePty).mockClear();

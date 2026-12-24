@@ -33,6 +33,7 @@ import {
   getVaultStatus,
   getWorkspacesJson,
   isTauriRuntime,
+  jumpHostConnectionIds,
   lockVaultBackend,
   lockVaultProfile,
   moveConnection,
@@ -1507,7 +1508,7 @@ class NookStore {
     toolKind: ConnectionToolKind,
     arg: string | null = null,
   ): Promise<boolean> {
-    if (!(await this.ensureConnectionHostKeysTrusted(conn))) return false;
+    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return false;
     const { tabId, started } = await this.openTerminalTab(
       { kind: "tool", connectionId: conn.id, toolKind, arg },
       { title: conn.name, protocol: conn.protocol },
@@ -2386,9 +2387,19 @@ class NookStore {
     }
   }
 
-  private async ensureConnectionHostKeysTrusted(conn: ConnectionDto): Promise<boolean> {
-    if (!["ssh", "sftp", "mosh"].includes(conn.protocol)) return true;
+  /**
+   * Asks for what a connection needs before it starts. The vaults come first: the key of a server
+   * behind a jump host is read by logging in to the jump host.
+   */
+  private async prepareConnection(conn: ConnectionDto, actionLabel: string): Promise<boolean> {
+    const usesSsh = ["ssh", "sftp", "mosh"].includes(conn.protocol);
     try {
+      for (const id of usesSsh ? await jumpHostConnectionIds(conn.id) : []) {
+        const hop = this.connections.find((c) => c.id === id);
+        if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
+      }
+      if (!(await this.ensureConnectionVaultUnlocked(conn, actionLabel))) return false;
+      if (!usesSsh) return true;
       return await this.ensureHostKeysTrusted(() => checkConnectionHostKeys(conn.id));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -2426,9 +2437,7 @@ class NookStore {
     }
 
     for (const conn of conns) {
-      if (!(await this.ensureConnectionHostKeysTrusted(conn))) return;
-      const ready = await this.ensureConnectionVaultUnlocked(conn, `connect to "${conn.name}"`);
-      if (!ready) return;
+      if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return;
     }
 
     const tabId = `workspace-${ws.id}-${Date.now()}`;
@@ -2597,13 +2606,7 @@ class NookStore {
       }
     }
 
-    if (!(await this.ensureConnectionHostKeysTrusted(conn))) return null;
-
-    const unlocked = await this.ensureConnectionVaultUnlocked(
-      conn,
-      `connect to "${conn.name}"`,
-    );
-    if (!unlocked) return null;
+    if (!(await this.prepareConnection(conn, `connect to "${conn.name}"`))) return null;
 
     if (conn.protocol === "sftp") {
       this.openSftpBrowser(conn);
@@ -2847,12 +2850,7 @@ class NookStore {
       return values && { password: values.password || null };
     }
     const conn = this.connections.find((c) => c.id === launch.connectionId);
-    if (conn) {
-      if (!(await this.ensureConnectionHostKeysTrusted(conn))) return null;
-      if (!(await this.ensureConnectionVaultUnlocked(conn, `${action} to "${conn.name}"`))) {
-        return null;
-      }
-    }
+    if (conn && !(await this.prepareConnection(conn, `${action} to "${conn.name}"`))) return null;
     return { password: null };
   }
 

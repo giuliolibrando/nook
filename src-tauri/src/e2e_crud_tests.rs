@@ -1225,6 +1225,11 @@ fn ssh_startup_command_allocates_pty_and_jump_host_id_resolves_proxy_jump() {
     assert_eq!(lxc_launch.args[t_pos + 1], "root@192.168.177.2");
     assert_eq!(lxc_launch.args[t_pos + 2], "exec pct enter 119");
 
+    // The jump host is reported, so that its vault can be unlocked before the connection starts
+    let hops_of = |id: &str| crate::inventory::jump_host_connection_ids(&tmp.cm, id);
+    assert_eq!(hops_of(&user_ssh_id), Ok(vec![pve_node_id.to_string()]));
+    assert_eq!(hops_of(&lxc_id), Ok(Vec::new()));
+
     // 2. Non-dynamic SSH with startup_command gets `-t`, wraps interactive shell, and resolves jump_host_id
     let user_launch =
         resolve_connection_launch_with_cm(&tmp.cm, &user_ssh_id).expect("user launch");

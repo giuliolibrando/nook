@@ -969,6 +969,21 @@ pub(crate) fn resolve_host_key_launch(connection_id: &str) -> Result<LaunchComma
     Ok(launch)
 }
 
+/// The saved connections that are jump hosts on the way to a connection, the first hop first.
+pub(crate) fn jump_host_connection_ids(
+    cm: &ConfigManager,
+    connection_id: &str,
+) -> Result<Vec<String>, String> {
+    let launch = resolve_connection_launch_internal(cm, connection_id, false)?;
+    let hops = launch.jump_context.map(|jump| jump.hop_connections);
+    Ok(hops
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|hop| hop.id.to_string())
+        .collect())
+}
+
 /// Builds a specialized SSH tool launch command (edit remote file, ssh-copy-id, run script, tunnel).
 pub(crate) fn resolve_connection_tool_launch(
     connection_id: &str,
