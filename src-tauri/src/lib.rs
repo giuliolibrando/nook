@@ -145,36 +145,61 @@ pub(crate) fn expand_home(raw: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(trimmed)
 }
 
+/// Stands for the date in the path of a session log.
+pub(crate) const LOG_DATE: &str = "${date}";
+
+/// The directory for session logs that `settings` names.
+pub(crate) fn session_log_dir(
+    cm: &ConfigManager,
+    settings: &rustconn_core::config::AppSettings,
+) -> std::path::PathBuf {
+    // `join` keeps an absolute path as it is.
+    cm.config_dir().join(expand_home(
+        &settings.logging.log_directory.to_string_lossy(),
+    ))
+}
+
+/// The log file of the session `name` started at `date`, in `log_dir` unless the connection's own
+/// `template` says otherwise.
+pub(crate) fn session_log_path(
+    log_dir: &std::path::Path,
+    template: Option<&str>,
+    name: &str,
+    date: &str,
+) -> std::path::PathBuf {
+    let safe_name = name
+        .to_lowercase()
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    match template.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(template) => log_dir.join(expand_home(
+            &template
+                .replace("${connection_name}", &safe_name)
+                .replace(LOG_DATE, date),
+        )),
+        None => log_dir.join(format!("{safe_name}_{date}.log")),
+    }
+}
+
 pub(crate) fn build_session_log_config_for_connection(
     cm: &ConfigManager,
     conn: Option<&rustconn_core::models::Connection>,
     fallback_name: &str,
 ) -> Option<PtyLogConfig> {
     let settings = cm.load_settings().ok()?;
-    // `join` keeps an absolute path as it is.
-    let log_dir = cm.config_dir().join(expand_home(
-        &settings.logging.log_directory.to_string_lossy(),
-    ));
-    let safe_name = fallback_name
-        .to_lowercase()
-        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let log_dir = session_log_dir(cm, &settings);
     let date_stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
 
     if let Some(c) = conn
         && let Some(ref lc) = c.log_config
         && lc.enabled
     {
-        let raw_tpl = lc.path_template.trim();
-        let expanded = if raw_tpl.is_empty() {
-            format!("{safe_name}_{date_stamp}.log")
-        } else {
-            raw_tpl
-                .replace("${connection_name}", &safe_name)
-                .replace("${date}", &date_stamp)
-        };
-        let path = log_dir.join(expand_home(&expanded));
         return Some(PtyLogConfig {
-            path,
+            path: session_log_path(
+                &log_dir,
+                Some(&lc.path_template),
+                fallback_name,
+                &date_stamp,
+            ),
             timestamps: lc.log_timestamps,
             strip_ansi: true,
             retention_days: lc.retention_days,
@@ -184,9 +209,8 @@ pub(crate) fn build_session_log_config_for_connection(
     if !settings.logging.enabled {
         return None;
     }
-    let filename = format!("{safe_name}_{date_stamp}.log");
     Some(PtyLogConfig {
-        path: log_dir.join(filename),
+        path: session_log_path(&log_dir, None, fallback_name, &date_stamp),
         timestamps: settings.terminal.log_timestamps,
         strip_ansi: true,
         retention_days: settings.logging.retention_days,

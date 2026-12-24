@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config_write::config_write_lock;
 use crate::extras::{SettingsDto, load_settings_with_cm};
+use crate::{LOG_DATE, session_log_dir, session_log_path};
 
 /// One detected external binary or CLI tool.
 #[derive(Debug, Clone, Serialize)]
@@ -764,6 +765,36 @@ pub(crate) struct SessionLogsDto {
     pub(crate) files: Vec<SessionLogFileDto>,
 }
 
+/// The files that `pattern` names, with a date in place of [`LOG_DATE`] in the file name.
+fn session_logs_of(pattern: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(name)) = (pattern.parent(), pattern.file_name()) else {
+        return Vec::new();
+    };
+    let name = name.to_string_lossy();
+    let Some((prefix, suffix)) = name.split_once(LOG_DATE) else {
+        return if pattern.is_file() {
+            vec![pattern.to_path_buf()]
+        } else {
+            Vec::new()
+        };
+    };
+    let is_match = |file: &str| {
+        file.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .and_then(|date| date.get(..10))
+            .is_some_and(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok())
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(is_match))
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .collect()
+}
+
 /// Reads recent session log files matching a connection from RustConn's log directory.
 pub(crate) fn read_connection_session_logs(connection_id: &str) -> Result<SessionLogsDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
@@ -785,58 +816,36 @@ pub(crate) fn read_connection_session_logs_with_cm(
         .find(|c| c.id == target_uuid)
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
-    let log_dir = if settings.logging.log_directory.is_absolute() {
-        settings.logging.log_directory
-    } else {
-        cm.config_dir().join(settings.logging.log_directory)
-    };
-
-    let name_needle = conn
-        .name
-        .to_lowercase()
-        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
-    let host_needle = conn.host.to_lowercase();
-    let id_needle = conn.id.to_string().to_lowercase();
+    let log_dir = session_log_dir(cm, &settings);
+    let mut matched = session_logs_of(&session_log_path(&log_dir, None, &conn.name, LOG_DATE));
+    if let Some(log) = &conn.log_config {
+        let own = Some(log.path_template.as_str());
+        matched.extend(session_logs_of(&session_log_path(
+            &log_dir, own, &conn.name, LOG_DATE,
+        )));
+    }
+    matched.sort();
+    matched.dedup();
+    matched.reverse();
+    matched.truncate(15);
 
     let mut files = Vec::new();
-    if log_dir.is_dir()
-        && let Ok(entries) = std::fs::read_dir(&log_dir)
-    {
-        let mut matched: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_file())
-            .filter(|p| {
-                let fname = p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                (!name_needle.is_empty() && fname.contains(&name_needle))
-                    || (!host_needle.is_empty() && fname.contains(&host_needle))
-                    || fname.contains(&id_needle)
-            })
-            .collect();
-        matched.sort();
-        matched.reverse();
-        matched.truncate(15);
-
-        for path in matched {
-            let size_bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
-            let content = std::fs::read_to_string(&path).unwrap_or_default();
-            let lines: Vec<&str> = content.lines().collect();
-            let start = lines.len().saturating_sub(120);
-            let tail = lines[start..].join("\n");
-            let filename = path.file_name().map_or_else(
-                || path.display().to_string(),
-                |n| n.to_string_lossy().to_string(),
-            );
-            files.push(SessionLogFileDto {
-                filename,
-                path: path.display().to_string(),
-                size_bytes,
-                tail,
-            });
-        }
+    for path in matched {
+        let size_bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+        let content = std::fs::read_to_string(&path).unwrap_or_default();
+        let lines: Vec<&str> = content.lines().collect();
+        let start = lines.len().saturating_sub(120);
+        let tail = lines[start..].join("\n");
+        let filename = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().to_string(),
+        );
+        files.push(SessionLogFileDto {
+            filename,
+            path: path.display().to_string(),
+            size_bytes,
+            tail,
+        });
     }
 
     Ok(SessionLogsDto {
@@ -1074,6 +1083,66 @@ mod update_version_tests {
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
         let _ = std::fs::remove_file(&archive);
+    }
+
+    #[test]
+    fn a_connection_shows_only_its_own_logs() {
+        use rustconn_core::models::{Connection, ProtocolConfig, SshConfig};
+        use rustconn_core::session::LogConfig;
+
+        let tmp = crate::e2e_crud_tests::TempConfigDir::new("logs");
+        let ssh = |name: &str, host: &str| {
+            Connection::new(
+                name.to_string(),
+                host.to_string(),
+                22,
+                ProtocolConfig::Ssh(SshConfig::default()),
+            )
+        };
+        let web = ssh("web", "192.0.2.1");
+        let mut own = ssh("own", "192.0.2.2");
+        own.log_config = Some(LogConfig::new("own/${connection_name}-${date}.txt"));
+        tmp.cm
+            .save_connections(&[web.clone(), own.clone()])
+            .expect("save");
+
+        let logs = crate::session_log_dir(&tmp.cm, &tmp.cm.load_settings().expect("settings"));
+        std::fs::create_dir_all(logs.join("own")).expect("logs");
+        for name in [
+            "web_2026-01-02_10-00-00.log",
+            "web_prod_2026-01-02_10-00-00.log",
+            "web_2_2026-01-02_10-00-00.log",
+            "my_web_2026-01-02_10-00-00.log",
+            "192.0.2.10_2026-01-02_10-00-00.log",
+            "own/own-2026-01-02_10-00-00.txt",
+        ] {
+            std::fs::write(logs.join(name), "line").expect("log");
+        }
+
+        let shown = |id: uuid::Uuid| {
+            super::read_connection_session_logs_with_cm(&tmp.cm, &id.to_string())
+                .expect("read")
+                .files
+                .into_iter()
+                .map(|f| f.filename)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(web.id), ["web_2026-01-02_10-00-00.log"]);
+        assert_eq!(shown(own.id), ["own-2026-01-02_10-00-00.txt"]);
+    }
+
+    #[test]
+    fn a_home_relative_log_directory_is_expanded() {
+        use rustconn_core::config::AppSettings;
+
+        let tmp = crate::e2e_crud_tests::TempConfigDir::new("logs-home");
+        let mut settings = AppSettings::default();
+        settings.logging.log_directory = "~/example-logs".into();
+        let home = dirs::home_dir().expect("home");
+        assert_eq!(
+            crate::session_log_dir(&tmp.cm, &settings),
+            home.join("example-logs")
+        );
     }
 
     #[test]
