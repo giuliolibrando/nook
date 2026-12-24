@@ -451,8 +451,10 @@ pub(crate) async fn prepare_ssh_askpass_and_proxy(
     if needs_proxy_isolation && !hops.is_empty() {
         strip_proxy_jump_args(&mut launch.args);
         let proxy = nested_proxy_command(&hops, 0, hops.len(), false);
-        launch.args.insert(0, format!("ProxyCommand={proxy}"));
-        launch.args.insert(0, "-o".to_string());
+        // Among the options of `ssh`, not those of `mptcpize run ssh`.
+        let start = if launch.program == "mptcpize" { 2 } else { 0 };
+        let option = ["-o".to_string(), format!("ProxyCommand={proxy}")];
+        launch.args.splice(start..start, option);
     }
 
     let target_script = if target_password.is_some() {

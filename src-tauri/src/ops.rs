@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use rustconn_core::config::{AppSettings, ConfigManager};
-use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
+use rustconn_core::connection::ssh_inheritance::resolve_ssh_agent_socket;
 use rustconn_core::dynamic_folder::{
     self, descendant_group_ids, empty_dynamic_subgroup_ids, keep_user_credentials,
     plan_dynamic_refresh, settle_standalone, subgroup_icon_update,
@@ -27,7 +27,9 @@ use tauri::ipc::Channel;
 use uuid::Uuid;
 
 use crate::JumpHops;
-use crate::inventory::{InventorySnapshot, build_jump_launch_context, load_inventory_with_cm};
+use crate::inventory::{
+    InventorySnapshot, build_jump_launch_context, load_inventory_with_cm, ssh_login_args,
+};
 use crate::jump_proxy::nested_proxy_command;
 use crate::vault::VaultState;
 
@@ -240,8 +242,6 @@ impl MonitoringManager {
 
         let username = resolve_effective_username(&conn, &groups)
             .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
-        let identity_file =
-            resolve_ssh_key_path(&conn, &groups).map(|p| p.to_string_lossy().into_owned());
         let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network);
         let jump = crate::resolve_jump_hops(jump.as_ref(), &groups, &settings, vault).await?;
         let agent_socket = resolve_ssh_agent_socket(&conn, &groups);
@@ -262,11 +262,17 @@ impl MonitoringManager {
             host: conn.host.clone(),
             port: conn.port,
             username,
-            identity_file,
+            // Among the login arguments, like the other options of the connection.
+            identity_file: None,
             jump_host: None,
             agent_socket,
         };
-        let ssh = SshExecSession::new(target, password, monitoring_proxy(jump));
+        let ssh = SshExecSession::with_login_args(
+            target,
+            password,
+            monitoring_proxy(jump),
+            ssh_login_args(&conn, &groups),
+        );
         Ok((ssh, mon_settings))
     }
 
@@ -688,6 +694,72 @@ mod monitoring_tests {
         for part in [outer, inner] {
             assert!(part.contains("StrictHostKeyChecking=yes") && part.contains("BatchMode=yes"));
         }
+    }
+
+    #[tokio::test]
+    async fn every_feature_logs_in_like_the_terminal() {
+        use rustconn_core::config::ConfigManager;
+        use rustconn_core::models::{ConnectionGroup, SshKeySource};
+
+        let dir = std::env::temp_dir().join(format!("nook-login-{}", uuid::Uuid::new_v4()));
+        let cm = ConfigManager::with_config_dir(dir.clone());
+        let mut group = ConnectionGroup::new("Group".to_string());
+        group.ssh_key_path = Some("/keys/group".into());
+        group.ssh_proxy_jump = Some("jump.example.com".to_string());
+        let mut own_key = server("own-key", None);
+        let mut own_proxy = server("2001:db8::1", None);
+        own_proxy.group_id = Some(group.id);
+        if let ProtocolConfig::Ssh(cfg) = &mut own_key.protocol_config {
+            cfg.key_source = SshKeySource::File {
+                path: "/keys/own".into(),
+            };
+            cfg.mptcp = true;
+        }
+        if let ProtocolConfig::Ssh(cfg) = &mut own_proxy.protocol_config {
+            cfg.key_path = None;
+            cfg.key_source = SshKeySource::Inherit;
+            cfg.proxy_command = Some("nc %h %p".to_string());
+            cfg.pkcs11_provider = Some("/lib/token.so".to_string());
+        }
+        cm.save_groups(&[group]).expect("save");
+        cm.save_connections(&[own_key.clone(), own_proxy.clone()])
+            .expect("save");
+
+        let expected = [
+            (&own_key, vec!["-i /keys/own", "-o IdentitiesOnly=yes"]),
+            (
+                &own_proxy,
+                vec![
+                    "-i /keys/group",
+                    "-o ProxyCommand=nc %h %p",
+                    "-o PKCS11Provider=/lib/token.so",
+                ],
+            ),
+        ];
+        let vault = VaultState::new();
+        for (conn, expected) in expected {
+            let id = conn.id.to_string();
+            let terminal = crate::inventory::resolve_connection_launch_with_cm(&cm, &id)
+                .expect("terminal")
+                .args
+                .join(" ");
+            let sftp = crate::sftp_session::login_options(&cm, &vault, &id)
+                .await
+                .expect("sftp")
+                .join(" ");
+            let (monitor, _) = super::MonitoringManager::prepare(&cm, &vault, &id)
+                .await
+                .expect("monitor");
+            let monitor = monitor.login_args().join(" ");
+            for option in expected {
+                for (name, args) in [("T", &terminal), ("S", &sftp), ("M", &monitor)] {
+                    assert!(args.contains(option), "{name}: {option} not in {args}");
+                }
+            }
+            // The user's own ProxyCommand is the route, whatever the group says.
+            assert!(!sftp.contains("jump.example.com") && !terminal.contains("-J"));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

@@ -1264,68 +1264,7 @@ impl SshConfig {
             args.push("-v".to_string());
         }
 
-        // Determine if we should add IdentitiesOnly based on key source
-        // File auth method should always use IdentitiesOnly to prevent "Too many auth failures"
-        // Agent auth method with a valid key path should also use IdentitiesOnly
-        let should_use_identities_only =
-            self.identities_only || matches!(self.key_source, SshKeySource::File { .. });
-
-        // Add identity file if specified via key_source (preferred) or key_path (legacy)
-        match &self.key_source {
-            SshKeySource::File { path } if !path.as_os_str().is_empty() => {
-                args.push("-i".to_string());
-                args.push(path.display().to_string());
-            }
-            SshKeySource::Agent { .. } => {
-                // When using SSH agent authentication, do NOT pass -i <path> even if the
-                // comment contains a file path. Passing -i causes SSH to first attempt
-                // file-based auth (triggering an agent confirmation in Bitwarden/KeeAgent),
-                // then fall back to agent auth (triggering a second confirmation).
-                // Without -i, the agent offers keys naturally with a single prompt.
-                // See: https://github.com/totoshko88/RustConn/issues/125
-            }
-            SshKeySource::Default | SshKeySource::File { .. } | SshKeySource::Inherit => {
-                // Default or File with empty path - check legacy key_path field
-                if let Some(ref key_path) = self.key_path
-                    && !key_path.as_os_str().is_empty()
-                {
-                    args.push("-i".to_string());
-                    args.push(key_path.display().to_string());
-                }
-            }
-        }
-
-        // Add IdentitiesOnly option if needed (after -i flag for proper ordering)
-        // This prevents SSH from trying other keys when a specific key file is selected
-        if should_use_identities_only {
-            args.push("-o".to_string());
-            args.push("IdentitiesOnly=yes".to_string());
-        }
-
-        // Add proxy jump if specified (skip when ProxyCommand is set — it takes precedence)
-        if self.proxy_command.is_none()
-            && let Some(ref proxy) = self.proxy_jump
-        {
-            args.push("-J".to_string());
-            args.push(proxy.clone());
-        }
-
-        // Add ProxyCommand if specified (e.g., for Tor .onion hosts)
-        if let Some(ref proxy_cmd) = self.proxy_command {
-            args.push("-o".to_string());
-            args.push(format!("ProxyCommand={proxy_cmd}"));
-        }
-
-        // Add PKCS#11 provider for hardware-token auth (YubiKey/PIV/smart cards).
-        // The provider offers the token's keys independently of auth_method; no
-        // -i and no IdentitiesOnly are forced (PKCS11Provider is its own
-        // configured identity source, so its keys are offered regardless).
-        if let Some(provider) = self.pkcs11_provider.as_deref()
-            && !provider.trim().is_empty()
-        {
-            args.push("-o".to_string());
-            args.push(format!("PKCS11Provider={}", provider.trim()));
-        }
+        self.push_login_args(&mut args);
 
         // Add control master options if enabled
         if self.use_control_master {
@@ -1421,6 +1360,83 @@ impl SshConfig {
         }
 
         args
+    }
+
+    /// The arguments that decide how `ssh` reaches the server and logs in, for a command other than
+    /// the terminal's: the key, the route and the custom options, without forwardings and defaults.
+    /// `sftp` takes them too.
+    #[must_use]
+    pub fn login_args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        self.push_login_args(&mut args);
+        self.push_custom_options(&mut args);
+        args
+    }
+
+    /// Appends the key, the route and the hardware token.
+    fn push_login_args(&self, args: &mut Vec<String>) {
+        // Determine if we should add IdentitiesOnly based on key source
+        // File auth method should always use IdentitiesOnly to prevent "Too many auth failures"
+        // Agent auth method with a valid key path should also use IdentitiesOnly
+        let should_use_identities_only =
+            self.identities_only || matches!(self.key_source, SshKeySource::File { .. });
+
+        // Add identity file if specified via key_source (preferred) or key_path (legacy)
+        match &self.key_source {
+            SshKeySource::File { path } if !path.as_os_str().is_empty() => {
+                args.push("-i".to_string());
+                args.push(path.display().to_string());
+            }
+            SshKeySource::Agent { .. } => {
+                // When using SSH agent authentication, do NOT pass -i <path> even if the
+                // comment contains a file path. Passing -i causes SSH to first attempt
+                // file-based auth (triggering an agent confirmation in Bitwarden/KeeAgent),
+                // then fall back to agent auth (triggering a second confirmation).
+                // Without -i, the agent offers keys naturally with a single prompt.
+                // See: https://github.com/totoshko88/RustConn/issues/125
+            }
+            SshKeySource::Default | SshKeySource::File { .. } | SshKeySource::Inherit => {
+                // Default or File with empty path - check legacy key_path field
+                if let Some(ref key_path) = self.key_path
+                    && !key_path.as_os_str().is_empty()
+                {
+                    args.push("-i".to_string());
+                    args.push(key_path.display().to_string());
+                }
+            }
+        }
+
+        // Add IdentitiesOnly option if needed (after -i flag for proper ordering)
+        // This prevents SSH from trying other keys when a specific key file is selected
+        if should_use_identities_only {
+            args.push("-o".to_string());
+            args.push("IdentitiesOnly=yes".to_string());
+        }
+
+        // Add proxy jump if specified (skip when ProxyCommand is set — it takes precedence)
+        if self.proxy_command.is_none()
+            && let Some(ref proxy) = self.proxy_jump
+        {
+            args.push("-J".to_string());
+            args.push(proxy.clone());
+        }
+
+        // Add ProxyCommand if specified (e.g., for Tor .onion hosts)
+        if let Some(ref proxy_cmd) = self.proxy_command {
+            args.push("-o".to_string());
+            args.push(format!("ProxyCommand={proxy_cmd}"));
+        }
+
+        // Add PKCS#11 provider for hardware-token auth (YubiKey/PIV/smart cards).
+        // The provider offers the token's keys independently of auth_method; no
+        // -i and no IdentitiesOnly are forced (PKCS11Provider is its own
+        // configured identity source, so its keys are offered regardless).
+        if let Some(provider) = self.pkcs11_provider.as_deref()
+            && !provider.trim().is_empty()
+        {
+            args.push("-o".to_string());
+            args.push(format!("PKCS11Provider={}", provider.trim()));
+        }
     }
 
     /// Appends the user's Custom Options as `-o KEY=VALUE` pairs.
@@ -5909,6 +5925,43 @@ mod keep_alive_default_tests {
     /// With nothing configured, the shared builder must still emit the keep-alive
     /// defaults, so CLI sessions and tunnels get them and not only the GUI
     /// terminal (#217). This is the case the defaults used to miss.
+    #[test]
+    fn login_args_are_those_of_the_terminal_without_its_own_options() {
+        let mut cfg = SshConfig {
+            key_source: SshKeySource::File {
+                path: "/keys/id".into(),
+            },
+            proxy_command: Some("nc -X 5 %h %p".to_string()),
+            pkcs11_provider: Some("/lib/token.so".to_string()),
+            agent_forwarding: true,
+            use_control_master: true,
+            ..SshConfig::default()
+        };
+        cfg.custom_options
+            .insert("HostKeyAlias".to_string(), "alias".to_string());
+        cfg.custom_options
+            .insert("LocalCommand".to_string(), "true".to_string());
+
+        let login = cfg.login_args();
+        assert_eq!(
+            login,
+            [
+                "-i",
+                "/keys/id",
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                "ProxyCommand=nc -X 5 %h %p",
+                "-o",
+                "PKCS11Provider=/lib/token.so",
+                "-o",
+                "HostKeyAlias=alias",
+            ]
+        );
+        let terminal = cfg.build_command_args();
+        assert!(login.iter().all(|arg| terminal.contains(arg)));
+    }
+
     #[test]
     fn build_command_args_emits_keep_alive_defaults() {
         let args = SshConfig::default().build_command_args();

@@ -720,7 +720,33 @@ struct Link<'a> {
     /// The socket of the shared connection.
     control_path: &'a str,
     proxy: Option<&'a JumpProxy>,
+    /// More arguments for `ssh`. It keeps the first value of an option, so those that a command
+    /// in the background depends on come before these.
+    login_args: &'a [String],
     running: &'a RunningCommands,
+}
+
+/// Whether the arguments of a connection send it through a command of the user.
+fn has_own_proxy(login_args: &[String]) -> bool {
+    login_args.iter().any(|a| a.starts_with("ProxyCommand="))
+}
+
+/// Adds the arguments of a connection, after what they must not turn on for a command in the
+/// background.
+fn push_login_args(cmd: &mut Command, login_args: &[String]) {
+    if login_args.is_empty() {
+        return;
+    }
+    for option in [
+        "RequestTTY=no",
+        "ClearAllForwardings=yes",
+        "ForwardAgent=no",
+        "ForwardX11=no",
+        "PermitLocalCommand=no",
+    ] {
+        cmd.arg("-o").arg(option);
+    }
+    cmd.args(login_args);
 }
 
 /// Runs one command on the target over `ssh` and returns its stdout.
@@ -787,6 +813,9 @@ async fn run_ssh_command(
         cmd.arg("-o")
             .arg(format!("ConnectTimeout={PROXY_CONNECT_TIMEOUT_SECS}"));
         cmd.arg("-o").arg(format!("ProxyCommand={}", proxy.command));
+    } else if has_own_proxy(link.login_args) {
+        cmd.arg("-o")
+            .arg(format!("ConnectTimeout={PROXY_CONNECT_TIMEOUT_SECS}"));
     } else {
         // Short connection timeout
         cmd.arg("-o").arg("ConnectTimeout=5");
@@ -803,6 +832,8 @@ async fn run_ssh_command(
     if let Some(ref key) = target.identity_file {
         cmd.arg("-i").arg(key);
     }
+
+    push_login_args(&mut cmd, link.login_args);
 
     push_destination(&mut cmd, target, command);
 
@@ -894,6 +925,7 @@ pub async fn ssh_exec_once(
     let link = Link {
         control_path: &ssh_control_path(&target.host, target.port),
         proxy: None,
+        login_args: &[],
         running: &RunningCommands::default(),
     };
     run_ssh_command(target, auth, link, command, timeout, input).await
@@ -910,6 +942,7 @@ struct SessionInner {
     target: ExecTarget,
     password: Option<SecretString>,
     proxy: Option<JumpProxy>,
+    login_args: Vec<String>,
     control_path: String,
     running: RunningCommands,
 }
@@ -925,13 +958,32 @@ impl SshExecSession {
         password: Option<SecretString>,
         proxy: Option<JumpProxy>,
     ) -> Self {
+        Self::with_login_args(target, password, proxy, Vec::new())
+    }
+
+    /// Like [`Self::new`], with the arguments `ssh` needs to log in as the connection says, from
+    /// [`crate::models::SshConfig::login_args`]. A `proxy` wins over a `ProxyCommand` in there.
+    #[must_use]
+    pub fn with_login_args(
+        target: ExecTarget,
+        password: Option<SecretString>,
+        proxy: Option<JumpProxy>,
+        login_args: Vec<String>,
+    ) -> Self {
         Self(Arc::new(SessionInner {
             target,
             password,
             proxy,
+            login_args,
             control_path: private_control_path(&control_socket_dir()),
             running: RunningCommands::default(),
         }))
+    }
+
+    /// The arguments given to [`Self::with_login_args`].
+    #[must_use]
+    pub fn login_args(&self) -> &[String] {
+        &self.0.login_args
     }
 
     /// Runs `command` on the target and returns its stdout.
@@ -945,9 +997,10 @@ impl SshExecSession {
         let link = Link {
             control_path: &inner.control_path,
             proxy: inner.proxy.as_ref(),
+            login_args: &inner.login_args,
             running: &inner.running,
         };
-        let connect = if inner.proxy.is_some() {
+        let connect = if inner.proxy.is_some() || has_own_proxy(&inner.login_args) {
             PROXY_CONNECT_TIMEOUT_SECS
         } else {
             0
@@ -1161,6 +1214,28 @@ mod tests {
         let (_session, running, pid) = start_nested_proxy(dir.path()).await;
         running.abort();
         assert_ends(pid).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_session_goes_through_the_proxy_of_the_connection() {
+        let dir = tempfile::tempdir().expect("dir");
+        let seen = dir.path().join("seen");
+        let session = SshExecSession::with_login_args(
+            local_target(),
+            None,
+            None,
+            vec![
+                "-o".to_string(),
+                format!("ProxyCommand=echo %h:%p > '{}'", seen.display()),
+            ],
+        );
+        assert!(session.exec("true".to_string()).await.is_err());
+        let target = local_target();
+        assert_eq!(
+            std::fs::read_to_string(seen).expect("the proxy ran").trim(),
+            format!("{}:{}", target.host, target.port)
+        );
     }
 
     #[test]

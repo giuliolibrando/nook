@@ -631,31 +631,6 @@ pub(crate) fn resolve_effective_username(
     None
 }
 
-/// The `-o` options of a connection that `sftp` needs too.
-pub(crate) fn sftp_ssh_options(conn: &Connection) -> Vec<String> {
-    let mut options = Vec::new();
-    if let ProtocolConfig::Ssh(ref cfg) | ProtocolConfig::Sftp(ref cfg) = conn.protocol_config {
-        if cfg.identities_only {
-            options.push("IdentitiesOnly=yes".to_string());
-        }
-        if let Some(ref proxy_cmd) = cfg.proxy_command
-            && !proxy_cmd.trim().is_empty()
-        {
-            options.push(format!("ProxyCommand={}", proxy_cmd.trim()));
-        }
-        for (k, v) in &cfg.custom_options {
-            let (key, val) = (k.trim(), v.trim());
-            if !key.is_empty() && !val.is_empty() {
-                options.push(format!("{key}={val}"));
-            }
-        }
-    }
-    options
-        .into_iter()
-        .flat_map(|option| ["-o".to_string(), option])
-        .collect()
-}
-
 pub(crate) fn expand_tilde_local(raw: &str) -> PathBuf {
     if raw == "~" {
         return dirs::home_dir().unwrap_or_else(|| PathBuf::from(raw));

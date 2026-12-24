@@ -1598,6 +1598,20 @@ async fn jump_host_and_target_credentials_are_strictly_isolated() {
             .all(|c| matches!(c.password_source, PasswordSource::Vault))
     );
 
+    // Through `mptcpize run ssh`, the options are for `ssh`.
+    let mut launch = resolve_connection_launch_with_cm(&tmp.cm, &target_saved.connection_id)
+        .expect("resolve target launch");
+    launch.program = "mptcpize".to_string();
+    launch.args.splice(0..0, ["run", "ssh"].map(String::from));
+    let (_, files) = crate::prepare_ssh_askpass_and_proxy(&mut launch, &vault)
+        .await
+        .expect("prepare mptcp");
+    assert_eq!(launch.args[..3], ["run", "ssh", "-o"]);
+    assert!(launch.args[3].starts_with("ProxyCommand="));
+    for file in files {
+        let _ = std::fs::remove_file(file);
+    }
+
     let mut launch = resolve_connection_launch_with_cm(&tmp.cm, &target_saved.connection_id)
         .expect("resolve target launch");
     let (secret_env, cleanup_paths) = crate::prepare_ssh_askpass_and_proxy(&mut launch, &vault)

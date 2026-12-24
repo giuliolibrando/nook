@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use portable_pty::{ChildKiller, MasterPty};
 use rustconn_core::config::{AppSettings, ConfigManager};
-use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
+use rustconn_core::connection::ssh_inheritance::resolve_ssh_agent_socket;
 use rustconn_core::sftp::agent_env_vars;
 use rustconn_core::ssh_askpass::{self, AskpassSlot};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -28,9 +28,9 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::JumpHops;
-use crate::inventory::build_jump_launch_context;
+use crate::inventory::{build_jump_launch_context, sftp_host, ssh_login_args};
 use crate::jump_proxy::nested_proxy_command;
-use crate::sftp_browser::{SecretFileGuard, resolve_effective_username, sftp_ssh_options};
+use crate::sftp_browser::{SecretFileGuard, resolve_effective_username};
 use crate::vault::VaultState;
 
 /// How long closing a browser waits for its transfers to stop and remove their partial files.
@@ -177,6 +177,8 @@ struct Login {
     options: Vec<String>,
     port: u16,
     destination: String,
+    /// The destination as the `sftp` program takes it.
+    sftp_destination: String,
     env: Vec<(String, Zeroizing<String>)>,
     secrets: SecretFileGuard,
 }
@@ -457,7 +459,7 @@ impl SftpSession {
                     if login.port != 22 {
                         cmd.arg("-P").arg(login.port.to_string());
                     }
-                    cmd.args(["-b", batch]).arg(&login.destination);
+                    cmd.args(["-b", batch]).arg(&login.sftp_destination);
                     (cmd, Some(login.secrets))
                 }
             }
@@ -573,6 +575,15 @@ impl SftpSession {
     }
 }
 
+#[cfg(test)]
+pub(crate) async fn login_options(
+    cm: &ConfigManager,
+    vault: &VaultState,
+    connection_id: &str,
+) -> Result<Vec<String>, String> {
+    Ok(login(cm, vault, connection_id).await?.options)
+}
+
 /// Collects what `ssh` needs to log in to a saved connection, through its jump hosts.
 async fn login(
     cm: &ConfigManager,
@@ -602,7 +613,7 @@ async fn login(
         .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
 
     // The options of the connection come first: OpenSSH keeps the first value.
-    let mut options = sftp_ssh_options(conn);
+    let mut options = ssh_login_args(conn, &groups);
     let mut option = |value: String| options.extend(["-o".to_string(), value]);
     option("ConnectTimeout=12".to_string());
     option("ServerAliveInterval=5".to_string());
@@ -624,9 +635,6 @@ async fn login(
         "BatchMode={}",
         if password.is_some() { "no" } else { "yes" }
     ));
-    if let Some(key_path) = resolve_ssh_key_path(conn, &groups) {
-        options.extend(["-i".to_string(), key_path.display().to_string()]);
-    }
 
     let script = password
         .as_ref()
@@ -645,10 +653,15 @@ async fn login(
         env.push((key.to_string(), Zeroizing::new(value)));
     }
 
+    let at = |host: String| match &username {
+        Some(user) => format!("{user}@{host}"),
+        None => host,
+    };
     Ok(Login {
         options,
         port: conn.port,
-        destination: username.map_or_else(|| conn.host.clone(), |u| format!("{u}@{}", conn.host)),
+        destination: at(conn.host.clone()),
+        sftp_destination: at(sftp_host(&conn.host)),
         env,
         secrets,
     })
@@ -1054,6 +1067,36 @@ mod tests {
                 .matches("Accepted publickey")
                 .count()
         }
+    }
+
+    #[tokio::test]
+    async fn sftp_takes_an_ipv6_address_in_brackets_and_ssh_does_not() {
+        use rustconn_core::models::{Connection, ProtocolConfig, SshConfig};
+
+        let dir = std::env::temp_dir().join(format!("nook-ipv6-{}", Uuid::new_v4()));
+        let cm = ConfigManager::with_config_dir(dir.clone());
+        let mut conn = Connection::new(
+            "Six".to_string(),
+            "2001:db8::1".to_string(),
+            22,
+            ProtocolConfig::Sftp(SshConfig::default()),
+        );
+        conn.username = Some("ops".to_string());
+        let id = conn.id.to_string();
+        cm.save_connections(&[conn]).expect("save");
+        let login = login(&cm, &VaultState::new(), &id).await.expect("login");
+        assert_eq!(login.destination, "ops@2001:db8::1");
+        assert_eq!(login.sftp_destination, "ops@[2001:db8::1]");
+        let launch = crate::inventory::resolve_connection_launch_with_cm(&cm, &id).expect("launch");
+        assert_eq!(
+            launch.args.last().map(String::as_str),
+            Some("ops@[2001:db8::1]")
+        );
+        assert_eq!(
+            launch.ssh_args().last().map(String::as_str),
+            Some("ops@2001:db8::1")
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(unix)]
