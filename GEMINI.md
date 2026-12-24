@@ -30,6 +30,7 @@ Before committing:
    cargo fmt -p nook-app -- --check
    cargo clippy -p nook-app --all-targets -- -D warnings
    cargo test -p nook-app
+   cargo test -p rustconn-core
    ```
 3. Run the live desktop app:
    ```bash
