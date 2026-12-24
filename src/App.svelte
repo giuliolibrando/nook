@@ -12,6 +12,7 @@
   import WebBookmarkView from "./components/WebBookmarkView.svelte";
   import QuickConnectModal from "./components/QuickConnectModal.svelte";
   import NewConnectionPickerModal from "./components/NewConnectionPickerModal.svelte";
+  import ContainerPickerModal from "./components/ContainerPickerModal.svelte";
   import ConnectionModal from "./components/ConnectionModal.svelte";
   import GroupModal from "./components/GroupModal.svelte";
   import ImportModal from "./components/ImportModal.svelte";
@@ -401,6 +402,7 @@
       Boolean(store.tabActionModal) ||
       Boolean(store.vaultUnlockPrompt) ||
       Boolean(store.hostKeyPrompt) ||
+      Boolean(store.containerPrompt) ||
       store.mcpApprovalOpen ||
       store.workspaceModalOpen,
   );
@@ -692,6 +694,7 @@
   <QuickConnectModal />
   <NewConnectionPickerModal />
   <ConnectionModal />
+  <ContainerPickerModal />
   <GroupModal />
   <ImportModal />
   <CommandPalette />

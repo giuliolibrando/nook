@@ -24,8 +24,8 @@ pub use connection::{
 pub use credentials::Credentials;
 pub use custom_property::{CustomProperty, PropertyType};
 pub use dynamic_folder::{
-    DynamicConnectionEntry, DynamicFolderConfig, DynamicFolderResult, ProxmoxSource,
-    ProxmoxSourceError,
+    DynamicConnectionEntry, DynamicFolderConfig, DynamicFolderResult, KubernetesSource,
+    ProxmoxSource, ProxmoxSourceError,
 };
 pub use group::{ConnectionGroup, collect_descendant_group_ids};
 pub use highlight::HighlightRule;

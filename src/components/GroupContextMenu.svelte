@@ -85,7 +85,7 @@
           <path d="M13 8a5 5 0 1 1-1.35-3.42" />
           <path d="M13 2.8v2.6h-2.6" />
         </svg>
-        <span>Refresh Dynamic Folder</span>
+        <span>{group.cluster ? "Refresh Cluster" : "Refresh Dynamic Folder"}</span>
       </button>
     {/if}
 
@@ -103,7 +103,7 @@
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
         <path d="m11 2.6 2.4 2.4-7.5 7.5-3.1.7.7-3.1L11 2.6Z" />
       </svg>
-      <span>Edit Group…</span>
+      <span>{group.cluster ? "Edit Cluster…" : "Edit Group…"}</span>
     </button>
 
     <button
@@ -139,7 +139,7 @@
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
         <path d="M3 4.5h10M6.2 4.5V3.1h3.6v1.4M4.8 4.5l.6 8.3h5.2l.6-8.3" />
       </svg>
-      <span>Delete Group</span>
+      <span>{group.cluster ? "Delete Cluster" : "Delete Group"}</span>
     </button>
   </div>
 {/if}

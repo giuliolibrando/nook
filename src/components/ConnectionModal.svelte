@@ -1,16 +1,19 @@
 <script lang="ts">
   import {
     checkConnectionSecret,
+    createEmptyCluster,
     createEmptyConnectionDetail,
+    getCluster,
     getConnectionDetail,
     revealConnectionSecret,
     testHostPort,
   } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import { resolveFaClass } from "../lib/iconCatalog";
-  import type { ConnectionDetailDto } from "../lib/types";
+  import type { ClusterDto, ClusterProbeDto, ConnectionDetailDto } from "../lib/types";
   import ConnAdvancedSection, { EMPTY_RULE, withRule } from "./connection/ConnAdvancedSection.svelte";
   import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
+  import ClusterSection from "./connection/ClusterSection.svelte";
   import IconPicker from "./connection/IconPicker.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
   import ToggleSwitch from "./settings/ToggleSwitch.svelte";
@@ -102,6 +105,24 @@
   let newPropVal = $state("");
   let newPropType = $state<"text" | "url" | "protected">("text");
 
+  // A Kubernetes cluster: a wizard of two steps in the Basic section. The other sections are the
+  // settings of the sessions in its pods.
+  let cluster = $state<ClusterDto | null>(null);
+  let step = $state<1 | 2>(1);
+  let clusterPassword = $state("");
+  let clusterProbe = $state<ClusterProbeDto | null>(null);
+  let probeCount = 0;
+
+  const formTitle = $derived(
+    cluster
+      ? `${cluster.id ? "Edit Cluster" : "New Connection"} — Step ${step} of 2`
+      : store.editingConnection?.id
+        ? "Edit Connection"
+        : store.editingConnection
+          ? "Duplicate Connection"
+          : "New Connection",
+  );
+
   let pendingRule = $state({ ...EMPTY_RULE });
 
   const currentProtoInfo = $derived(
@@ -117,7 +138,11 @@
   };
   const hostField = $derived(HOST_FIELDS[draft.protocol.toLowerCase()] ?? ["Host", "hostname or IP"]);
   // A Kubernetes connection that starts a temporary pod has none to name.
-  const hostMissing = $derived(draft.protocol !== "kubernetes" && !draft.host.trim());
+  const hostMissing = $derived(
+    cluster
+      ? cluster.remote && !cluster.host.trim()
+      : draft.protocol !== "kubernetes" && !draft.host.trim(),
+  );
   const isSshLike = $derived(["ssh", "sftp"].includes(draft.protocol.toLowerCase()));
   const jumpHostCandidates = $derived(
     store.connections.filter(
@@ -439,9 +464,40 @@
     newPropVal = "";
     newPropType = "text";
     pendingRule = { ...EMPTY_RULE };
+    cluster = null;
+    step = 1;
+    clusterPassword = "";
+    clusterProbe = null;
+    probeCount += 1;
+    testing = false;
 
     const editing = store.editingConnection;
-    if (editing && editing.id) {
+    const clusterId = store.editingClusterId;
+    if (clusterId) {
+      loadingDetail = true;
+      cluster = { ...createEmptyCluster(), id: clusterId };
+      draft = createEmptyConnectionDetail("kubernetes", 0);
+      void getCluster(clusterId)
+        .then((loaded) => {
+          if (store.editingClusterId !== clusterId) return;
+          cluster = loaded;
+          draft = {
+            ...loaded.session,
+            id: null,
+            name: loaded.name,
+            icon: loaded.icon,
+            group_id: loaded.parent_id,
+          };
+        })
+        .catch((err: unknown) => {
+          if (store.editingClusterId !== clusterId) return;
+          store.showToast(err instanceof Error ? err.message : String(err), "error");
+          close();
+        })
+        .finally(() => {
+          loadingDetail = false;
+        });
+    } else if (editing && editing.id) {
       loadingDetail = true;
       void getConnectionDetail(editing.id)
         .then((detail) => {
@@ -495,13 +551,88 @@
         ...createEmptyConnectionDetail(init?.id ?? "ssh", init?.port ?? 22),
         group_id: store.newConnectionInitialGroupId,
       };
+      if (init?.id === "kubernetes") cluster = createEmptyCluster();
     }
   });
+
+  /** The cluster as the form says it now. */
+  function clusterInput(): ClusterDto | null {
+    if (!cluster) return null;
+    const session = $state.snapshot(draft);
+    session.local_variables = session.local_variables.filter((v) => v.name.trim() || v.value);
+    return {
+      ...$state.snapshot(cluster),
+      name: draft.name.trim(),
+      icon: draft.icon,
+      parent_id: draft.group_id,
+      host: cluster.host.trim(),
+      session,
+    };
+  }
+
+  /** Runs kubectl with what the form says. Silent about what `quiet` could not find out. */
+  async function probeCluster(contextsOnly: boolean, quiet = true): Promise<void> {
+    const input = clusterInput();
+    if (!input) return;
+    if (hostMissing) {
+      testResult = { ok: false, status: "Missing host", detail: "Enter a host or IP first" };
+      return;
+    }
+    probeCount += 1;
+    const mine = probeCount;
+    testing = true;
+    if (!quiet) testResult = null;
+    try {
+      const found = await store.probeCluster(input, clusterPassword || null, contextsOnly);
+      if (mine !== probeCount) return;
+      if (!found) return;
+      clusterProbe = found;
+      if (!quiet) {
+        testResult = found.error
+          ? { ok: false, status: "Failed", detail: found.error }
+          : {
+              ok: true,
+              status: "Connection successful",
+              detail: `${found.namespaces.length} namespace${found.namespaces.length === 1 ? "" : "s"}`,
+            };
+      }
+    } catch (err) {
+      if (mine !== probeCount) return;
+      const error = err instanceof Error ? err.message : String(err);
+      clusterProbe = { contexts: [], current_context: null, namespaces: [], error };
+      if (!quiet) testResult = { ok: false, status: "Failed", detail: error };
+    } finally {
+      if (mine === probeCount) testing = false;
+    }
+  }
+
+  async function submitCluster(): Promise<void> {
+    if (step === 1) {
+      step = 2;
+      activeSection = "basic";
+      return;
+    }
+    commitTagInput();
+    const missing = addPendingRows();
+    const input = clusterInput();
+    if (missing || !input) {
+      store.showToast(`${missing}, or clear it, before saving`, "error");
+      return;
+    }
+    busy = true;
+    const password = input.remote && input.auth === "password" ? clusterPassword : "";
+    if (await store.persistCluster(input, password || null)) clusterPassword = "";
+    busy = false;
+  }
 
   function onProtocolChange(nextProto: string): void {
     const prevDefault = currentProtoInfo.port;
     const nextInfo = PROTOCOLS.find((p) => p.id === nextProto);
     draft.protocol = nextProto;
+    if (!store.editingConnection) {
+      cluster = nextProto === "kubernetes" ? createEmptyCluster() : null;
+      testResult = null;
+    }
     if (nextInfo && (!draft.id || draft.port === prevDefault)) {
       draft.port = nextInfo.port;
     }
@@ -682,6 +813,10 @@
 
   async function handleTestConnection(): Promise<void> {
     if (testing) return;
+    if (cluster) {
+      await probeCluster(false, false);
+      return;
+    }
     const host = draft.host.trim();
     const port = Number(draft.port) || 22;
     if (!host) {
@@ -712,6 +847,10 @@
   async function submit(e: Event): Promise<void> {
     e.preventDefault();
     if (!draft.name.trim() || hostMissing || busy) return;
+    if (cluster) {
+      await submitCluster();
+      return;
+    }
     commitTagInput();
     const missing = addPendingRows();
     if (missing) {
@@ -753,8 +892,7 @@
   }
 
   function close(): void {
-    store.connectionModalOpen = false;
-    store.editingConnection = null;
+    store.closeConnectionForm();
   }
 
   function handleKeydown(e: KeyboardEvent): void {
@@ -773,11 +911,7 @@
     class="cm-backdrop"
     role="dialog"
     aria-modal="true"
-    aria-label={store.editingConnection?.id
-      ? "Edit Connection"
-      : store.editingConnection
-        ? "Duplicate Connection"
-        : "New Connection"}
+    aria-label={formTitle}
   >
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <form
@@ -789,17 +923,13 @@
     >
       <header class="cm-header">
         <div>
-          <h2>
-            {store.editingConnection?.id
-              ? "Edit Connection"
-              : store.editingConnection
-                ? "Duplicate Connection"
-                : "New Connection"}
-          </h2>
+          <h2>{formTitle}</h2>
           <p>
             {store.editingConnection && !store.editingConnection.id && draft.password_source === "vault"
               ? "The password stored for the original is not copied. Enter it again to store it for the copy."
-              : "Configure detailed settings, endpoints, and automation for this host"}
+              : cluster && step === 2
+                ? "Configure authentication, environment variables, and advanced options"
+                : "Configure detailed settings, endpoints, and automation for this host"}
           </p>
         </div>
         <button type="button" class="cm-x" aria-label="Close" onclick={close}>×</button>
@@ -881,6 +1011,16 @@
         <div class="cm-content">
           {#if loadingDetail}
             <div class="cm-empty-well">Loading connection details…</div>
+          {:else if cluster && ((activeSection === "basic" && step === 2) || activeSection === "protocol")}
+            <ClusterSection
+              part={activeSection === "protocol" ? "protocol" : "options"}
+              bind:cluster
+              bind:draft
+              bind:password={clusterPassword}
+              probe={clusterProbe}
+              probing={testing}
+              onprobe={(contextsOnly) => void probeCluster(contextsOnly)}
+            />
           {:else if activeSection === "basic"}
             <div class="cm-card identity-card">
               <div class="cm-card-title">Identity</div>
@@ -908,7 +1048,7 @@
                       {:else if iconPreview?.faClass}
                         <i class={[iconPreview.faClass, "ip-mini-fa"]}></i>
                       {:else}
-                        <i class="fa-solid fa-server ip-mini-fa"></i>
+                        <i class={["fa-solid", cluster ? "fa-dharmachakra" : "fa-server", "ip-mini-fa"]}></i>
                       {/if}
                     </span>
                     <input
@@ -963,6 +1103,7 @@
                 <select
                   class="cm-select lg"
                   value={draft.protocol}
+                  disabled={Boolean(cluster?.id)}
                   onchange={(e) => onProtocolChange(e.currentTarget.value)}
                 >
                   {#each PROTOCOLS as p (p.id)}
@@ -972,6 +1113,17 @@
               </div>
             </div>
 
+            {#if cluster}
+              <ClusterSection
+                part="server"
+                bind:cluster
+                bind:draft
+                bind:password={clusterPassword}
+                probe={clusterProbe}
+                probing={testing}
+                onprobe={(contextsOnly) => void probeCluster(contextsOnly)}
+              />
+            {:else}
             <div class="cm-card">
               <div class="cm-card-title">Connection</div>
 
@@ -1257,6 +1409,7 @@
                 </select>
               </div>
             </div>
+            {/if}
           {:else if activeSection === "protocol"}
             {#if isSshLike}
               <div class="cm-card">
@@ -1744,7 +1897,7 @@
           <button
             type="button"
             class="cm-test-btn"
-            disabled={testing || !draft.host.trim()}
+            disabled={testing || (cluster ? hostMissing : !draft.host.trim())}
             onclick={() => void handleTestConnection()}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35">
@@ -1759,19 +1912,24 @@
               <span class={["test-dot", testResult.ok ? "ok" : "err"]}></span>
               <span class={["test-status", testResult.ok ? "ok" : "err"]}>{testResult.status}</span>
               <span class="test-sep">·</span>
-              <span class="test-detail">{testResult.detail}</span>
+              <span class="test-detail" title={testResult.detail}>{testResult.detail}</span>
             </div>
           {/if}
         </div>
 
         <div class="foot-right">
           <button type="button" class="cm-btn-sec" onclick={close}>Cancel</button>
+          {#if cluster && step === 2}
+            <button type="button" class="cm-btn-sec" onclick={() => { step = 1; activeSection = "basic"; }}>
+              ‹ Back
+            </button>
+          {/if}
           <button
             type="submit"
             class="cm-btn-blue save-btn"
             disabled={busy || !draft.name.trim() || hostMissing}
           >
-            {busy ? "Saving…" : "Save"}
+            {busy ? "Saving…" : !cluster ? "Save" : step === 1 ? "Next ›" : "Finish"}
           </button>
         </div>
       </footer>
@@ -2459,6 +2617,10 @@
     align-items: center;
     gap: 10px;
     min-width: 0;
+  }
+
+  .foot-right {
+    flex-shrink: 0;
   }
 
   .cm-test-btn {

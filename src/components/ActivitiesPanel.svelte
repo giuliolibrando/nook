@@ -49,7 +49,9 @@
       items.push({
         id: `refresh-${gid}`,
         title: `Refreshing: ${g?.name ?? "Dynamic folder"}`,
-        subtitle: g?.is_proxmox ? "Proxmox VE Discovery · Running" : "Dynamic Folder · Running",
+        subtitle: g?.cluster
+          ? "Kubernetes Cluster · Running"
+          : g?.is_proxmox ? "Proxmox VE Discovery · Running" : "Dynamic Folder · Running",
         progress: null,
       });
     }

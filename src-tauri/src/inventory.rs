@@ -10,8 +10,8 @@ use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resol
 use rustconn_core::connection::{JumpChain, resolve_jump_chain, resolve_proxy_jump_value};
 use rustconn_core::models::{
     Connection, ConnectionGroup, ConnectionHistoryEntry, KubernetesConfig, MoshConfig,
-    ProtocolConfig, ProtocolType, RdpConfig, SerialConfig, SpiceConfig, SshConfig, SshKeySource,
-    TelnetConfig, VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig,
+    PasswordSource, ProtocolConfig, ProtocolType, RdpConfig, SerialConfig, SpiceConfig, SshConfig,
+    SshKeySource, TelnetConfig, VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig,
 };
 use rustconn_core::protocol::{
     KubernetesProtocol, MoshProtocol, Protocol, SerialProtocol, SshProtocol, TelnetProtocol,
@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::config_write::config_write_lock;
+use crate::kubernetes::{PodSession, find_target, pod_session};
 use crate::vault::{parse_password_source, password_source_to_str};
 
 /// Lightweight group DTO sent to the frontend tree.
@@ -35,7 +36,19 @@ pub(crate) struct GroupDto {
     pub(crate) description: Option<String>,
     pub(crate) is_dynamic: bool,
     pub(crate) is_proxmox: bool,
+    /// Set for a Kubernetes cluster.
+    pub(crate) cluster: Option<ClusterSummaryDto>,
     pub(crate) dynamic_last_error: Option<String>,
+}
+
+/// What the tree shows of a Kubernetes cluster, and when to list its pods again.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ClusterSummaryDto {
+    pub(crate) is_remote: bool,
+    pub(crate) uses_vault: bool,
+    pub(crate) environment: Option<String>,
+    pub(crate) refresh_interval_secs: Option<u64>,
+    pub(crate) retry_interval_secs: Option<u64>,
 }
 
 /// Lightweight connection DTO sent to the frontend tree and editor.
@@ -275,6 +288,16 @@ pub(crate) fn load_inventory_with_cm(
     let groups = groups_raw
         .into_iter()
         .map(|g| GroupDto {
+            cluster: crate::kubernetes::source_of(&g).map(|source| ClusterSummaryDto {
+                is_remote: source.host.is_some(),
+                uses_vault: g.password_source == Some(PasswordSource::Vault),
+                environment: source.environment.clone(),
+                refresh_interval_secs: g
+                    .dynamic_folder
+                    .as_ref()
+                    .and_then(|df| df.refresh_interval_secs),
+                retry_interval_secs: source.retry_interval_secs,
+            }),
             id: g.id.to_string(),
             name: g.name,
             parent_id: g.parent_id.map(|id| id.to_string()),
@@ -623,6 +646,21 @@ pub(crate) fn delete_group_with_cm(
         .find(|g| g.id == target_id)
         .ok_or_else(|| format!("Group not found: {group_id}"))?
         .parent_id;
+
+    // The pods and namespaces of a cluster mean nothing without it.
+    if groups
+        .iter()
+        .any(|g| g.id == target_id && crate::kubernetes::source_of(g).is_some())
+    {
+        let subtree = rustconn_core::dynamic_folder::descendant_group_ids(target_id, &groups);
+        connections.retain(|c| !(c.is_dynamic && c.group_id.is_some_and(|g| subtree.contains(&g))));
+        let empty = rustconn_core::dynamic_folder::empty_dynamic_subgroup_ids(
+            target_id,
+            &groups,
+            &connections,
+        );
+        groups.retain(|g| !empty.contains(&g.id));
+    }
 
     groups.retain(|g| g.id != target_id);
     for g in &mut groups {
@@ -1155,8 +1193,12 @@ pub(crate) fn update_history_with_cm(
 pub(crate) fn resolve_connection_launch(
     connection_id: &str,
     as_ssh: bool,
+    container: Option<&str>,
 ) -> Result<LaunchCommand, String> {
     let config_manager = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    if let Some(container) = container {
+        return resolve_pod_launch(&config_manager, connection_id, container);
+    }
     resolve_connection_launch_internal(&config_manager, connection_id, true, as_ssh)
 }
 
@@ -1184,9 +1226,12 @@ pub(crate) fn resolve_connection_launch_internal(
         .load_settings()
         .unwrap_or_else(|_| AppSettings::default());
 
-    let connection = connections
-        .iter()
-        .find(|c| c.id == target_uuid)
+    if let Some(pod) = connections.iter().find(|c| c.id == target_uuid)
+        && let Some(PodSession::Local(program, args)) = pod_session(pod, &groups, None)
+    {
+        return Ok(local_pod_launch(pod, program, args, groups, settings));
+    }
+    let connection = &find_target(target_uuid, &connections, &groups)
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
     let effective_user = resolve_username(connection, &groups);
@@ -1263,6 +1308,86 @@ pub(crate) fn resolve_connection_launch_internal(
             "Protocol {other} does not launch in a terminal PTY"
         )),
     }
+}
+
+fn local_pod_launch(
+    pod: &Connection,
+    program: String,
+    args: Vec<String>,
+    groups: Vec<ConnectionGroup>,
+    settings: AppSettings,
+) -> LaunchCommand {
+    let path = rustconn_core::cli_download::get_extended_path();
+    LaunchCommand {
+        title: pod.name.clone(),
+        program,
+        args,
+        env: HashMap::from([("PATH".to_string(), path)]),
+        history_entry: Some(pod_history(pod)),
+        supports_ssh_askpass: false,
+        vault_context: Some((pod.clone(), groups, settings)),
+        jump_context: None,
+    }
+}
+
+fn pod_history(pod: &Connection) -> ConnectionHistoryEntry {
+    ConnectionHistoryEntry::new(
+        pod.id,
+        pod.name.clone(),
+        pod.host.clone(),
+        pod.port,
+        pod.protocol.as_str().to_string(),
+        None,
+    )
+}
+
+/// Opens a shell in one container of a pod.
+pub(crate) fn resolve_pod_launch(
+    cm: &ConfigManager,
+    connection_id: &str,
+    container: &str,
+) -> Result<LaunchCommand, String> {
+    if !rustconn_core::kubernetes::is_resource_name(container) {
+        return Err("Invalid container name".to_string());
+    }
+    let id = Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let (connections, groups, settings) = crate::vault::load_config(cm)?;
+    let pod = connections
+        .iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| "This pod is no longer listed. Refresh the cluster".to_string())?;
+    let mut launch = match pod_session(pod, &groups, Some(container)) {
+        Some(PodSession::Local(program, args)) => {
+            local_pod_launch(pod, program, args, groups, settings)
+        }
+        Some(PodSession::Remote(login)) => {
+            let mut launch = build_ssh_launch(&login, &connections, &groups, &settings, true)?;
+            launch.supports_ssh_askpass = true;
+            launch.vault_context = Some((*login, groups, settings));
+            launch.history_entry = Some(pod_history(pod));
+            launch
+        }
+        None => return Err(format!("\"{}\" is not a pod of a cluster", pod.name)),
+    };
+    launch.title = format!("{} · {container}", pod.name);
+    Ok(launch)
+}
+
+/// The `ssh` that logs in to `login`, to check the host keys on the way: jump hosts are left to
+/// the caller.
+pub(crate) fn resolve_ssh_target_launch(
+    login: &Connection,
+    connections: &[Connection],
+    groups: Vec<ConnectionGroup>,
+    settings: AppSettings,
+) -> Result<LaunchCommand, String> {
+    let mut launch = build_ssh_launch(login, connections, &groups, &settings, false)?;
+    if launch.jump_context.is_some() {
+        crate::strip_proxy_jump_args(&mut launch.args);
+    }
+    launch.supports_ssh_askpass = true;
+    launch.vault_context = Some((login.clone(), groups, settings));
+    Ok(launch)
 }
 
 /// The SSH settings with which every feature reaches a connection and logs in, with the key its

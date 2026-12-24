@@ -8,7 +8,67 @@ export interface GroupDto {
   description: string | null;
   is_dynamic: boolean;
   is_proxmox: boolean;
+  /** Set for a Kubernetes cluster. */
+  cluster?: ClusterSummaryDto | null;
   dynamic_last_error: string | null;
+}
+
+export interface ClusterSummaryDto {
+  is_remote: boolean;
+  uses_vault: boolean;
+  environment: string | null;
+  refresh_interval_secs: number | null;
+  retry_interval_secs: number | null;
+}
+
+/** A Kubernetes cluster in the wizard. */
+export interface ClusterDto {
+  id: string | null;
+  name: string;
+  icon: string | null;
+  parent_id: string | null;
+  /** Whether `kubectl` runs on `host` and not on this computer. */
+  remote: boolean;
+  host: string;
+  port: number;
+  username: string | null;
+  auth: "key" | "password" | "agent";
+  key_path: string | null;
+  jump_host_id: string | null;
+  kubectl: string | null;
+  kubeconfig: string | null;
+  context: string | null;
+  run_as: string | null;
+  /** All of them when empty. */
+  namespaces: string[];
+  shell: string | null;
+  show_finished: boolean;
+  environment: string | null;
+  timeout_secs: number;
+  retry_interval_secs: number | null;
+  refresh_interval_secs: number | null;
+  /** Logging, automation, variables and the like of the sessions in the pods. */
+  session: ConnectionDetailDto;
+}
+
+export interface ClusterProbeDto {
+  contexts: string[];
+  current_context: string | null;
+  namespaces: string[];
+  error: string | null;
+}
+
+export interface SavedClusterDto {
+  group_id: string;
+  inventory: InventorySnapshot;
+  vault_warning?: string | null;
+}
+
+export interface ContainerDto {
+  name: string;
+  image: string;
+  running: boolean;
+  state: string;
 }
 
 export interface ConnectionDto {
@@ -510,7 +570,8 @@ export type ConnectionToolKind =
 export type SessionLaunch =
   | { kind: "local" }
   /** `asSsh`: a shell on the server of an SFTP connection. */
-  | { kind: "connection"; connectionId: string; asSsh?: boolean }
+  /** `container`: the one to enter, in a pod of a cluster. */
+  | { kind: "connection"; connectionId: string; asSsh?: boolean; container?: string }
   | { kind: "quick"; target: string; protocol: string; usesPassword: boolean }
   | { kind: "tool"; connectionId: string; toolKind: ConnectionToolKind; arg: string | null };
 

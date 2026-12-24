@@ -1,6 +1,10 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ClusterDto,
+  ClusterProbeDto,
+  ContainerDto,
+  SavedClusterDto,
   BackupArchiveResultDto,
   RestoreArchiveResultDto,
   ClientsToolsDto,
@@ -245,11 +249,13 @@ export async function spawnConnection(
   rows: number,
   launchId: string,
   asSsh = false,
+  container: string | null = null,
 ): Promise<SpawnedSession> {
   return invoke<SpawnedSession>("spawn_connection", {
     connectionId,
     launchId,
     asSsh,
+    container,
     cols,
     rows,
   });
@@ -732,6 +738,62 @@ export async function createDynamicGroup(
 
 export async function refreshDynamicFolder(groupId: string): Promise<DynamicRefreshSummaryDto> {
   return invoke<DynamicRefreshSummaryDto>("refresh_dynamic_folder_cmd", { groupId });
+}
+
+export async function getCluster(groupId: string): Promise<ClusterDto> {
+  return invoke<ClusterDto>("get_cluster_cmd", { groupId });
+}
+
+export async function saveCluster(
+  input: ClusterDto,
+  password: string | null,
+): Promise<SavedClusterDto> {
+  return invoke<SavedClusterDto>("save_cluster_cmd", { input, password });
+}
+
+/** Runs `kubectl` for a cluster that may not be saved yet. */
+export async function probeCluster(
+  input: ClusterDto,
+  password: string | null,
+  contextsOnly: boolean,
+): Promise<ClusterProbeDto> {
+  return invoke<ClusterProbeDto>("probe_cluster_cmd", { input, password, contextsOnly });
+}
+
+export async function checkClusterHostKeys(input: ClusterDto): Promise<SshHostKeyCheckDto | null> {
+  return invoke<SshHostKeyCheckDto | null>("check_cluster_host_keys_cmd", { input });
+}
+
+export async function listPodContainers(connectionId: string): Promise<ContainerDto[]> {
+  return invoke<ContainerDto[]>("list_pod_containers_cmd", { connectionId });
+}
+
+export function createEmptyCluster(parentId: string | null = null): ClusterDto {
+  return {
+    id: null,
+    name: "",
+    icon: null,
+    parent_id: parentId,
+    remote: true,
+    host: "",
+    port: 22,
+    username: null,
+    auth: "key",
+    key_path: null,
+    jump_host_id: null,
+    kubectl: null,
+    kubeconfig: null,
+    context: null,
+    run_as: null,
+    namespaces: [],
+    shell: null,
+    show_finished: false,
+    environment: null,
+    timeout_secs: 30,
+    retry_interval_secs: 10,
+    refresh_interval_secs: null,
+    session: createEmptyConnectionDetail("kubernetes", 0),
+  };
 }
 
 export async function setGroupExpanded(groupId: string, expanded: boolean): Promise<void> {

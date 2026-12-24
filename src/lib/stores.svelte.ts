@@ -53,6 +53,10 @@ import {
   saveWorkspacesJson,
   setGroupExpanded,
   setSessionShare,
+  checkClusterHostKeys,
+  listPodContainers,
+  probeCluster,
+  saveCluster,
   spawnConnection,
   spawnConnectionTool,
   spawnLocalShell,
@@ -68,6 +72,9 @@ import {
   writePty,
 } from "./api";
 import type {
+  ClusterDto,
+  ClusterProbeDto,
+  ContainerDto,
   AppTab,
   ConnectionDetailDto,
   ConnectionDto,
@@ -482,6 +489,186 @@ class NookStore {
       }
     }
     this.expandedGroups = expanded;
+    for (const g of snap.groups) this.scheduleClusterRefresh(g);
+  }
+
+  /** The cluster that a pod of the inventory, or a namespace, belongs to. */
+  clusterOf(item: { group_id?: string | null; parent_id?: string | null }): GroupDto | null {
+    let id = item.group_id ?? item.parent_id;
+    // No deeper than there are groups, unless they form a loop.
+    for (let i = 0; id && i <= this.groups.length; i += 1) {
+      const group: GroupDto | undefined = this.groups.find((g) => g.id === id);
+      if (group?.cluster) return group;
+      id = group?.parent_id;
+    }
+    return null;
+  }
+
+  clusterOfPod(conn: ConnectionDto): GroupDto | null {
+    return conn.is_dynamic && conn.protocol === "kubernetes" ? this.clusterOf(conn) : null;
+  }
+
+  /** When each cluster was read last, how often it has failed since and when it is read again. */
+  private clusterReads = new Map<
+    string,
+    { at: number; failures: number; timer?: ReturnType<typeof setTimeout> }
+  >();
+
+  /** Plans the next automatic refresh of a cluster, unless there is one already. */
+  private scheduleClusterRefresh(group: GroupDto): void {
+    if (!group.cluster) return;
+    const read = this.clusterReads.get(group.id) ?? { at: 0, failures: 0 };
+    this.clusterReads.set(group.id, read);
+    if (read.timer) return;
+    const secs =
+      read.failures > 0
+        ? // A server that is asked for ever with a wrong login may lock the user out.
+          read.failures <= 3 && group.cluster.retry_interval_secs
+        : group.cluster.refresh_interval_secs;
+    if (!secs) return;
+    read.timer = setTimeout(() => {
+      read.timer = undefined;
+      const current = this.groups.find((g) => g.id === group.id);
+      if (!current) {
+        this.clusterReads.delete(group.id);
+      } else if (this.expandedGroups[group.id]) {
+        void this.refreshDynamicFolderById(group.id, true);
+      } else if (read.failures === 0) {
+        this.scheduleClusterRefresh(current);
+      }
+    }, secs * 1000);
+  }
+
+  private noteClusterRead(groupId: string, error: string | null): void {
+    const read = this.clusterReads.get(groupId);
+    if (!read) return;
+    clearTimeout(read.timer);
+    read.timer = undefined;
+    read.at = Date.now();
+    const isFinal = error !== null && /refused the SSH login|host key/i.test(error);
+    read.failures = error === null ? 0 : isFinal ? Number.MAX_SAFE_INTEGER : read.failures + 1;
+  }
+
+  /** Asks for what the server of a cluster needs before `kubectl` runs there. */
+  private async prepareCluster(cluster: GroupDto, actionLabel: string): Promise<boolean> {
+    if (!cluster.cluster?.is_remote) return true;
+    for (const id of await jumpHostConnectionIds(cluster.id)) {
+      const hop = this.connections.find((c) => c.id === id);
+      if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
+    }
+    const login = {
+      id: cluster.id,
+      name: cluster.name,
+      password_source: cluster.cluster.uses_vault ? "inherit" : "prompt",
+    };
+    if (!(await this.ensureConnectionVaultUnlocked(login, actionLabel))) return false;
+    return this.ensureHostKeysTrusted(() => checkConnectionHostKeys(cluster.id));
+  }
+
+  /** Tries a cluster in the wizard. Returns null when the user stopped it. */
+  async probeCluster(
+    input: ClusterDto,
+    password: string | null,
+    contextsOnly: boolean,
+  ): Promise<ClusterProbeDto | null> {
+    if (input.remote) {
+      const hop = this.connections.find((c) => c.id === input.jump_host_id);
+      if (hop && !(await this.ensureConnectionVaultUnlocked(hop, "test the cluster"))) return null;
+      const trusted = await this.ensureHostKeysTrusted(async () => {
+        const check = await checkClusterHostKeys(input);
+        if (!check) throw new Error("Enter a host first");
+        return check;
+      });
+      if (!trusted) return null;
+    }
+    return probeCluster(input, password, contextsOnly);
+  }
+
+  async persistCluster(input: ClusterDto, password: string | null): Promise<boolean> {
+    try {
+      const saved = await saveCluster(input, password);
+      this.clusterReads.delete(saved.group_id);
+      this.applyInventory(saved.inventory);
+      this.closeConnectionForm();
+      this.showEdited(`${input.id ? "Updated" : "Added"} "${input.name}"`, saved);
+      if (this.expandedGroups[saved.group_id]) {
+        void this.refreshDynamicFolderById(saved.group_id);
+      }
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  closeConnectionForm(): void {
+    this.connectionModalOpen = false;
+    this.editingConnection = null;
+    this.editingClusterId = null;
+  }
+
+  editingClusterId = $state<string | null>(null);
+
+  openEditClusterModal(groupId: string): void {
+    this.newConnectionInitialProtocol = null;
+    this.editingConnection = null;
+    this.editingClusterId = groupId;
+    this.connectionModalOpen = true;
+  }
+
+  /** The question which container of a pod to enter. */
+  containerPrompt = $state<{
+    connectionId: string;
+    pod: string;
+    namespace: string;
+    environment: string | null;
+    containers: ContainerDto[] | null;
+    error: string | null;
+  } | null>(null);
+  private containerPromptResolve: ((container: string | null) => void) | null = null;
+
+  resolveContainerPrompt(container: string | null): void {
+    const resolve = this.containerPromptResolve;
+    this.containerPromptResolve = null;
+    this.containerPrompt = null;
+    resolve?.(container);
+  }
+
+  /** Asks which container of a pod to enter; with only one there is nothing to ask. */
+  private async chooseContainer(conn: ConnectionDto, cluster: GroupDto): Promise<string | null> {
+    this.resolveContainerPrompt(null);
+    const answer = new Promise<string | null>((resolve) => {
+      this.containerPromptResolve = resolve;
+    });
+    const mine = this.containerPromptResolve;
+    const isCurrent = (): boolean => this.containerPromptResolve === mine;
+    this.containerPrompt = {
+      connectionId: conn.id,
+      pod: conn.name,
+      namespace: this.groups.find((g) => g.id === conn.group_id)?.name ?? "",
+      environment: cluster.cluster?.environment ?? null,
+      containers: null,
+      error: null,
+    };
+    try {
+      if (!(await this.prepareCluster(cluster, `connect to "${conn.name}"`))) {
+        if (isCurrent()) this.resolveContainerPrompt(null);
+        return await answer;
+      }
+      const containers = isCurrent() ? await listPodContainers(conn.id) : [];
+      if (isCurrent()) {
+        if (containers.length === 1 && containers[0].running) {
+          this.resolveContainerPrompt(containers[0].name);
+        } else if (this.containerPrompt) {
+          this.containerPrompt.containers = containers;
+        }
+      }
+    } catch (err) {
+      if (isCurrent() && this.containerPrompt) {
+        this.containerPrompt.error = err instanceof Error ? err.message : String(err);
+      }
+    }
+    return answer;
   }
 
   /** Applies and saves a new workspace list; refuses while the file on disk is damaged. */
@@ -995,19 +1182,32 @@ class NookStore {
     }
   }
 
-  async refreshDynamicFolderById(groupId: string): Promise<void> {
+  /** `quiet`: nobody asked for it, so it opens and says nothing. */
+  async refreshDynamicFolderById(groupId: string, quiet = false): Promise<void> {
     if (this.refreshingGroups[groupId]) return;
+    const cluster = this.groups.find((g) => g.id === groupId && g.cluster);
     this.refreshingGroups = { ...this.refreshingGroups, [groupId]: true };
     try {
+      if (cluster && !quiet && !(await this.prepareCluster(cluster, `refresh "${cluster.name}"`))) {
+        return;
+      }
       const summary = await refreshDynamicFolder(groupId);
+      this.noteClusterRead(groupId, null);
       this.applyInventory(summary.inventory);
+      if (quiet) return;
       this.expandedGroups = { ...this.expandedGroups, [groupId]: true };
+      if (cluster && summary.warnings.length > 0) {
+        this.showToast(summary.warnings.join("\n"), "error");
+        return;
+      }
       this.showToast(
-        `Refreshed "${summary.group_name}": ${summary.discovered_count} hosts (${summary.duration_ms} ms)`,
+        `Refreshed "${summary.group_name}": ${summary.discovered_count} ${cluster ? "pods" : "hosts"} (${summary.duration_ms} ms)`,
       );
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.noteClusterRead(groupId, message);
       await this.loadInventory();
-      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      if (!quiet) this.showToast(message, "error");
     } finally {
       this.refreshingGroups = { ...this.refreshingGroups, [groupId]: false };
     }
@@ -1300,6 +1500,7 @@ class NookStore {
 
   openConnectionFormWithProtocol(protocolId: string, defaultPort: number): void {
     this.editingConnection = null;
+    this.editingClusterId = null;
     this.newConnectionInitialProtocol = { id: protocolId, port: defaultPort };
     this.connectionModalOpen = true;
   }
@@ -1315,6 +1516,10 @@ class NookStore {
   }
 
   openEditGroupModal(group: GroupDto): void {
+    if (group.cluster) {
+      this.openEditClusterModal(group.id);
+      return;
+    }
     this.editingGroup = group;
     this.groupModalInitialKind = "standard";
     this.groupModalInitialParentId = group.parent_id;
@@ -1348,7 +1553,9 @@ class NookStore {
     if (!skipConfirm) {
       const ok = await dialogs.confirm({
         title: `Delete group "${group.name}"?`,
-        message: "Connections inside will be moved to the parent group.",
+        message: group.cluster
+          ? "Its namespaces and pods leave the sidebar. Nothing changes in the cluster."
+          : "Connections inside will be moved to the parent group.",
         confirmLabel: "Delete",
         danger: true,
       });
@@ -1365,6 +1572,12 @@ class NookStore {
   }
 
   openEditConnectionModal(conn: ConnectionDto): void {
+    // A pod has no settings of its own: they are those of its cluster.
+    const cluster = this.clusterOfPod(conn);
+    if (cluster) {
+      this.openEditClusterModal(cluster.id);
+      return;
+    }
     this.newConnectionInitialProtocol = null;
     this.editingConnection = conn;
     this.connectionModalOpen = true;
@@ -1506,7 +1719,7 @@ class NookStore {
   }
 
   async ensureConnectionVaultUnlocked(
-    conn: ConnectionDto,
+    conn: Pick<ConnectionDto, "id" | "name" | "password_source">,
     actionLabel: string,
   ): Promise<boolean> {
     if (conn.password_source === "none" || conn.password_source === "prompt") {
@@ -1686,6 +1899,8 @@ class NookStore {
       [groupId]: next,
     };
     void setGroupExpanded(groupId, next).catch(() => {});
+    const read = this.clusterReads.get(groupId);
+    if (next && read && Date.now() - read.at > 60_000) void this.refreshDynamicFolderById(groupId);
   }
 
   cycleSortMode(): void {
@@ -2042,7 +2257,14 @@ class NookStore {
       case "local":
         return spawnLocalShell(100, 30);
       case "connection":
-        return spawnConnection(launch.connectionId, 100, 30, launchId, launch.asSsh);
+        return spawnConnection(
+          launch.connectionId,
+          100,
+          30,
+          launchId,
+          launch.asSsh,
+          launch.container,
+        );
       case "quick":
         return spawnQuickConnect(launch.target, 100, 30, launch.protocol, password);
       case "tool":
@@ -2503,6 +2725,8 @@ class NookStore {
   private async prepareConnection(conn: ConnectionDto, actionLabel: string): Promise<boolean> {
     const usesSsh = ["ssh", "sftp", "mosh"].includes(conn.protocol);
     try {
+      const cluster = this.clusterOfPod(conn);
+      if (cluster) return await this.prepareCluster(cluster, actionLabel);
       for (const id of usesSsh ? await jumpHostConnectionIds(conn.id) : []) {
         const hop = this.connections.find((c) => c.id === id);
         if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
@@ -2717,6 +2941,9 @@ class NookStore {
       return null;
     }
 
+    const cluster = this.clusterOfPod(conn);
+    if (cluster) return this.openPod(conn, cluster, forceNew);
+
     if (!forceNew && !this.settings.ui_double_click_opens_new_session && conn.protocol !== "sftp") {
       const existing = this.tabs.find(
         (t) => t.connectionId === conn.id && t.kind !== "sftp" &&
@@ -2756,6 +2983,32 @@ class NookStore {
     const opened = await this.openTerminalTab(
       { kind: "connection", connectionId: conn.id },
       { title: conn.name, protocol: conn.protocol },
+    );
+    return opened.tabId;
+  }
+
+  private async openPod(
+    conn: ConnectionDto,
+    cluster: GroupDto,
+    forceNew: boolean,
+  ): Promise<string | null> {
+    const container = await this.chooseContainer(conn, cluster);
+    if (!container) return null;
+    const existing =
+      !forceNew &&
+      !this.settings.ui_double_click_opens_new_session &&
+      this.tabs.find(
+        (t) => t.launch?.kind === "connection" && t.connectionId === conn.id &&
+          t.launch.container === container &&
+          t.status !== "exited",
+      );
+    if (existing) {
+      this.selectTab(existing.id);
+      return existing.id;
+    }
+    const opened = await this.openTerminalTab(
+      { kind: "connection", connectionId: conn.id, container },
+      { title: `${conn.name} · ${container}`, protocol: conn.protocol },
     );
     return opened.tabId;
   }

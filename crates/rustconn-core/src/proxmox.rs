@@ -1130,6 +1130,7 @@ pub async fn discover(
         warnings,
         duration: start.elapsed(),
         keep_unlisted_standalone: !discovery.nodes_listed,
+        folders: Vec::new(),
     })
 }
 

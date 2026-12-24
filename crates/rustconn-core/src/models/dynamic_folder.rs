@@ -46,6 +46,10 @@ pub struct DynamicFolderConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxmox: Option<ProxmoxSource>,
 
+    /// List the namespaces and pods of a Kubernetes cluster instead of running `script`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubernetes: Option<KubernetesSource>,
+
     /// The ordinary connections a refresh made from `standalone` entries.
     ///
     /// A later refresh removes those whose entry is gone; the others are left
@@ -81,6 +85,65 @@ pub struct ProxmoxSource {
     /// (`qm terminal`). When off, its connection only says how to reach it.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub serial_fallback: bool,
+}
+
+/// The Kubernetes cluster a dynamic folder lists the pods of, through `kubectl`.
+///
+/// With a `host`, `kubectl` runs there over SSH. The key or password then comes from the folder
+/// the configuration belongs to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KubernetesSource {
+    /// The server that has `kubectl`; this computer when unset
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+
+    /// SSH port of the server
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+
+    /// SSH user
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+
+    /// The command to run instead of `kubectl`, such as `k3s kubectl`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubectl: Option<String>,
+
+    /// Kubeconfig file, where `kubectl` runs; `kubectl` looks for it itself when unset
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubeconfig: Option<String>,
+
+    /// Kubeconfig context; the current one when unset
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+
+    /// The user or service account to act as (`--as`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_as: Option<String>,
+
+    /// The namespaces to list; all of them when empty
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub namespaces: Vec<String>,
+
+    /// The shell to start in a container; bash or else sh when unset
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+
+    /// Whether pods that have finished are listed too
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_finished: bool,
+
+    /// What the cluster is for, such as `production`. Only shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+
+    /// How long to wait before listing again after a failure; never when unset
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_interval_secs: Option<u64>,
+
+    /// The settings every pod's sessions get: logging, automation, variables and the like
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<Box<super::Connection>>,
 }
 
 /// Helper for serde defaults.
@@ -175,6 +238,7 @@ impl DynamicFolderConfig {
             last_refreshed_at: None,
             last_error: None,
             proxmox: None,
+            kubernetes: None,
             standalone_connections: Vec::new(),
         }
     }
@@ -331,6 +395,9 @@ pub struct DynamicFolderResult {
     /// keeps the standalone connections it made before instead of deleting
     /// the ones missing from `entries`.
     pub keep_unlisted_standalone: bool,
+
+    /// Sub-folders to show even when no entry is in them, such as an empty namespace
+    pub folders: Vec<String>,
 }
 
 #[cfg(test)]

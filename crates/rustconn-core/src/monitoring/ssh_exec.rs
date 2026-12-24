@@ -993,6 +993,16 @@ impl SshExecSession {
     /// Returns the exit status with ssh's stderr and stdout when the command fails, or a message
     /// when ssh cannot be started, takes too long or the session is closed.
     pub async fn exec(&self, command: String) -> Result<String, String> {
+        self.exec_within(command, Duration::from_secs(SSH_EXEC_TIMEOUT_SECS))
+            .await
+    }
+
+    /// Like [`Self::exec`], for a command that may run for `limit`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::exec`].
+    pub async fn exec_within(&self, command: String, limit: Duration) -> Result<String, String> {
         let inner = &*self.0;
         let link = Link {
             control_path: &inner.control_path,
@@ -1005,7 +1015,7 @@ impl SshExecSession {
         } else {
             0
         };
-        let timeout = Duration::from_secs(SSH_EXEC_TIMEOUT_SECS + connect);
+        let timeout = limit + Duration::from_secs(connect);
         let hop_passwords = inner.proxy.as_ref().map_or(&[][..], |p| &p.passwords);
         // While the shared connection is up nothing has to authenticate, so the passwords stay
         // off the disk.

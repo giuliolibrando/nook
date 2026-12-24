@@ -109,7 +109,7 @@
         {
           id: "kubernetes",
           label: "Kubernetes",
-          subtitle: "Pod shell",
+          subtitle: "Cluster & pods",
           defaultPort: 6443,
           keywords: "kubernetes k8s kubectl pod container cluster",
         },

@@ -49,6 +49,12 @@
     return null;
   });
 
+  const isNamespace = $derived(!node.group.cluster && store.clusterOf(node.group) !== null);
+
+  function isPod(conn: ConnectionDto): boolean {
+    return conn.is_dynamic && conn.protocol === "kubernetes";
+  }
+
   function isProxmoxGroup(name: string, icon: string | null): boolean {
     if (node.group.is_proxmox) return true;
     const low = name.toLowerCase();
@@ -138,7 +144,9 @@
       onclick={() => store.toggleGroup(node.group.id)}
       title={node.group.dynamic_last_error
         ? `${node.group.name} — Last refresh error: ${node.group.dynamic_last_error}`
-        : (node.group.description ?? node.group.name)}
+        : node.group.cluster?.environment
+          ? `${node.group.name} — ${node.group.cluster.environment}`
+          : (node.group.description ?? node.group.name)}
     >
       <span class={["chevron", isExpanded && "open"]}>
         <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -151,6 +159,16 @@
           <span class="group-emoji" aria-hidden="true">{customGroupIcon.value}</span>
         {:else if customGroupIcon?.kind === "fa"}
           <i class={[customGroupIcon.value, "fa-group-icon"]} aria-hidden="true"></i>
+        {:else if node.group.cluster}
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" data-icon-kind="cluster">
+            <path d="m8 1.3 5.2 2.5 1.3 5.6-3.6 4.6H5.1L1.5 9.4l1.3-5.6L8 1.3Z" />
+            <circle cx="8" cy="8" r="2.6" />
+            <path d="M8 3.6v2.8M8 9.6v2.8M3.8 6.6l2.7.9M9.5 8.5l2.7.9M3.8 9.4l2.7-.9M9.5 7.5l2.7-.9" />
+          </svg>
+        {:else if isNamespace}
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" data-icon-kind="namespace">
+            <path d="M5.2 2.4H3.8a1.4 1.4 0 0 0-1.4 1.4v1.4M10.8 2.4h1.4a1.4 1.4 0 0 1 1.4 1.4v1.4M2.4 10.8v1.4a1.4 1.4 0 0 0 1.4 1.4h1.4M13.6 10.8v1.4a1.4 1.4 0 0 1-1.4 1.4h-1.4M2.4 7.3v1.4M13.6 7.3v1.4M7.3 2.4h1.4M7.3 13.6h1.4" />
+          </svg>
         {:else if isNodeGroup(node.group.name, node.group.icon)}
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35">
             <rect x="2.2" y="2.8" width="11.6" height="4.4" rx="1" />
@@ -174,7 +192,7 @@
 
       {#if node.group.is_dynamic}
         <span class={["dyn-tag", node.group.dynamic_last_error && "err"]}>
-          {node.group.is_proxmox ? "pve" : "dyn"}
+          {node.group.cluster ? "k8s" : node.group.is_proxmox ? "pve" : "dyn"}
         </span>
       {/if}
     </button>
@@ -182,7 +200,7 @@
     {#if node.group.is_dynamic}
       <button
         class={["refresh-btn", isRefreshing && "spinning"]}
-        title={isRefreshing ? "Refreshing…" : "Refresh dynamic folder"}
+        title={isRefreshing ? "Refreshing…" : node.group.cluster ? "Refresh cluster" : "Refresh dynamic folder"}
         aria-label={`Refresh ${node.group.name}`}
         disabled={isRefreshing}
         onclick={(e) => {
@@ -239,13 +257,17 @@
           store.selectedConnectionId = conn.id;
           store.contextMenu = { x: e.clientX, y: e.clientY, connection: conn };
         }}
-        title={`${conn.name} — ${protocolLabel(conn.protocol)} (${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port})\nDouble-click to connect · Right-click for options · Drag to move`}
+        title={isPod(conn)
+          ? `${conn.name} (${conn.description ?? "Unknown"})\nDouble-click to choose a container and connect`
+          : `${conn.name} — ${protocolLabel(conn.protocol)} (${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port})\nDouble-click to connect · Right-click for options · Drag to move`}
       >
         <span class="row-icon">
           <ConnectionIcon {conn} />
         </span>
 
-        <span class="row-label">{conn.name}</span>
+        <span class="row-label">
+          {conn.name}{#if isPod(conn) && conn.description}<span class="pod-status">({conn.description})</span>{/if}
+        </span>
 
         {#if conn.is_pinned}
           <span class="fav-star" title="Favorite">★</span>
@@ -269,7 +291,7 @@
                 <path d="M4.5 7h1M7.5 7h1M10.5 7h1M5 9.5h6" stroke-linecap="round" />
               </svg>
             </span>
-          {:else if conn.protocol !== "ssh"}
+          {:else if conn.protocol !== "ssh" && !isPod(conn)}
             <span class="proto-pill">{conn.protocol}</span>
           {/if}
         </span>
@@ -424,6 +446,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+  }
+
+  .pod-status {
+    color: var(--text-muted);
+    font-size: 11.8px;
+    margin-left: 5px;
   }
 
   .live-dot {

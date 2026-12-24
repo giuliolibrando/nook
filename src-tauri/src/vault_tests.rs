@@ -30,7 +30,7 @@ type Reply<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A keyring in memory. It can refuse writes, or have the user add a connection to `edits`
 /// during one.
 #[derive(Default)]
-struct TestKeyring {
+pub(crate) struct TestKeyring {
     entries: Mutex<HashMap<String, Credentials>>,
     fails: bool,
     edits: Option<ConfigManager>,

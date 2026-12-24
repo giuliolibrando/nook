@@ -432,7 +432,8 @@ pub(crate) async fn delete_group(
     force: bool,
 ) -> Result<Edited<InventorySnapshot>, String> {
     let id = parse_id(Some(group_id));
-    edit(
+    let (_, groups, settings) = load_config(cm)?;
+    let mut edited = edit(
         vault,
         cm,
         force,
@@ -451,7 +452,15 @@ pub(crate) async fn delete_group(
         },
         || delete_group_with_cm(cm, group_id),
     )
-    .await
+    .await?;
+    if let Some(group) = groups.iter().find(|g| Some(g.id) == id)
+        && let Some(warning) =
+            crate::kubernetes::forget_password(vault, group, &groups, &settings).await
+    {
+        let old = edited.vault_warning.into_iter();
+        edited.vault_warning = Some(old.chain([warning]).collect::<Vec<_>>().join("\n"));
+    }
+    Ok(edited)
 }
 
 pub(crate) async fn save_connection_detail(

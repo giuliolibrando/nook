@@ -332,6 +332,7 @@ async fn dynamic_script_folder_executes_and_plans_hosts() {
         last_refreshed_at: None,
         last_error: None,
         proxmox: None,
+        kubernetes: None,
         standalone_connections: Vec::new(),
     };
 
@@ -639,6 +640,7 @@ async fn live_docker_proxmox_ve_dynamic_discovery() {
         last_refreshed_at: None,
         last_error: None,
         proxmox: Some(source),
+        kubernetes: None,
         standalone_connections: Vec::new(),
     };
     let login = proxmox::SshLogin {

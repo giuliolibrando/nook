@@ -367,10 +367,6 @@ pub(crate) fn get_connection_detail(connection_id: &str) -> Result<ConnectionDet
     get_connection_detail_with_cm(&cm, connection_id)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "maps all 6 connection detail sections to a flat IPC DTO"
-)]
 pub(crate) fn get_connection_detail_with_cm(
     cm: &ConfigManager,
     connection_id: &str,
@@ -384,7 +380,14 @@ pub(crate) fn get_connection_detail_with_cm(
         .iter()
         .find(|c| c.id == target_id)
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+    Ok(connection_to_detail(conn))
+}
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "maps all 6 connection detail sections to a flat IPC DTO"
+)]
+pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
     let ssh = match &conn.protocol_config {
         ProtocolConfig::Ssh(cfg) | ProtocolConfig::Sftp(cfg) => Some(cfg),
         _ => None,
@@ -473,7 +476,7 @@ pub(crate) fn get_connection_detail_with_cm(
         })
         .collect();
 
-    Ok(ConnectionDetailDto {
+    ConnectionDetailDto {
         id: Some(conn.id.to_string()),
         name: conn.name.clone(),
         icon: conn.icon.clone(),
@@ -573,7 +576,7 @@ pub(crate) fn get_connection_detail_with_cm(
             .map_or_else(default_wol_broadcast, |w| w.broadcast_address.clone()),
         wol_port: conn.wol_config.as_ref().map_or(9, |w| w.port),
         highlight_rules,
-    })
+    }
 }
 
 /// Stores a text field, leaving a value the user did not touch exactly as it was.
@@ -1287,6 +1290,24 @@ pub(crate) fn save_connection_copy_with_cm(
         connection_id: saved_id.to_string(),
         inventory: load_inventory_with_cm(cm)?,
     })
+}
+
+/// The session settings of a cluster that has none yet.
+pub(crate) fn blank_session() -> Connection {
+    let config = ProtocolConfig::Kubernetes(KubernetesConfig::default());
+    Connection::new("session".to_string(), String::new(), 0, config)
+}
+
+/// The settings for the sessions of a cluster: `old`, with what the form says about variables,
+/// logging, automation and the advanced options.
+pub(crate) fn session_settings(
+    old: Option<Connection>,
+    input: &ConnectionDetailDto,
+) -> Result<Connection, String> {
+    let mut session = old.unwrap_or_else(blank_session);
+    session.tags.clone_from(&input.tags);
+    apply_automation_and_advanced(&mut session, input)?;
+    Ok(session)
 }
 
 /// Tests raw TCP reachability for a host & port directly from the modal before saving.

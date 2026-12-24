@@ -28,6 +28,7 @@
 - **Protocols:** SSH, SFTP (dual-pane), RDP, VNC, MOSH, SPICE, Telnet/Serial, WinRM, Kubernetes, and custom/zero-trust CLI sessions.
 - **MCP Server for AI Agents:** Expose your connections and sessions to AI agents via the Model Context Protocol (MCP) so they can query infrastructure and run tasks through Nook.
 - **Dynamic Infrastructure:** Auto-discover Proxmox VE nodes, VMs, and LXC containers (or use custom discovery scripts).
+- **Kubernetes Clusters:** Browse namespaces and pods through `kubectl` on this computer or on an SSH server, and open a shell in the container you choose.
 - **Unified Workspace:** Tabs, split panes, broadcast input, snippets, command palette (`Cmd/Ctrl+P`), and live host monitoring.
 - **Vaults & Sync:** macOS Keychain, Linux `libsecret`, KeePassXC, Bitwarden, 1Password, `pass`, Passbolt, Proton Pass, and folder-based cloud sync.
 - **Import / Backup:** Import from SSH Config (`~/.ssh/config`), Ansible Inventory, Remmina, Asbru-CM, Royal TS, MobaXterm, PuTTY, mRemoteNG, `.rdp` files, CSV, and native `.rcn` archives.

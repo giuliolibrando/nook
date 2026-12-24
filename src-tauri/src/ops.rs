@@ -12,7 +12,7 @@ use rustconn_core::config::{AppSettings, ConfigManager};
 use rustconn_core::connection::ssh_inheritance::resolve_ssh_agent_socket;
 use rustconn_core::dynamic_folder::{
     self, descendant_group_ids, empty_dynamic_subgroup_ids, keep_user_credentials,
-    plan_dynamic_refresh, settle_standalone, subgroup_icon_update,
+    plan_dynamic_refresh, settle_standalone, stable_subgroup_id, subgroup_icon_update,
 };
 use rustconn_core::models::{
     Connection, ConnectionGroup, DynamicFolderConfig, ProtocolType, ProxmoxSource,
@@ -236,30 +236,7 @@ impl MonitoringManager {
             return Err("Host monitoring is disabled for this connection".to_string());
         }
 
-        let vault_creds = vault
-            .resolve_for_connection(&conn, &groups, &settings)
-            .await
-            .ok()
-            .flatten();
-
-        let username = resolve_effective_username(&conn, &groups)
-            .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
-        refuse_option_as_destination(&conn.host, username.as_deref())?;
-        let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network);
-        let jump = crate::resolve_jump_hops(jump.as_ref(), &groups, &settings, vault).await?;
-        let agent_socket = resolve_ssh_agent_socket(&conn, &groups);
-        let password = vault_creds.and_then(|c| c.password);
-
-        let mut login_args = ssh_login_args(&conn, &groups);
-        let proxy = monitoring_proxy(jump);
-        if password.is_some() && proxy.is_none() {
-            let mut args = login_args.clone();
-            args.extend(["-p".to_string(), conn.port.to_string(), "--".to_string()]);
-            args.push(conn.host.clone());
-            if let Some(route) = crate::host_key::proxy_without_password(&args).await {
-                login_args.splice(0..0, ["-o".to_string(), format!("ProxyCommand={route}")]);
-            }
-        }
+        let ssh = background_ssh(vault, &conn, &connections, &groups, &settings, None).await?;
 
         let interval_secs = conn
             .monitoring_config
@@ -272,16 +249,6 @@ impl MonitoringManager {
             ..MonitoringSettings::default()
         };
 
-        let target = ExecTarget {
-            host: conn.host.clone(),
-            port: conn.port,
-            username,
-            // Among the login arguments, like the other options of the connection.
-            identity_file: None,
-            jump_host: None,
-            agent_socket,
-        };
-        let ssh = SshExecSession::with_login_args(target, password, proxy, login_args);
         Ok((ssh, mon_settings))
     }
 
@@ -398,6 +365,55 @@ fn non_empty_trimmed(value: Option<String>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// An `ssh` for commands on the host of `conn`, logging in like its terminal does. `password`
+/// goes before the saved one. Connects to nothing yet.
+pub(crate) async fn background_ssh(
+    vault: &VaultState,
+    conn: &Connection,
+    connections: &[Connection],
+    groups: &[ConnectionGroup],
+    settings: &AppSettings,
+    password: Option<secrecy::SecretString>,
+) -> Result<SshExecSession, String> {
+    let vault_creds = vault
+        .resolve_for_connection(conn, groups, settings)
+        .await
+        .ok()
+        .flatten();
+
+    let username = resolve_effective_username(conn, groups)
+        .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
+    refuse_option_as_destination(&conn.host, username.as_deref())?;
+    let jump = build_jump_launch_context(conn, connections, groups, &settings.network);
+    let jump = crate::resolve_jump_hops(jump.as_ref(), groups, settings, vault).await?;
+    let agent_socket = resolve_ssh_agent_socket(conn, groups);
+    let password = password.or_else(|| vault_creds.and_then(|c| c.password));
+
+    let mut login_args = ssh_login_args(conn, groups);
+    let proxy = monitoring_proxy(jump);
+    if password.is_some() && proxy.is_none() {
+        let mut args = login_args.clone();
+        args.extend(["-p".to_string(), conn.port.to_string(), "--".to_string()]);
+        args.push(conn.host.clone());
+        if let Some(route) = crate::host_key::proxy_without_password(&args).await {
+            login_args.splice(0..0, ["-o".to_string(), format!("ProxyCommand={route}")]);
+        }
+    }
+
+    let target = ExecTarget {
+        host: conn.host.clone(),
+        port: conn.port,
+        username,
+        // Among the login arguments, like the other options of the connection.
+        identity_file: None,
+        jump_host: None,
+        agent_socket,
+    };
+    Ok(SshExecSession::with_login_args(
+        target, password, proxy, login_args,
+    ))
+}
+
 /// Creates a new Proxmox VE or script-backed dynamic group in `groups.toml`.
 pub(crate) fn create_dynamic_group(
     input: CreateDynamicGroupInput,
@@ -442,6 +458,7 @@ pub(crate) fn create_dynamic_group_with_cm(
                 last_refreshed_at: None,
                 last_error: None,
                 proxmox: Some(source),
+                kubernetes: None,
                 standalone_connections: Vec::new(),
             }
         }
@@ -456,6 +473,7 @@ pub(crate) fn create_dynamic_group_with_cm(
                 last_refreshed_at: None,
                 last_error: None,
                 proxmox: None,
+                kubernetes: None,
                 standalone_connections: Vec::new(),
             }
         }
@@ -519,29 +537,17 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
         .clone()
         .ok_or_else(|| format!("Group '{group_name}' is not a dynamic folder"))?;
 
-    let mut login = if let Some(ref source) = cfg.proxmox {
-        let probe = proxmox::folder_probe(source, base_id);
-        let mut l = proxmox::folder_login(&probe, &groups, &connections, &settings.network);
-        if let Ok(Some(creds)) = vault
-            .resolve_for_connection(&probe, &groups, &settings)
-            .await
-        {
-            l.password = creds.password;
-        }
-        l
+    let exec_result = if cfg.kubernetes.is_some() {
+        let config = (&connections[..], &groups[..], &settings);
+        crate::kubernetes::discover(vault, group, config).await
     } else {
-        proxmox::SshLogin::default()
+        discover_by_script_or_proxmox(vault, &cfg, base_id, (&connections, &groups, &settings))
+            .await
     };
-
-    // Execute discovery (Proxmox VE over SSH or custom JSON script).
-    let exec_result = dynamic_folder::execute(&cfg, &login).await;
-    // Drop any resolved password immediately after discovery completes.
-    login.password = None;
 
     let result = match exec_result {
         Ok(res) => res,
-        Err(err) => {
-            let msg = err.to_string();
+        Err(msg) => {
             record_refresh_error(cm, base_id, &msg);
             return Err(msg);
         }
@@ -560,6 +566,30 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
         warnings: result.warnings,
         inventory,
     })
+}
+
+async fn discover_by_script_or_proxmox(
+    vault: &VaultState,
+    cfg: &DynamicFolderConfig,
+    base_id: Uuid,
+    (connections, groups, settings): (&[Connection], &[ConnectionGroup], &AppSettings),
+) -> Result<rustconn_core::models::DynamicFolderResult, String> {
+    let mut login = if let Some(ref source) = cfg.proxmox {
+        let probe = proxmox::folder_probe(source, base_id);
+        let mut l = proxmox::folder_login(&probe, groups, connections, &settings.network);
+        if let Ok(Some(creds)) = vault.resolve_for_connection(&probe, groups, settings).await {
+            l.password = creds.password;
+        }
+        l
+    } else {
+        proxmox::SshLogin::default()
+    };
+
+    // Execute discovery (Proxmox VE over SSH or custom JSON script).
+    let exec_result = dynamic_folder::execute(cfg, &login).await;
+    // Drop any resolved password immediately after discovery completes.
+    login.password = None;
+    exec_result.map_err(|e| e.to_string())
 }
 
 fn record_refresh_error(cm: &ConfigManager, base_id: Uuid, message: &str) {
@@ -626,12 +656,32 @@ fn apply_dynamic_refresh_plan(
         result.keep_unlisted_standalone,
     );
 
-    for sub in plan.subgroups {
+    if let Some(source) = &cfg.kubernetes {
+        crate::kubernetes::apply_session_settings(&mut plan.connections, source);
+    }
+    // Shown even without a connection in them.
+    let kept_folders: HashSet<Uuid> = result
+        .folders
+        .iter()
+        .map(|name| {
+            let id = stable_subgroup_id(base_id, name);
+            if !plan.subgroups.iter().any(|g| g.id == id) {
+                let mut sub = ConnectionGroup::with_parent(name.clone(), base_id);
+                sub.id = id;
+                plan.subgroups.push(sub);
+            }
+            id
+        })
+        .collect();
+
+    for mut sub in plan.subgroups {
         if let Some(existing_sub) = groups.iter_mut().find(|g| g.id == sub.id) {
             if let Some(updated) = subgroup_icon_update(existing_sub, &sub) {
                 *existing_sub = updated;
             }
         } else {
+            // A cluster has many pods: its namespaces start closed.
+            sub.expanded = sub.expanded && cfg.kubernetes.is_none();
             groups.push(sub);
         }
     }
@@ -654,6 +704,7 @@ fn apply_dynamic_refresh_plan(
 
     let empty_subs: HashSet<Uuid> = empty_dynamic_subgroup_ids(base_id, groups, connections)
         .into_iter()
+        .filter(|id| !kept_folders.contains(id))
         .collect();
     if !empty_subs.is_empty() {
         groups.retain(|g| !empty_subs.contains(&g.id));

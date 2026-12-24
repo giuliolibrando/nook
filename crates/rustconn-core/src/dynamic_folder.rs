@@ -123,6 +123,7 @@ pub async fn execute_script(config: &DynamicFolderConfig) -> DynamicFolderResult
         warnings,
         duration,
         keep_unlisted_standalone: false,
+        folders: Vec::new(),
     })
 }
 

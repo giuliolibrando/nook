@@ -238,6 +238,38 @@ impl ConnectionStore {
         Ok(outcome)
     }
 
+    /// Where a group's own password is, for every backend.
+    fn own_group_key(&self, group: &ConnectionGroup, groups: &[ConnectionGroup]) -> VaultKey {
+        self.group_key(group, groups)
+            .unwrap_or_else(|| VaultKey::Manager(group.id.to_string()))
+    }
+
+    /// Saves the password that the connections of `group` inherit.
+    ///
+    /// # Errors
+    /// The vault's own error when it did not take the password.
+    pub async fn save_group(
+        &self,
+        group: &ConnectionGroup,
+        groups: &[ConnectionGroup],
+        credentials: &Credentials,
+    ) -> SecretResult<StoreOutcome> {
+        self.write(&self.own_group_key(group, groups), credentials)
+            .await
+    }
+
+    /// Removes the password [`Self::save_group`] saved.
+    ///
+    /// # Errors
+    /// The vault's own error when the password is still there.
+    pub async fn remove_group(
+        &self,
+        group: &ConnectionGroup,
+        groups: &[ConnectionGroup],
+    ) -> SecretResult<()> {
+        self.delete(&self.own_group_key(group, groups)).await
+    }
+
     /// Copies the password found under the first of `from` to `to` and reads it
     /// back. The old entry stays; see [`Self::remove`].
     ///

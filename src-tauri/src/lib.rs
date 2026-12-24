@@ -26,6 +26,9 @@ mod host_key;
 mod importers;
 mod inventory;
 mod jump_proxy;
+mod kubernetes;
+#[cfg(all(test, unix))]
+mod kubernetes_tests;
 mod locale_env;
 mod ops;
 mod pty;
@@ -655,10 +658,10 @@ async fn check_port_before_connecting(launch: &inventory::LaunchCommand) -> Resu
 /// wiring vault credentials through `SSH_ASKPASS` when available.
 ///
 /// `launch_id` names this launch for `cancel_launch_cmd`. `as_ssh` opens a shell on the server of
-/// an SFTP connection.
+/// an SFTP connection. `container` is the one to enter in a pod of a cluster.
 #[expect(
     clippy::too_many_arguments,
-    reason = "Tauri command handler receives AppHandle, three States, and five RPC parameters"
+    reason = "Tauri command handler receives AppHandle, three States, and six RPC parameters"
 )]
 #[tauri::command]
 async fn spawn_connection(
@@ -669,11 +672,16 @@ async fn spawn_connection(
     connection_id: String,
     launch_id: String,
     as_ssh: Option<bool>,
+    container: Option<String>,
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedSession, String> {
     let cancelled = launches.begin(&launch_id);
-    let launch = resolve_connection_launch(&connection_id, as_ssh.unwrap_or(false));
+    let launch = resolve_connection_launch(
+        &connection_id,
+        as_ssh.unwrap_or(false),
+        container.as_deref(),
+    );
     let spawned = async {
         Box::pin(launch_connection(
             &app, &pty, &vault, launch?, &cancelled, cols, rows,
@@ -1871,9 +1879,82 @@ async fn check_connection_host_keys_cmd(
     connection_id: String,
 ) -> Result<SshHostKeyCheckDto, String> {
     let launch = resolve_host_key_launch(&connection_id)?;
+    check_launch_host_keys(&launch, &vault, &pending).await
+}
+
+/// Checks the host keys on the way to the server of a cluster that may not be saved yet.
+#[tauri::command]
+async fn check_cluster_host_keys_cmd(
+    vault: State<'_, VaultState>,
+    pending: State<'_, PendingHostKeys>,
+    input: kubernetes::ClusterDto,
+) -> Result<Option<SshHostKeyCheckDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    match kubernetes::host_key_launch(&cm, &input)? {
+        Some(launch) => check_launch_host_keys(&launch, &vault, &pending)
+            .await
+            .map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Reads a cluster for the wizard.
+#[tauri::command]
+fn get_cluster_cmd(group_id: String) -> Result<kubernetes::ClusterDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    kubernetes::get_cluster(&cm, &group_id)
+}
+
+/// Creates or changes a cluster. `password` is the new SSH password, if any.
+#[tauri::command]
+async fn save_cluster_cmd(
+    vault: State<'_, VaultState>,
+    input: kubernetes::ClusterDto,
+    password: Option<String>,
+) -> Result<Edited<kubernetes::SavedClusterDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let password = password.map(secrecy::SecretString::from);
+    Box::pin(kubernetes::save_cluster(&vault, &cm, input, password)).await
+}
+
+/// Runs `kubectl` for a cluster that may not be saved yet, and tells what it found.
+#[tauri::command]
+async fn probe_cluster_cmd(
+    vault: State<'_, VaultState>,
+    input: kubernetes::ClusterDto,
+    password: Option<String>,
+    contexts_only: bool,
+) -> Result<kubernetes::ClusterProbeDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let password = password.map(secrecy::SecretString::from);
+    Box::pin(kubernetes::probe_cluster(
+        &vault,
+        &cm,
+        &input,
+        password,
+        contexts_only,
+    ))
+    .await
+}
+
+/// Lists the containers of a pod.
+#[tauri::command]
+async fn list_pod_containers_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+) -> Result<Vec<kubernetes::ContainerDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Box::pin(kubernetes::list_containers(&cm, &vault, &connection_id)).await
+}
+
+async fn check_launch_host_keys(
+    launch: &inventory::LaunchCommand,
+    vault: &VaultState,
+    pending: &PendingHostKeys,
+) -> Result<SshHostKeyCheckDto, String> {
     let JumpHops { hops, passwords } = match &launch.vault_context {
         Some((_, groups, settings)) => {
-            resolve_jump_hops(launch.jump_context.as_ref(), groups, settings, &vault).await?
+            resolve_jump_hops(launch.jump_context.as_ref(), groups, settings, vault).await?
         }
         None => JumpHops::default(),
     };
@@ -1885,7 +1966,7 @@ async fn check_connection_host_keys_cmd(
             .filter_map(|e| e.split_once('='))
             .map(|(k, v)| (k.to_string(), v.to_string())),
     );
-    let result = check_host_keys(&launch.ssh_args(), &hops, &env, &pending).await;
+    let result = check_host_keys(&launch.ssh_args(), &hops, &env, pending).await;
     for file in files {
         let _ = std::fs::remove_file(file);
     }
@@ -2198,6 +2279,11 @@ pub fn run() {
             stop_monitoring_cmd,
             create_dynamic_group_cmd,
             refresh_dynamic_folder_cmd,
+            get_cluster_cmd,
+            save_cluster_cmd,
+            probe_cluster_cmd,
+            check_cluster_host_keys_cmd,
+            list_pod_containers_cmd,
             detect_clients_tools_cmd,
             get_ssh_agent_info_cmd,
             start_ssh_agent_cmd,

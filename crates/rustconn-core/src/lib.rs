@@ -73,6 +73,7 @@ pub mod highlight;
 pub mod host_check;
 pub mod import;
 pub mod jump_route;
+pub mod kubernetes;
 pub mod lock_events;
 pub mod mc_ssh;
 pub mod models;

@@ -1116,9 +1116,7 @@ impl VaultState {
             .load_settings()
             .unwrap_or_else(|_| AppSettings::default());
 
-        let connection = connections
-            .into_iter()
-            .find(|c| c.id == target_id)
+        let connection = crate::kubernetes::find_target(target_id, &connections, &groups)
             .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
         let profile_id = resolve_secret_backend(&connection, &groups);
