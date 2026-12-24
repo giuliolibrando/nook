@@ -21,7 +21,7 @@ use rustconn_core::models::{
     Connection, ConnectionGroup, DynamicFolderConfig, ProtocolConfig, ProxmoxSource, SshConfig,
 };
 use rustconn_core::monitoring::{
-    MetricsEvent, MonitoringSettings, ssh_exec_factory, start_collector,
+    ExecTarget, MetricsEvent, MonitoringSettings, SshExecSession, start_collector,
 };
 use rustconn_core::protocol::{
     KubernetesProtocol, MoshProtocol, Protocol, SerialProtocol, SshProtocol, TelnetProtocol,
@@ -525,23 +525,26 @@ async fn live_docker_remote_host_monitoring_collects_metrics() {
         ..MonitoringSettings::default()
     };
 
-    let exec = ssh_exec_factory(
-        "127.0.0.1".to_string(),
-        22222,
-        Some("testuser".to_string()),
-        Some("/tmp/nook_e2e_key".to_string()),
-        None,
-        None,
-        None,
-    );
+    let target = ExecTarget {
+        host: "127.0.0.1".to_string(),
+        port: 22222,
+        username: Some("testuser".to_string()),
+        identity_file: Some("/tmp/nook_e2e_key".to_string()),
+        jump_host: None,
+        agent_socket: None,
+    };
+    let ssh = SshExecSession::new(target, None, None);
+    let exec_ssh = ssh.clone();
+    let exec = move |command| {
+        let ssh = exec_ssh.clone();
+        async move { ssh.exec(command).await }
+    };
 
     let (handle, mut rx) = start_collector(settings, exec);
     let mut got_sysinfo = false;
     let mut got_update = false;
     let mut errors = Vec::new();
 
-    // `ssh_exec_factory` waits up to 5s for a ControlMaster socket before
-    // opening its own master, so allow 18s total.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(18);
     while tokio::time::Instant::now() < deadline && !(got_sysinfo && got_update) {
         match tokio::time::timeout(Duration::from_secs(12), rx.recv()).await {
@@ -561,6 +564,7 @@ async fn live_docker_remote_host_monitoring_collects_metrics() {
         }
     }
     handle.stop().await;
+    ssh.close().await;
 
     let _ = Command::new("ssh-keygen")
         .args(["-R", "[127.0.0.1]:22222"])

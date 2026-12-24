@@ -12,12 +12,14 @@
 //! the SSH process environment. This eliminates the `sshpass` external
 //! dependency.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::stream::StreamExt;
 use secrecy::SecretString;
 use tokio::process::Command;
+
+use crate::ssh_askpass::AskpassSlot;
 
 /// Default timeout for SSH monitoring commands (seconds)
 const SSH_EXEC_TIMEOUT_SECS: u64 = 10;
@@ -156,7 +158,7 @@ pub fn control_socket_present(host: &str, port: u16) -> bool {
     socket_with_prefix_exists(&prefix)
 }
 
-/// Like [`glob_socket_exists`] but requires the match to be a Unix socket.
+/// Whether `prefix` starts the path of an existing Unix socket.
 fn socket_with_prefix_exists(prefix: &str) -> bool {
     let Some(dir) = std::path::Path::new(prefix).parent() else {
         return false;
@@ -187,32 +189,6 @@ fn socket_with_prefix_exists(prefix: &str) -> bool {
         {
             true
         }
-    })
-}
-
-/// Checks if any file exists with the given prefix (for socket detection).
-///
-/// SSH expands `%r` in `ControlPath` to the remote username, so we can't
-/// predict the exact filename. Instead we check if any file starting with
-/// the prefix (everything before `-%r`) exists in the directory.
-fn glob_socket_exists(prefix: &str) -> bool {
-    let Some(dir) = std::path::Path::new(prefix).parent() else {
-        return false;
-    };
-    let Some(file_prefix) = std::path::Path::new(prefix).file_name() else {
-        return false;
-    };
-    let file_prefix_str = file_prefix.to_string_lossy();
-
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-
-    entries.filter_map(Result::ok).any(|entry| {
-        entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(file_prefix_str.as_ref())
     })
 }
 
@@ -524,16 +500,8 @@ impl Drop for AskpassScript {
 /// would drop as well (issue #191 follow-up); outside it, as with `-J`, the
 /// user's ssh config supplies them.
 ///
-/// The command is logged only when `log` is set: it is rebuilt for every poll,
-/// and the caller passes [`LogOnce::first`] so a session logs it once.
-///
 /// [`HopHostKeys::KnownOnly`]: crate::ssh_tunnel::HopHostKeys::KnownOnly
-fn build_jump_host_args(
-    cmd: &mut Command,
-    jump_host: &str,
-    identity_file: Option<&str>,
-    log: bool,
-) {
+fn build_jump_host_args(cmd: &mut Command, jump_host: &str, identity_file: Option<&str>) {
     let flatpak_kh = crate::flatpak::get_flatpak_known_hosts_path();
     // The chain may carry several hops (`a,b,c`), target-first (RustConn's
     // internal order), which is the order the nested command takes.
@@ -551,41 +519,12 @@ fn build_jump_host_args(
         flatpak_kh.as_deref(),
         crate::ssh_tunnel::HopHostKeys::KnownOnly,
     );
-    if log {
-        tracing::debug!(
-            protocol = "ssh",
-            proxy_command = %proxy_cmd,
-            "Monitoring: using a ProxyCommand that refuses unknown host keys on every hop"
-        );
-    }
+    tracing::debug!(
+        protocol = "ssh",
+        proxy_command = %proxy_cmd,
+        "Using a ProxyCommand that refuses unknown host keys on every hop"
+    );
     cmd.arg("-o").arg(format!("ProxyCommand={proxy_cmd}"));
-}
-
-/// A flag that is up for the first caller only, shared by every poll of one
-/// monitoring session so a line that is the same on every poll is logged once.
-#[derive(Debug, Default)]
-struct LogOnce(std::sync::atomic::AtomicBool);
-
-impl LogOnce {
-    /// `true` the first time it is asked, `false` from then on.
-    fn first(&self) -> bool {
-        !self.0.swap(true, std::sync::atomic::Ordering::Relaxed)
-    }
-}
-
-/// Waits for the main SSH session's ControlMaster socket to appear.
-///
-/// Polls for up to 5 seconds (50 × 100ms) checking if any socket file
-/// matching the control path pattern exists. Returns `true` if found.
-async fn wait_for_control_socket(control_path: &str) -> bool {
-    let socket_prefix = control_path.replace("-%r", "-");
-    for _ in 0..50 {
-        if std::path::Path::new(control_path).exists() || glob_socket_exists(&socket_prefix) {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    false
 }
 
 /// Creates the `SSH_ASKPASS` helper and the owner-only secret file for a
@@ -636,7 +575,8 @@ pub struct ExecTarget {
     pub username: Option<String>,
     /// Path to the private key, if any.
     pub identity_file: Option<String>,
-    /// Jump host chain for `-J` (e.g. `"user@bastion:22"`).
+    /// Jump host chain, comma-separated, the hop nearest to the target first. This is the
+    /// reverse of the order `-J` takes. A [`JumpProxy`] replaces it.
     pub jump_host: Option<String>,
     /// The connection's own ssh-agent socket, if any; the Settings socket and
     /// the rest follow [`crate::sftp::resolve_ssh_agent_socket`].
@@ -651,6 +591,8 @@ struct Auth<'a> {
     /// A password was given, even if its askpass helper could not be made:
     /// then ssh must not run in batch mode, which would refuse to ask.
     has_password: bool,
+    /// `NAME=value` entries that lead the askpass helpers of the jump hosts to their passwords.
+    hop_env: &'a [zeroize::Zeroizing<String>],
 }
 
 /// Ends ssh's options with `--`, then adds the destination and the command.
@@ -668,50 +610,145 @@ fn push_destination(cmd: &mut Command, target: &ExecTarget, command: &str) {
     cmd.arg(command);
 }
 
+/// The route to a target through its jump hosts, each with its own credentials.
+#[derive(Debug, Clone)]
+pub struct JumpProxy {
+    /// The complete `ProxyCommand`. It must not ask anything, and must refuse unknown host keys.
+    pub command: String,
+    /// The passwords its askpass helpers release.
+    pub passwords: Vec<(AskpassSlot, SecretString)>,
+}
+
+/// Time to reach the target through jump hosts, logging in to each of them included.
+const PROXY_CONNECT_TIMEOUT_SECS: u64 = 15;
+
+/// The `ssh` commands of one owner that are running now, each in its own process group.
+#[derive(Debug, Default)]
+struct RunningCommands(Mutex<RunningState>);
+
+#[derive(Debug, Default)]
+struct RunningState {
+    closed: bool,
+    groups: Vec<u32>,
+}
+
+impl RunningCommands {
+    fn state(&self) -> std::sync::MutexGuard<'_, RunningState> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Starts `cmd`, unless [`Self::close`] was called.
+    fn spawn(
+        &self,
+        cmd: &mut Command,
+    ) -> std::io::Result<(tokio::process::Child, CommandGroup<'_>)> {
+        #[cfg(unix)]
+        cmd.process_group(0);
+        cmd.kill_on_drop(true);
+        // Held while spawning, so that `close` cannot miss a command that is just starting.
+        let mut state = self.state();
+        if state.closed {
+            return Err(std::io::Error::other("the session is closed"));
+        }
+        let child = cmd.spawn()?;
+        let pid = child.id();
+        state.groups.extend(pid);
+        drop(state);
+        let group = CommandGroup {
+            running: self,
+            pid,
+            finished: false,
+        };
+        Ok((child, group))
+    }
+
+    /// Ends the running commands and refuses new ones.
+    fn close(&self) {
+        let mut state = self.state();
+        state.closed = true;
+        for pid in state.groups.drain(..) {
+            kill_group(pid);
+        }
+    }
+}
+
+/// Ends a command with the `ssh` processes of its jump hosts, unless it finished well.
+///
+/// `ssh` signals only the proxy it started, and one that is still connecting dies without passing
+/// that on to the next.
+struct CommandGroup<'a> {
+    running: &'a RunningCommands,
+    pid: Option<u32>,
+    /// Set when the command succeeded: what is left then serves the shared connection.
+    finished: bool,
+}
+
+impl Drop for CommandGroup<'_> {
+    fn drop(&mut self) {
+        let Some(pid) = self.pid else { return };
+        let mut state = self.running.state();
+        // Not there after `close`, which has already ended the group.
+        let Some(index) = state.groups.iter().position(|p| *p == pid) else {
+            return;
+        };
+        state.groups.swap_remove(index);
+        drop(state);
+        if !self.finished {
+            kill_group(pid);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn kill_group(pid: u32) {
+    use nix::sys::signal::{Signal, killpg};
+    let Ok(pid) = i32::try_from(pid) else { return };
+    let group = nix::unistd::Pid::from_raw(pid);
+    let _ = killpg(group, Signal::SIGTERM);
+    // One stopped for reading the terminal from the background gets the signal only now.
+    let _ = killpg(group, Signal::SIGCONT);
+}
+
+#[cfg(not(unix))]
+const fn kill_group(_pid: u32) {}
+
+/// How a command reaches the target, besides what [`ExecTarget`] says.
+#[derive(Clone, Copy)]
+struct Link<'a> {
+    /// The socket of the shared connection.
+    control_path: &'a str,
+    proxy: Option<&'a JumpProxy>,
+    running: &'a RunningCommands,
+}
+
 /// Runs one command on the target over `ssh` and returns its stdout.
 ///
-/// With `wait_for_master` the command first waits up to five seconds for the
-/// interactive session's ControlMaster socket, as monitoring does; without it,
-/// an existing master is reused and otherwise the command authenticates on its
-/// own (`ControlMaster=auto`).
+/// A master that is already up is reused; otherwise the command authenticates
+/// on its own and leaves a short-lived one behind (`ControlMaster=auto`).
 async fn run_ssh_command(
     target: &ExecTarget,
     auth: Auth<'_>,
+    link: Link<'_>,
     command: &str,
-    wait_for_master: bool,
     timeout: Duration,
-    log_proxy: bool,
     input: Option<&SecretString>,
 ) -> Result<String, String> {
-    let control_path = ssh_control_path(&target.host, target.port);
     let mut cmd = Command::new("ssh");
-    // The fallback master authenticates, so it needs the session's agent.
+    // The master authenticates, so it needs the session's agent.
     crate::sftp::apply_agent_env_async(&mut cmd, target.agent_socket.as_deref());
 
-    // Wait for the main SSH session's ControlMaster socket to appear.
-    let socket_ready = wait_for_master && wait_for_control_socket(&control_path).await;
+    cmd.arg("-o").arg("ControlMaster=auto");
+    cmd.arg("-o").arg("ControlPersist=30");
+    cmd.arg("-o")
+        .arg(format!("ControlPath={}", link.control_path));
 
-    if socket_ready {
-        // Socket exists — connect as slave only (no new auth needed).
-        cmd.arg("-o").arg("ControlMaster=no");
-    } else if !wait_for_master {
-        // A one-shot command: reuse a master that is already up, or
-        // authenticate on its own and leave a short-lived master behind.
-        cmd.arg("-o").arg("ControlMaster=auto");
-        cmd.arg("-o").arg("ControlPersist=30");
-    } else {
-        // Socket not found after timeout — fall back to creating our own
-        // master. This handles edge cases where the main session doesn't
-        // use ControlMaster (e.g., user disabled it in extra_args).
-        tracing::debug!(
-            %control_path,
-            "Monitoring: ControlMaster socket not found, creating own master"
-        );
-        cmd.arg("-o").arg("ControlMaster=auto");
-        cmd.arg("-o").arg("ControlPersist=30");
+    for entry in auth.hop_env {
+        if let Some((name, value)) = entry.split_once('=') {
+            cmd.env(name, value);
+        }
     }
-    cmd.arg("-o").arg(format!("ControlPath={control_path}"));
-
     if let Some(script) = auth.askpass {
         // SSH_ASKPASS mechanism: OpenSSH calls the script, which reads
         // the password from the owner-only secret file. The env carries
@@ -746,12 +783,17 @@ async fn run_ssh_command(
         cmd.arg("-o").arg(kh_opt);
     }
 
-    // Short connection timeout
-    cmd.arg("-o").arg("ConnectTimeout=5");
-
-    // Jump host chain for tunneled connections
-    if let Some(ref jh) = target.jump_host {
-        build_jump_host_args(&mut cmd, jh, target.identity_file.as_deref(), log_proxy);
+    if let Some(proxy) = link.proxy {
+        cmd.arg("-o")
+            .arg(format!("ConnectTimeout={PROXY_CONNECT_TIMEOUT_SECS}"));
+        cmd.arg("-o").arg(format!("ProxyCommand={}", proxy.command));
+    } else {
+        // Short connection timeout
+        cmd.arg("-o").arg("ConnectTimeout=5");
+        // Jump host chain for tunneled connections
+        if let Some(ref jh) = target.jump_host {
+            build_jump_host_args(&mut cmd, jh, target.identity_file.as_deref());
+        }
     }
 
     if target.port != 22 {
@@ -777,7 +819,7 @@ async fn run_ssh_command(
         std::process::Stdio::null()
     });
     let run = async {
-        let mut child = cmd.spawn()?;
+        let (mut child, mut group) = link.running.spawn(&mut cmd)?;
         if let (Some(secret), Some(mut stdin)) = (input, child.stdin.take()) {
             use secrecy::ExposeSecret;
             use tokio::io::AsyncWriteExt;
@@ -786,7 +828,9 @@ async fn run_ssh_command(
             let _ = stdin.write_all(secret.expose_secret().as_bytes()).await;
             let _ = stdin.write_all(b"\n").await;
         }
-        child.wait_with_output().await
+        let output = child.wait_with_output().await?;
+        group.finished = output.status.success();
+        Ok::<_, std::io::Error>(output)
     };
 
     match tokio::time::timeout(timeout, run).await {
@@ -822,7 +866,7 @@ async fn run_ssh_command(
 
 /// Runs a single command on a host over `ssh` and returns its stdout.
 ///
-/// Authentication is the same as [`ssh_exec_factory`]'s: key, agent, or a
+/// Authentication is the same as [`SshExecSession`]'s: key, agent, or a
 /// password handed over through `SSH_ASKPASS` and an owner-only file, never
 /// the command line or the environment. Only a host key already in
 /// `known_hosts` is accepted. An interactive session's ControlMaster to the
@@ -845,98 +889,153 @@ pub async fn ssh_exec_once(
     let auth = Auth {
         askpass: askpass.as_deref(),
         has_password: password.is_some(),
+        hop_env: &[],
     };
-    run_ssh_command(target, auth, command, false, timeout, true, input).await
+    let link = Link {
+        control_path: &ssh_control_path(&target.host, target.port),
+        proxy: None,
+        running: &RunningCommands::default(),
+    };
+    run_ssh_command(target, auth, link, command, timeout, input).await
 }
 
-/// Builds an SSH exec closure for use with [`super::start_collector`].
+/// Runs the commands of one monitoring session over a connection of its own.
 ///
-/// The returned closure spawns `ssh` with the given host/port/user and
-/// executes the provided shell command, returning stdout as a `String`.
-///
-/// When a password is provided, the `SSH_ASKPASS` mechanism is used:
-/// a temporary script echoes the password from an environment variable,
-/// and `SSH_ASKPASS_REQUIRE=force` tells OpenSSH to invoke it. This
-/// replaces the previous `sshpass` dependency.
-///
-/// # Arguments
-/// * `host` - Remote hostname or IP
-/// * `port` - SSH port
-/// * `username` - Optional SSH username
-/// * `identity_file` - Optional path to SSH private key
-/// * `password` - Optional password (as `SecretString`) for SSH_ASKPASS auth
-/// * `jump_host` - Optional jump host chain for `-J` flag (e.g. `"user@bastion:22"`)
-/// * `agent_socket` - The connection's own ssh-agent socket, if any; the
-///   Settings socket and the rest follow [`crate::sftp::resolve_ssh_agent_socket`]
-pub fn ssh_exec_factory(
-    host: String,
-    port: u16,
-    username: Option<String>,
-    identity_file: Option<String>,
+/// The connection is not shared with another session or program, so [`Self::close`] can end it.
+/// Clones share it.
+#[derive(Clone)]
+pub struct SshExecSession(Arc<SessionInner>);
+
+struct SessionInner {
+    target: ExecTarget,
     password: Option<SecretString>,
-    jump_host: Option<String>,
-    agent_socket: Option<String>,
-) -> impl Fn(
-    String,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
-+ Send
-+ 'static {
-    // One per factory, which is one per monitoring session.
-    let proxy_logged = Arc::new(LogOnce::default());
+    proxy: Option<JumpProxy>,
+    control_path: String,
+    running: RunningCommands,
+}
 
-    let password = password.map(Arc::new);
-    let target = Arc::new(ExecTarget {
-        host,
-        port,
-        username,
-        identity_file,
-        jump_host,
-        agent_socket,
-    });
+impl SshExecSession {
+    /// Prepares a session. Nothing runs until [`Self::exec`].
+    ///
+    /// `password` is the target's. It and those of `proxy` reach OpenSSH through `SSH_ASKPASS`
+    /// and owner-only files, never the command line or the environment.
+    #[must_use]
+    pub fn new(
+        target: ExecTarget,
+        password: Option<SecretString>,
+        proxy: Option<JumpProxy>,
+    ) -> Self {
+        Self(Arc::new(SessionInner {
+            target,
+            password,
+            proxy,
+            control_path: private_control_path(&control_socket_dir()),
+            running: RunningCommands::default(),
+        }))
+    }
 
-    move |command: String| {
-        let target = Arc::clone(&target);
-        let password = password.clone();
-        let proxy_logged = Arc::clone(&proxy_logged);
-
-        Box::pin(async move {
-            let timeout = Duration::from_secs(SSH_EXEC_TIMEOUT_SECS);
-            // While a shared connection is up nothing has to authenticate, so the password stays
-            // off the disk.
-            if password.is_some()
-                && std::path::Path::new(&ssh_control_path(&target.host, target.port)).exists()
-            {
-                let auth = Auth {
-                    askpass: None,
-                    has_password: false,
-                };
-                let log = proxy_logged.first();
-                match run_ssh_command(&target, auth, &command, true, timeout, log, None).await {
-                    // 255 is ssh's own failure, such as a socket whose master is gone.
-                    Err(err) if err.contains("status: 255") => {}
-                    result => return result,
-                }
-            }
-            // The askpass script and the owner-only secret file exist for this command only: they
-            // are removed when `askpass` is dropped. The password reaches OpenSSH through the
-            // file, never the environment.
-            let askpass = make_askpass(password.as_deref());
+    /// Runs `command` on the target and returns its stdout.
+    ///
+    /// # Errors
+    ///
+    /// Returns the exit status with ssh's stderr and stdout when the command fails, or a message
+    /// when ssh cannot be started, takes too long or the session is closed.
+    pub async fn exec(&self, command: String) -> Result<String, String> {
+        let inner = &*self.0;
+        let link = Link {
+            control_path: &inner.control_path,
+            proxy: inner.proxy.as_ref(),
+            running: &inner.running,
+        };
+        let connect = if inner.proxy.is_some() {
+            PROXY_CONNECT_TIMEOUT_SECS
+        } else {
+            0
+        };
+        let timeout = Duration::from_secs(SSH_EXEC_TIMEOUT_SECS + connect);
+        let hop_passwords = inner.proxy.as_ref().map_or(&[][..], |p| &p.passwords);
+        // While the shared connection is up nothing has to authenticate, so the passwords stay
+        // off the disk.
+        if (inner.password.is_some() || !hop_passwords.is_empty())
+            && std::path::Path::new(&inner.control_path).exists()
+        {
             let auth = Auth {
-                askpass: askpass.as_deref(),
-                has_password: password.is_some(),
+                askpass: None,
+                has_password: false,
+                hop_env: &[],
             };
-            let log = proxy_logged.first();
-            run_ssh_command(&target, auth, &command, true, timeout, log, None).await
-        })
+            match run_ssh_command(&inner.target, auth, link, &command, timeout, None).await {
+                // 255 is ssh's own failure, such as a socket whose master is gone.
+                Err(err) if err.contains("status: 255") => {}
+                result => return result,
+            }
+        }
+        // The askpass script and the owner-only secret files exist for this command only.
+        let askpass = make_askpass(inner.password.as_ref());
+        let (hop_env, hop_files) = crate::ssh_askpass::child_env(hop_passwords, None);
+        let _hop_files = SecretFiles(hop_files);
+        let auth = Auth {
+            askpass: askpass.as_deref(),
+            has_password: inner.password.is_some(),
+            hop_env: &hop_env,
+        };
+        run_ssh_command(&inner.target, auth, link, &command, timeout, None).await
+    }
+
+    /// Ends the running command and the shared connection, with the `ssh` processes of the jump
+    /// hosts. Every later command fails.
+    pub async fn close(&self) {
+        self.0.running.close();
+        let socket = std::path::Path::new(&self.0.control_path);
+        if !socket.exists() {
+            return;
+        }
+        let mut cmd = Command::new("ssh");
+        cmd.args(["-O", "exit", "-o"])
+            .arg(format!("ControlPath={}", self.0.control_path))
+            // Only the socket matters, but ssh wants a destination.
+            .arg("_")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        if let Err(error) = tokio::time::timeout(Duration::from_secs(3), cmd.status()).await {
+            tracing::debug!(%error, "The monitoring connection did not close in time");
+        }
+        // Left behind when the master was already gone.
+        let _ = std::fs::remove_file(socket);
+    }
+}
+
+/// Removes secret files on drop.
+struct SecretFiles(Vec<std::path::PathBuf>);
+
+impl Drop for SecretFiles {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            crate::ssh_tunnel::cleanup_askpass_script(path);
+        }
+    }
+}
+
+/// A new `ControlPath` in `dir` that no other connection uses.
+fn private_control_path(dir: &str) -> String {
+    let mut id = uuid::Uuid::new_v4().simple().to_string();
+    id.truncate(HOST_DIGEST_LEN);
+    let path = format!("{dir}/rc-mon-{id}");
+    if path.len() + MUX_TEMP_SUFFIX_LEN <= SOCKET_PATH_MAX {
+        path
+    } else {
+        format!("/tmp/rc-mon-{id}")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ExecTarget, LogOnce, MUX_TEMP_SUFFIX_LEN, SOCKET_PATH_MAX, USERNAME_RESERVE,
-        control_path_in, push_destination, socket_with_prefix_exists, ssh_control_path,
-        ssh_exec_factory,
+        AskpassSlot, ExecTarget, JumpProxy, MUX_TEMP_SUFFIX_LEN, SOCKET_PATH_MAX, SshExecSession,
+        USERNAME_RESERVE, control_path_in, private_control_path, push_destination,
+        socket_with_prefix_exists, ssh_control_path,
     };
 
     /// Secret files of this process that hold `password`.
@@ -947,9 +1046,9 @@ mod tests {
             .filter_map(|dir| std::fs::read_dir(dir).ok())
             .flat_map(|entries| entries.flatten())
             .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with("rc-tun-secret-")
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                (name.starts_with("rc-tun-secret-") || name.starts_with("rustconn-askpass-secret-"))
                     && std::fs::read_to_string(e.path()).is_ok_and(|s| s.contains(password))
             })
             .count()
@@ -958,18 +1057,123 @@ mod tests {
     #[tokio::test]
     async fn the_password_is_on_disk_only_while_a_command_runs() {
         let password = format!("test-{}", uuid::Uuid::new_v4());
-        let exec = ssh_exec_factory(
-            "127.0.0.1".to_string(),
-            1,
-            None,
-            None,
-            Some(password.clone().into()),
-            None,
-            None,
-        );
+        let hop_password = format!("hop-{}", uuid::Uuid::new_v4());
+        let proxy = JumpProxy {
+            command: "sleep 30".to_string(),
+            passwords: vec![(AskpassSlot::JumpHost(0), hop_password.clone().into())],
+        };
+        let session =
+            SshExecSession::new(local_target(), Some(password.clone().into()), Some(proxy));
         assert_eq!(files_with(&password), 0);
-        assert!(exec("true".to_string()).await.is_err());
+        let running = tokio::spawn({
+            let session = session.clone();
+            async move { session.exec("true".to_string()).await }
+        });
+        let on_disk = async {
+            while files_with(&password) == 0 || files_with(&hop_password) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), on_disk)
+            .await
+            .expect("both passwords reach ssh");
+        session.close().await;
+        assert!(running.await.expect("no panic").is_err());
         assert_eq!(files_with(&password), 0);
+        assert_eq!(files_with(&hop_password), 0);
+    }
+
+    fn local_target() -> ExecTarget {
+        ExecTarget {
+            host: "127.0.0.1".to_string(),
+            port: 1,
+            username: None,
+            identity_file: None,
+            jump_host: None,
+            agent_socket: None,
+        }
+    }
+
+    #[cfg(unix)]
+    fn is_alive(pid: i32) -> bool {
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+    }
+
+    /// A proxy whose own child is not signalled by `ssh`, like the `ssh` of a second jump host.
+    /// Returns the pid of that child once it runs.
+    #[cfg(unix)]
+    async fn start_nested_proxy(
+        dir: &std::path::Path,
+    ) -> (
+        SshExecSession,
+        tokio::task::JoinHandle<Result<String, String>>,
+        i32,
+    ) {
+        let pid_file = dir.join("pid");
+        let proxy = JumpProxy {
+            command: format!("sh -c 'sleep 300 & echo $! > {}; wait'", pid_file.display()),
+            passwords: Vec::new(),
+        };
+        let session = SshExecSession::new(local_target(), None, Some(proxy));
+        let running = tokio::spawn({
+            let session = session.clone();
+            async move { session.exec("true".to_string()).await }
+        });
+        for _ in 0..500 {
+            if let Ok(pid) = std::fs::read_to_string(&pid_file)
+                && let Ok(pid) = pid.trim().parse()
+            {
+                return (session, running, pid);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("the proxy did not start");
+    }
+
+    #[cfg(unix)]
+    async fn assert_ends(pid: i32) {
+        for _ in 0..250 {
+            if !is_alive(pid) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("process {pid} is still running");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn closing_a_session_ends_the_processes_of_every_jump_host() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (session, running, pid) = start_nested_proxy(dir.path()).await;
+        assert!(is_alive(pid));
+        session.close().await;
+        assert_ends(pid).await;
+        assert!(running.await.expect("no panic").is_err());
+        assert!(session.exec("true".to_string()).await.is_err());
+    }
+
+    /// What a timeout does: the future of the command is dropped.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dropped_command_ends_the_processes_of_every_jump_host() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (_session, running, pid) = start_nested_proxy(dir.path()).await;
+        running.abort();
+        assert_ends(pid).await;
+    }
+
+    #[test]
+    fn a_private_control_path_is_unique_and_short() {
+        assert_ne!(private_control_path("/tmp"), private_control_path("/tmp"));
+        let long = format!("/run/{}", "d".repeat(120));
+        for dir in ["/tmp", "/run/user/1000", &long] {
+            let path = private_control_path(dir);
+            assert!(
+                path.len() + MUX_TEMP_SUFFIX_LEN <= SOCKET_PATH_MAX,
+                "{path}"
+            );
+        }
     }
 
     /// A host or user that looks like an option still lands after `--`, where
@@ -1002,17 +1206,6 @@ mod tests {
                 "uptime"
             ]
         );
-    }
-
-    /// The jump-host ProxyCommand is rebuilt on every poll; only the first
-    /// poll of a session logs it, and a new session logs it again.
-    #[test]
-    fn proxy_command_is_logged_once_per_session() {
-        let session = LogOnce::default();
-        assert!(session.first());
-        assert!(!session.first());
-        assert!(!session.first());
-        assert!(LogOnce::default().first(), "another session logs its own");
     }
 
     /// Simulates what OpenSSH actually binds: `%r` expanded to a username of

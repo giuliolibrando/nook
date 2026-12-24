@@ -20,7 +20,7 @@ use std::time::Duration;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use rustconn_core::models::{Credentials, RdpClipboardDirection};
 use rustconn_core::monitoring::{
-    MetricsEvent, MonitoringSettings, ssh_exec_factory, start_collector,
+    ExecTarget, JumpProxy, MetricsEvent, MonitoringSettings, SshExecSession, start_collector,
 };
 use rustconn_core::rdp_client::{RdpClient, RdpClientCommand, RdpClientConfig, RdpClientEvent};
 use rustconn_core::secret::{
@@ -33,6 +33,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::importers::execute_importer;
+use crate::jump_proxy::{JumpHop, nested_proxy_command};
 use crate::sftp_browser::{parse_sftp_ls_output, quote_sftp_arg};
 use crate::sftp_transfer::TransferItem;
 
@@ -777,8 +778,8 @@ async fn live_docker_proxyjump_ssh_sftp_and_monitoring() {
     assert_eq!(std::fs::read_to_string(&dst).unwrap(), "via-bastion-123\n");
     let _ = std::fs::remove_dir_all(&local_dir);
 
-    // 4. Remote Host Monitoring through ProxyJump (`ssh_exec_factory` with `jump_host` + `agent_socket`).
-    // OpenSSH `-J` authenticates to the jump host via ssh-agent, so load the test key into a
+    // 4. Remote Host Monitoring through ProxyJump (`SshExecSession` with a `JumpProxy` + `agent_socket`).
+    // This jump host has no key of its own and authenticates via ssh-agent, so load the test key into a
     // disposable agent socket and pass it via `agent_socket`.
     let ag_short = &uuid::Uuid::new_v4().simple().to_string()[..8];
     let ag_dir = PathBuf::from(format!("/tmp/nook-jag-{ag_short}"));
@@ -799,15 +800,28 @@ async fn live_docker_proxyjump_ssh_sftp_and_monitoring() {
     let ag_mgr = SshAgentManager::new(Some(ag_sock.display().to_string()));
     ag_mgr.add_own_key(Path::new(key)).unwrap();
 
-    let exec = ssh_exec_factory(
-        "nook-e2e-internal".to_string(),
-        2222,
-        Some("inneruser".to_string()),
-        Some(key.to_string()),
-        None,
-        Some(jump_spec.to_string()),
-        Some(ag_sock.display().to_string()),
-    );
+    let target = ExecTarget {
+        host: "nook-e2e-internal".to_string(),
+        port: 2222,
+        username: Some("inneruser".to_string()),
+        identity_file: Some(key.to_string()),
+        jump_host: None,
+        agent_socket: Some(ag_sock.display().to_string()),
+    };
+    let hop = JumpHop {
+        spec: jump_spec.to_string(),
+        ..JumpHop::default()
+    };
+    let proxy = JumpProxy {
+        command: nested_proxy_command(&[hop], 0, 1, true),
+        passwords: Vec::new(),
+    };
+    let ssh = SshExecSession::new(target, None, Some(proxy));
+    let exec_ssh = ssh.clone();
+    let exec = move |command| {
+        let ssh = exec_ssh.clone();
+        async move { ssh.exec(command).await }
+    };
     let (handle, mut rx) = start_collector(
         MonitoringSettings {
             enabled: true,
@@ -836,6 +850,7 @@ async fn live_docker_proxyjump_ssh_sftp_and_monitoring() {
         }
     }
     handle.stop().await;
+    ssh.close().await;
     let _ = ag_child.kill();
     let _ = ag_child.wait();
     let _ = std::fs::remove_dir_all(&ag_dir);

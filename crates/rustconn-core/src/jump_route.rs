@@ -424,10 +424,7 @@ fn tunnel_route(
                 ssh_tunnel::HopHostKeys::UserConfig,
             );
             proxy_parts.push("-o".to_string());
-            proxy_parts.push(format!(
-                "ProxyCommand={}",
-                ssh_tunnel::shell_single_quote(&inner)
-            ));
+            proxy_parts.push(ssh_tunnel::nested_proxy_option(&inner));
         }
 
         // Add the first hop destination with proper -p port parsing
@@ -616,10 +613,7 @@ fn proxy_command(
     if hop_count > 1 {
         let inner = nested_proxy_command(request, &mut passwords, offer_keys);
         proxy_parts.push("-o".to_string());
-        proxy_parts.push(format!(
-            "ProxyCommand={}",
-            ssh_tunnel::shell_single_quote(&inner)
-        ));
+        proxy_parts.push(ssh_tunnel::nested_proxy_option(&inner));
     }
 
     // Add the first hop destination (parse user@host:port into -p port user@host)
