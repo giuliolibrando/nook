@@ -683,6 +683,45 @@ impl SecretManager {
         Ok(None)
     }
 
+    /// Retrieves credentials past the cache, telling "nothing stored" from
+    /// "could not look".
+    ///
+    /// [`Self::retrieve`] skips a backend that is locked or fails, which is right
+    /// for a connect. A caller about to move or delete a password needs to know:
+    /// here the first failure is returned when no backend had the credentials.
+    ///
+    /// # Errors
+    /// The first backend failure, or `BackendUnavailable` when the preferred
+    /// backend cannot be used.
+    pub async fn retrieve_strict(&self, connection_id: &str) -> SecretResult<Option<Credentials>> {
+        if self.backends.is_empty() {
+            return Err(SecretError::BackendUnavailable(
+                "No secret backend available".to_string(),
+            ));
+        }
+        let mut failure = None;
+        for (index, backend) in self.backends.iter().enumerate() {
+            // Asked even when it calls itself unavailable, for its own reason.
+            match backend.retrieve(connection_id).await {
+                Ok(Some(credentials)) => return Ok(Some(credentials)),
+                Ok(None) => {
+                    if index == 0 && !backend.is_available().await {
+                        failure.get_or_insert_with(|| {
+                            SecretError::BackendUnavailable(format!(
+                                "{} is not available",
+                                backend.display_name()
+                            ))
+                        });
+                    }
+                }
+                Err(e) => {
+                    failure.get_or_insert(e);
+                }
+            }
+        }
+        failure.map_or(Ok(None), Err)
+    }
+
     /// Delete credentials for a connection
     ///
     /// Deletes credentials from all backends that have them.

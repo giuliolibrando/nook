@@ -336,7 +336,7 @@ impl CredentialResolver {
             }
             SecretBackendType::EncryptedFile => {
                 // Flat-key backend: retrieve via the secret manager using the
-                // same flat lookup key as store_unified, keeping store/resolve
+                // same flat lookup key as ConnectionStore, keeping store/resolve
                 // symmetric with the other app-managed backends.
                 let lookup_key = Self::generate_lookup_key(connection);
                 self.secret_manager.retrieve(&lookup_key).await
@@ -432,8 +432,10 @@ impl CredentialResolver {
     /// 2. Legacy flat: `{name} ({protocol})`
     /// 3. Legacy UUID-based key
     ///
-    /// When found under a legacy key, the credential is transparently migrated
-    /// to the new hierarchical key for future lookups.
+    /// When found under a legacy key, the credential is copied to the new
+    /// hierarchical key for future lookups. The flat key stays: another
+    /// connection with the same name and protocol may be reading it, and only a
+    /// caller that knows all connections can tell (`ConnectionStore`).
     async fn resolve_from_keyring_hierarchical(
         &self,
         connection: &Connection,
@@ -448,9 +450,11 @@ impl CredentialResolver {
         // 2. Try legacy flat format: "{name} ({protocol})"
         let legacy_key = Self::generate_keyring_key(connection);
         if let Some(creds) = self.secret_manager.retrieve(&legacy_key).await? {
-            // Migrate to new format transparently
-            let _ = self.secret_manager.store(&hierarchical_key, &creds).await;
-            let _ = self.secret_manager.delete(&legacy_key).await;
+            // Copy to the new format transparently
+            let _ = self
+                .secret_manager
+                .store_reported(&hierarchical_key, &creds, false)
+                .await;
             return Ok(Some(creds));
         }
 
@@ -458,8 +462,13 @@ impl CredentialResolver {
         let connection_id = connection.id.to_string();
         if let Some(creds) = self.secret_manager.retrieve(&connection_id).await? {
             // Migrate to new format transparently
-            let _ = self.secret_manager.store(&hierarchical_key, &creds).await;
-            let _ = self.secret_manager.delete(&connection_id).await;
+            let migrated = self
+                .secret_manager
+                .store_reported(&hierarchical_key, &creds, false)
+                .await;
+            if migrated.is_ok() {
+                let _ = self.secret_manager.delete(&connection_id).await;
+            }
             return Ok(Some(creds));
         }
 
@@ -471,7 +480,7 @@ impl CredentialResolver {
         &self,
         connection: &Connection,
     ) -> SecretResult<Option<Credentials>> {
-        // Primary: use the same key format as store_unified: "rustconn/{name}".
+        // Primary: use the same key format as ConnectionStore: "rustconn/{name}".
         // Alias-aware (issue #353): a root-search backend also matches a vault
         // entry titled by the connection name or host.
         let lookup_key = Self::generate_lookup_key(connection);
@@ -501,7 +510,7 @@ impl CredentialResolver {
         &self,
         connection: &Connection,
     ) -> SecretResult<Option<Credentials>> {
-        // Primary: use the same key format as store_unified: "rustconn/{name}".
+        // Primary: use the same key format as ConnectionStore: "rustconn/{name}".
         // Alias-aware (issue #353): a root-search backend also matches a vault
         // entry titled by the connection name or host.
         let lookup_key = Self::generate_lookup_key(connection);
@@ -530,7 +539,7 @@ impl CredentialResolver {
         &self,
         connection: &Connection,
     ) -> SecretResult<Option<Credentials>> {
-        // Primary: use the same key format as store_unified: "rustconn/{name}".
+        // Primary: use the same key format as ConnectionStore: "rustconn/{name}".
         // Alias-aware (issue #353): a root-search backend also matches a vault
         // entry titled by the connection name or host.
         let lookup_key = Self::generate_lookup_key(connection);
@@ -559,7 +568,7 @@ impl CredentialResolver {
         &self,
         connection: &Connection,
     ) -> SecretResult<Option<Credentials>> {
-        // Primary: use the same key format as store_unified: "rustconn/{name}".
+        // Primary: use the same key format as ConnectionStore: "rustconn/{name}".
         // Alias-aware (issue #353): a root-search backend also matches a store
         // entry at the root named by the connection name or host.
         let lookup_key = Self::generate_lookup_key(connection);
@@ -709,55 +718,6 @@ impl CredentialResolver {
         }
 
         Ok(true)
-    }
-
-    /// Stores credentials using the unified storage backend
-    ///
-    /// Automatically selects backend based on settings.
-    ///
-    /// # Arguments
-    /// * `connection` - The connection to store credentials for
-    /// * `credentials` - The credentials to store
-    ///
-    /// # Errors
-    /// Returns `SecretError` if storage fails
-    pub async fn store_unified(
-        &self,
-        connection: &Connection,
-        credentials: &Credentials,
-    ) -> SecretResult<()> {
-        let backend = self.select_storage_backend();
-
-        match backend {
-            SecretBackendType::KdbxFile | SecretBackendType::KeePassXc => {
-                let lookup_key = Self::generate_lookup_key(connection);
-                self.secret_manager.store(&lookup_key, credentials).await
-            }
-            SecretBackendType::LibSecret | SecretBackendType::MacOsKeychain => {
-                let lookup_key = Self::generate_keyring_key(connection);
-                self.secret_manager.store(&lookup_key, credentials).await
-            }
-            SecretBackendType::Bitwarden
-            | SecretBackendType::OnePassword
-            | SecretBackendType::Passbolt
-            | SecretBackendType::Pass
-            | SecretBackendType::ProtonPass => {
-                // For the CLI vault backends, use connection name as identifier
-                let lookup_key = Self::generate_lookup_key(connection);
-                self.secret_manager.store(&lookup_key, credentials).await
-            }
-            SecretBackendType::EncryptedFile => {
-                // Flat-key backend: store via the secret manager using the same
-                // flat lookup key as the other app-managed backends.
-                let lookup_key = Self::generate_lookup_key(connection);
-                self.secret_manager.store(&lookup_key, credentials).await
-            }
-            SecretBackendType::PortableEncryptedFile => {
-                // Passphrase-based flat-key backend: same store scheme.
-                let lookup_key = Self::generate_lookup_key(connection);
-                self.secret_manager.store(&lookup_key, credentials).await
-            }
-        }
     }
 
     /// Generates a hierarchical lookup key for `KeePass` entry retrieval.

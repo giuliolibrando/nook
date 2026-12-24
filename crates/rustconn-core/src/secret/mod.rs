@@ -16,6 +16,7 @@ mod bitwarden;
 #[cfg(feature = "bitwarden-serve")]
 pub mod bitwarden_serve;
 mod cancellation;
+mod connection_store;
 mod detection;
 mod edit_plan;
 mod encrypted_file;
@@ -79,6 +80,7 @@ pub use bitwarden::{
     unlock_vault_in,
 };
 pub use cancellation::CancellationToken;
+pub use connection_store::{ConnectionStore, CopiedPassword, KeysInUse, VaultKey};
 pub use detection::{
     PasswordManagerInfo, VERSION_REGEX, detect_bitwarden, detect_gnome_secrets, detect_keepass,
     detect_keepassxc, detect_libsecret, detect_onepassword, detect_pass, detect_passbolt,

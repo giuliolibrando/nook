@@ -12,6 +12,7 @@
 mod app_menu;
 mod clipboard;
 mod config_migration;
+mod config_write;
 mod conn_detail;
 mod desktop;
 #[cfg(test)]
@@ -35,6 +36,9 @@ mod sftp_session;
 mod sftp_transfer;
 mod terminal_share_bridge;
 mod vault;
+mod vault_remember;
+#[cfg(test)]
+mod vault_tests;
 mod web_probe;
 
 use std::sync::Arc;
@@ -1106,7 +1110,7 @@ async fn store_connection_secret_cmd(
 async fn delete_connection_secret_cmd(
     vault: State<'_, VaultState>,
     connection_id: String,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     vault.delete_for_connection(&connection_id).await
 }
 
