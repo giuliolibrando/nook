@@ -83,7 +83,6 @@ vi.mock("../lib/api", async (importOriginal) => {
     getHistory: vi.fn().mockResolvedValue([]),
     getSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
     listTerminalThemes: vi.fn().mockResolvedValue(["Follow System", "Nord"]),
-    listKeybindings: vi.fn().mockResolvedValue([]),
     detectClientsTools: vi.fn().mockResolvedValue({
       core_clients: [],
       zero_trust_clients: [],
@@ -570,5 +569,37 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     await fireEvent.keyDown(window, { key: "p", ctrlKey: true });
     await fireEvent.keyDown(window, { key: "p", ctrlKey: true });
     expect(store.commandPaletteOpen).toBe(false);
+  });
+
+  it("App follows the shortcuts set by the user", async () => {
+    render(App);
+    await tick();
+    const defaults = store.keybindings;
+    store.keybindings = defaults.map((g) => ({
+      ...g,
+      items: g.items.map((i) =>
+        i.action === "win.new-connection"
+          ? { ...i, current_accel: "<Control><Alt>k", is_overridden: true }
+          : i,
+      ),
+    }));
+    await fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+    expect(store.newConnectionPickerOpen).toBe(false);
+    await fireEvent.keyDown(window, { key: "k", ctrlKey: true, altKey: true });
+    expect(store.newConnectionPickerOpen).toBe(true);
+    store.keybindings = defaults;
+  });
+
+  it("a session keeps its keys unless the app may take them", async () => {
+    const keydown = (key: string) =>
+      new KeyboardEvent("keydown", { key, ctrlKey: true });
+    store.settings = { ...store.settings, ui_terminal_passthrough_ctrl: true };
+    expect(store.takesKeyFromSession(keydown("n"))).toBe(false);
+    store.settings = { ...store.settings, ui_terminal_passthrough_ctrl: false };
+    expect(store.takesKeyFromSession(keydown("n"))).toBe(true);
+    // Those of the selected connection never act from a session.
+    expect(store.takesKeyFromSession(keydown("e"))).toBe(false);
+    expect(store.takesKeyFromSession(keydown("k"))).toBe(false);
+    store.settings = { ...store.settings, ui_terminal_passthrough_ctrl: true };
   });
 });

@@ -1,0 +1,51 @@
+[
+  {
+    "id": "application",
+    "label": "Application",
+    "subtitle": "Settings, command palette, search, sidebar",
+    "items": [
+      { "action": "win.settings", "label": "Settings", "accels": "<Control>comma" },
+      { "action": "win.command-palette", "label": "Command Palette", "accels": "<Control>p" },
+      { "action": "win.search", "label": "Search Connections", "accels": "<Control>f" },
+      { "action": "win.toggle-sidebar", "label": "Toggle Sidebar", "accels": "F9" }
+    ]
+  },
+  {
+    "id": "connections",
+    "label": "Connections",
+    "subtitle": "New connection, quick connect, local shell, selected connection",
+    "items": [
+      { "action": "win.new-connection", "label": "New Connection", "accels": "<Control>n" },
+      {
+        "action": "win.quick-connect",
+        "label": "Quick Connect",
+        "accels": "<Control><Shift>q|<Control><Alt>q"
+      },
+      {
+        "action": "win.local-shell",
+        "label": "Local Shell",
+        "accels": "<Control><Shift>t|<Control><Alt>t"
+      },
+      { "action": "win.import", "label": "Import Connections", "accels": "" },
+      { "action": "win.edit-connection", "label": "Edit Selected Connection", "accels": "<Control>e" },
+      { "action": "win.rename-connection", "label": "Rename Selected Connection", "accels": "F2" },
+      { "action": "win.move-to-group", "label": "Move Selected Connection", "accels": "<Control>m" },
+      {
+        "action": "win.duplicate-connection",
+        "label": "Duplicate Selected Connection",
+        "accels": "<Control>d"
+      }
+    ]
+  },
+  {
+    "id": "terminal",
+    "label": "Sessions",
+    "subtitle": "Close tab, reconnect, split view",
+    "items": [
+      { "action": "win.close-tab", "label": "Close Tab", "accels": "<Control>w" },
+      { "action": "win.reconnect-pane", "label": "Reconnect Session", "accels": "<Control><Shift>r" },
+      { "action": "win.split-vertical", "label": "Split Right", "accels": "<Control><Shift>s" },
+      { "action": "win.split-horizontal", "label": "Split Down", "accels": "<Control><Shift>h" }
+    ]
+  }
+]

@@ -491,6 +491,8 @@
 
   function forwardKey(e: KeyboardEvent, pressed: boolean): void {
     if (!sessionId || phase !== "connected" || viewOnly) return;
+    // Left to the shortcuts of the app.
+    if (store.takesKeyFromSession(e)) return;
     e.preventDefault();
     e.stopPropagation();
 

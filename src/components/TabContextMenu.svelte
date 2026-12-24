@@ -28,7 +28,6 @@
     conn !== null && ["ssh", "sftp", "mosh"].includes(conn.protocol.toLowerCase()),
   );
   const otherTabs = $derived(tab ? store.tabs.filter((t) => t.id !== tab.id) : []);
-  const isMac = $derived(store.platform === "macos");
 
   const position = $derived.by(() => {
     if (!menu) return { left: 0, top: 0, flipLeft: false };
@@ -118,7 +117,6 @@
         <path d="M5.5 3h5M5.5 13h5M8 3v10" stroke-linecap="round" />
       </svg>
       <span class="lbl">Rename Tab…</span>
-      <span class="kbd">F2</span>
     </button>
 
     {#if tab.kind === "terminal"}
@@ -137,7 +135,7 @@
           <path d="M13 2.8v2.6h-2.6" />
         </svg>
         <span class="lbl">Reconnect</span>
-        <span class="kbd">{isMac ? "⌘⇧R" : "Ctrl+Shift+R"}</span>
+        <span class="kbd">{store.shortcutLabel("win.reconnect-pane")}</span>
       </button>
     {/if}
 
@@ -195,7 +193,7 @@
             }}
           >
             <span class="lbl">Split Right</span>
-            <span class="kbd">{isMac ? "⌃⇧S" : "Ctrl+Shift+S"}</span>
+            <span class="kbd">{store.shortcutLabel("win.split-vertical")}</span>
           </button>
 
           <button
@@ -208,7 +206,7 @@
             }}
           >
             <span class="lbl">Split Down</span>
-            <span class="kbd">{isMac ? "⌃⇧H" : "Ctrl+Shift+H"}</span>
+            <span class="kbd">{store.shortcutLabel("win.split-horizontal")}</span>
           </button>
 
           {#if otherTabs.length > 0}
@@ -749,7 +747,7 @@
         <path d="M8 2.3v1.3M8 12.4v1.3M2.3 8h1.3M12.4 8h1.3M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1" stroke-linecap="round" />
       </svg>
       <span class="lbl">Edit Connection…</span>
-      <span class="kbd">{isMac ? "^E" : "Ctrl+E"}</span>
+      <span class="kbd">{store.shortcutLabel("win.edit-connection")}</span>
     </button>
 
     {#if store.settings.ui_show_directional_tab_close && store.tabs.length > 1}
@@ -807,7 +805,7 @@
         <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" stroke-linecap="round" />
       </svg>
       <span class="lbl">Close Tab</span>
-      <span class="kbd">{isMac ? "^W" : "Ctrl+W"}</span>
+      <span class="kbd">{store.shortcutLabel("win.close-tab")}</span>
     </button>
   </div>
 {/if}

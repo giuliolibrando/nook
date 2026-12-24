@@ -28,7 +28,6 @@
   const isSshLike = $derived(
     conn !== null && ["ssh", "sftp", "mosh"].includes(conn.protocol.toLowerCase()),
   );
-  const isMac = $derived(store.platform === "macos");
 
   const position = $derived.by(() => {
     if (!menu) return { left: 0, top: 0, flipLeft: false };
@@ -167,7 +166,7 @@
         <path d="M11.2 2.6a1.6 1.6 0 0 1 2.2 2.2L5.6 12.6l-3 .8.8-3 7.8-7.8Z" stroke-linejoin="round" />
       </svg>
       <span class="lbl">Edit</span>
-      <span class="kbd">{isMac ? "^E" : "Ctrl+E"}</span>
+      <span class="kbd">{store.shortcutLabel("win.edit-connection")}</span>
     </button>
 
     <button
@@ -184,7 +183,7 @@
         <path d="M5.5 3h5M5.5 13h5M8 3v10" stroke-linecap="round" />
       </svg>
       <span class="lbl">Rename…</span>
-      <span class="kbd">F2</span>
+      <span class="kbd">{store.shortcutLabel("win.rename-connection")}</span>
     </button>
 
     <button
@@ -202,7 +201,7 @@
         <path d="M6.3 8.8h3.4M8.4 7.3 9.9 8.8l-1.5 1.5" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
       <span class="lbl">Move to Group…</span>
-      <span class="kbd">{isMac ? "^M" : "Ctrl+M"}</span>
+      <span class="kbd">{store.shortcutLabel("win.move-to-group")}</span>
     </button>
 
     <!-- Duplicate > Submenu -->
@@ -244,7 +243,7 @@
               <path d="M10.7 5.3V3.8A1.3 1.3 0 0 0 9.4 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.6a1.3 1.3 0 0 0 1.3 1.3h1.5" />
             </svg>
             <span class="lbl">Duplicate</span>
-            <span class="kbd">{isMac ? "^D" : "Ctrl+D"}</span>
+            <span class="kbd">{store.shortcutLabel("win.duplicate-connection")}</span>
           </button>
 
           <button

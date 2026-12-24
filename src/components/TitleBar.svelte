@@ -315,7 +315,7 @@
   <div class="right-controls">
     <button
       class={["icon-btn", store.splitMode === "right" && "active"]}
-      title="Split Right (Ctrl+Shift+S)"
+      title={store.withShortcut("Split Right", "win.split-vertical")}
       aria-label="Split Right"
       onclick={() => store.toggleSplit("right")}
     >
@@ -326,7 +326,7 @@
     </button>
     <button
       class={["icon-btn", store.splitMode === "down" && "active"]}
-      title="Split Down (Ctrl+Shift+H)"
+      title={store.withShortcut("Split Down", "win.split-horizontal")}
       aria-label="Split Down"
       onclick={() => store.toggleSplit("down")}
     >

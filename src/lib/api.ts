@@ -48,6 +48,7 @@ import type {
   UpdateCheckDto,
   VaultStatusDto,
 } from "./types";
+import { DEFAULT_KEYBINDINGS } from "./shortcuts";
 
 export const DEFAULT_SETTINGS: SettingsDto = {
   config_dir: "",
@@ -789,7 +790,7 @@ export async function removeSshAgentKey(path: string): Promise<SshAgentInfoDto> 
 }
 
 export async function listKeybindings(): Promise<KeybindingGroupDto[]> {
-  if (!isTauriRuntime()) return [];
+  if (!isTauriRuntime()) return DEFAULT_KEYBINDINGS;
   return invoke<KeybindingGroupDto[]>("list_keybindings_cmd");
 }
 

@@ -442,6 +442,8 @@
     fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon());
+    // Unless keys are meant for the session, those of the app go on to its own handler.
+    term.attachCustomKeyEventHandler((e) => e.type !== "keydown" || !store.takesKeyFromSession(e));
     term.open(containerEl);
     void applyTerminalColorTheme(s.terminal_color_theme);
 

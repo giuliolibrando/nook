@@ -33,6 +33,7 @@ import {
   getVaultStatus,
   getWorkspacesJson,
   isTauriRuntime,
+  listKeybindings,
   jumpHostConnectionIds,
   lockVaultBackend,
   lockVaultProfile,
@@ -77,6 +78,7 @@ import type {
   GroupTreeNode,
   HistoryDto,
   InventorySnapshot,
+  KeybindingGroupDto,
   SessionLaunch,
   SpawnedSession,
   ProtocolFilter,
@@ -102,6 +104,12 @@ import type {
 
 import { collectPaneIds, deletePaneNode, isValidCustomLayout } from "./customLayout";
 import { dialogs } from "./dialogs.svelte";
+import {
+  DEFAULT_KEYBINDINGS,
+  SELECTED_CONNECTION_ACTIONS,
+  formatAccel,
+  matchAction,
+} from "./shortcuts";
 
 const WORKSPACES_STORAGE_KEY = "nook.workspaces.v1";
 
@@ -198,6 +206,7 @@ class NookStore {
     resolve: (unlocked: boolean) => void;
   } | null>(null);
   settings = $state<SettingsDto>({ ...DEFAULT_SETTINGS });
+  keybindings = $state<KeybindingGroupDto[]>(DEFAULT_KEYBINDINGS);
 
   sidebarOpen = $state(true);
   sidebarWidth = $state(264);
@@ -488,6 +497,7 @@ class NookStore {
       this.loadScripts(),
       this.loadHistory(),
       this.loadSettings(),
+      this.loadKeybindings(),
       this.loadWorkspacesFromDisk(),
     ]);
     void this.loadVaultStatus();
@@ -608,6 +618,38 @@ class NookStore {
       this.settingsError = err instanceof Error ? err.message : String(err);
     }
     this.applyAppearanceSettings(this.settings);
+  }
+
+  async loadKeybindings(): Promise<void> {
+    try {
+      this.keybindings = await listKeybindings();
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  /** The app action of a key press. */
+  shortcutAction(e: KeyboardEvent): string | null {
+    return matchAction(this.keybindings, e, this.platform === "macos");
+  }
+
+  /** Whether the app takes a key press although a terminal or a remote desktop has the focus. */
+  takesKeyFromSession(e: KeyboardEvent): boolean {
+    if (this.settings.ui_terminal_passthrough_ctrl) return false;
+    const action = this.shortcutAction(e);
+    return action !== null && !SELECTED_CONNECTION_ACTIONS.has(action);
+  }
+
+  /** The shortcut of an action, to show next to it; empty when it has none. */
+  shortcutLabel(action: string): string {
+    const item = this.keybindings.flatMap((g) => g.items).find((i) => i.action === action);
+    return item ? formatAccel(item.current_accel, this.platform === "macos") : "";
+  }
+
+  /** The tooltip of a button, with its shortcut. */
+  withShortcut(label: string, action: string): string {
+    const shortcut = this.shortcutLabel(action);
+    return shortcut ? `${label} (${shortcut})` : label;
   }
 
   async loadVaultStatus(): Promise<void> {
@@ -1148,6 +1190,7 @@ class NookStore {
     try {
       this.settings = await resetAllSettings();
       this.applyAppearanceSettings(this.settings);
+      await this.loadKeybindings();
       this.showToast("All preferences reset to factory defaults");
       return true;
     } catch (err) {

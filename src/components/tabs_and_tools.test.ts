@@ -17,6 +17,7 @@ vi.mock("@xterm/xterm", () => ({
     options: Record<string, unknown> = {};
     buffer = { active: { length: 0, getLine: () => null } };
     loadAddon(): void {}
+    attachCustomKeyEventHandler(): void {}
     open(): void {}
     focus(): void {}
     dispose(): void {}

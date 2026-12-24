@@ -97,7 +97,7 @@
     <button
       class="rail-item"
       onclick={() => handleRailClick("quick-connect")}
-      title="Quick Connect (Ctrl+Shift+Q)"
+      title={store.withShortcut("Quick Connect", "win.quick-connect")}
     >
       <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
         <path d="M11 2.5 4.8 11h5L9 17.5 15.2 9h-5L11 2.5Z" />
@@ -124,7 +124,7 @@
     <button
       class="rail-item"
       onclick={() => handleRailClick("local-shell")}
-      title="Local Shell (Ctrl+Shift+T)"
+      title={store.withShortcut("Local Shell", "win.local-shell")}
     >
       <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4.5 6.5 8.5 10l-4 3.5" />
@@ -153,7 +153,7 @@
     <button
       class={["rail-item", settingsActive && "active"]}
       onclick={() => handleRailClick("settings")}
-      title="Settings (Ctrl+,)"
+      title={store.withShortcut("Settings", "win.settings")}
     >
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />

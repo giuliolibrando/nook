@@ -12,7 +12,6 @@ vi.mock("../lib/api", async (importOriginal) => {
     getSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
     saveSettings: vi.fn().mockImplementation(async (s) => s),
     listTerminalThemes: vi.fn().mockResolvedValue(["Follow System", "Catppuccin Mocha", "Nord"]),
-    listKeybindings: vi.fn().mockResolvedValue([]),
     detectClientsTools: vi.fn().mockResolvedValue({
       core_clients: [],
       zero_trust_clients: [],
