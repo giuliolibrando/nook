@@ -408,8 +408,6 @@ fn spawn_pty_reader_thread(
             let mut buf = [0u8; 4096];
             let mut utf8_carry = Vec::new();
             let mut at_line_start = true;
-            let mut secrets_cleaned = thread_cleanup.is_empty();
-            let mut auth_settled_at: Option<std::time::Instant> = None;
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
@@ -426,28 +424,6 @@ fn spawn_pty_reader_thread(
                         let stripped = strip_ansi_bytes(&buf[..n]);
                         let decoded = decode_utf8_streaming(&mut utf8_carry, &stripped);
                         append_shared_text(&output_buffer, &decoded);
-                        if !secrets_cleaned {
-                            let trimmed = decoded.trim();
-                            let looks_pre_auth = trimmed.is_empty()
-                                || trimmed.starts_with("Warning:")
-                                || trimmed.starts_with("Trying ")
-                                || trimmed.starts_with("Connected to ")
-                                || rustconn_core::looks_like_password_prompt(trimmed);
-                            if !looks_pre_auth {
-                                let settled =
-                                    auth_settled_at.get_or_insert_with(std::time::Instant::now);
-                                if settled.elapsed() >= std::time::Duration::from_secs(2)
-                                    || trimmed.contains("Last login")
-                                    || trimmed.ends_with('$')
-                                    || trimmed.ends_with('#')
-                                    || trimmed.ends_with('%')
-                                    || trimmed.ends_with('>')
-                                {
-                                    cleanup_secret_files(&thread_cleanup);
-                                    secrets_cleaned = true;
-                                }
-                            }
-                        }
                         let encoded = BASE64.encode(&buf[..n]);
                         let to_emit = stream_state
                             .lock()
@@ -470,9 +446,7 @@ fn spawn_pty_reader_thread(
                 let _ = writeln!(lw, "\n=== Session ended at {stamp} ===");
                 let _ = lw.flush();
             }
-            if !secrets_cleaned {
-                cleanup_secret_files(&thread_cleanup);
-            }
+            cleanup_secret_files(&thread_cleanup);
             if let Some(ref hook) = post_disconnect {
                 hook.run_once();
             }
@@ -497,6 +471,55 @@ fn spawn_pty_reader_thread(
         })
         .map_err(|e| format!("Failed to start PTY reader thread: {e}"))?;
     Ok(())
+}
+
+/// How long a secret file stays after `ssh` last read it. A server that offers both
+/// `keyboard-interactive` and `password` asks twice, so it cannot go at the first read.
+const SECRET_KEEP_AFTER_READ: Duration = Duration::from_secs(30);
+/// How long a secret file stays when nothing reads it, as when a key was accepted instead.
+/// Long enough for a slow server and for the user to answer a prompt.
+const SECRET_KEEP_UNREAD: Duration = Duration::from_secs(600);
+
+/// Removes the secret files of a session as soon as `ssh` no longer needs them.
+///
+/// What the terminal shows says nothing about authentication: a server banner is printed before
+/// it and can look like a shell prompt. The askpass helper updates the modification time of the
+/// file it reads instead.
+fn spawn_secret_reaper(paths: &[PathBuf], after_read: Duration, unread: Duration, poll: Duration) {
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let mut pending: Vec<(PathBuf, SystemTime)> = paths
+        .iter()
+        .filter_map(|path| modified(path).map(|created| (path.clone(), created)))
+        .collect();
+    if pending.is_empty() {
+        return;
+    }
+    let started = std::time::Instant::now();
+    let spawned = std::thread::Builder::new()
+        .name("nook-secret-reaper".to_string())
+        .spawn(move || {
+            while !pending.is_empty() {
+                std::thread::sleep(poll);
+                pending.retain(|(path, created)| {
+                    // Gone when the session ended first.
+                    let Some(last) = modified(path) else {
+                        return false;
+                    };
+                    let expired = if last == *created {
+                        started.elapsed() >= unread
+                    } else {
+                        last.elapsed().is_ok_and(|age| age >= after_read)
+                    };
+                    if expired {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    !expired
+                });
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::warn!(%err, "Secret files stay on disk until the session ends");
+    }
 }
 
 fn cleanup_secret_files(paths: &[PathBuf]) {
@@ -704,6 +727,12 @@ impl PtyManager {
             );
         }
 
+        spawn_secret_reaper(
+            &thread_cleanup,
+            SECRET_KEEP_AFTER_READ,
+            SECRET_KEEP_UNREAD,
+            Duration::from_secs(1),
+        );
         spawn_pty_reader_thread(
             app.clone(),
             session_id.clone(),
@@ -1122,6 +1151,48 @@ fn default_shell_command() -> (String, Vec<String>, String) {
             .and_then(|n| n.to_str())
             .map_or_else(|| "Local Shell".to_string(), str::to_string);
         (shell, vec!["-l".to_string()], label)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod secret_reaper_tests {
+    use super::spawn_secret_reaper;
+    use rustconn_core::ssh_askpass::{AskpassSlot, child_env, script_contents};
+    use secrecy::SecretString;
+    use std::time::Duration;
+
+    fn ask(script: &std::path::Path, env: &[zeroize::Zeroizing<String>]) -> String {
+        let out = std::process::Command::new("sh")
+            .arg(script)
+            .arg("user@host's password: ")
+            .envs(env.iter().filter_map(|e| e.split_once('=')))
+            .output()
+            .expect("run askpass");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[test]
+    fn a_secret_survives_until_it_was_read_and_then_goes_away() {
+        let script = std::env::temp_dir().join(format!("nook-askpass-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&script, script_contents(AskpassSlot::Target)).expect("script");
+        let password = SecretString::from("test-only");
+        let (env, files) = child_env(&[], Some((&password, &script)));
+
+        let ms = Duration::from_millis;
+        spawn_secret_reaper(&files, ms(600), Duration::from_secs(60), ms(20));
+        // Nothing has read it yet, however long the server takes.
+        std::thread::sleep(ms(900));
+        assert_eq!(ask(&script, &env), "test-only");
+        // The second authentication method asks again.
+        assert_eq!(ask(&script, &env), "test-only");
+        std::thread::sleep(ms(1500));
+        assert!(!files[0].exists(), "still on disk after it was used");
+
+        let (_, unread) = child_env(&[], Some((&password, &script)));
+        spawn_secret_reaper(&unread, ms(50), ms(200), ms(20));
+        std::thread::sleep(ms(900));
+        assert!(!unread[0].exists(), "never removed when nothing reads it");
+        let _ = std::fs::remove_file(&script);
     }
 }
 

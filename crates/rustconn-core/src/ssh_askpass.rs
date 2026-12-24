@@ -197,7 +197,10 @@ pub fn script_contents(slot: AskpassSlot) -> String {
              secret_file=\"${{{env_var_name}}}\"\n\
              [ -n \"$secret_file\" ] || exit 1\n\
              exec 3<\"$secret_file\" || exit 1\n\
-             cat <&3\n"
+             cat <&3\n\
+             # Tells the owner that the password was used, so it can remove the file.\n\
+             touch \"$secret_file\" 2>/dev/null\n\
+             exit 0\n"
         )
     }
 }
@@ -426,12 +429,13 @@ mod tests {
     /// First captured from 0.23.21 (the `rustconn` crate's former
     /// `askpass_script_contents`, before the helper moved here);
     /// re-captured in 0.26.6 when the password-change exclusion started being
-    /// generated from `PASSWORD_CHANGE_FRAGMENTS`.
-    const GOLDEN_TARGET: &str = "f08ac7fe3d0b897d4092d76de6b195c22401c865267f860c09ebe35a208b3a1c";
+    /// generated from `PASSWORD_CHANGE_FRAGMENTS`, and in Nook when the script
+    /// started updating the modification time of the file it read.
+    const GOLDEN_TARGET: &str = "e9f908f8544db737303663df0785d6b47830d175b40393957ecd306c4afe8c16";
     const GOLDEN_JUMP_HOST_0: &str =
-        "155c95ba2d9f2387b21ceaafa5fd01dd7b60269e20e912bad146dd3edf6a5f95";
+        "8150a843ec39edba87bf0c4972457ea95c8fbf08ec1cd4b1dbf07c38c1da13fa";
     const GOLDEN_JUMP_HOST_1: &str =
-        "248ef1b6a03a501f9db2539e3cd72eae16e5e332cfe0ddc89f6f87a84b3564e4";
+        "6e1b73dda37cb080c073a75a6e627022adb01302e448d2a33418e85cc14eeb4e";
 
     fn sha256_hex(text: &str) -> String {
         hex::encode(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref())
