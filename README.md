@@ -105,6 +105,7 @@ Download the latest build from [GitHub Releases](https://github.com/giuliolibran
   - Fedora: `sudo dnf install ./Nook-*.x86_64.rpm`
   - Arch: `sudo pacman -U ./nook-*-x86_64.pkg.tar.zst`
   - Any other: run the `.AppImage`.
+  - On the display of another computer: `ssh -C -X host nook`. Nook then draws in a lighter way by itself, and `-C` makes it faster on a slow network.
 - **Windows (`x86_64`):** Run the `.msi` installer or `.exe` setup.
 
 ## Development

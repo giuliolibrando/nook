@@ -179,3 +179,16 @@ svg {
   -webkit-user-select: text;
   user-select: text;
 }
+
+/* Asked for by the system, and by Nook itself on the display of another computer (ssh -X). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+}

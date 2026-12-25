@@ -45,6 +45,7 @@
   }
 
   const tree = $derived(store.buildTree());
+  const showsConnections = $derived(!["snippets", "activities", "workspaces"].includes(store.activeRail));
   const activeIds = $derived(store.activeConnectionIds());
   const sharedIds = $derived(store.sharedConnectionIds());
   const availableTags = $derived(store.availableFilterTags());
@@ -133,7 +134,7 @@
 <svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
 
 {#if store.sidebarOpen && !store.settingsOpen}
-  <aside class="sidebar" style="width: {store.sidebarWidth}px">
+  <aside class={["sidebar", showsConnections && "apart"]} style="width: {store.sidebarWidth}px">
     {#if store.activeRail === "snippets"}
       <SnippetsPanel />
     {:else if store.activeRail === "activities"}
@@ -480,6 +481,14 @@
     flex-direction: column;
     flex-shrink: 0;
     min-height: 0;
+  }
+
+  /* A change in the search or in the list repaints only this column, and not the window, which
+     matters on a slow display. Not for the panels with menus placed by the window. The filter
+     menu stays over the terminals through the z-index. */
+  .sidebar.apart {
+    contain: size layout;
+    z-index: 60;
   }
 
   .search-row {

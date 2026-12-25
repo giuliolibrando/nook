@@ -45,6 +45,8 @@ mod port_knock;
 mod pty;
 mod rdp_files;
 mod recording;
+#[cfg(target_os = "linux")]
+mod remote_display;
 mod screenshots;
 mod server_browser;
 mod session_record;
@@ -2448,6 +2450,8 @@ pub fn run() {
         mcp::serve_stdio();
         return;
     }
+    #[cfg(target_os = "linux")]
+    remote_display::prepare();
     let startup_problem = init_nook_config_dir();
     let started_at = std::time::SystemTime::now();
     rustconn_core::stale_secrets::sweep_dead_owner_files();
@@ -2480,6 +2484,8 @@ pub fn run() {
         .manage(PendingLaunches::default())
         .manage(StartupProblem(startup_problem))
         .setup(move |app| {
+            #[cfg(target_os = "linux")]
+            remote_display::calm();
             let share_bridge = TerminalShareBridge::new(app.handle().clone(), pty_for_share);
             share_bridge.set_enabled(load_settings().is_ok_and(|s| s.shares_with_ai()));
             app.manage(share_bridge);
