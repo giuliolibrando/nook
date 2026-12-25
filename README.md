@@ -29,7 +29,7 @@
 
 - **Protocols:** SSH, SFTP, Mosh, RDP, VNC, SPICE, Telnet, Serial (macOS and Linux), WinRM, web pages, and any command-line tool as a Custom Command.
 - **Kubernetes:** browse the namespaces and pods of a cluster through `kubectl`, on this computer or on an SSH server, and open a shell in the container you choose.
-- **Proxmox VE:** list the VMs and containers of a server over SSH, with a wizard that tests the connection before saving it.
+- **Proxmox VE:** list the VMs and containers of a server over SSH, with a wizard that tests the connection before saving it. Variables, logging, automation and the like are set once and hold for all of them.
 - **Dynamic scripts:** fill a folder with the hosts that your own script prints as JSON.
 - **SSH logins:** keys, agent or password, chains of jump hosts, and host key checks on every hop.
 - **New SSH keys:** create a key, with a passphrase if you want, in **Settings → Secrets & SSH Agent**.
@@ -55,6 +55,7 @@
 - **Snippets and scripts:** reusable commands with variables, and an optional confirmation before they run.
 - **Recording:** record a terminal from its tab menu, or every session of a connection. Nook lists the commands with their output, time and folder, and in bash and zsh also their exit code. Save the whole session as `.cast` for asciinema, or its commands as Markdown, JSON Lines or plain text. What you type without seeing it, such as a password, is not recorded.
 - **Share with a person:** give a link to a terminal, and others watch it live in their browser. Nobody sees anything until you let them in. You choose who may also type, and can take that back or remove them at any time. The connection is encrypted unless you turn that off.
+- **Screenshots:** save a picture of a terminal from its right-click menu, with a preview to copy or delete it.
 - **Logs:** keep a text log of the sessions of a connection.
 - **Languages:** English, Chinese (Simplified), French, German, Italian, Japanese, Russian and Spanish, following the system or chosen in **Settings → General & Appearance**.
 - **Keyboard:** a command palette (`Cmd/Ctrl+P`) and shortcuts you can change.
@@ -72,9 +73,13 @@ Share a terminal, or all the terminals of a workspace, with an AI assistant over
 
 - Nothing is shared until you choose it, as **read-only** or **read and write**.
 - Nook asks before an assistant types into a terminal: allow once, allow all, or deny.
-- One switch in **Settings → General & Appearance** turns the whole feature off.
+- One switch in **Settings → General & Appearance** turns the whole feature off, and another one turns off sharing with people.
 
 The assistant connects through Nook itself, started as `nook mcp`: there is nothing else to install. **Settings → General & Appearance → Sharing** shows the exact command for Claude Code, and the configuration for other assistants. It works on macOS, Linux and Windows.
+
+## Documentation
+
+The [wiki](https://github.com/giuliolibrando/nook/wiki) explains each part of Nook, from the first connection to sync and sharing.
 
 ## Screenshots
 
@@ -106,7 +111,13 @@ Download the latest build from [GitHub Releases](https://github.com/giuliolibran
   - Arch: `sudo pacman -U ./nook-*-x86_64.pkg.tar.zst`
   - Any other: run the `.AppImage`.
   - On the display of another computer: `ssh -C -X host nook`. Nook then draws in a lighter way by itself, and `-C` makes it faster on a slow network.
-- **Windows (`x86_64`):** Run the `.msi` installer or `.exe` setup.
+- **Windows (`x86_64`):** Run the `.msi` installer or `.exe` setup. The templates for Group Policy are in `Nook_policies.zip`.
+
+### Updates on Linux
+
+The `.deb` and the `.rpm` add the repository of Nook to the system, so new versions arrive with `sudo apt upgrade` or `sudo dnf upgrade`. [Keep it out](packaging/linux/README.md#packages-that-add-the-repository) if you prefer.
+
+On Arch, or to install Nook without downloading a package first, [add the repository by hand](packaging/linux/README.md#adding-a-repository-by-hand).
 
 ## Development
 

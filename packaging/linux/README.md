@@ -62,7 +62,7 @@ The first release after that makes the package. To publish one that is already t
 
 ## Adding a repository by hand
 
-These work once the repositories are published. Then add them to the installation section of the main README.
+These work from version 0.7.0.
 
 Debian and Ubuntu:
 
