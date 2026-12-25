@@ -50,6 +50,10 @@ const SOCKET_PATH_MAX: usize = 103;
 /// `bind()` is a dot plus 16 characters longer than what we pass in.
 const MUX_TEMP_SUFFIX_LEN: usize = 17;
 
+/// What stands for no shared connection: OpenSSH for Windows cannot share one, and a path makes it
+/// fail with "getsockname failed: Not a socket".
+const NO_SHARED_CONNECTION: &str = "none";
+
 /// Budget reserved for the `%r` (remote username) expansion.
 ///
 /// SSH expands `%r` itself, so the length of the real username is unknown here
@@ -105,6 +109,9 @@ fn host_digest(host: &str, port: u16) -> String {
 /// (issue #239).
 #[must_use]
 pub fn ssh_control_path(host: &str, port: u16) -> String {
+    if cfg!(windows) {
+        return NO_SHARED_CONNECTION.to_string();
+    }
     control_path_in(&control_socket_dir(), host, port)
 }
 
@@ -975,7 +982,11 @@ impl SshExecSession {
             password,
             proxy,
             login_args,
-            control_path: private_control_path(&control_socket_dir()),
+            control_path: if cfg!(windows) {
+                NO_SHARED_CONNECTION.to_string()
+            } else {
+                private_control_path(&control_socket_dir())
+            },
             running: RunningCommands::default(),
         }))
     }
