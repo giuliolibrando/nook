@@ -91,8 +91,11 @@ export const DEFAULT_SETTINGS: SettingsDto = {
   ui_color_scheme: "dark",
   ui_accent_color: "#2f6df6",
   ui_screenshot_directory: "",
+  ui_screenshot_preview: false,
   ui_workspace_show_monitoring_bar: false,
   ui_workspace_hide_sidebar_on_open: false,
+  sharing_enabled: true,
+  person_sharing_enabled: true,
   ai_sharing_enabled: true,
   ui_language: "system",
   ui_renderer: "auto",
@@ -1419,6 +1422,15 @@ export async function saveTerminalScreenshot(
   pngBase64: string,
 ): Promise<string> {
   return invoke<string>("save_terminal_screenshot_cmd", { filename, pngBase64 });
+}
+
+/** Puts a screenshot of this session on the clipboard, by the path it was saved to. */
+export async function copyScreenshot(path: string): Promise<void> {
+  return invoke<void>("copy_screenshot_cmd", { path });
+}
+
+export async function deleteScreenshot(path: string): Promise<void> {
+  return invoke<void>("delete_screenshot_cmd", { path });
 }
 
 /** How an AI assistant starts Nook's MCP server. */

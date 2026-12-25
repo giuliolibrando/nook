@@ -343,7 +343,7 @@
     </div>
 
     <!-- Share Session > -->
-    {#if store.settings.ai_sharing_enabled || isTerminal}
+    {#if store.sharesWithAi || (isTerminal && store.sharesWithPeople)}
       <div
         class="sub-anchor"
         onmouseenter={() => openSub("share")}
@@ -371,7 +371,7 @@
             onmouseenter={() => openSub("share")}
             onmouseleave={scheduleClearSub}
           >
-            {#if isTerminal}
+            {#if isTerminal && store.sharesWithPeople}
               <button
                 type="button"
                 class="ctx-item"
@@ -391,9 +391,9 @@
                 {/if}
               </button>
             {/if}
-            {#if store.settings.ai_sharing_enabled}
+            {#if store.sharesWithAi}
             {#if isTerminal}
-              <div class="ctx-sep"></div>
+              {#if store.sharesWithPeople}<div class="ctx-sep"></div>{/if}
               <div class="sub-title">{tr("With AI")}</div>
             {/if}
             <button

@@ -15,6 +15,7 @@
   import SpiceView from "./components/SpiceView.svelte";
   import WebBookmarkView from "./components/WebBookmarkView.svelte";
   import FileTransferPopup from "./components/FileTransferPopup.svelte";
+  import ScreenshotPreviewModal from "./components/ScreenshotPreviewModal.svelte";
   import SessionShareModal from "./components/SessionShareModal.svelte";
   import RecordingsModal from "./components/RecordingsModal.svelte";
   import QuickConnectModal from "./components/QuickConnectModal.svelte";
@@ -495,6 +496,7 @@
       Boolean(store.vaultUnlockPrompt) ||
       store.recordingsView !== null ||
       sessionShares.dialogTabId !== null ||
+      store.screenshotPreview !== null ||
       Boolean(store.hostKeyPrompt) ||
       Boolean(store.containerPrompt) ||
       store.mcpApprovalOpen ||
@@ -796,6 +798,7 @@
   <FileTransferPopup />
   <RecordingsModal />
   <SessionShareModal />
+  <ScreenshotPreviewModal />
   <QuickConnectModal />
   <NewConnectionPickerModal />
   <ConnectionModal />

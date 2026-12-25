@@ -562,7 +562,32 @@
         </div>
 
         <div class="s-card">
-          <div class="s-card-title">{tr("AI Assistants")}</div>
+          <div class="s-card-title">{tr("Sharing")}</div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>{tr("Allow sharing")}</strong>
+              <span>{tr("Let terminals be shared, with people or AI assistants. Turning this off stops every share.")}</span>
+            </div>
+            <ToggleSwitch
+              bind:checked={draft.sharing_enabled}
+              ariaLabel={tr("Allow sharing")}
+              onchange={() => void commitSettings()}
+            />
+          </div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>{tr("Share with people")}</strong>
+              <span>{tr("Let other people watch a terminal in their browser, with a link that you create.")}</span>
+            </div>
+            <ToggleSwitch
+              bind:checked={draft.person_sharing_enabled}
+              disabled={!draft.sharing_enabled}
+              ariaLabel={tr("Share with people")}
+              onchange={() => void commitSettings()}
+            />
+          </div>
 
           <div class="s-row">
             <div class="s-meta">
@@ -573,12 +598,13 @@
             </div>
             <ToggleSwitch
               bind:checked={draft.ai_sharing_enabled}
+              disabled={!draft.sharing_enabled}
               ariaLabel={tr("Share with AI (MCP)")}
               onchange={() => void commitSettings()}
             />
           </div>
 
-          {#if draft.ai_sharing_enabled}
+          {#if draft.sharing_enabled && draft.ai_sharing_enabled}
             <div class="s-row">
               <McpSetup />
             </div>
@@ -790,6 +816,18 @@
                 {tr("Browse…")}
               </button>
             </div>
+          </div>
+
+          <div class="s-row">
+            <div class="s-meta">
+              <strong>{tr("Preview after taking")}</strong>
+              <span>{tr("Show the screenshot, to copy or delete it. Otherwise it is only saved.")}</span>
+            </div>
+            <ToggleSwitch
+              bind:checked={draft.ui_screenshot_preview}
+              ariaLabel={tr("Preview after taking")}
+              onchange={() => void commitSettings()}
+            />
           </div>
         </div>
       {:else if activeSection === "logging"}

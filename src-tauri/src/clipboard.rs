@@ -50,6 +50,58 @@ pub(crate) fn write_text(text: &str) -> Result<(), String> {
     }
 }
 
+/// Copies the PNG picture in the file `path` to the system clipboard.
+pub(crate) fn write_png(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let script = "on run argv\nset the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\nend run";
+        let path = path.to_string_lossy();
+        pipe_to_command("osascript", &["-e", script, "--", &path], &[], &[])
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        // The path is not part of the script, where its quotes would mean something.
+        let script = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; \
+            $i = [System.Drawing.Image]::FromFile($env:NOOK_PICTURE); \
+            [System.Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()";
+        let path = path.to_string_lossy();
+        pipe_to_command(
+            "powershell",
+            &["-NoProfile", "-STA", "-Command", script],
+            &[("NOOK_PICTURE", &path)],
+            &[],
+        )
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let picture =
+            std::fs::read(path).map_err(|e| format!("Failed to read the screenshot: {e}"))?;
+        let wayland = ("wl-copy", &["--type", "image/png"][..]);
+        let x11 = (
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/png", "-i"][..],
+        );
+        let helpers = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            [wayland, x11]
+        } else {
+            [x11, wayland]
+        };
+        let mut errors = Vec::new();
+        for (program, args) in helpers {
+            match pipe_to_command(program, args, &[], &picture) {
+                Ok(()) => return Ok(()),
+                Err(err) => errors.push(err),
+            }
+        }
+        Err(format!(
+            "No clipboard helper available ({})",
+            errors.join("; ")
+        ))
+    }
+}
+
 fn pipe_to_command(
     program: &str,
     args: &[&str],

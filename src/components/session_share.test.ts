@@ -4,7 +4,9 @@ import * as api from "../lib/api";
 import { sessionShares } from "../lib/sessionShares.svelte";
 import { store } from "../lib/stores.svelte";
 import type { AppTab, SessionShare } from "../lib/types";
+import ScreenshotPreviewModal from "./ScreenshotPreviewModal.svelte";
 import SessionShareModal from "./SessionShareModal.svelte";
+import TabContextMenu from "./TabContextMenu.svelte";
 
 const tab: AppTab = { id: "t-1", kind: "terminal", title: "web", status: "connected", sessionId: "s-1" };
 const share: SessionShare = {
@@ -83,5 +85,57 @@ describe("Sharing a terminal with a person", () => {
     expect(sessionShares.of(tab)).toBeTruthy();
     sessionShares.take({ ...share, ended: true });
     expect(sessionShares.of(tab)).toBeUndefined();
+  });
+});
+
+describe("The sharing switches of the settings", () => {
+  const before = store.settings;
+
+  afterEach(() => {
+    cleanup();
+    store.tabContextMenu = null;
+    store.settings = before;
+  });
+
+  it.each([
+    [true, true, true, ["With a Person…", "With AI"]],
+    [true, true, false, ["With a Person…"]],
+    [true, false, true, ["With AI"]],
+    [true, false, false, null],
+    [false, true, true, null],
+  ])("all %s, people %s, AI %s", async (all, people, ai, shown) => {
+    store.settings = { ...before, sharing_enabled: all, person_sharing_enabled: people, ai_sharing_enabled: ai };
+    render(TabContextMenu);
+    store.tabContextMenu = { x: 0, y: 0, tab };
+    expect(await screen.findByText(/Duplicate/)).toBeTruthy();
+    if (!shown) {
+      expect(screen.queryByText("Share Session")).toBeNull();
+      return;
+    }
+    await fireEvent.click(screen.getByText("Share Session"));
+    for (const label of ["With a Person…", "With AI"]) {
+      expect(Boolean(screen.queryByText(label)), label).toBe(shown.includes(label));
+    }
+  });
+});
+
+describe("The preview of a screenshot", () => {
+  afterEach(() => {
+    cleanup();
+    store.screenshotPreview = null;
+    vi.restoreAllMocks();
+  });
+
+  it("copies the picture and stays, or deletes it and closes", async () => {
+    const copy = vi.spyOn(api, "copyScreenshot").mockResolvedValue();
+    const remove = vi.spyOn(api, "deleteScreenshot").mockResolvedValue();
+    store.screenshotPreview = { path: "/tmp/a.png", dataUrl: "data:image/png;base64,AA==" };
+    render(ScreenshotPreviewModal);
+    await fireEvent.click(screen.getByRole("button", { name: "Copy to Clipboard" }));
+    await vi.waitFor(() => expect(store.toast?.message).toBe("Screenshot copied"));
+    expect(copy).toHaveBeenCalledWith("/tmp/a.png");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() => expect(store.screenshotPreview).toBeNull());
+    expect(remove).toHaveBeenCalledWith("/tmp/a.png");
   });
 });

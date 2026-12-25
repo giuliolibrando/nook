@@ -218,6 +218,13 @@ impl Shares {
         self.lock().get(session_id).cloned()
     }
 
+    /// Ends every share.
+    pub(crate) fn stop_all(&self) {
+        for share in self.lock().values() {
+            share.feed.close();
+        }
+    }
+
     /// Serves `feed` on `address` until `ended`.
     async fn start(
         &self,
@@ -594,6 +601,9 @@ pub(crate) async fn start_session_share_cmd(
 ) -> Result<SessionShareDto, String> {
     if let Some(share) = shares.get(&session_id) {
         return Ok(share.dto());
+    }
+    if !crate::extras::load_settings().is_ok_and(|s| s.shares_with_people()) {
+        return Err("Sharing with people is turned off in the settings".to_string());
     }
     let ShareOptions {
         title,

@@ -2229,6 +2229,9 @@ class NookStore {
     }
   }
 
+  /** The screenshot that was just taken, when the settings ask to show it. */
+  screenshotPreview = $state<{ path: string; dataUrl: string } | null>(null);
+
   async copyText(label: string, text: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
@@ -4536,9 +4539,19 @@ class NookStore {
     }
   }
 
+  /** Whether terminals can be shared with AI assistants. */
+  get sharesWithAi(): boolean {
+    return this.settings.sharing_enabled && this.settings.ai_sharing_enabled;
+  }
+
+  /** Whether terminals can be shared with people. */
+  get sharesWithPeople(): boolean {
+    return this.settings.sharing_enabled && this.settings.person_sharing_enabled;
+  }
+
   /** The backend ended every share when sharing was turned off. */
   private forgetSharesWhenOff(): void {
-    if (this.settings.ai_sharing_enabled) return;
+    if (this.sharesWithAi) return;
     for (const tab of this.tabs) {
       for (const t of [tab, ...(tab.workspacePanes ?? []).map((p) => p.tab)]) {
         if ((t.shareMode ?? "none") !== "none") this.patchTab(t.id, { shareMode: "none" });

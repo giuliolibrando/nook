@@ -44,6 +44,7 @@ mod port_knock;
 mod pty;
 mod rdp_files;
 mod recording;
+mod screenshots;
 mod server_browser;
 mod session_record;
 mod session_share;
@@ -432,19 +433,20 @@ fn get_settings() -> Result<SettingsDto, String> {
 
 /// Saves updated application settings.
 #[tauri::command]
-fn save_settings_cmd(
-    bridge: State<'_, TerminalShareBridge>,
-    input: SettingsDto,
-) -> Result<SettingsDto, String> {
+fn save_settings_cmd(app: AppHandle, input: SettingsDto) -> Result<SettingsDto, String> {
     let saved = save_settings(input)?;
-    bridge.set_enabled(saved.ai_sharing_enabled);
+    apply_sharing(&app, Some(&saved));
     Ok(saved)
 }
 
-/// Whether AI assistants may reach shared terminals. Settings that cannot be read
+/// Ends what the settings no longer let the user share. Settings that cannot be read
 /// may have said no, so they count as no.
-fn ai_sharing_enabled() -> bool {
-    load_settings().is_ok_and(|s| s.ai_sharing_enabled)
+fn apply_sharing(app: &AppHandle, settings: Option<&SettingsDto>) {
+    app.state::<TerminalShareBridge>()
+        .set_enabled(settings.is_some_and(SettingsDto::shares_with_ai));
+    if !settings.is_some_and(SettingsDto::shares_with_people) {
+        app.state::<session_share::Shares>().stop_all();
+    }
 }
 
 /// Previews hosts available in `~/.ssh/config`.
@@ -1641,63 +1643,6 @@ async fn check_app_update_cmd(include_prereleases: bool) -> Result<UpdateCheckDt
     check_for_updates(include_prereleases).await
 }
 
-/// Saves a base64-encoded PNG terminal screenshot into the configured screenshot
-/// directory (or the user's Desktop / Pictures / Home by default) and returns the saved path.
-#[tauri::command]
-fn save_terminal_screenshot_cmd(filename: String, png_base64: String) -> Result<String, String> {
-    let raw = png_base64
-        .trim()
-        .strip_prefix("data:image/png;base64,")
-        .unwrap_or_else(|| png_base64.trim());
-    let bytes = data_encoding::BASE64
-        .decode(raw.as_bytes())
-        .map_err(|e| format!("Invalid PNG payload: {e}"))?;
-
-    let safe_stem: String = filename
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let safe_name = if safe_stem.is_empty() {
-        "nook-screenshot.png".to_string()
-    } else if std::path::Path::new(&safe_stem)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-    {
-        safe_stem
-    } else {
-        format!("{safe_stem}.png")
-    };
-
-    let configured_dir = ConfigManager::new()
-        .ok()
-        .and_then(|cm| cm.load_settings().ok())
-        .and_then(|s| s.ui.screenshot_directory)
-        .map(|d| d.trim().to_string())
-        .filter(|d| !d.is_empty());
-
-    let target_dir = if let Some(raw_dir) = configured_dir {
-        let expanded = expand_home(&raw_dir);
-        std::fs::create_dir_all(&expanded)
-            .map_err(|e| format!("Failed to create screenshot directory: {e}"))?;
-        expanded
-    } else {
-        dirs::desktop_dir()
-            .or_else(dirs::picture_dir)
-            .or_else(dirs::home_dir)
-            .ok_or_else(|| "Could not locate Desktop or Home directory".to_string())?
-    };
-
-    let target_path = target_dir.join(&safe_name);
-    std::fs::write(&target_path, bytes).map_err(|e| format!("Failed to save screenshot: {e}"))?;
-    Ok(target_path.display().to_string())
-}
-
 #[tauri::command]
 async fn pick_directory_cmd(title: String) -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(move || pick_directory(&title))
@@ -1868,19 +1813,19 @@ fn backup_settings_archive_cmd(
 /// Restores configuration files from a ZIP backup archive.
 #[tauri::command]
 fn restore_settings_archive_cmd(
-    bridge: State<'_, TerminalShareBridge>,
+    app: AppHandle,
     src_path: String,
 ) -> Result<RestoreArchiveResultDto, String> {
     let restored = restore_settings_archive(&src_path)?;
-    bridge.set_enabled(ai_sharing_enabled());
+    apply_sharing(&app, load_settings().ok().as_ref());
     Ok(restored)
 }
 
 /// Resets all application settings to factory defaults.
 #[tauri::command]
-fn reset_all_settings_cmd(bridge: State<'_, TerminalShareBridge>) -> Result<SettingsDto, String> {
+fn reset_all_settings_cmd(app: AppHandle) -> Result<SettingsDto, String> {
     let settings = reset_all_settings()?;
-    bridge.set_enabled(settings.ai_sharing_enabled);
+    apply_sharing(&app, Some(&settings));
     Ok(settings)
 }
 
@@ -2523,13 +2468,14 @@ pub fn run() {
         .manage(server_browser::ServerBrowsers::default())
         .manage(pty)
         .manage(FrontendReady::default())
+        .manage(screenshots::Screenshots::default())
         .manage(tab_windows::TabWindows::default())
         .manage(PendingHostKeys::default())
         .manage(PendingLaunches::default())
         .manage(StartupProblem(startup_problem))
         .setup(move |app| {
             let share_bridge = TerminalShareBridge::new(app.handle().clone(), pty_for_share);
-            share_bridge.set_enabled(ai_sharing_enabled());
+            share_bridge.set_enabled(load_settings().is_ok_and(|s| s.shares_with_ai()));
             app.manage(share_bridge);
             cloud_sync::commands::watch(app.handle());
             Ok(())
@@ -2641,7 +2587,9 @@ pub fn run() {
             open_external_url_cmd,
             probe_web_page_cmd,
             check_app_update_cmd,
-            save_terminal_screenshot_cmd,
+            screenshots::save_terminal_screenshot_cmd,
+            screenshots::copy_screenshot_cmd,
+            screenshots::delete_screenshot_cmd,
             pick_directory_cmd,
             start_monitoring_cmd,
             stop_monitoring_cmd,

@@ -257,7 +257,7 @@
           <span class="wctx-on">{tr("ON")}</span>
         {/if}
       </button>
-      {#each store.settings.ai_sharing_enabled ? SHARE_ITEMS : [] as share (share.mode)}
+      {#each store.sharesWithAi ? SHARE_ITEMS : [] as share (share.mode)}
         <button
           type="button"
           role="menuitem"

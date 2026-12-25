@@ -75,7 +75,9 @@ export const SETTING_ENTRIES: SettingEntry[] = [
     ["Show monitoring bar", "display the live cpu, ram, and load bar inside workspace split panes"],
     ["Hide sidebar when a workspace opens", "give the whole window to its panes toggle sidebar"],
   ]),
-  ...card("general", "AI Assistants", [
+  ...card("general", "Sharing", [
+    ["Allow sharing", "let terminals be shared with people or ai assistants stops every share"],
+    ["Share with people", "person other people watch a terminal in their browser link"],
     ["Share with AI (MCP)", "sharing let an assistant reach the terminals you share stops every share and closes the connection"],
   ]),
 
@@ -99,6 +101,7 @@ export const SETTING_ENTRIES: SettingEntry[] = [
   ...card("terminal", "Local Shell", [["Command", "bash zsh fish program"]]),
   ...card("terminal", "Screenshots", [
     ["Screenshot directory", "folder path leave empty to save on desktop"],
+    ["Preview after taking", "show the screenshot to copy or delete it popup clipboard"],
   ]),
 
   ...card("logging", "Session Logging", [
@@ -221,6 +224,9 @@ function wordsOf(text: string): string[] {
     .filter(Boolean);
 }
 
+/** Chinese and Japanese put no spaces between words, so a word can start anywhere. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
 export interface SectionMatch {
   id: SectionId;
   label: string;
@@ -235,7 +241,7 @@ export function searchSettings(query: string, groups: KeybindingGroupDto[]): Sec
     const label = tr(SECTION_LABELS[id]);
     const matches = (text: string): boolean => {
       const words = wordsOf(text);
-      return terms.every((t) => words.some((w) => w.startsWith(t)));
+      return terms.every((t) => words.some((w) => (UNSPACED.test(t) ? w.includes(t) : w.startsWith(t))));
     };
     return {
       id,
@@ -258,7 +264,8 @@ export function markMatches(label: string, query: string): { text: string; hit: 
   const terms = wordsOf(query).sort((a, b) => b.length - a.length);
   if (!terms.length) return [{ text: label, hit: false }];
   // The words hold only letters and digits: nothing to escape in the pattern.
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(${terms.join("|")})`, "giu");
+  const starts = terms.map((t) => (UNSPACED.test(t) ? t : `(?<![\\p{L}\\p{N}])${t}`));
+  const pattern = new RegExp(`(${starts.join("|")})`, "giu");
   return label
     .split(pattern)
     .map((text, i) => ({ text, hit: i % 2 === 1 }))

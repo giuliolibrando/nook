@@ -286,8 +286,14 @@ export interface SettingsDto {
   ui_color_scheme: "system" | "light" | "dark" | "light_dark" | string;
   ui_accent_color: string;
   ui_screenshot_directory: string;
+  /** Show a screenshot after it is taken, to copy or delete it. */
+  ui_screenshot_preview: boolean;
   ui_workspace_show_monitoring_bar: boolean;
   ui_workspace_hide_sidebar_on_open: boolean;
+  /** Whether terminals can be shared at all. The next two count only then. */
+  sharing_enabled: boolean;
+  /** Whether terminals can be shared with people, who watch in their browser. */
+  person_sharing_enabled: boolean;
   /** Whether terminals can be shared with AI assistants over MCP. */
   ai_sharing_enabled: boolean;
   ui_language: string;

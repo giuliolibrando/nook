@@ -593,7 +593,7 @@ fn ssh_tool_launches_and_command_preview_resolve_cleanly() {
 }
 
 #[test]
-fn ai_sharing_is_on_and_the_sidebar_stays_until_the_user_says_otherwise() {
+fn sharing_is_on_and_the_sidebar_stays_until_the_user_says_otherwise() {
     let tmp = TempConfigDir::new("ai-and-sidebar");
     let mut settings = load_settings_with_cm(&tmp.cm);
     assert!(settings.ai_sharing_enabled && !settings.ui_workspace_hide_sidebar_on_open);
@@ -602,6 +602,16 @@ fn ai_sharing_is_on_and_the_sidebar_stays_until_the_user_says_otherwise() {
     save_settings_with_cm(&tmp.cm, settings).expect("save settings");
     let saved = load_settings_with_cm(&tmp.cm);
     assert!(!saved.ai_sharing_enabled && saved.ui_workspace_hide_sidebar_on_open);
+    assert!(!saved.shares_with_ai() && saved.shares_with_people());
+
+    // The switch for all sharing leaves the other two as they are.
+    let mut settings = saved;
+    settings.ai_sharing_enabled = true;
+    settings.sharing_enabled = false;
+    save_settings_with_cm(&tmp.cm, settings).expect("save settings");
+    let saved = load_settings_with_cm(&tmp.cm);
+    assert!(saved.ai_sharing_enabled && saved.person_sharing_enabled);
+    assert!(!saved.shares_with_ai() && !saved.shares_with_people());
 }
 
 #[test]

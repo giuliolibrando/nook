@@ -566,7 +566,7 @@
       </div>
 
       <!-- Share Session > Submenu -->
-      {#if store.settings.ai_sharing_enabled}
+      {#if store.sharesWithAi}
         <div
           class="sub-anchor"
           onmouseenter={() => openSub("share")}

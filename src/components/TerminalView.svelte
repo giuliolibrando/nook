@@ -388,6 +388,10 @@
       const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const safeTitle = tab.title.replace(/[^a-zA-Z0-9-_]+/g, "-").replace(/^-+|-+$/g, "") || "terminal";
       const savedPath = await saveTerminalScreenshot(`nook-${safeTitle}-${ts}.png`, dataUrl);
+      if (store.settings.ui_screenshot_preview) {
+        store.screenshotPreview = { path: savedPath, dataUrl };
+        return;
+      }
       store.showToast(tr("Screenshot saved: {savedPath}", { savedPath }));
     } catch (err) {
       store.showToast(err instanceof Error ? err.message : String(err), "error");

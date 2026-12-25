@@ -90,9 +90,15 @@ pub(crate) struct SettingsDto {
     #[serde(default)]
     pub(crate) ui_screenshot_directory: String,
     #[serde(default)]
+    pub(crate) ui_screenshot_preview: bool,
+    #[serde(default)]
     pub(crate) ui_workspace_show_monitoring_bar: bool,
     #[serde(default)]
     pub(crate) ui_workspace_hide_sidebar_on_open: bool,
+    #[serde(default = "default_true")]
+    pub(crate) sharing_enabled: bool,
+    #[serde(default = "default_true")]
+    pub(crate) person_sharing_enabled: bool,
     #[serde(default = "default_true")]
     pub(crate) ai_sharing_enabled: bool,
     #[serde(default = "default_language")]
@@ -691,8 +697,11 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
             .filter(|c| is_valid_hex_color(c))
             .unwrap_or_else(default_accent_color),
         ui_screenshot_directory: s.ui.screenshot_directory.unwrap_or_default(),
+        ui_screenshot_preview: s.ui.screenshot_preview,
         ui_workspace_show_monitoring_bar: s.ui.workspace_show_monitoring_bar,
         ui_workspace_hide_sidebar_on_open: s.ui.workspace_hide_sidebar_on_open,
+        sharing_enabled: s.ui.sharing_enabled,
+        person_sharing_enabled: s.ui.person_sharing_enabled,
         ai_sharing_enabled: s.ui.ai_sharing_enabled,
         ui_language: s.ui.language,
         ui_renderer: renderer_to_str(s.ui.renderer).to_string(),
@@ -779,6 +788,18 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
     }
 }
 
+impl SettingsDto {
+    /// Whether AI assistants may reach shared terminals.
+    pub(crate) const fn shares_with_ai(&self) -> bool {
+        self.sharing_enabled && self.ai_sharing_enabled
+    }
+
+    /// Whether terminals may be shared with people.
+    pub(crate) const fn shares_with_people(&self) -> bool {
+        self.sharing_enabled && self.person_sharing_enabled
+    }
+}
+
 fn is_valid_hex_color(raw: &str) -> bool {
     let trimmed = raw.trim();
     trimmed.len() == 7
@@ -802,6 +823,9 @@ fn apply_ui_settings(current: &mut AppSettings, input: &SettingsDto) {
     };
     current.ui.workspace_show_monitoring_bar = input.ui_workspace_show_monitoring_bar;
     current.ui.workspace_hide_sidebar_on_open = input.ui_workspace_hide_sidebar_on_open;
+    current.ui.screenshot_preview = input.ui_screenshot_preview;
+    current.ui.sharing_enabled = input.sharing_enabled;
+    current.ui.person_sharing_enabled = input.person_sharing_enabled;
     current.ui.ai_sharing_enabled = input.ai_sharing_enabled;
     let lang = input.ui_language.trim();
     if !lang.is_empty() {

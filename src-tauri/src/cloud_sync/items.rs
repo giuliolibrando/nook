@@ -102,6 +102,7 @@ const SETTINGS: &[(&str, &[&str])] = &[
             "show_welcome_on_startup",
             "workspace_show_monitoring_bar",
             "workspace_hide_sidebar_on_open",
+            "screenshot_preview",
             "terminal_passthrough_ctrl",
             "keyboard_passthrough",
             "remote_desktop_auto_capture_shortcuts",

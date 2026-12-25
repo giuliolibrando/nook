@@ -1546,12 +1546,21 @@ pub struct UiSettings {
     /// Optional custom directory where terminal screenshots are saved (defaults to Desktop)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screenshot_directory: Option<String>,
+    /// Show a screenshot after it is taken, to copy or delete it (default: false)
+    #[serde(default)]
+    pub screenshot_preview: bool,
     /// Show the host monitoring bar inside multi-pane workspace terminals (default: false)
     #[serde(default)]
     pub workspace_show_monitoring_bar: bool,
     /// Hide the sidebar when a workspace opens (default: false)
     #[serde(default)]
     pub workspace_hide_sidebar_on_open: bool,
+    /// Let terminals be shared at all, with people or AI assistants (default: true)
+    #[serde(default = "default_true")]
+    pub sharing_enabled: bool,
+    /// Let terminals be shared with people, who watch in their browser (default: true)
+    #[serde(default = "default_true")]
+    pub person_sharing_enabled: bool,
     /// Let AI assistants reach the terminals the user shares, over MCP (default: true)
     #[serde(default = "default_true")]
     pub ai_sharing_enabled: bool,
@@ -1908,8 +1917,11 @@ impl Default for UiSettings {
             color_scheme: ColorScheme::default(),
             accent_color: None,
             screenshot_directory: None,
+            screenshot_preview: false,
             workspace_show_monitoring_bar: false,
             workspace_hide_sidebar_on_open: false,
+            sharing_enabled: true,
+            person_sharing_enabled: true,
             ai_sharing_enabled: true,
             renderer: RendererPreference::default(),
             language: default_language(),
