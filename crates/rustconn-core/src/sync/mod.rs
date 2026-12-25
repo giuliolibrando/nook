@@ -18,7 +18,13 @@
 //! - **Group Sync** — per-group `.rcn` files with Master/Import access model
 //!   and an id-first, then name-based merge for team collaboration.
 //! - **Simple Sync** — single-file bidirectional sync with UUID-based merge
-//!   and tombstones for personal multi-device use.
+//!   and tombstones for personal multi-device use. All devices write that one
+//!   file, so it is not what Nook uses.
+//!
+//! ## Device Sync
+//!
+//! What Nook uses between the computers of one person: a file per computer in a
+//! shared folder, merged field by field. See [`device_sync`].
 
 // --- Inventory sync (existing) ---
 pub mod inventory;
@@ -30,6 +36,7 @@ pub mod group_export;
 pub mod variable_template;
 
 pub mod credential_check;
+pub mod device_sync;
 pub mod full_export;
 pub mod full_merge;
 pub mod group_apply;

@@ -674,6 +674,77 @@ pub fn entry_count(path: &Path) -> SecretResult<usize> {
     Ok(read_store(path)?.map_or(0, |store| store.entries.len()))
 }
 
+/// A portable store as it is on disk: nothing in it is decrypted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedStore {
+    /// The file without its entries. Two stores whose headers are equal have the
+    /// same key, so an entry of one can be put into the other as it is.
+    pub header: serde_json::Value,
+    /// The encrypted entries by name.
+    pub entries: BTreeMap<String, String>,
+}
+
+impl SealedStore {
+    fn into_file(self) -> SecretResult<PortableStoreFile> {
+        let mut store: PortableStoreFile = serde_json::from_value(self.header)
+            .map_err(|e| SecretError::RetrieveFailed(format!("portable store is corrupt: {e}")))?;
+        store.entries = self.entries;
+        store.check_header()?;
+        Ok(store)
+    }
+}
+
+/// Reads the store at `path` without opening it; `None` if there is no file.
+///
+/// # Errors
+/// Returns [`SecretError::RetrieveFailed`] if the file is unreadable or corrupt.
+pub fn read_sealed_store(path: &Path) -> SecretResult<Option<SealedStore>> {
+    let Some(mut store) = read_store(path)? else {
+        return Ok(None);
+    };
+    let entries = std::mem::take(&mut store.entries);
+    let header = serde_json::to_value(&store)
+        .map_err(|e| SecretError::RetrieveFailed(format!("portable store is corrupt: {e}")))?;
+    Ok(Some(SealedStore { header, entries }))
+}
+
+/// Checks whether `passphrase` opens a store with this `header`.
+///
+/// # Errors
+/// Returns [`SecretError::IncorrectPassphrase`] if it does not, or
+/// [`SecretError::RetrieveFailed`] if the header is not one of a store.
+pub fn verify_sealed_header(
+    header: serde_json::Value,
+    passphrase: &SecretString,
+) -> SecretResult<()> {
+    let store = SealedStore {
+        header,
+        entries: BTreeMap::new(),
+    };
+    let pass = Zeroizing::new(passphrase.expose_secret().as_bytes().to_vec());
+    store.into_file()?.unlock(&pass).map(|_| ())
+}
+
+/// Lets `change` replace the store at `path`, encrypted entries and all, while no
+/// backend of this process writes to it.
+///
+/// Nothing is written when `change` returns `None`, or what the file holds already.
+///
+/// # Errors
+/// Returns an error if the file cannot be read or written, or if the new header
+/// is not one of a store.
+pub fn update_sealed_store(
+    path: &Path,
+    change: impl FnOnce(Option<&SealedStore>) -> Option<SealedStore>,
+) -> SecretResult<()> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let current = read_sealed_store(path)?;
+    match change(current.as_ref()) {
+        Some(new) if current.as_ref() != Some(&new) => write_store_atomic(path, &new.into_file()?),
+        _ => Ok(()),
+    }
+}
+
 /// What [`prepare_portable_store`] found or did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortableStoreSetup {
@@ -788,8 +859,7 @@ pub fn prepare_portable_store(
 /// # Concurrency
 ///
 /// This is a read-modify-write of the whole file and it does **not** hold
-/// [`PortableEncryptedFileBackend`]'s write mutex, which is per instance and
-/// unreachable from here. A credential save landing between the read and the
+/// the lock the backend's own writes take. A credential save landing between the read and the
 /// rename would be lost. Call it from a settings page, not while connections are
 /// being opened — the same constraint [`prepare_portable_store`] carries.
 ///
@@ -1001,20 +1071,21 @@ pub struct PortableEncryptedFileBackend {
     passphrase: Arc<RwLock<Option<SecretString>>>,
     /// DEK cached after the first successful unlock this session.
     dek_cache: DekCache,
-    /// Serialises the read-modify-write of the whole file.
-    ///
-    /// Each `store`/`delete` reads the JSON, mutates one entry and writes it all
-    /// back. Two of those interleaving means the second read happens before the
-    /// first write lands, and the second write then drops the first entry — a
-    /// silently lost credential. `store_bulk` and the migration wizard both
-    /// issue writes back to back, so the interleaving is reachable in one
-    /// process, not just across machines.
-    ///
-    /// A `std::sync::Mutex` is correct here because the guard is only ever taken
-    /// inside a `spawn_blocking` closure and released before it returns; it is
-    /// never held across an `.await`.
-    write_lock: Arc<Mutex<()>>,
 }
+
+/// Serialises the read-modify-write of a whole file.
+///
+/// Each `store`/`delete` reads the JSON, mutates one entry and writes it all
+/// back. Two of those interleaving means the second read happens before the
+/// first write lands, and the second write then drops the first entry — a
+/// silently lost credential. One lock for every instance, because each use of a
+/// vault may build its own backend, and [`update_sealed_store`] writes the same
+/// files.
+///
+/// A `std::sync::Mutex` is correct here because the guard is only ever taken
+/// in synchronous code, such as a `spawn_blocking` closure; it is never held
+/// across an `.await`.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 impl std::fmt::Debug for PortableEncryptedFileBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1039,7 +1110,6 @@ impl PortableEncryptedFileBackend {
             path,
             passphrase: Arc::new(RwLock::new(None)),
             dek_cache: Arc::new(Mutex::new(None)),
-            write_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -1145,12 +1215,11 @@ impl SecretBackend for PortableEncryptedFileBackend {
         let key = connection_id.to_string();
         let creds = credentials.clone();
         let cache = Arc::clone(&self.dek_cache);
-        let write_lock = Arc::clone(&self.write_lock);
 
         tokio::task::spawn_blocking(move || {
             // Held across read → mutate → write so a concurrent store/delete
             // cannot read a snapshot this one is about to replace.
-            let guard = write_lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let guard = WRITE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
             let (mut store, dek) = open_or_create(&path, &pass, &cache)?;
             let sealed = seal_entry(&dek, &key, &creds)?;
             store.entries.insert(key, sealed);
@@ -1210,13 +1279,12 @@ impl SecretBackend for PortableEncryptedFileBackend {
         }
         let path = self.path.clone();
         let key = connection_id.to_string();
-        let write_lock = Arc::clone(&self.write_lock);
 
         tokio::task::spawn_blocking(move || {
             // Same read-modify-write as `store`, same lock: a delete racing a
             // store would otherwise resurrect the deleted entry or drop the
             // stored one, depending on which write landed second.
-            let guard = write_lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let guard = WRITE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(mut store) = read_store(&path)? else {
                 return Ok(());
             };

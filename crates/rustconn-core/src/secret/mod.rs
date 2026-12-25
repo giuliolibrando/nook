@@ -151,11 +151,12 @@ pub use plan::{
     VaultKeyMigration, plan_vault_key_migration, select_backend_for_load, vault_key_changed_by_edit,
 };
 pub use portable_encrypted_file::{
-    PORTABLE_STORE_FILE_NAME, PortableEncryptedFileBackend, PortableStoreSetup,
+    PORTABLE_STORE_FILE_NAME, PortableEncryptedFileBackend, PortableStoreSetup, SealedStore,
     change_portable_passphrase, delete_portable_passphrase_from_keyring,
     entry_count as portable_entry_count, get_portable_passphrase_from_keyring,
-    prepare_portable_store, resolve_portable_store_path, store_portable_passphrase_in_keyring,
-    verify_portable_passphrase,
+    prepare_portable_store, read_sealed_store, resolve_portable_store_path,
+    store_portable_passphrase_in_keyring, update_sealed_store, verify_portable_passphrase,
+    verify_sealed_header,
 };
 pub use proton_pass::{ProtonPassBackend, pass_cli_sandbox_env};
 pub use resolver::{
