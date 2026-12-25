@@ -41,8 +41,13 @@ export async function until(what, check, timeout = 20_000) {
 export async function startDriver(port, env) {
   const driver = spawn("WebKitWebDriver", [`--port=${port}`], {
     env: { ...process.env, ...env, TAURI_WEBVIEW_AUTOMATION: "true" },
-    stdio: "inherit",
+    // Not "inherit": a process of the webview that outlives the test would keep its output open,
+    // and the runner would wait for it. A group of its own, to stop them all together.
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
   });
+  driver.stdout.pipe(process.stdout);
+  driver.stderr.pipe(process.stderr);
   let failure;
   driver.on("error", (error) => (failure = error));
   const url = `http://127.0.0.1:${port}`;
@@ -51,7 +56,16 @@ export async function startDriver(port, env) {
     return call(`${url}/status`);
   });
   if (failure) throw failure;
-  return { url, stop: () => driver.kill() };
+  const stop = async () => {
+    const ended = new Promise((done) => driver.once("exit", done));
+    if (driver.exitCode === null && driver.signalCode === null) {
+      process.kill(-driver.pid, "SIGKILL");
+      await ended;
+    }
+    driver.stdout.destroy();
+    driver.stderr.destroy();
+  };
+  return { url, stop };
 }
 
 export class App {

@@ -37,9 +37,13 @@ afterEach(async (context) => {
 
 after(async () => {
   await app?.close().catch(() => {});
-  driver?.stop();
-  // What the app started may still write there for a moment.
-  rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await driver?.stop();
+  try {
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    // The webview may still write in its cache, which says nothing about the app.
+    console.warn(`${home} was not removed: ${error.message}`);
+  }
 });
 
 test("the window opens and reads its configuration", async () => {
