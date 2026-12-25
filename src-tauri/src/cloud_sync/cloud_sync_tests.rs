@@ -1,0 +1,788 @@
+//! Two computers, each with its own configuration folder, and one folder they both see.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use rustconn_core::automation::ConnectionTask;
+use rustconn_core::config::SecretBackendType;
+use rustconn_core::models::{
+    Connection, ConnectionGroup, Credentials, PasswordSource, PortForward, PortForwardDirection,
+};
+use rustconn_core::secret::{KeysInUse, SecretBackend};
+
+use super::*;
+use crate::vault_tests::TestKeyring;
+
+const PASSWORD: &str = "tr0ub4dor-and-3";
+const PASSPHRASE: &str = "correct horse battery staple 42";
+
+/// A folder that goes away with the test.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("nook-sync-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&path).expect("temp dir");
+        Self(path)
+    }
+
+    fn files(&self) -> Vec<PathBuf> {
+        let dir = self.0.join("Nook Sync");
+        let entries = std::fs::read_dir(dir).expect("sync folder");
+        entries.flatten().map(|e| e.path()).collect()
+    }
+
+    /// Everything in the folder, to look for something that must not be there.
+    fn text(&self) -> String {
+        let read = |p| String::from_utf8_lossy(&std::fs::read(p).expect("read")).into_owned();
+        self.files().into_iter().map(read).collect()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Computer {
+    dir: Folder,
+    cm: ConfigManager,
+    vault: VaultState,
+    sync: CloudSync,
+}
+
+impl Computer {
+    fn new() -> Self {
+        let dir = Folder::new();
+        let cm = ConfigManager::with_config_dir(dir.0.clone());
+        let mut settings = AppSettings::default();
+        settings.secrets.preferred_backend = SecretBackendType::LibSecret;
+        cm.save_settings(&settings).expect("settings");
+        let keyring = Arc::new(TestKeyring::default());
+        let vault = VaultState::with_test_keyring(keyring as Arc<dyn SecretBackend>);
+        Self {
+            dir,
+            cm,
+            vault,
+            sync: CloudSync::default(),
+        }
+    }
+
+    async fn join(&self, folder: &Folder) {
+        self.try_join(folder).await.expect("join");
+    }
+
+    async fn try_join(&self, folder: &Folder) -> Result<bool, String> {
+        // As the page does: with the folder that the preview proposes.
+        let chosen = look(&folder.0.display().to_string())?.folder;
+        self.sync
+            .start(&self.vault, &self.cm, &chosen, "computer", true)
+            .await
+    }
+
+    /// Syncs and returns whether something changed here.
+    async fn run(&self) -> bool {
+        self.sync
+            .run(&self.vault, &self.cm, Deletions::Ask)
+            .await
+            .expect("sync")
+    }
+
+    fn status(&self) -> CloudSyncDto {
+        self.sync.status(&self.cm)
+    }
+
+    fn connections(&self) -> Vec<Connection> {
+        self.cm.load_connections().expect("connections")
+    }
+
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.connections().into_iter().map(|c| c.name).collect();
+        names.sort();
+        names
+    }
+
+    fn add(&self, connection: Connection) {
+        let mut all = self.connections();
+        all.push(connection);
+        self.cm.save_connections(&all).expect("save");
+    }
+
+    fn edit(&self, name: &str, change: impl FnOnce(&mut Connection)) {
+        let mut all = self.connections();
+        change(all.iter_mut().find(|c| c.name == name).expect("found"));
+        self.cm.save_connections(&all).expect("save");
+    }
+
+    fn delete(&self, name: &str) {
+        let mut all = self.connections();
+        all.retain(|c| c.name != name);
+        self.cm.save_connections(&all).expect("save");
+    }
+
+    fn get(&self, name: &str) -> Connection {
+        let mut all = self.connections().into_iter();
+        all.find(|c| c.name == name).expect("found")
+    }
+
+    async fn password(&self, name: &str) -> Option<String> {
+        let (connections, groups, settings) = crate::vault::load_config(&self.cm).expect("config");
+        let connection = connections.iter().find(|c| c.name == name).expect("found");
+        let (store, _) = self
+            .vault
+            .open_store(None, None, &settings)
+            .await
+            .expect("vault");
+        for key in store.keys(connection, &groups) {
+            if let Some(found) = store.read(&key).await.expect("read") {
+                return found.expose_password().map(ToString::to_string);
+            }
+        }
+        None
+    }
+
+    async fn set_password(&self, name: &str, password: &str) {
+        self.edit(name, |c| c.password_source = PasswordSource::Vault);
+        let (connections, groups, settings) = crate::vault::load_config(&self.cm).expect("config");
+        let connection = connections.iter().find(|c| c.name == name).expect("found");
+        let (store, _) = self
+            .vault
+            .open_store(None, None, &settings)
+            .await
+            .expect("vault");
+        let credentials = Credentials::with_password("admin", password);
+        let in_use = KeysInUse::by_others(&connections, &groups, &[connection.id]);
+        let saved = store.save(connection, &groups, &credentials, &in_use);
+        saved.await.expect("store");
+    }
+
+    async fn passwords_on(&self, passphrase: &str) -> Result<Vec<String>, String> {
+        let passphrase = SecretString::from(passphrase);
+        self.sync
+            .passwords_on(&self.vault, &self.cm, &passphrase, false)
+            .await
+    }
+}
+
+fn ssh(name: &str) -> Connection {
+    Connection::new_ssh(name.to_string(), "vm.example.com".to_string(), 22)
+}
+
+/// Two computers that already have `names` in common.
+async fn pair(folder: &Folder, names: &[&str]) -> (Computer, Computer) {
+    let (a, b) = (Computer::new(), Computer::new());
+    for name in names {
+        a.add(ssh(name));
+    }
+    a.join(folder).await;
+    b.join(folder).await;
+    a.run().await;
+    assert_eq!(a.names(), b.names());
+    (a, b)
+}
+
+fn bytes(path: &Path) -> Vec<u8> {
+    std::fs::read(path).expect("read")
+}
+
+#[tokio::test]
+async fn a_folder_that_is_not_there_is_not_made() {
+    let computer = Computer::new();
+    let gone = std::env::temp_dir().join(format!("nook-gone-{}", Uuid::new_v4()));
+    for chosen in [gone.clone(), gone.join("Nook Sync")] {
+        let chosen = chosen.display().to_string();
+        let start = computer
+            .sync
+            .start(&computer.vault, &computer.cm, &chosen, "computer", true);
+        let refused = start.await.expect_err("no folder");
+        assert!(refused.starts_with("Folder not found: "), "{refused}");
+    }
+    assert!(!gone.exists());
+    assert!(!computer.status().enabled);
+}
+
+#[tokio::test]
+async fn additions_edits_and_deletions_go_both_ways() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one", "two"]).await;
+    a.add(ssh("from a"));
+    b.add(ssh("from b"));
+    b.edit("one", |c| c.host = "192.0.2.7".into());
+    a.delete("two");
+    a.run().await;
+    assert!(b.run().await);
+    assert!(a.run().await);
+    for computer in [&a, &b] {
+        assert_eq!(computer.names(), ["from a", "from b", "one"]);
+        assert_eq!(computer.get("one").host, "192.0.2.7");
+    }
+    let last = b.status().last_change.expect("a change");
+    assert_eq!(last.changes.added, ["from a"]);
+    assert_eq!(last.changes.deleted, ["two"]);
+    assert!(Path::new(&last.backup).is_file());
+}
+
+#[tokio::test]
+async fn a_sync_without_news_writes_nothing() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    b.run().await;
+    let look = |c: &Computer| {
+        let config = ["connections.toml", "config.toml", "cloud-sync.json"];
+        let mut paths = config.map(|n| c.dir.0.join(n)).to_vec();
+        paths.extend(folder.files());
+        paths.sort();
+        let time = |p: &PathBuf| std::fs::metadata(p).ok().and_then(|m| m.modified().ok());
+        paths
+            .iter()
+            .map(|p| (time(p), p.is_file().then(|| bytes(p))))
+            .collect::<Vec<_>>()
+    };
+    let before = (look(&a), look(&b));
+    for _ in 0..3 {
+        assert!(!a.run().await);
+        assert!(!b.run().await);
+    }
+    assert_eq!(before, (look(&a), look(&b)));
+}
+
+#[tokio::test]
+async fn offline_edits_of_the_same_connection_are_combined() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    a.edit("one", |c| {
+        c.host = "192.0.2.1".into();
+        c.port = 2201;
+    });
+    b.edit("one", |c| {
+        c.host = "192.0.2.2".into();
+        c.username = Some("admin".into());
+    });
+    a.run().await;
+    // The later edit of the same field wins; the others stay.
+    b.run().await;
+    a.run().await;
+    for computer in [&a, &b] {
+        let one = computer.get("one");
+        assert_eq!((one.host.as_str(), one.port), ("192.0.2.2", 2201));
+        assert_eq!(one.username.as_deref(), Some("admin"));
+    }
+}
+
+#[tokio::test]
+async fn an_edit_survives_an_older_deletion_and_a_deletion_stays_deleted() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one", "two"]).await;
+    a.delete("one");
+    a.delete("two");
+    a.run().await;
+    b.edit("one", |c| c.host = "192.0.2.9".into());
+    b.run().await;
+    a.run().await;
+    b.run().await;
+    assert_eq!(a.names(), ["one"]);
+    assert_eq!(b.names(), ["one"]);
+}
+
+#[tokio::test]
+async fn everything_that_makes_sense_elsewhere_is_sent_and_nothing_else() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &[]).await;
+    let group = ConnectionGroup::new("Servers".into());
+    let mut one = ssh("one");
+    one.group_id = Some(group.id);
+    let home = dirs::home_dir().expect("home");
+    if let ProtocolConfig::Ssh(config) = &mut one.protocol_config {
+        config.key_path = Some(home.join(".ssh/nook_test_missing_key"));
+        config.ssh_agent_socket = Some("/run/agent.sock".into());
+    }
+    a.cm.save_groups(&[group]).expect("groups");
+    a.add(one);
+    let workspaces = r#"[{"id":"ws-1","name":"Daily","layout":"grid","connectionIds":[]}]"#;
+    crate::settings_ext::save_workspaces_json_with_cm(&a.cm, workspaces).expect("workspaces");
+    let script = crate::extras::SaveScriptInput {
+        id: "check.sh".into(),
+        content: "uptime\n".into(),
+        create: true,
+    };
+    crate::extras::save_script_with_cm(&a.cm, script).expect("script");
+    let mut settings = a.cm.load_settings().expect("settings");
+    settings.terminal.scrollback_lines = 4321;
+    settings.terminal.font_family = "Font of a".into();
+    a.cm.save_settings(&settings).expect("settings");
+
+    a.run().await;
+    b.run().await;
+    let one = b.get("one");
+    assert_eq!(b.cm.load_groups().expect("groups")[0].name, "Servers");
+    assert_eq!(
+        one.group_id,
+        Some(b.cm.load_groups().expect("groups")[0].id)
+    );
+    let ProtocolConfig::Ssh(config) = &one.protocol_config else {
+        panic!("not SSH");
+    };
+    assert_eq!(config.ssh_agent_socket, None);
+    assert!(
+        config
+            .key_path
+            .as_ref()
+            .is_some_and(|p| p.starts_with(&home))
+    );
+    assert_eq!(b.status().missing_keys, ["~/.ssh/nook_test_missing_key"]);
+    let there = crate::settings_ext::load_workspaces_json_with_cm(&b.cm).expect("workspaces");
+    assert!(there.expect("workspaces").contains("Daily"));
+    assert_eq!(bytes(&b.dir.0.join("scripts/check.sh")), b"uptime\n");
+    let settings = b.cm.load_settings().expect("settings");
+    assert_eq!(settings.terminal.scrollback_lines, 4321);
+    assert_ne!(settings.terminal.font_family, "Font of a");
+
+    let text = folder.text();
+    for local in ["Font of a", "/run/agent.sock", &*home.to_string_lossy()] {
+        assert!(!text.contains(local), "{local} was sent");
+    }
+
+    // What belongs to `a` is still there after an edit on `b`.
+    b.edit("one", |c| {
+        if let ProtocolConfig::Ssh(config) = &mut c.protocol_config {
+            config.compression = true;
+        }
+    });
+    b.run().await;
+    a.run().await;
+    let one = a.get("one");
+    let ProtocolConfig::Ssh(config) = &one.protocol_config else {
+        panic!("not SSH");
+    };
+    assert!(config.compression);
+    assert_eq!(config.ssh_agent_socket.as_deref(), Some("/run/agent.sock"));
+}
+
+#[tokio::test]
+async fn the_same_connections_on_both_computers_do_not_appear_twice() {
+    let folder = Folder::new();
+    let (a, b) = (Computer::new(), Computer::new());
+    for computer in [&a, &b] {
+        let group = ConnectionGroup::new("Servers".into());
+        let mut one = ssh("one");
+        one.group_id = Some(group.id);
+        computer.cm.save_groups(&[group]).expect("groups");
+        computer.add(one);
+    }
+    b.add(ssh("only b"));
+    a.join(&folder).await;
+    b.join(&folder).await;
+    a.run().await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.names(), ["one", "only b"]);
+        assert_eq!(computer.cm.load_groups().expect("groups").len(), 1);
+    }
+    assert_eq!(a.get("one").id, b.get("one").id);
+}
+
+#[tokio::test]
+async fn damaged_newer_and_missing_files_change_nothing() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one", "two"]).await;
+    a.edit("one", |c| c.host = "192.0.2.5".into());
+    a.run().await;
+    let id = State::load(&a.cm).expect("state").expect("on").device_id;
+    let file = folder.0.join("Nook Sync").join(DeviceFile::file_name(id));
+    let whole = bytes(&file);
+
+    std::fs::write(&file, &whole[..whole.len() / 2]).expect("write");
+    assert!(!b.run().await);
+    assert_eq!(b.status().notes.len(), 1);
+    assert_eq!(b.names(), ["one", "two"]);
+
+    let newer =
+        String::from_utf8_lossy(&whole).replacen("\"sync_version\":1", "\"sync_version\":2", 1);
+    std::fs::write(&file, newer).expect("write");
+    assert!(!b.run().await);
+    assert!(b.status().notes[0].contains("newer Nook"));
+    let late = Computer::new();
+    late.add(ssh("late"));
+    assert!(late.try_join(&folder).await.is_err());
+    assert!(!late.status().enabled);
+
+    std::fs::remove_file(&file).expect("remove");
+    assert!(!b.run().await);
+    assert_eq!(b.names(), ["one", "two"]);
+
+    // `a` finds its file gone and writes it again.
+    assert!(!a.run().await);
+    assert!(file.is_file());
+    assert!(b.run().await);
+    assert_eq!(b.get("one").host, "192.0.2.5");
+}
+
+#[tokio::test]
+async fn a_folder_that_is_gone_or_empty_deletes_nothing_and_keeps_the_edits() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one", "two"]).await;
+    let (dir, away) = (folder.0.join("Nook Sync"), folder.0.join("away"));
+    std::fs::rename(&dir, &away).expect("rename");
+    a.edit("one", |c| c.host = "192.0.2.3".into());
+    a.delete("two");
+    a.run().await;
+    assert!(a.status().problem.is_some());
+    std::fs::create_dir(&dir).expect("empty folder");
+    a.run().await;
+    assert!(a.status().problem.is_some());
+    assert_eq!(a.names(), ["one"]);
+    assert_eq!(std::fs::read_dir(&dir).expect("folder").count(), 0);
+
+    std::fs::remove_dir(&dir).expect("remove");
+    std::fs::rename(&away, &dir).expect("rename");
+    a.run().await;
+    assert_eq!(a.status().problem, None);
+    b.run().await;
+    assert_eq!(b.names(), ["one"]);
+    assert_eq!(b.get("one").host, "192.0.2.3");
+}
+
+#[tokio::test]
+async fn a_conflict_copy_is_merged_and_removed() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let id = State::load(&a.cm).expect("state").expect("on").device_id;
+    let own = folder.0.join("Nook Sync").join(DeviceFile::file_name(id));
+    a.add(ssh("two"));
+    a.run().await;
+    let copy = own.with_file_name(format!("nook-{id} (conflicted copy).json"));
+    std::fs::rename(&own, &copy).expect("rename");
+    assert!(b.run().await);
+    assert_eq!(b.names(), ["one", "two"]);
+    assert!(copy.is_file(), "it is not b's to remove");
+    a.run().await;
+    assert!(own.is_file());
+    assert!(!copy.is_file());
+}
+
+#[tokio::test]
+async fn a_copied_configuration_becomes_a_computer_of_its_own() {
+    let folder = Folder::new();
+    let (a, _) = pair(&folder, &["one"]).await;
+    let clone = Computer::new();
+    for name in ["cloud-sync.json", "connections.toml", "config.toml"] {
+        std::fs::copy(a.dir.0.join(name), clone.dir.0.join(name)).expect("copy");
+    }
+    clone.add(ssh("clone"));
+    clone.run().await;
+    a.add(ssh("two"));
+    a.run().await;
+    clone.run().await;
+    a.run().await;
+    assert_eq!(a.names(), ["clone", "one", "two"]);
+    assert_eq!(clone.names(), a.names());
+    assert_eq!(folder.files().len(), 3);
+}
+
+#[tokio::test]
+async fn commands_wait_until_they_are_allowed() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one", "two"]).await;
+    let task = |command: &str| {
+        serde_json::from_value::<ConnectionTask>(serde_json::json!({
+            "id": Uuid::nil(), "timing": "pre_connect", "command": command,
+        }))
+        .expect("task")
+    };
+    a.edit("one", |c| {
+        c.host = "192.0.2.8".into();
+        c.pre_connect_task = Some(task("touch first"));
+    });
+    a.edit("two", |c| c.host = "192.0.2.9".into());
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.get("two").host, "192.0.2.9");
+    assert_eq!(b.get("one").host, "vm.example.com");
+    assert_eq!(b.get("one").pre_connect_task, None);
+    let waiting = b.status().waiting;
+    assert_eq!(waiting[0].commands[0].command, "touch first");
+
+    let key = waiting[0].key.clone();
+    b.sync.allow(&b.cm, &[key]).await.expect("allow");
+    assert!(b.run().await);
+    assert_eq!(b.get("one").host, "192.0.2.8");
+    assert!(b.status().waiting.is_empty());
+
+    // Another command needs another permission; other edits do not.
+    a.edit("one", |c| c.port = 2222);
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.get("one").port, 2222);
+    a.edit("one", |c| c.pre_connect_task = Some(task("touch second")));
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.status().waiting.len(), 1);
+    // And one that waits is not taken for an edit of this computer.
+    a.run().await;
+    assert_eq!(a.get("one").pre_connect_task, Some(task("touch second")));
+}
+
+#[tokio::test]
+async fn what_opens_this_computer_to_a_server_waits_too() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    a.edit("one", |c| {
+        let ProtocolConfig::Ssh(ssh) = &mut c.protocol_config else {
+            panic!("not SSH");
+        };
+        ssh.agent_forwarding = true;
+        ssh.custom_options.insert("ForwardX11".into(), "yes".into());
+        let forward = |direction, local_port| PortForward {
+            direction,
+            local_port,
+            remote_host: "localhost".into(),
+            remote_port: 22,
+        };
+        ssh.port_forwards = vec![
+            forward(PortForwardDirection::Local, 8000),
+            forward(PortForwardDirection::Remote, 9000),
+        ];
+    });
+    a.run().await;
+    b.run().await;
+    let waiting = b.status().waiting;
+    let shown: Vec<&str> = waiting[0]
+        .commands
+        .iter()
+        .map(|c| c.command.as_str())
+        .collect();
+    assert_eq!(
+        shown,
+        ["ForwardAgent yes", "-R 9000:localhost:22", "ForwardX11 yes"]
+    );
+}
+
+#[tokio::test]
+async fn many_deletions_are_confirmed_first() {
+    let folder = Folder::new();
+    let names: Vec<String> = (0..60).map(|n| format!("c{n:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (a, b) = pair(&folder, &names).await;
+    a.cm.save_connections(&[]).expect("save");
+    a.run().await;
+    assert_eq!(a.status().deletions, 60);
+    b.run().await;
+    assert_eq!(b.names().len(), 60);
+    let run = |deletions| a.sync.run(&a.vault, &a.cm, deletions);
+    assert!(run(Deletions::BringBack).await.expect("sync"));
+    assert_eq!(a.names().len(), 60);
+
+    a.cm.save_connections(&[]).expect("save");
+    run(Deletions::Confirm).await.expect("sync");
+    assert_eq!(a.status().deletions, 0);
+    b.run().await;
+    assert!(b.names().is_empty());
+}
+
+#[tokio::test]
+async fn a_group_that_is_not_there_does_not_cause_endless_changes() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let group = ConnectionGroup::new("Servers".into());
+    let id = group.id;
+    a.cm.save_groups(&[group]).expect("groups");
+    b.run().await;
+    a.run().await;
+    b.run().await;
+    // At the same time one deletes the group and the other puts a connection into it.
+    a.cm.save_groups(&[]).expect("groups");
+    b.edit("one", |c| c.group_id = Some(id));
+    a.run().await;
+    b.run().await;
+    a.run().await;
+    b.run().await;
+    assert!(!a.run().await);
+    assert!(!b.run().await);
+    assert_eq!(b.get("one").group_id, None);
+    assert_eq!(b.names(), ["one"]);
+}
+
+#[tokio::test]
+async fn passwords_reach_the_other_computer_only_encrypted() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one", "two"]).await;
+    a.set_password("one", PASSWORD).await;
+    a.run().await;
+    b.run().await;
+    assert!(!folder.text().contains("\"vault\":{"));
+    assert_eq!(b.password("one").await, None);
+
+    assert!(a.passwords_on("short").await.is_err());
+    assert!(!a.status().passwords);
+    a.passwords_on(PASSPHRASE).await.expect("on");
+    assert_eq!(a.password("one").await.as_deref(), Some(PASSWORD));
+    b.run().await;
+    let error = b.passwords_on("not the right passphrase").await;
+    assert!(error.expect_err("refused").contains("Wrong passphrase"));
+    assert!(!b.status().passwords);
+    b.passwords_on(PASSPHRASE).await.expect("on");
+    assert_eq!(b.password("one").await.as_deref(), Some(PASSWORD));
+
+    // Later changes on both sides, at the same time.
+    a.set_password("one", "changed on a").await;
+    b.set_password("two", "changed on b").await;
+    a.run().await;
+    b.run().await;
+    a.run().await;
+    for computer in [&a, &b] {
+        assert_eq!(
+            computer.password("one").await.as_deref(),
+            Some("changed on a")
+        );
+        assert_eq!(
+            computer.password("two").await.as_deref(),
+            Some("changed on b")
+        );
+    }
+    let text = folder.text();
+    for secret in [PASSWORD, PASSPHRASE, "changed on a", "changed on b"] {
+        assert!(!text.contains(secret), "{secret} is in the folder");
+    }
+    for computer in [&a, &b] {
+        let state = String::from_utf8(bytes(&computer.dir.0.join("cloud-sync.json")));
+        assert!(!state.expect("text").contains(PASSPHRASE));
+    }
+
+    // A rename takes the password along.
+    let old = a.get("one");
+    a.edit("one", |c| c.name = "uno".into());
+    let (connections, groups, settings) = crate::vault::load_config(&a.cm).expect("config");
+    let uno = connections.iter().find(|c| c.name == "uno").expect("uno");
+    let (store, _) = a
+        .vault
+        .open_store(None, None, &settings)
+        .await
+        .expect("vault");
+    let old = store.keys(&old, &groups);
+    store
+        .copy(&old, &store.key(uno, &groups))
+        .await
+        .expect("copy");
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.password("uno").await.as_deref(), Some("changed on a"));
+
+    // Turned off, they leave the file of this computer.
+    for computer in [&a, &b] {
+        let off = computer.sync.change(&computer.cm, |s| s.passwords = false);
+        off.await.expect("off");
+        computer.run().await;
+    }
+    assert!(!folder.text().contains("\"vault\":{"));
+    assert_eq!(a.password("two").await.as_deref(), Some("changed on b"));
+}
+
+#[tokio::test]
+async fn a_different_password_here_is_reported_and_stays_in_the_keyring() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    a.set_password("one", "of a").await;
+    b.set_password("one", "of b").await;
+    a.passwords_on(PASSPHRASE).await.expect("on");
+    let kept = b.passwords_on(PASSPHRASE).await.expect("on");
+    assert_eq!(kept, ["one"]);
+    assert_eq!(b.password("one").await.as_deref(), Some("of a"));
+    let (connections, groups, mut settings) = crate::vault::load_config(&b.cm).expect("config");
+    settings.secrets.preferred_backend = SecretBackendType::LibSecret;
+    let (store, _) = b
+        .vault
+        .open_store(None, None, &settings)
+        .await
+        .expect("vault");
+    let key = store.key(&connections[0], &groups);
+    let there = store.read(&key).await.expect("keyring").expect("entry");
+    assert_eq!(there.expose_password(), Some("of b"));
+}
+
+#[tokio::test]
+async fn a_rename_elsewhere_moves_the_password_in_the_keyring() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    b.set_password("one", PASSWORD).await;
+    b.run().await;
+    a.run().await;
+    a.edit("one", |c| c.name = "uno".into());
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.names(), ["uno"]);
+    assert_eq!(b.password("uno").await.as_deref(), Some(PASSWORD));
+}
+
+#[tokio::test]
+async fn secret_values_in_the_configuration_stay_here() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    a.edit("one", |c| {
+        let variable = rustconn_core::variables::Variable::new_secret("PIN", PASSWORD);
+        c.local_variables.insert("PIN".into(), variable);
+        let rules = serde_json::json!([{
+            "id": Uuid::new_v4(), "pattern": "[Pp]assword:", "response": PASSWORD, "priority": 0, "enabled": true,
+        }]);
+        c.automation.expect_rules = serde_json::from_value(rules).expect("rules");
+    });
+    a.run().await;
+    b.run().await;
+    a.run().await;
+    assert!(!folder.text().contains(PASSWORD));
+    assert!(b.get("one").local_variables["PIN"].is_secret);
+    assert!(b.get("one").automation.expect_rules.is_empty());
+    assert_eq!(a.get("one").local_variables["PIN"].value, PASSWORD);
+    assert_eq!(a.get("one").automation.expect_rules.len(), 1);
+}
+
+#[tokio::test]
+async fn a_vault_that_syncs_itself_can_be_added_on_the_other_computer() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let mut settings = a.cm.load_settings().expect("settings");
+    let mut profile =
+        SecretBackendProfile::new("Team".into(), SecretBackendType::Bitwarden, &a.dir.0);
+    profile.settings.bitwarden_server_url = Some("https://vault.example.com".into());
+    let id = profile.id;
+    settings.secrets.backend_profiles.push(profile);
+    a.cm.save_settings(&settings).expect("settings");
+    a.edit("one", |c| {
+        c.secret_backend = Some(id);
+        c.password_source = PasswordSource::Vault;
+    });
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.get("one").secret_backend, Some(id));
+    let missing = b.status().missing_vaults;
+    assert_eq!(missing[0].name, "Team");
+    assert_eq!(
+        missing[0].place.as_deref(),
+        Some("https://vault.example.com")
+    );
+    b.sync.add_vault(&b.cm, &id.to_string()).expect("add");
+    assert!(b.status().missing_vaults.is_empty());
+    let settings = b.cm.load_settings().expect("settings");
+    let profile = &settings.secrets.backend_profiles[0];
+    assert_eq!(
+        profile.settings.preferred_backend,
+        SecretBackendType::Bitwarden
+    );
+    let data = profile.settings.bitwarden_data_dir.as_ref().expect("dir");
+    assert!(data.starts_with(&b.dir.0));
+}
+
+#[tokio::test]
+async fn turning_it_off_removes_the_file_and_nothing_else() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    a.sync.stop(&a.cm, true).await.expect("stop");
+    assert_eq!(folder.files().len(), 1);
+    assert!(!a.status().enabled);
+    b.run().await;
+    assert_eq!(
+        (a.names(), b.names()),
+        (vec!["one".into()], vec!["one".into()])
+    );
+    a.join(&folder).await;
+    assert_eq!(a.names(), ["one"]);
+}

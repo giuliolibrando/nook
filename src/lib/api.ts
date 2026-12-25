@@ -17,7 +17,6 @@ import type {
   BackupArchiveResultDto,
   RestoreArchiveResultDto,
   ClientsToolsDto,
-  CloudSyncStatusDto,
   ConnectionDetailDto,
   ConnectionSecretInfoDto,
   ConnectionToolKind,
@@ -171,10 +170,6 @@ export const DEFAULT_SETTINGS: SettingsDto = {
   activity_default_mode: "off",
   activity_quiet_period_secs: 10,
   activity_silence_timeout_secs: 30,
-  sync_dir: null,
-  sync_device_name: "local",
-  sync_simple_enabled: false,
-  sync_auto_import_on_start: true,
 };
 
 export function isTauriRuntime(): boolean {
@@ -1011,20 +1006,6 @@ export async function resetAllKeybindings(): Promise<KeybindingGroupDto[]> {
 
 export async function resetMonitoringOverrides(): Promise<number> {
   return invoke<number>("reset_monitoring_overrides_cmd");
-}
-
-export async function getCloudSyncStatus(): Promise<CloudSyncStatusDto> {
-  if (!isTauriRuntime()) {
-    return {
-      sync_dir: null,
-      sync_dir_exists: false,
-      device_name: "local",
-      simple_sync_enabled: false,
-      synced_groups: [],
-      available_cloud_files: [],
-    };
-  }
-  return invoke<CloudSyncStatusDto>("get_cloud_sync_status_cmd");
 }
 
 export async function backupSettingsArchive(

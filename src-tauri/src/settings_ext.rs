@@ -13,7 +13,6 @@ use rustconn_core::protocol::{
 };
 use rustconn_core::rdp_client::openh264_download;
 use rustconn_core::ssh_agent::SshAgentManager;
-use rustconn_core::sync::SyncMode;
 use rustconn_core::terminal_themes::TerminalTheme;
 use serde::{Deserialize, Serialize};
 
@@ -84,25 +83,6 @@ pub(crate) struct KeybindingGroupDto {
     pub(crate) label: String,
     pub(crate) subtitle: String,
     pub(crate) items: Vec<KeybindingItemDto>,
-}
-
-/// One group participating in Cloud Sync.
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct SyncedGroupDto {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) mode: String,
-}
-
-/// Status snapshot for the Cloud Sync settings section.
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct CloudSyncStatusDto {
-    pub(crate) sync_dir: Option<String>,
-    pub(crate) sync_dir_exists: bool,
-    pub(crate) device_name: String,
-    pub(crate) simple_sync_enabled: bool,
-    pub(crate) synced_groups: Vec<SyncedGroupDto>,
-    pub(crate) available_cloud_files: Vec<String>,
 }
 
 /// Outcome of creating a ZIP settings backup.
@@ -383,60 +363,6 @@ pub(crate) fn reset_monitoring_overrides_with_cm(cm: &ConfigManager) -> Result<u
             .map_err(|e| format!("Failed to save connections: {e}"))?;
     }
     Ok(count)
-}
-
-/// Inspects Cloud Sync status, synced groups, and unimported `.rcn` files in the sync folder.
-pub(crate) fn get_cloud_sync_status() -> Result<CloudSyncStatusDto, String> {
-    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    Ok(get_cloud_sync_status_with_cm(&cm))
-}
-
-pub(crate) fn get_cloud_sync_status_with_cm(cm: &ConfigManager) -> CloudSyncStatusDto {
-    let settings = cm
-        .load_settings()
-        .unwrap_or_else(|_| AppSettings::default());
-    let groups = cm.load_groups().unwrap_or_default();
-
-    let synced_groups: Vec<SyncedGroupDto> = groups
-        .iter()
-        .filter(|g| g.sync_mode != SyncMode::None)
-        .map(|g| SyncedGroupDto {
-            id: g.id.to_string(),
-            name: g.name.clone(),
-            mode: match g.sync_mode {
-                SyncMode::Master => "Master".to_string(),
-                SyncMode::Import => "Import".to_string(),
-                SyncMode::None => "None".to_string(),
-            },
-        })
-        .collect();
-
-    let sync_dir = settings.sync.sync_dir.clone();
-    let sync_dir_exists = sync_dir.as_ref().is_some_and(|p| p.is_dir());
-
-    let mut available_cloud_files = Vec::new();
-    if let Some(dir) = sync_dir.as_ref().filter(|p| p.is_dir())
-        && let Ok(entries) = std::fs::read_dir(dir)
-    {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("rcn")
-                && let Some(name) = path.file_name().and_then(|n| n.to_str())
-            {
-                available_cloud_files.push(name.to_string());
-            }
-        }
-        available_cloud_files.sort();
-    }
-
-    CloudSyncStatusDto {
-        sync_dir: sync_dir.map(|p| p.display().to_string()),
-        sync_dir_exists,
-        device_name: settings.sync.device_name,
-        simple_sync_enabled: settings.sync.simple_sync_enabled,
-        synced_groups,
-        available_cloud_files,
-    }
 }
 
 /// Creates a ZIP archive of all RustConn/Nook configuration files.

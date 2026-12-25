@@ -3,12 +3,13 @@ import settingsClientsTools from "../components/settings/SettingsClientsTools.sv
 import settingsSecretsAgent from "../components/settings/SettingsSecretsAgent.svelte?raw";
 import settingsOps from "../components/settings/SettingsOps.svelte?raw";
 import settingsShortcuts from "../components/settings/SettingsShortcuts.svelte?raw";
+import settingsSync from "../components/settings/SettingsSync.svelte?raw";
 import settingsAbout from "../components/settings/SettingsAbout.svelte?raw";
 import { describe, expect, it } from "vitest";
 import { markMatches, searchSettings, SETTING_ENTRIES } from "./settingsSearch";
 import type { KeybindingGroupDto } from "./types";
 
-const PAGES = [settingsView, settingsClientsTools, settingsSecretsAgent, settingsOps, settingsShortcuts, settingsAbout];
+const PAGES = [settingsView, settingsClientsTools, settingsSecretsAgent, settingsOps, settingsShortcuts, settingsSync, settingsAbout];
 
 /** Texts of the pages that name no setting. */
 const NOT_SETTINGS = ["No keys loaded", "Last backup created"];
@@ -49,7 +50,7 @@ describe("settings search", () => {
 
   it("lists every section and no rows without a query", () => {
     const all = searchSettings("  ", []);
-    expect(all).toHaveLength(9);
+    expect(all).toHaveLength(10);
     expect(all.every((s) => s.entries.length === 0)).toBe(true);
   });
 

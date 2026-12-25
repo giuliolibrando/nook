@@ -32,6 +32,9 @@
   {:else if id === "shortcuts"}
     <rect x="1.8" y="3.5" width="12.4" height="9" rx="1.6" />
     <path d="M4.2 6.5h1M7 6.5h1M9.8 6.5h2M4.5 9.5h7" />
+  {:else if id === "sync"}
+    <path d="M13.2 6.6A5.4 5.4 0 0 0 3.6 5M2.8 9.4a5.4 5.4 0 0 0 9.6 1.6" />
+    <path d="M3.4 2.4V5H6M12.6 13.6V11H10" />
   {:else if id === "about"}
     <circle cx="8" cy="8" r="6" />
     <path d="M8 7.3v3.5M8 5.2h.01" />

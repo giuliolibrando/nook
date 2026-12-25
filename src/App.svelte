@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { cloudSync } from "./lib/cloudSync.svelte";
   import { tr, trBackend } from "./lib/i18n.svelte";
   import { protocolLabel } from "./lib/protocol";
   import { onMount, tick } from "svelte";
@@ -407,6 +408,7 @@
           if (!(await store.confirmQuit())) return;
           await quitApp().catch(() => appWindow.destroy());
         };
+        unlisteners.push(await cloudSync.listen(store.tabWindow));
         if (store.tabWindow) {
           closeThisWindow = () => appWindow.destroy();
           unlisteners.push(
@@ -470,6 +472,10 @@
   const configProblems = $derived(
     [store.restartNotice, store.startupProblem, store.settingsError, store.workspacesError].filter((p): p is string => Boolean(p)),
   );
+  // A sync changes the list under the forms, so it waits until they are closed.
+  $effect(() => {
+    if (cloudSync.due && !hasOpenModal) void cloudSync.runDue();
+  });
   const hasOpenModal = $derived(
     dialogs.current !== null ||
       store.quickConnectOpen ||

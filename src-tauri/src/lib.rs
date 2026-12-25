@@ -12,6 +12,7 @@
 mod app_menu;
 mod auto_reply;
 mod clipboard;
+mod cloud_sync;
 mod config_migration;
 mod config_write;
 mod conn_detail;
@@ -101,14 +102,13 @@ use rustconn_core::ssh_askpass::{self, AskpassSlot};
 use secrecy::{ExposeSecret, SecretString};
 use session_record::{PendingLaunches, SessionRecord};
 use settings_ext::{
-    BackupArchiveResultDto, ClientsToolsDto, CloudSyncStatusDto, HostOnlineCheckDto,
-    KeybindingGroupDto, RestoreArchiveResultDto, SessionLogsDto, SshAgentInfoDto,
-    TerminalThemePaletteDto, UpdateCheckDto, add_ssh_agent_key, backup_settings_archive,
-    check_connection_online, check_for_updates, detect_clients_and_tools, get_cloud_sync_status,
-    get_ssh_agent_info, list_keybindings, list_terminal_themes, load_workspaces_json,
-    read_connection_session_logs, remove_ssh_agent_key, reset_all_keybindings, reset_all_settings,
-    reset_monitoring_overrides, resolve_terminal_theme, restore_settings_archive,
-    save_workspaces_json, set_keybinding_override, start_ssh_agent,
+    BackupArchiveResultDto, ClientsToolsDto, HostOnlineCheckDto, KeybindingGroupDto,
+    RestoreArchiveResultDto, SessionLogsDto, SshAgentInfoDto, TerminalThemePaletteDto,
+    UpdateCheckDto, add_ssh_agent_key, backup_settings_archive, check_connection_online,
+    check_for_updates, detect_clients_and_tools, get_ssh_agent_info, list_keybindings,
+    list_terminal_themes, load_workspaces_json, read_connection_session_logs, remove_ssh_agent_key,
+    reset_all_keybindings, reset_all_settings, reset_monitoring_overrides, resolve_terminal_theme,
+    restore_settings_archive, save_workspaces_json, set_keybinding_override, start_ssh_agent,
 };
 use sftp_browser::{
     DirListingDto, chmod_local, chmod_remote, delete_local, list_local_dir, list_remote_dir,
@@ -1764,12 +1764,6 @@ fn reset_monitoring_overrides_cmd() -> Result<usize, String> {
     reset_monitoring_overrides()
 }
 
-/// Returns Cloud Sync directory status, synced groups, and cloud `.rcn` files.
-#[tauri::command]
-fn get_cloud_sync_status_cmd() -> Result<CloudSyncStatusDto, String> {
-    get_cloud_sync_status()
-}
-
 /// Creates a ZIP backup archive of configuration files.
 #[tauri::command]
 fn backup_settings_archive_cmd(
@@ -2337,6 +2331,7 @@ fn close_sftp_sessions_blocking(app_handle: &AppHandle) {
 }
 
 fn cleanup_all_runtime_resources(app_handle: &AppHandle) {
+    cloud_sync::commands::finish_on_exit(app_handle);
     if let Some(pty) = app_handle.try_state::<PtyManager>() {
         pty.close_all();
     }
@@ -2442,11 +2437,13 @@ pub fn run() {
             let share_bridge = TerminalShareBridge::new(app.handle().clone(), pty_for_share);
             share_bridge.set_enabled(ai_sharing_enabled());
             app.manage(share_bridge);
+            cloud_sync::commands::watch(app.handle());
             Ok(())
         })
         .manage(DesktopManager::new())
         .manage(SpiceViewers::default())
         .manage(VaultState::new())
+        .manage(cloud_sync::CloudSync::default())
         .manage(SftpSessions::default())
         .manage(MonitoringManager::new())
         .invoke_handler(tauri::generate_handler![
@@ -2561,7 +2558,16 @@ pub fn run() {
             list_reply_templates_cmd,
             reset_all_keybindings_cmd,
             reset_monitoring_overrides_cmd,
-            get_cloud_sync_status_cmd,
+            cloud_sync::commands::cloud_sync_status_cmd,
+            cloud_sync::commands::cloud_sync_look_cmd,
+            cloud_sync::commands::cloud_sync_start_cmd,
+            cloud_sync::commands::cloud_sync_run_cmd,
+            cloud_sync::commands::cloud_sync_configure_cmd,
+            cloud_sync::commands::cloud_sync_stop_cmd,
+            cloud_sync::commands::cloud_sync_allow_cmd,
+            cloud_sync::commands::cloud_sync_add_vault_cmd,
+            cloud_sync::commands::cloud_sync_passwords_on_cmd,
+            cloud_sync::commands::cloud_sync_passwords_off_cmd,
             backup_settings_archive_cmd,
             restore_settings_archive_cmd,
             reset_all_settings_cmd,

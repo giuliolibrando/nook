@@ -61,6 +61,7 @@
 
 - **Vaults:** macOS Keychain, Linux Secret Service, KeePass (`.kdbx`) and KeePassXC, Bitwarden, 1Password, `pass`, Passbolt, Proton Pass, or an encrypted file.
 - **Backup:** save the configuration to an archive, which is checked before it is restored.
+- **Sync between computers:** keep connections, folders, snippets, scripts, workspaces, and preferences the same through a folder you share already (iCloud Drive, Dropbox, Nextcloud, Syncthing, a network drive). No account and no server. Passwords only if you choose to, encrypted with a passphrase.
 
 ### Share with AI
 

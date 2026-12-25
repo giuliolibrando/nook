@@ -9,6 +9,7 @@ export type SectionId =
   | "secrets"
   | "monitoring"
   | "shortcuts"
+  | "sync"
   | "backup"
   | "about";
 
@@ -33,6 +34,7 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   secrets: "Secrets & SSH Agent",
   monitoring: "Monitoring",
   shortcuts: "Shortcuts",
+  sync: "Sync",
   backup: "Backup & Restore",
   about: "About & Updates",
 };
@@ -166,6 +168,20 @@ export const SETTING_ENTRIES: SettingEntry[] = [
     ["Send control shortcuts to the session", "passthrough ctrl keyboard while a terminal or a remote desktop has the focus"],
   ]),
   ...card("shortcuts", "Keybindings", [["Keybindings", "keyboard shortcuts hotkeys customize reset all"]]),
+
+  ...card("sync", "Sync Between Computers", [
+    ["Shared folder", "cloud icloud drive dropbox nextcloud syncthing onedrive network share synchronize devices"],
+    ["Computer name", "device name shown on the others"],
+    ["Preferences", "theme terminal shortcuts same on every computer"],
+    ["Last sync", "sync now status errors changes backup"],
+    ["Turn off sync", "stop disconnect leave folder"],
+  ]),
+  ...card("sync", "Commands", [
+    ["Allow all commands", "trust tasks scripts automatic replies approval"],
+  ]),
+  ...card("sync", "Passwords", [
+    ["Sync passwords", "passphrase encrypted vault keychain between computers"],
+  ]),
 
   ...card("backup", "Archive", [
     [

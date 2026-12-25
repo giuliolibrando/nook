@@ -10,7 +10,6 @@ use rustconn_core::config::ConfigManager;
 use rustconn_core::models::{
     ConnectionGroup, ConnectionHistoryEntry, PortForwardDirection, ProtocolConfig,
 };
-use rustconn_core::sync::SyncMode;
 use uuid::Uuid;
 
 use crate::conn_detail::{
@@ -36,7 +35,7 @@ use crate::inventory::{
 };
 use crate::ops::refresh_dynamic_folder_with_cm;
 use crate::settings_ext::{
-    backup_settings_archive_with_cm, get_cloud_sync_status_with_cm, list_keybindings_with_cm,
+    backup_settings_archive_with_cm, list_keybindings_with_cm,
     read_connection_session_logs_with_cm, reset_all_keybindings_with_cm,
     reset_all_settings_with_cm, reset_monitoring_overrides_with_cm,
     restore_settings_archive_with_cm, set_keybinding_override_with_cm,
@@ -969,35 +968,11 @@ async fn dynamic_script_folder_full_lifecycle_refresh_prune_and_error_recording(
 }
 
 #[test]
-fn cloud_sync_status_session_logs_and_zip_backup_restore_settings_ext() {
+fn session_logs_and_zip_backup_restore_settings_ext() {
     let tmp = TempConfigDir::new("settings-ext");
-    let sync_dir = tmp.path.join("cloud-sync");
-    std::fs::create_dir_all(&sync_dir).expect("create sync dir");
-    std::fs::write(sync_dir.join("work-team.rcn"), "{}").expect("write rcn");
-    std::fs::write(sync_dir.join("ignore.txt"), "hi").expect("write txt");
-
     let mut settings = load_settings_with_cm(&tmp.cm);
-    settings.sync_dir = Some(sync_dir.display().to_string());
-    settings.sync_device_name = "macbook-pro".to_string();
-    settings.sync_simple_enabled = true;
     settings.logging_enabled = true;
-    save_settings_with_cm(&tmp.cm, settings).expect("save sync/logging settings");
-
-    let mut g_master = ConnectionGroup::new("Shared Master".to_string());
-    g_master.sync_mode = SyncMode::Master;
-    let mut g_import = ConnectionGroup::new("Shared Import".to_string());
-    g_import.sync_mode = SyncMode::Import;
-    let g_local = ConnectionGroup::new("Local Only".to_string());
-    tmp.cm
-        .save_groups(&[g_master, g_import, g_local])
-        .expect("save sync groups");
-
-    let sync_status = get_cloud_sync_status_with_cm(&tmp.cm);
-    assert!(sync_status.sync_dir_exists);
-    assert_eq!(sync_status.device_name, "macbook-pro");
-    assert!(sync_status.simple_sync_enabled);
-    assert_eq!(sync_status.synced_groups.len(), 2);
-    assert_eq!(sync_status.available_cloud_files, vec!["work-team.rcn"]);
+    save_settings_with_cm(&tmp.cm, settings).expect("save logging settings");
 
     // Session logs reader: 150-line file matched by connection name must return 120-line tail
     let conn_id = save_connection_detail_with_cm(

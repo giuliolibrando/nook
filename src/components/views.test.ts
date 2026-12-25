@@ -104,14 +104,6 @@ vi.mock("../lib/api", async (importOriginal) => {
       available_keys: [],
       error: null,
     }),
-    getCloudSyncStatus: vi.fn().mockResolvedValue({
-      sync_dir: null,
-      sync_dir_exists: false,
-      device_name: "mac",
-      simple_sync_enabled: false,
-      synced_groups: [],
-      available_cloud_files: [],
-    }),
     getVaultStatus: vi.fn().mockResolvedValue({
       preferred_backend: "macos_keychain",
       preferred_backend_label: "macOS Keychain",

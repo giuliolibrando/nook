@@ -24,6 +24,7 @@
   import SettingsOps from "./settings/SettingsOps.svelte";
   import SettingsSecretsAgent from "./settings/SettingsSecretsAgent.svelte";
   import SettingsShortcuts from "./settings/SettingsShortcuts.svelte";
+  import SettingsSync from "./settings/SettingsSync.svelte";
   import ToggleSwitch from "./settings/ToggleSwitch.svelte";
 
   const FONT_PRESETS = [
@@ -164,7 +165,6 @@
       network_proxy_jump: draft.network_proxy_jump?.trim() || null,
       network_jump_host_id: draft.network_jump_host_id?.trim() || null,
       ssh_agent_socket: draft.ssh_agent_socket?.trim() || null,
-      sync_dir: draft.sync_dir?.trim() || null,
     };
     const ok = await store.persistSettings(payload, true);
     if (ok) {
@@ -1039,6 +1039,8 @@
         <SettingsOps section="monitoring" bind:draft oncommit={() => void commitSettings()} />
       {:else if activeSection === "shortcuts"}
         <SettingsShortcuts bind:draft bind:openGroupId={openShortcutGroup} oncommit={() => void commitSettings()} />
+      {:else if activeSection === "sync"}
+        <SettingsSync />
       {:else if activeSection === "backup"}
         <SettingsOps section="backup" bind:draft oncommit={() => void commitSettings()} />
       {:else}

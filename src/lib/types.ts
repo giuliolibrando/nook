@@ -388,12 +388,6 @@ export interface SettingsDto {
   activity_default_mode: string;
   activity_quiet_period_secs: number;
   activity_silence_timeout_secs: number;
-
-  // 11. Cloud Sync
-  sync_dir: string | null;
-  sync_device_name: string;
-  sync_simple_enabled: boolean;
-  sync_auto_import_on_start: boolean;
 }
 
 export interface DetectedToolDto {
@@ -445,21 +439,6 @@ export interface KeybindingGroupDto {
   label: string;
   subtitle: string;
   items: KeybindingItemDto[];
-}
-
-export interface SyncedGroupDto {
-  id: string;
-  name: string;
-  mode: string;
-}
-
-export interface CloudSyncStatusDto {
-  sync_dir: string | null;
-  sync_dir_exists: boolean;
-  device_name: string;
-  simple_sync_enabled: boolean;
-  synced_groups: SyncedGroupDto[];
-  available_cloud_files: string[];
 }
 
 export interface BackupArchiveResultDto {

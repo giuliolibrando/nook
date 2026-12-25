@@ -59,9 +59,13 @@ struct Copy {
     created: bool,
 }
 
+/// Whether an edit leaves the entries of a vault alone.
+type Skip<'a> = &'a (dyn Fn(&SecretSettings) -> bool + Send + Sync);
+
 struct Mover<'a> {
     vault: &'a VaultState,
     settings: &'a AppSettings,
+    skip: Skip<'a>,
     stores: Vec<(Location, OpenedStore)>,
     copies: Vec<Copy>,
     /// Passwords that could not be moved.
@@ -94,6 +98,9 @@ impl Mover<'_> {
         let old = self
             .vault
             .effective_for(before.0, before.1.clone(), self.settings);
+        if (self.skip)(&old) {
+            return;
+        }
         let new = self.vault.effective_for(after.0, after.1, self.settings);
         // The keys depend on the kind of vault only, so an edit that does not change them
         // needs no unlocked one.
@@ -231,7 +238,41 @@ pub(crate) async fn edit<T>(
     preview: impl FnOnce(&mut [Connection], &mut Vec<ConnectionGroup>) -> Result<(), String>,
     apply: impl FnOnce() -> Result<T, String>,
 ) -> Result<Edited<T>, String> {
-    edit_after(vault, cm, force, preview, async { Ok(()) }, apply).await
+    edit_after(
+        vault,
+        cm,
+        force,
+        &|_| false,
+        preview,
+        async { Ok(()) },
+        apply,
+    )
+    .await
+}
+
+/// Runs `apply`, which saves names and groups that another computer changed, and moves the
+/// passwords of this one to the new names. `skip` says which vaults the other computer has
+/// already taken care of.
+pub(crate) async fn follow<T>(
+    vault: &VaultState,
+    cm: &ConfigManager,
+    skip: Skip<'_>,
+    connections: Vec<Connection>,
+    groups: Vec<ConnectionGroup>,
+    apply: impl FnOnce() -> Result<T, String>,
+) -> Result<Edited<T>, String> {
+    let preview = |now: &mut [Connection], now_groups: &mut Vec<ConnectionGroup>| {
+        for old in now {
+            if let Some(new) = connections.iter().find(|c| c.id == old.id) {
+                old.clone_from(new);
+            }
+        }
+        // Those that are gone still name the connections that go with them.
+        now_groups.retain(|old| groups.iter().all(|new| new.id != old.id));
+        now_groups.extend(groups);
+        Ok(())
+    };
+    edit_after(vault, cm, true, skip, preview, async { Ok(()) }, apply).await
 }
 
 /// The same, with something to do once the passwords are copied. If `first` fails, nothing changes.
@@ -239,6 +280,7 @@ async fn edit_after<T>(
     vault: &VaultState,
     cm: &ConfigManager,
     force: bool,
+    skip: Skip<'_>,
     preview: impl FnOnce(&mut [Connection], &mut Vec<ConnectionGroup>) -> Result<(), String>,
     first: impl Future<Output = Result<(), String>>,
     apply: impl FnOnce() -> Result<T, String>,
@@ -250,6 +292,7 @@ async fn edit_after<T>(
     let mut mover = Mover {
         vault,
         settings: &settings,
+        skip,
         stores: Vec::new(),
         copies: Vec::new(),
         blocked: Vec::new(),
@@ -432,6 +475,7 @@ pub(crate) async fn update_group(
         vault,
         cm,
         force,
+        &|_| false,
         |_, groups| {
             if let Some(g) = groups.iter_mut().find(|g| Some(g.id) == id)
                 && !name.is_empty()

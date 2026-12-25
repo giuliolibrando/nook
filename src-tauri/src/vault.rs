@@ -386,7 +386,7 @@ fn locked_message(label: &str) -> String {
 }
 
 /// The name of the vault `effective` belongs to, with its profile's.
-fn vault_label(
+pub(crate) fn vault_label(
     app_settings: &AppSettings,
     effective: &SecretSettings,
     profile_id: Option<Uuid>,
@@ -623,7 +623,7 @@ fn update_password_source(
 }
 
 /// Loads the settings, applies `change` and saves them, as one step.
-fn update_settings<T>(
+pub(crate) fn update_settings<T>(
     cm: &ConfigManager,
     change: impl FnOnce(&mut AppSettings) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -694,7 +694,7 @@ impl VaultState {
     }
 
     /// Keeps a verified unlock secret for this run of the app and ends a user's lock.
-    fn set_unlocked(
+    pub(crate) fn set_unlocked(
         &self,
         backend: SecretBackendType,
         profile_id: Option<Uuid>,
@@ -1328,7 +1328,7 @@ impl VaultState {
     }
 
     /// Remembers a verified unlock secret: first the secret, then the setting that says so.
-    async fn remember_unlock_secret(
+    pub(crate) async fn remember_unlock_secret(
         cm: &ConfigManager,
         profile_id: Option<Uuid>,
         backend: SecretBackendType,

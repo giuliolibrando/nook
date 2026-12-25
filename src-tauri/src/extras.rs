@@ -264,16 +264,6 @@ pub(crate) struct SettingsDto {
     pub(crate) activity_quiet_period_secs: u32,
     #[serde(default = "default_silence_timeout")]
     pub(crate) activity_silence_timeout_secs: u32,
-
-    // 11. Cloud Sync
-    #[serde(default)]
-    pub(crate) sync_dir: Option<String>,
-    #[serde(default)]
-    pub(crate) sync_device_name: String,
-    #[serde(default)]
-    pub(crate) sync_simple_enabled: bool,
-    #[serde(default = "default_true")]
-    pub(crate) sync_auto_import_on_start: bool,
 }
 
 const fn default_true() -> bool {
@@ -775,10 +765,6 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
         activity_default_mode: monitor_mode_to_str(s.activity_monitor.mode).to_string(),
         activity_quiet_period_secs: s.activity_monitor.quiet_period_secs,
         activity_silence_timeout_secs: s.activity_monitor.silence_timeout_secs,
-        sync_dir: s.sync.sync_dir.map(|p| p.display().to_string()),
-        sync_device_name: s.sync.device_name,
-        sync_simple_enabled: s.sync.simple_sync_enabled,
-        sync_auto_import_on_start: s.sync.auto_import_on_start,
     }
 }
 
@@ -962,14 +948,6 @@ pub(crate) fn save_settings_with_cm(
     current.activity_monitor.silence_timeout_secs =
         input.activity_silence_timeout_secs.clamp(1, 600);
 
-    current.sync.sync_dir = non_empty(input.sync_dir).map(PathBuf::from);
-    let device_name = input.sync_device_name.trim();
-    if !device_name.is_empty() {
-        current.sync.device_name = device_name.to_string();
-    }
-    current.sync.simple_sync_enabled = input.sync_simple_enabled;
-    current.sync.auto_import_on_start = input.sync_auto_import_on_start;
-
     cm.save_settings(&current)
         .map_err(|e| format!("Failed to save settings: {e}"))?;
     Ok(load_settings_with_cm(cm))
@@ -1052,7 +1030,7 @@ fn script_kind_for_path(path: &Path) -> Option<&'static str> {
     }
 }
 
-fn validate_script_filename(raw: &str) -> Result<String, String> {
+pub(crate) fn validate_script_filename(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("Script name cannot be empty".to_string());

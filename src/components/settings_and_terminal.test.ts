@@ -114,14 +114,6 @@ const mocked = vi.hoisted(() => {
       available_keys: [{ name: "id_ed25519", path: "/Users/test/.ssh/id_ed25519" }],
       error: null,
     }),
-    getCloudSyncStatus: vi.fn().mockResolvedValue({
-      sync_dir: "/tmp/cloud",
-      sync_dir_exists: true,
-      device_name: "macbook-nook",
-      simple_sync_enabled: true,
-      synced_groups: [{ id: "g-1", name: "Infra", mode: "Master" }],
-      available_cloud_files: ["team.rcn"],
-    }),
     backupSettingsArchive: vi.fn().mockResolvedValue({
       path: "/tmp/nook-backup.zip",
       files_count: 5,
@@ -204,7 +196,6 @@ vi.mock("../lib/api", async (importOriginal) => {
     setKeybindingOverride: mocked.setKeybindingOverride,
     resetAllKeybindings: mocked.resetAllKeybindings,
     getSshAgentInfo: mocked.getSshAgentInfo,
-    getCloudSyncStatus: mocked.getCloudSyncStatus,
     backupSettingsArchive: mocked.backupSettingsArchive,
     pickImportFile: vi.fn(),
     restoreSettingsArchive: vi.fn(),
