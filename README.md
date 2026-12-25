@@ -87,9 +87,13 @@ The [wiki](https://github.com/giuliolibrando/nook/wiki) explains each part of No
 | :---: | :---: |
 | ![Workspace](assets/screenshots/workspace-split.webp) | ![Workspace Editor](assets/screenshots/workspace-editor.webp) |
 
-| New Connection | Workspaces |
+| SFTP | RDP |
 | :---: | :---: |
-| ![New Connection](assets/screenshots/new-connection.webp) | ![Workspaces](assets/screenshots/workspaces.webp) |
+| ![SFTP](assets/screenshots/sftp.webp) | ![RDP](assets/screenshots/rdp.webp) |
+
+| Share with AI | New Connection |
+| :---: | :---: |
+| ![Share with AI](assets/screenshots/share-with-ai.webp) | ![New Connection](assets/screenshots/new-connection.webp) |
 
 | Snippets & Scripts | Activities |
 | :---: | :---: |
