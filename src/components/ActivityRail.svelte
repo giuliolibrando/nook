@@ -239,6 +239,13 @@
     color: var(--text-primary);
   }
 
+  /* There the elevated grey is almost the one of the bar. */
+  :global(:root[data-theme="light"]) .rail-item.active {
+    background: var(--bg-surface);
+    box-shadow: 0 0 0 1px var(--border-strong), 0 1px 3px rgba(0, 0, 0, 0.14);
+    color: var(--accent-blue);
+  }
+
   .rail-item.flashing {
     animation: rail-flash 0.6s ease-in-out 4;
   }

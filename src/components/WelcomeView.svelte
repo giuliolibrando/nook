@@ -353,7 +353,19 @@
   .hero-copy p {
     margin: 6px 0 0;
     font-size: 14.5px;
-    color: #a0a0aa; /* the banner is dark in every theme */
+    color: #a0a0aa;
+  }
+
+  :global(:root[data-theme="light"]) .hero-card {
+    background: linear-gradient(125deg, #fff3ec 0%, #ffffff 48%, #fff0e8 100%);
+  }
+
+  :global(:root[data-theme="light"]) .hero-copy h1 {
+    color: var(--text-primary);
+  }
+
+  :global(:root[data-theme="light"]) .hero-copy p {
+    color: var(--text-secondary);
   }
 
   .actions-row {

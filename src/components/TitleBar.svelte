@@ -602,6 +602,16 @@
     color: var(--text-primary);
   }
 
+  /* There the elevated grey is almost the one of the bar. */
+  :global(:root[data-theme="light"]) .tab.active {
+    background: var(--bg-surface);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+  }
+
+  :global(:root[data-theme="light"]) .tab.secondary-active {
+    background: var(--bg-active-row);
+  }
+
   .tab-icon {
     color: var(--text-secondary);
     flex-shrink: 0;
