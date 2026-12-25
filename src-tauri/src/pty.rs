@@ -16,6 +16,7 @@ use data_encoding::BASE64;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
+use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -397,13 +398,119 @@ pub(crate) struct PtyStreamState {
     next_seq: u64,
     exited: bool,
     exit_code: Option<u32>,
+    /// Columns and rows.
+    size: (u16, u16),
+    /// Gets the output while the session is shared with other people.
+    share: Option<ShareTap>,
+}
+
+/// What a session does while other people watch it.
+#[derive(Debug, Clone)]
+pub(crate) enum SharedEvent {
+    /// Output, in base64.
+    Output(String),
+    Resize(u16, u16),
+}
+
+#[derive(Debug)]
+struct ShareTap {
+    events: broadcast::Sender<SharedEvent>,
+    ended: watch::Sender<bool>,
+}
+
+impl Drop for ShareTap {
+    fn drop(&mut self) {
+        self.ended.send_replace(true);
+    }
+}
+
+/// The output of a session from the moment it was shared.
+#[derive(Clone)]
+pub(crate) struct ShareFeed {
+    state: Arc<Mutex<PtyStreamState>>,
+    first_seq: u64,
+    /// What was on the screen at that moment.
+    screen: String,
+}
+
+/// What a person who begins to watch needs.
+pub(crate) struct ShareStart {
+    pub(crate) size: (u16, u16),
+    /// In base64.
+    pub(crate) chunks: Vec<String>,
+    pub(crate) events: broadcast::Receiver<SharedEvent>,
+}
+
+impl ShareFeed {
+    /// Shares a session. `ended` turns true when it ends or is no longer shared.
+    /// `screen` stands for all the output before now; `None` gives that output too.
+    pub(crate) fn open(
+        state: Arc<Mutex<PtyStreamState>>,
+        screen: Option<&str>,
+    ) -> Result<(Self, watch::Receiver<bool>), String> {
+        let mut guard = state
+            .lock()
+            .map_err(|_| "PTY stream state lock poisoned".to_string())?;
+        if guard.exited {
+            return Err("The session has ended".to_string());
+        }
+        let (events, _) = broadcast::channel(SHARED_EVENTS);
+        let (ended, on_end) = watch::channel(false);
+        guard.share = Some(ShareTap { events, ended });
+        let first_seq = screen.map_or(0, |_| guard.next_seq);
+        drop(guard);
+        let feed = Self {
+            state,
+            first_seq,
+            screen: BASE64.encode(screen.unwrap_or_default().as_bytes()),
+        };
+        Ok((feed, on_end))
+    }
+
+    /// All there is to show, and what comes next with nothing lost or repeated between them.
+    pub(crate) fn join(&self) -> Option<ShareStart> {
+        let guard = self.state.lock().ok()?;
+        let events = guard.share.as_ref()?.events.subscribe();
+        let oldest = guard.next_seq - guard.history.len() as u64;
+        let skip = usize::try_from(self.first_seq.saturating_sub(oldest)).unwrap_or(usize::MAX);
+        let mut chunks: Vec<String> = guard.history.iter().skip(skip).cloned().collect();
+        // Older than all of the output, unless some of that is gone.
+        if oldest <= self.first_seq && !self.screen.is_empty() {
+            chunks.insert(0, self.screen.clone());
+        }
+        let size = guard.size;
+        drop(guard);
+        Some(ShareStart {
+            size,
+            chunks,
+            events,
+        })
+    }
+
+    pub(crate) fn close(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.share = None;
+        }
+    }
 }
 
 impl PtyStreamState {
+    fn resize(&mut self, size: (u16, u16)) {
+        if self.size != size {
+            self.size = size;
+            if let Some(share) = &self.share {
+                let _ = share.events.send(SharedEvent::Resize(size.0, size.1));
+            }
+        }
+    }
+
     /// Keeps a piece of output, and returns its place when a page is there to show it.
     pub(crate) fn on_chunk(&mut self, encoded_b64: String) -> Option<u64> {
         let seq = self.next_seq;
         self.next_seq += 1;
+        if let Some(share) = &self.share {
+            let _ = share.events.send(SharedEvent::Output(encoded_b64.clone()));
+        }
         self.history_bytes += encoded_b64.len();
         self.history.push_back(encoded_b64);
         while self.history_bytes > MAX_HISTORY_BYTES {
@@ -418,6 +525,7 @@ impl PtyStreamState {
     pub(crate) fn on_exit(&mut self, exit_code: Option<u32>) -> bool {
         self.exited = true;
         self.exit_code = exit_code;
+        self.share = None;
         self.attached
     }
 
@@ -434,6 +542,8 @@ impl PtyStreamState {
     }
 }
 
+/// How many pieces of output a slow viewer may lag behind before it starts over.
+const SHARED_EVENTS: usize = 1024;
 const MAX_SHARED_BUFFER_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone)]
@@ -632,8 +742,6 @@ struct PtySession {
     share: Option<SharedSessionMeta>,
     replies: Option<SharedReplies>,
     recording: RecordingSlot,
-    /// Columns and rows.
-    size: (u16, u16),
 }
 
 type SharedReplies = Arc<Mutex<AutoReplies>>;
@@ -972,7 +1080,10 @@ impl PtyManager {
 
         let thread_cleanup = cleanup_paths.clone();
         let output_buffer = Arc::new(Mutex::new(String::new()));
-        let stream_state = Arc::new(Mutex::new(PtyStreamState::default()));
+        let stream_state = Arc::new(Mutex::new(PtyStreamState {
+            size: (cols.max(10), rows.max(4)),
+            ..PtyStreamState::default()
+        }));
         let child_arc = Arc::new(Mutex::new(child));
         let master = Arc::new(Mutex::new(Some(pair.master)));
         let recording = RecordingSlot::default();
@@ -1003,7 +1114,6 @@ impl PtyManager {
                     share: None,
                     replies: replies.clone(),
                     recording: recording.clone(),
-                    size: (cols.max(10), rows.max(4)),
                 },
             );
         }
@@ -1179,12 +1289,25 @@ impl PtyManager {
         Ok(self.recording_of(session_id)?.0.stop())
     }
 
+    /// The output of a session, to share it.
+    pub(crate) fn stream_of(&self, session_id: &str) -> Result<Arc<Mutex<PtyStreamState>>, String> {
+        self.sessions
+            .lock()
+            .map_err(|_| "PTY session lock poisoned".to_string())?
+            .get(session_id)
+            .map(|s| Arc::clone(&s.stream_state))
+            .ok_or_else(|| format!("PTY session not found: {session_id}"))
+    }
+
     fn recording_of(&self, session_id: &str) -> Result<(RecordingSlot, (u16, u16)), String> {
         self.sessions
             .lock()
             .map_err(|_| "PTY session lock poisoned".to_string())?
             .get(session_id)
-            .map(|s| (s.recording.clone(), s.size))
+            .map(|s| {
+                let size = s.stream_state.lock().map_or((80, 24), |state| state.size);
+                (s.recording.clone(), size)
+            })
             .ok_or_else(|| format!("PTY session not found: {session_id}"))
     }
 
@@ -1194,14 +1317,16 @@ impl PtyManager {
         reason = "mutex guard must remain held while resizing the borrowed PtySession master"
     )]
     pub(crate) fn resize(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
-        let mut guard = self
+        let guard = self
             .sessions
             .lock()
             .map_err(|_| "PTY session lock poisoned".to_string())?;
         let session = guard
-            .get_mut(session_id)
+            .get(session_id)
             .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
-        session.size = (cols.max(4), rows.max(2));
+        if let Ok(mut state) = session.stream_state.lock() {
+            state.resize((cols.max(4), rows.max(2)));
+        }
         session.recording.resize(cols.max(4), rows.max(2));
         let master = session
             .master
@@ -1258,6 +1383,9 @@ impl PtyManager {
             session.record.finish(None, None);
             session.input.stop();
             session.recording.stop();
+            if let Ok(mut state) = session.stream_state.lock() {
+                state.share = None;
+            }
             if let Ok(mut child) = session.child.lock() {
                 let _ = child.kill();
             }
@@ -1278,6 +1406,9 @@ impl PtyManager {
             session.record.finish(None, None);
             session.input.stop();
             session.recording.stop();
+            if let Ok(mut state) = session.stream_state.lock() {
+                state.share = None;
+            }
             if let Ok(mut child) = session.child.lock() {
                 let _ = child.kill();
                 let _ = child.wait();

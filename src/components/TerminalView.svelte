@@ -558,6 +558,7 @@
       openFind,
       marksPaste: () => term?.modes.bracketedPasteMode ?? false,
       getView,
+      getScreen,
       getOutput: () => {
         if (!term) return "";
         const buf = term.buffer.active;
@@ -729,6 +730,20 @@
       alternate: term.buffer.active.type === "alternate",
       modes: modes.filter(Boolean).join(""),
     };
+  }
+
+  function getScreen(): string {
+    const view = getView();
+    if (!term || !view) return "";
+    const buffer = term.buffer.active;
+    const lines: string[] = [];
+    for (let row = 0; row < term.rows; row += 1) {
+      lines.push(buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? "");
+    }
+    // Colors are lost; what the program draws next has them.
+    const text = lines.map((line, row) => `\x1b[${row + 1};1H${line}`).join("");
+    const cursor = `\x1b[${buffer.cursorY + 1};${buffer.cursorX + 1}H`;
+    return `${view.alternate ? "\x1b[?1049h" : ""}${text}${cursor}`;
   }
 
   const remoteFolder = new RemoteFolder();

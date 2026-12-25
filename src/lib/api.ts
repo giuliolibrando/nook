@@ -55,6 +55,8 @@ import type {
   SftpTransferResultDto,
   SnippetDto,
   RecordingDto,
+  SessionShare,
+  ShareAddress,
   SpawnedSession,
   SshAgentInfoDto,
   SshHostKeyCheckDto,
@@ -312,6 +314,37 @@ export async function spawnQuickConnect(
     cols,
     rows,
   });
+}
+
+export async function shareAddresses(): Promise<ShareAddress[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<ShareAddress[]>("share_addresses_cmd");
+}
+
+export async function startSessionShare(
+  sessionId: string,
+  options: { title: string; address: string; encrypted: boolean; screen: string | null },
+): Promise<SessionShare> {
+  return invoke<SessionShare>("start_session_share_cmd", { sessionId, options });
+}
+
+export async function stopSessionShare(sessionId: string): Promise<void> {
+  return invoke<void>("stop_session_share_cmd", { sessionId });
+}
+
+export async function listSessionShares(): Promise<SessionShare[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SessionShare[]>("list_session_shares_cmd");
+}
+
+/** Lets a viewer of a session in, or sends them away. */
+export async function answerViewer(sessionId: string, viewer: number, allow: boolean): Promise<void> {
+  return invoke<void>("answer_viewer_cmd", { sessionId, viewer, allow });
+}
+
+export async function onSessionShare(cb: (share: SessionShare) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<SessionShare>("session-share:changed", (ev) => cb(ev.payload));
 }
 
 export async function startRecording(sessionId: string, name: string): Promise<void> {

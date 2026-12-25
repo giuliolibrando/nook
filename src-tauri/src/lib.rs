@@ -46,6 +46,7 @@ mod rdp_files;
 mod recording;
 mod server_browser;
 mod session_record;
+mod session_share;
 mod settings_ext;
 mod sftp_browser;
 mod sftp_session;
@@ -2536,6 +2537,7 @@ pub fn run() {
         .manage(SpiceViewers::default())
         .manage(VaultState::new())
         .manage(cloud_sync::CloudSync::default())
+        .manage(session_share::Shares::default())
         .manage(SftpSessions::default())
         .manage(MonitoringManager::new())
         .invoke_handler(tauri::generate_handler![
@@ -2570,6 +2572,11 @@ pub fn run() {
             list_recordings_cmd,
             read_recording_cmd,
             delete_recording_cmd,
+            session_share::share_addresses_cmd,
+            session_share::start_session_share_cmd,
+            session_share::stop_session_share_cmd,
+            session_share::list_session_shares_cmd,
+            session_share::answer_viewer_cmd,
             attach_pty,
             set_session_share_cmd,
             resolve_mcp_approval_cmd,

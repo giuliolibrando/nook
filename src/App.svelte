@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sessionShares } from "./lib/sessionShares.svelte";
   import { cloudSync } from "./lib/cloudSync.svelte";
   import { tr, trBackend } from "./lib/i18n.svelte";
   import { protocolLabel } from "./lib/protocol";
@@ -14,6 +15,7 @@
   import SpiceView from "./components/SpiceView.svelte";
   import WebBookmarkView from "./components/WebBookmarkView.svelte";
   import FileTransferPopup from "./components/FileTransferPopup.svelte";
+  import SessionShareModal from "./components/SessionShareModal.svelte";
   import RecordingsModal from "./components/RecordingsModal.svelte";
   import QuickConnectModal from "./components/QuickConnectModal.svelte";
   import NewConnectionPickerModal from "./components/NewConnectionPickerModal.svelte";
@@ -410,7 +412,7 @@
           if (!(await store.confirmQuit())) return;
           await quitApp().catch(() => appWindow.destroy());
         };
-        unlisteners.push(await cloudSync.listen(store.tabWindow));
+        unlisteners.push(await cloudSync.listen(store.tabWindow), await sessionShares.listen());
         if (store.tabWindow) {
           closeThisWindow = () => appWindow.destroy();
           unlisteners.push(
@@ -492,6 +494,7 @@
       Boolean(store.tabActionModal) ||
       Boolean(store.vaultUnlockPrompt) ||
       store.recordingsView !== null ||
+      sessionShares.dialogTabId !== null ||
       Boolean(store.hostKeyPrompt) ||
       Boolean(store.containerPrompt) ||
       store.mcpApprovalOpen ||
@@ -792,6 +795,7 @@
 
   <FileTransferPopup />
   <RecordingsModal />
+  <SessionShareModal />
   <QuickConnectModal />
   <NewConnectionPickerModal />
   <ConnectionModal />

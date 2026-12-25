@@ -199,8 +199,9 @@ fetch('/events', {headers: {'Authorization': 'Bearer ' + token}}).then(function 
 /// Vendored xterm.js (MIT) — a real terminal emulator, so colours, cursor
 /// addressing and full-screen programs like `atop` render instead of leaking
 /// escape sequences into a `<pre>`.
-pub(crate) const XTERM_JS: &str = include_str!("share_assets/xterm.min.js");
-pub(crate) const XTERM_CSS: &str = include_str!("share_assets/xterm.css");
+pub const XTERM_JS: &str = include_str!("share_assets/xterm.min.js");
+/// The style sheet of [`XTERM_JS`].
+pub const XTERM_CSS: &str = include_str!("share_assets/xterm.css");
 
 /// A read-only live session sharing server.
 ///
@@ -524,8 +525,9 @@ fn bearer_token(request: &str) -> Option<String> {
     })
 }
 
-// Constant-time compare: fold byte XOR across every slot, never short-circuiting.
-pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+/// Constant-time compare: folds byte XOR across every slot, never short-circuiting.
+#[must_use]
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     let n = a.len().max(b.len());
     let diff = (0..n).fold(a.len() ^ b.len(), |acc, i| {
         acc | (a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0)) as usize

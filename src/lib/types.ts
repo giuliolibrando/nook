@@ -697,6 +697,31 @@ export interface SpawnedSession {
   recording?: boolean;
 }
 
+/** Someone who watches a shared session in their browser, or waits to be let in. */
+export interface SessionViewer {
+  id: number;
+  /** As they call themselves. */
+  name: string;
+  address: string;
+  allowed: boolean;
+}
+
+/** A session shared with other people. */
+export interface SessionShare {
+  session_id: string;
+  title: string;
+  url: string;
+  /** Of the certificate, when the link is encrypted. */
+  fingerprint: string | null;
+  viewers: SessionViewer[];
+  ended: boolean;
+}
+
+export interface ShareAddress {
+  address: string;
+  interface: string;
+}
+
 /** A recorded session, in a file of its own. */
 export interface RecordingDto {
   id: string;

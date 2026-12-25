@@ -73,7 +73,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{Semaphore, broadcast};
 use tokio::task::{JoinHandle, JoinSet};
-use tokio_rustls::TlsAcceptor;
+pub use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::rustls::server::{ClientHello, ResolvesServerCert};
@@ -598,6 +598,26 @@ fn push_name(names: &mut Vec<String>, ip: IpAddr) {
     if !names.contains(&name) {
         names.push(name);
     }
+}
+
+/// A TLS acceptor for one share, with a certificate made for `host` alone, and the SHA-256
+/// fingerprint of that certificate as browsers show it.
+///
+/// # Errors
+///
+/// Returns [`ShareQuicError::Tls`] if the certificate cannot be made.
+pub fn self_signed_acceptor(host: IpAddr) -> Result<(TlsAcceptor, String), ShareQuicError> {
+    let identity = Identity::self_signed([host.to_string()])
+        .map_err(|error| ShareQuicError::Tls(error.to_string()))?;
+    let config = page_tls_config(&identity)?;
+    let cert = identity
+        .certificate_chain()
+        .as_slice()
+        .first()
+        .ok_or_else(|| ShareQuicError::Tls("no certificate".to_owned()))?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, cert.der());
+    let fingerprint: Vec<String> = digest.as_ref().iter().map(|b| format!("{b:02X}")).collect();
+    Ok((TlsAcceptor::from(Arc::new(config)), fingerprint.join(":")))
 }
 
 /// Always offers the one self-signed certificate of this share.

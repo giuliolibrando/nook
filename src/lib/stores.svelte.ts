@@ -172,6 +172,8 @@ interface TerminalHandle {
   marksPaste?: () => boolean;
   /** How the terminal looks, to show it again in another window. */
   getView?: () => TerminalViewState | undefined;
+  /** What is on the screen now, as output that draws it. */
+  getScreen?: () => string;
 }
 
 /** The error of an encrypted export that is opened without its passphrase. */
@@ -4304,6 +4306,11 @@ class NookStore {
     for (const tab of this.sessionTabs()) await this.endSession(tab);
     this.tabs = [];
     return true;
+  }
+
+  /** What a terminal shows now, as output that draws it again. */
+  terminalScreen(tabId: string): string {
+    return this.terminalHandles.get(tabId)?.getScreen?.() ?? "";
   }
 
   registerTerminalHandle(

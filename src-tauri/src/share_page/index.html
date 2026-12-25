@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nook</title>
+    <link rel="stylesheet" href="/xterm.css" />
+    <style>
+      :root { color-scheme: dark; }
+      [hidden] { display: none !important; }
+      body {
+        margin: 0;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        font: 14px/1.5 system-ui, sans-serif;
+        color: #ececef;
+        background: #121214;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 16px;
+        border-bottom: 1px solid #2a2a30;
+      }
+      header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      header span { margin-left: auto; color: #a3a3ad; white-space: nowrap; }
+      main { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+      form, #message { width: min(340px, 90vw); margin: 18vh auto 0; text-align: center; }
+      form { display: grid; gap: 12px; }
+      h1 { margin: 0; font-size: 19px; font-weight: 600; text-wrap: balance; }
+      p { margin: 0; color: #a3a3ad; }
+      input, button {
+        box-sizing: border-box;
+        width: 100%;
+        height: 40px;
+        padding: 0 12px;
+        font: inherit;
+        border-radius: 8px;
+        border: 1px solid #3a3a42;
+        color: inherit;
+        background: #1c1c20;
+      }
+      button { border: 0; font-weight: 600; color: #fff; background: #2f6df6; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <header hidden><strong id="title"></strong><span id="state" role="status"></span></header>
+    <main>
+      <form id="ask" hidden>
+        <h1 id="heading"></h1>
+        <p id="explain"></p>
+        <input id="name" maxlength="60" autocomplete="name" required />
+        <button id="send"></button>
+      </form>
+      <p id="message" role="status" hidden></p>
+      <div id="terminal"></div>
+    </main>
+    <script src="/xterm.js"></script>
+    <script src="/viewer.js"></script>
+  </body>
+</html>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "../lib/i18n.svelte";
+  import { sessionShares } from "../lib/sessionShares.svelte";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, ConnectionDto } from "../lib/types";
 
@@ -341,8 +342,8 @@
       {/if}
     </div>
 
-    <!-- Share Session > (Matches Mockup 2!) -->
-    {#if store.settings.ai_sharing_enabled}
+    <!-- Share Session > -->
+    {#if store.settings.ai_sharing_enabled || isTerminal}
       <div
         class="sub-anchor"
         onmouseenter={() => openSub("share")}
@@ -370,6 +371,31 @@
             onmouseenter={() => openSub("share")}
             onmouseleave={scheduleClearSub}
           >
+            {#if isTerminal}
+              <button
+                type="button"
+                class="ctx-item"
+                onclick={() => {
+                  const id = tab.id;
+                  close();
+                  sessionShares.dialogTabId = id;
+                }}
+              >
+                <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+                  <circle cx="8" cy="5.3" r="2.5" />
+                  <path d="M3.2 13.5a4.8 4.8 0 0 1 9.6 0" stroke-linecap="round" />
+                </svg>
+                <span class="lbl">{tr("With a Person…")}</span>
+                {#if sessionShares.of(tab)}
+                  <span class="active-tag">{tr("ON")}</span>
+                {/if}
+              </button>
+            {/if}
+            {#if store.settings.ai_sharing_enabled}
+            {#if isTerminal}
+              <div class="ctx-sep"></div>
+              <div class="sub-title">{tr("With AI")}</div>
+            {/if}
             <button
               type="button"
               class="ctx-item"
@@ -457,6 +483,7 @@
               </svg>
               <span class="lbl">{tr("Manage Access…")}</span>
             </button>
+            {/if}
           </div>
         {/if}
       </div>
@@ -861,6 +888,12 @@
 {/if}
 
 <style>
+  .sub-title {
+    padding: 4px 10px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
   .tab-ctx-menu,
   .ctx-submenu {
     min-width: 228px;
