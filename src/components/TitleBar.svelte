@@ -5,6 +5,13 @@
   import type { AppTab } from "../lib/types";
   import { store } from "../lib/stores.svelte";
 
+  interface Props {
+    /** A dialog is open: the keyboard must not reach the tabs either. */
+    inert?: boolean;
+  }
+
+  let { inert = false }: Props = $props();
+
   let tabStripEl = $state<HTMLDivElement | null>(null);
   let tabMenuOpen = $state(false);
 
@@ -56,6 +63,7 @@
 <header
   class={["titlebar", store.platform === "macos" && "macos"]}
   data-tauri-drag-region
+  {inert}
   oncontextmenu={openBarMenu}
 >
   {#if store.platform === "macos"}

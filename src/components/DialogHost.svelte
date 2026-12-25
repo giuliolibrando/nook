@@ -2,6 +2,7 @@
   import { tr } from "../lib/i18n.svelte";
   import { tick, untrack } from "svelte";
   import { dialogs } from "../lib/dialogs.svelte";
+  import { modalFocus } from "../lib/modalFocus";
 
   let modalEl = $state<HTMLDivElement | null>(null);
   let values = $state<Record<string, string>>({});
@@ -43,24 +44,12 @@
     if (e.key === "Escape") {
       e.preventDefault();
       dialogs.cancel();
-      return;
-    }
-    if (e.key !== "Tab" || !modalEl) return;
-    const items = Array.from(modalEl.querySelectorAll<HTMLElement>("input, button"));
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last?.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first?.focus();
     }
   }
 </script>
 
 {#if request}
-  <div class="dlg-backdrop">
+  <div class="dlg-backdrop" {@attach modalFocus}>
     <div
       bind:this={modalEl}
       class="dlg-modal"

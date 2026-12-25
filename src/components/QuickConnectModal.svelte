@@ -3,6 +3,7 @@
   import { isDesktopProtocol } from "../lib/protocol";
   import { isQuickHost, quickTarget } from "../lib/quickTarget";
   import { store } from "../lib/stores.svelte";
+  import { modalFocus } from "../lib/modalFocus";
 
   const QUICK_PROTOCOLS = [
     { id: "ssh", label: "SSH", port: 22, get note() { return tr("SSH default"); } },
@@ -101,6 +102,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
+    {@attach modalFocus}
     class="qc-backdrop"
     onclick={(e) => {
       if (e.target === e.currentTarget) close();

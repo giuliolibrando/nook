@@ -13,6 +13,7 @@
 
 <script lang="ts">
   import { tr } from "../../lib/i18n.svelte";
+  import { modalFocus } from "../../lib/modalFocus";
   import type { Snippet } from "svelte";
 
   interface Props {
@@ -58,7 +59,7 @@
 </script>
 
 <!-- The window every wizard has: sections on the left, cards on the right, Test at the bottom. -->
-<div class="cm-backdrop" role="dialog" aria-modal="true" aria-label={title}>
+<div class="cm-backdrop" {@attach modalFocus} role="dialog" aria-modal="true" aria-label={title}>
   <form class="cm-modal" {onsubmit}>
     <header class="cm-header">
       <div>
@@ -231,9 +232,10 @@
 
   .cm-nav {
     position: relative;
-    height: 34px;
-    padding: 0 11px;
+    min-height: 34px;
+    padding: 6px 11px;
     border-radius: 7px;
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -251,9 +253,9 @@
   }
 
   .cm-nav span {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    min-width: 0;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
   }
 
   .cm-nav:hover {

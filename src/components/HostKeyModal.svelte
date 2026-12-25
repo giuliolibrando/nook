@@ -1,6 +1,7 @@
 <script lang="ts">
   import { rich, tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
+  import { modalFocus } from "../lib/modalFocus";
 
   let accepting = $state(false);
   let errorMsg = $state<string | null>(null);
@@ -45,6 +46,7 @@
 
 {#if prompt}
   <div
+    {@attach modalFocus}
     class="hk-backdrop"
     role="dialog"
     aria-modal="true"

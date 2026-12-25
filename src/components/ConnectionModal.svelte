@@ -14,6 +14,7 @@
   import { groupPaths } from "../lib/groupPaths";
   import { store } from "../lib/stores.svelte";
   import type { ClusterDto, ClusterProbeDto, ConnectionDetailDto, GroupLoginDto } from "../lib/types";
+  import { FormGuard } from "../lib/unsaved";
   import ConnAdvancedSection from "./connection/ConnAdvancedSection.svelte";
   import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
   import ConnLoggingSection from "./connection/ConnLoggingSection.svelte";
@@ -467,6 +468,18 @@
     }
   });
 
+  const guard = new FormGuard(() => [
+    draft,
+    cluster,
+    pending,
+    tagInput,
+    // Showing the stored password does not change it.
+    vaultPasswordDirty && vaultPassword,
+    clusterPassword,
+    clearStoredOnSave,
+    secretBackendDirty,
+  ]);
+
   /** Changes when the form opens or closes, so that an answer for an earlier one is dropped. */
   let formId = 0;
 
@@ -478,6 +491,7 @@
 
   $effect(() => {
     formId += 1;
+    guard.stop();
     if (!store.connectionModalOpen) return;
     const isCurrent = thisForm();
     // A form that was closed while it saved must not leave this one waiting.
@@ -535,7 +549,9 @@
           close();
         })
         .finally(() => {
-          if (isCurrent()) loadingDetail = false;
+          if (!isCurrent()) return;
+          loadingDetail = false;
+          guard.start();
         });
     } else if (editing && editing.id) {
       loadingDetail = true;
@@ -556,7 +572,9 @@
           close();
         })
         .finally(() => {
-          if (isCurrent()) loadingDetail = false;
+          if (!isCurrent()) return;
+          loadingDetail = false;
+          guard.start();
         });
 
       void checkConnectionSecret(editing.id)
@@ -586,7 +604,9 @@
           close();
         })
         .finally(() => {
-          if (isCurrent()) loadingDetail = false;
+          if (!isCurrent()) return;
+          loadingDetail = false;
+          guard.start();
         });
     } else {
       const init = store.newConnectionInitialProtocol;
@@ -600,6 +620,7 @@
         ...(isByKey(groupLogin) ? { ssh_auth_method: "public_key" } : {}),
       };
       if (init?.id === "kubernetes") cluster = createEmptyCluster();
+      guard.start();
     }
   });
 
@@ -926,7 +947,8 @@
     if (!store.connectionModalOpen || !store.escapesForm(e)) return;
     e.preventDefault();
     if (showIconPicker) showIconPicker = false;
-    else close();
+    else if (busy) close();
+    else void guard.leave(draft.name.trim() || formTitle, close);
   }
 </script>
 

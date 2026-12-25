@@ -47,6 +47,7 @@
 <script lang="ts">
   import { formatLocale, rich, tr, trn } from "../../lib/i18n.svelte";
   import { dialogs } from "../../lib/dialogs.svelte";
+  import { modalFocus } from "../../lib/modalFocus";
 
   let {
     prompt = $bindable<SftpPromptState | null>(null),
@@ -168,7 +169,7 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 {#if prompt}
-  <div class="modal-backdrop" role="presentation">
+  <div class="modal-backdrop" {@attach modalFocus} role="presentation">
     <div class="modal-card" role="dialog" aria-modal="true">
       {#if prompt.kind === "delete"}
         <header class="modal-head">
@@ -284,7 +285,7 @@
 
 {#if chmod}
   <div
-    class="modal-backdrop"
+    class="modal-backdrop" {@attach modalFocus}
     role="presentation"
     onclick={(e) => {
       if (e.target === e.currentTarget && !chmod?.saving) chmod = null;
@@ -422,7 +423,7 @@
 
 {#if properties}
   <div
-    class="modal-backdrop"
+    class="modal-backdrop" {@attach modalFocus}
     role="presentation"
     onclick={(e) => {
       if (e.target === e.currentTarget) properties = null;
@@ -491,7 +492,7 @@
 {/if}
 
 {#if editor}
-  <div class="modal-backdrop" role="presentation">
+  <div class="modal-backdrop" {@attach modalFocus} role="presentation">
     <div class="modal-card editor-card" role="dialog" aria-modal="true">
       <header class="modal-head">
         <div class="ed-title">

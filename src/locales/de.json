@@ -1258,7 +1258,7 @@
     "Password for sudo": "Passwort für sudo",
     "Password for {target}": "Passwort für {target}",
     "Password not saved: {vault_warning}": "Passwort nicht gespeichert: {vault_warning}",
-    "Password or private key passphrase": "Passwort oder Passphrase des privaten Schlüssels",
+    "Password or private key passphrase": "Passwort oder Schlüssel-Passphrase",
     "Password Source": "Quelle des Passworts",
     "Password store directory": "Verzeichnis des Passwortspeichers",
     "Passwords": "Passwörter",

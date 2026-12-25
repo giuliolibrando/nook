@@ -1,9 +1,9 @@
 <script lang="ts">
   import { rich, tr, trn } from "../lib/i18n.svelte";
   import { onDestroy, untrack } from "svelte";
-  import { dialogs } from "../lib/dialogs.svelte";
   import { store } from "../lib/stores.svelte";
   import type { ScriptDto, SnippetDto } from "../lib/types";
+  import { confirmDiscard } from "../lib/unsaved";
 
   const DEFAULT_FOLDER = "General";
 
@@ -221,16 +221,6 @@
       ...collapsedScriptFolders,
       [folder]: !collapsedScriptFolders[folder],
     };
-  }
-
-  function confirmDiscard(name: string): Promise<boolean> {
-    return dialogs.confirm({
-      title: tr("Discard unsaved changes?"),
-      message: tr("The changes to \"{name}\" have not been saved.", { name }),
-      confirmLabel: tr("Discard"),
-      cancelLabel: tr("Keep Editing"),
-      danger: true,
-    });
   }
 
   const scriptFields = (): string => JSON.stringify([scriptIdInput, scriptCategoryInput, scriptContentInput]);
@@ -1259,9 +1249,9 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    min-width: 0;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
   }
 
   .tab-switch {

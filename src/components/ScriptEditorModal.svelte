@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
+  import { modalFocus } from "../lib/modalFocus";
 
   const draft = $derived(store.expandedScript);
   let source = $state<HTMLTextAreaElement | null>(null);
@@ -28,7 +29,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if draft}
-  <div class="se-backdrop">
+  <div class="se-backdrop" {@attach modalFocus}>
     <div class="se-modal" role="dialog" aria-modal="true" aria-labelledby="se-title" tabindex="-1">
     <form
       class="se-form"

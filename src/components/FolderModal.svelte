@@ -2,6 +2,7 @@
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { FolderDto } from "../lib/types";
+  import { FormGuard } from "../lib/unsaved";
   import ConnAdvancedSection from "./connection/ConnAdvancedSection.svelte";
   import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
   import ConnLoggingSection from "./connection/ConnLoggingSection.svelte";
@@ -41,6 +42,8 @@
   let probeCount = 0;
   let nameInput = $state<HTMLInputElement | null>(null);
 
+  const guard = new FormGuard(() => [folder, password, pending]);
+
   $effect(() => {
     const form = store.folderForm;
     folder = form && { ...form };
@@ -53,7 +56,10 @@
     testResult = null;
     busy = false;
     probeCount += 1;
-    if (form) requestAnimationFrame(() => nameInput?.focus());
+    guard.stop();
+    if (!form) return;
+    requestAnimationFrame(() => nameInput?.focus());
+    guard.start();
   });
 
   const texts = $derived(TEXTS[folder?.kind ?? "proxmox"]);
@@ -138,7 +144,8 @@
     if (!folder || !store.escapesForm(e)) return;
     e.preventDefault();
     if (iconPickerOpen) iconPickerOpen = false;
-    else close();
+    else if (busy) close();
+    else void guard.leave(folder.name.trim() || texts.label, close);
   }
 </script>
 

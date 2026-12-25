@@ -4,6 +4,8 @@
   import { store } from "../lib/stores.svelte";
   import { getSshAgentInfo } from "../lib/api";
   import type { GroupLoginDto } from "../lib/types";
+  import { modalFocus } from "../lib/modalFocus";
+  import { FormGuard } from "../lib/unsaved";
   import IconPicker from "./connection/IconPicker.svelte";
 
   let name = $state("");
@@ -60,10 +62,12 @@
     return store.groups.filter((g) => !own.has(g.id));
   });
 
+  const guard = new FormGuard(() => [name, icon, parentId, description, login, password]);
   let formId = 0;
 
   $effect(() => {
     formId += 1;
+    guard.stop();
     if (store.groupModalOpen) {
       busy = false;
       const editing = store.editingGroup;
@@ -87,6 +91,7 @@
         .then((info) => (keyFiles = info.available_keys.map((k) => k.path)))
         .catch(() => {});
       requestAnimationFrame(() => inputEl?.focus());
+      guard.start();
     }
   });
 
@@ -120,7 +125,12 @@
     if (!store.groupModalOpen || !store.escapesForm(e)) return;
     e.preventDefault();
     if (iconPickerOpen) iconPickerOpen = false;
-    else store.groupModalOpen = false;
+    else if (busy) store.groupModalOpen = false;
+    else {
+      void guard.leave(name.trim() || (isEdit ? tr("Edit Group") : tr("New Group")), () => {
+        store.groupModalOpen = false;
+      });
+    }
   }
 </script>
 
@@ -128,7 +138,7 @@
 
 {#if store.groupModalOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="backdrop">
+  <div class="backdrop" {@attach modalFocus}>
     <form class="modal" onsubmit={submit}>
       <div class="modal-header">
         <h3>{isEdit ? tr("Edit Group") : tr("New Group")}</h3>

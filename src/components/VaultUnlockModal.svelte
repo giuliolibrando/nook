@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
+  import { modalFocus } from "../lib/modalFocus";
 
   let secret = $state("");
   let showSecret = $state(false);
@@ -51,7 +52,7 @@
 {#if prompt}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="vu-backdrop" onclick={cancel}>
+  <div class="vu-backdrop" {@attach modalFocus} onclick={cancel}>
     <div
       class="vu-modal"
       role="dialog"

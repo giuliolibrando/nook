@@ -3,6 +3,7 @@
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { ExportedDto, ExportFormat } from "../lib/types";
+  import { modalFocus } from "../lib/modalFocus";
 
   const FORMATS: { id: ExportFormat; name: string; text: string }[] = [
     {
@@ -93,7 +94,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if target}
-  <div class="backdrop">
+  <div class="backdrop" {@attach modalFocus}>
     <form class="modal" onsubmit={submit}>
       <header>
         <h3>{report ? tr("Export Result") : tr("Export Connections")}</h3>

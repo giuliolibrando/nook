@@ -2,6 +2,7 @@
   import { copyScreenshot, deleteScreenshot } from "../lib/api";
   import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
+  import { modalFocus } from "../lib/modalFocus";
 
   let busy = $state(false);
 
@@ -33,7 +34,7 @@
 
 {#if store.screenshotPreview}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="backdrop" onclick={(e) => e.target === e.currentTarget && close()}>
+  <div class="backdrop" {@attach modalFocus} onclick={(e) => e.target === e.currentTarget && close()}>
     <div class="dialog" role="dialog" aria-modal="true" aria-label={tr("Screenshot")}>
       <header>
         <h3>{tr("Screenshot")}</h3>

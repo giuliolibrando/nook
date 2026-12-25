@@ -13,6 +13,7 @@
   import { store } from "../lib/stores.svelte";
   import { formatSize } from "../lib/transfer";
   import type { RecordingDto } from "../lib/types";
+  import { modalFocus } from "../lib/modalFocus";
 
   const view = $derived(store.recordingsView);
 
@@ -117,7 +118,7 @@
 
 {#if view}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="backdrop" onclick={(e) => e.target === e.currentTarget && close()}>
+  <div class="backdrop" {@attach modalFocus} onclick={(e) => e.target === e.currentTarget && close()}>
     <div class="dialog" role="dialog" aria-modal="true" aria-label={tr("Recordings")}>
       <header>
         <h3>{tr("Recordings")}</h3>

@@ -5,6 +5,7 @@
   import { sessionShares } from "../lib/sessionShares.svelte";
   import { store } from "../lib/stores.svelte";
   import type { ShareAddress } from "../lib/types";
+  import { modalFocus } from "../lib/modalFocus";
   import ToggleSwitch from "./settings/ToggleSwitch.svelte";
 
   const tab = $derived(sessionShares.dialogTabId ? store.findTab(sessionShares.dialogTabId) : undefined);
@@ -57,7 +58,7 @@
 
 {#if tab}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="backdrop" onclick={(e) => e.target === e.currentTarget && close()}>
+  <div class="backdrop" {@attach modalFocus} onclick={(e) => e.target === e.currentTarget && close()}>
     <div class="dialog" role="dialog" aria-modal="true" aria-label={tr("Share with a Person")}>
       <header>
         <h3>{tr("Share with a Person — {title}", { title: tab.title })}</h3>

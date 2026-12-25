@@ -516,7 +516,7 @@
 />
 
 <div class="shell">
-  <TitleBar />
+  <TitleBar inert={hasOpenModal} />
 
   {#each configProblems as problem (problem)}
     <div class="config-problem" role="alert">

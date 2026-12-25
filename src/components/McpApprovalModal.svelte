@@ -5,6 +5,7 @@
   import { store } from "../lib/stores.svelte";
   import { visibleText } from "../lib/visibleText";
   import type { McpApprovalRequestEvent } from "../lib/types";
+  import { modalFocus } from "../lib/modalFocus";
 
   let queue = $state<McpApprovalRequestEvent[]>([]);
   let busy = $state(false);
@@ -72,14 +73,6 @@
     if (e.key === "Escape") {
       e.preventDefault();
       void decide("deny");
-      return;
-    }
-    if (e.key !== "Tab" || !modalEl) return;
-    const items = Array.from(modalEl.querySelectorAll<HTMLElement>("button"));
-    const edge = e.shiftKey ? items[0] : items[items.length - 1];
-    if (document.activeElement === edge || (e.shiftKey && document.activeElement === modalEl)) {
-      e.preventDefault();
-      items[e.shiftKey ? items.length - 1 : 0]?.focus();
     }
   }
 
@@ -99,7 +92,7 @@
 {#if active}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="mcp-backdrop" onclick={() => void decide("deny")}>
+  <div class="mcp-backdrop" {@attach modalFocus} onclick={() => void decide("deny")}>
     <div
       bind:this={modalEl}
       class="mcp-modal"

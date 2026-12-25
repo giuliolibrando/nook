@@ -73,7 +73,8 @@
     color: var(--text-muted);
   }
 
-  .cm-input.full {
+  /* Stronger than the width that the wizard gives to every field. */
+  .hook-fld .cm-input.full {
     width: 100%;
   }
 </style>

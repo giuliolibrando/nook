@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tr, trBackend } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
+  import { modalFocus } from "../lib/modalFocus";
 
   let chosen = $state<string | null>(null);
   let dialogEl = $state<HTMLDivElement | null>(null);
@@ -49,7 +50,7 @@
 {/snippet}
 
 {#if prompt}
-  <div class="cp-backdrop" role="dialog" aria-modal="true" aria-labelledby="cp-title">
+  <div class="cp-backdrop" {@attach modalFocus} role="dialog" aria-modal="true" aria-labelledby="cp-title">
     <div class="cp-modal" bind:this={dialogEl} tabindex="-1">
       <header>
         <span class="cp-badge">{@render cube()}</span>

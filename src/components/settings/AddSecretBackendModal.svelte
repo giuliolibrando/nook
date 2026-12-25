@@ -2,6 +2,7 @@
   import { tr } from "../../lib/i18n.svelte";
   import { store } from "../../lib/stores.svelte";
   import type { SaveVaultProfileInput, SecretBackendProfileDto } from "../../lib/types";
+  import { modalFocus } from "../../lib/modalFocus";
 
   interface Props {
     profile?: SecretBackendProfileDto | null;
@@ -274,7 +275,7 @@
 />
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="modal-backdrop">
+<div class="modal-backdrop" {@attach modalFocus}>
   <div
     class="wizard-modal"
     role="dialog"

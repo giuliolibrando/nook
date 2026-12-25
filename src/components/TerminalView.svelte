@@ -32,6 +32,7 @@
   import { isProxyTab } from "../lib/protocol";
   import type { TerminalViewState } from "../lib/tabWindows";
   import type { AppTab, ConnectionDetailDto, MonitoringEventDto, PtyDataEvent } from "../lib/types";
+  import { paneModalFocus } from "../lib/modalFocus";
 
   let {
     tab,
@@ -1172,7 +1173,7 @@
   {#if pendingPasteText !== null}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="paste-backdrop" onclick={cancelPendingPaste}>
+    <div class="paste-backdrop" {@attach paneModalFocus} onclick={cancelPendingPaste}>
       <div
         class="paste-modal"
         role="dialog"

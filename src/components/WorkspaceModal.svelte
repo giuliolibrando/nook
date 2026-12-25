@@ -7,6 +7,8 @@
   import { groupPaths } from "../lib/groupPaths";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto, CustomLayoutNode, WorkspaceLayout } from "../lib/types";
+  import { modalFocus } from "../lib/modalFocus";
+  import { FormGuard } from "../lib/unsaved";
 
   interface LayoutDef {
     id: WorkspaceLayout;
@@ -58,7 +60,10 @@
   const open = $derived(store.workspaceModalOpen);
   const editing = $derived(store.editingWorkspace);
 
+  const guard = new FormGuard(() => [name, layout, customLayout, selectedIds]);
+
   $effect(() => {
+    guard.stop();
     if (open) {
       step = 1;
       hostQuery = "";
@@ -78,6 +83,7 @@
         customLayout = createDefaultCustomLayout();
         selectedIds = [];
       }
+      guard.start();
     }
   });
 
@@ -178,7 +184,9 @@
   function handleKeydown(e: KeyboardEvent): void {
     if (!open || !store.escapesForm(e)) return;
     e.preventDefault();
-    store.closeWorkspaceModal();
+    void guard.leave(name.trim() || (editing ? tr("Edit Workspace") : tr("New Workspace")), () =>
+      store.closeWorkspaceModal(),
+    );
   }
 </script>
 
@@ -186,7 +194,7 @@
 
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="wm-backdrop">
+  <div class="wm-backdrop" {@attach modalFocus}>
     <div
       class="wm-modal"
       role="dialog"

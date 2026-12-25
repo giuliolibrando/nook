@@ -2,6 +2,7 @@
   import { tr } from "../lib/i18n.svelte";
   import { listTerminalThemes } from "../lib/api";
   import { store } from "../lib/stores.svelte";
+  import { modalFocus } from "../lib/modalFocus";
   import McpSetup from "./McpSetup.svelte";
 
   const GROUP_COLORS = [
@@ -89,7 +90,7 @@
 {#if modal && tab}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="backdrop" onclick={close}>
+  <div class="backdrop" {@attach modalFocus} onclick={close}>
     <div class="dialog" onclick={(e) => e.stopPropagation()}>
       {#if modal.kind === "rename_tab"}
         <header class="dlg-head">

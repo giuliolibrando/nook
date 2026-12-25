@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
+  import { modalFocus } from "../lib/modalFocus";
 
   interface ProtocolCard {
     id: string;
@@ -232,7 +233,7 @@
 {#if store.newConnectionPickerOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="picker-backdrop" onclick={close}>
+  <div class="picker-backdrop" {@attach modalFocus} onclick={close}>
     <div class="picker-modal" onclick={(e) => e.stopPropagation()}>
       <header class="picker-header">
         <div>
@@ -610,9 +611,8 @@
     color: var(--text-primary);
     line-height: 1.25;
     width: 100%;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+    hyphens: auto;
   }
 
   .card-sub {
@@ -621,9 +621,9 @@
     color: var(--text-muted);
     margin-top: 2px;
     width: 100%;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    hyphens: auto;
   }
 
   .no-match {

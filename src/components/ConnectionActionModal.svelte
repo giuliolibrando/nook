@@ -3,6 +3,7 @@
   import { getSshAgentInfo, readConnectionSessionLogs } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import type { AvailableKeyFileDto, SessionLogsDto } from "../lib/types";
+  import { modalFocus } from "../lib/modalFocus";
 
   const modal = $derived(store.connectionActionModal);
   const conn = $derived(modal?.connection ?? null);
@@ -207,7 +208,7 @@
 {#if modal && conn}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="backdrop" onclick={close}>
+  <div class="backdrop" {@attach modalFocus} onclick={close}>
     <div
       class={["dialog", modal.kind === "session_log" && "wide"]}
       onclick={(e) => e.stopPropagation()}
