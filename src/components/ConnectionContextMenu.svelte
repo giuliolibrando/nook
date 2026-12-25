@@ -858,6 +858,23 @@
       <span class="lbl">{tr("Session Log…")}</span>
     </button>
 
+    <button
+      type="button"
+      class="ctx-item"
+      onmouseenter={() => openSub(null)}
+      onclick={() => {
+        const name = conn.name;
+        close();
+        store.recordingsView = { name };
+      }}
+    >
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+        <circle cx="8" cy="8" r="5.7" />
+        <circle cx="8" cy="8" r="2" fill="currentColor" stroke="none" />
+      </svg>
+      <span class="lbl">{tr("Recordings…")}</span>
+    </button>
+
     <div class="ctx-sep"></div>
 
     <!-- 4. Destructive -->

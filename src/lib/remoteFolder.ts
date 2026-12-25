@@ -35,6 +35,11 @@ export class RemoteFolder {
     this.folder = null;
   }
 
+  /** As the shell shows it. */
+  get shown(): string | null {
+    return this.folder;
+  }
+
   /** As `sftp` takes it, which starts in the home folder and does not know `~`. */
   get sftpPath(): string | null {
     if (this.folder === "~") return ".";

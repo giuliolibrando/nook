@@ -14,6 +14,7 @@
   import SpiceView from "./components/SpiceView.svelte";
   import WebBookmarkView from "./components/WebBookmarkView.svelte";
   import FileTransferPopup from "./components/FileTransferPopup.svelte";
+  import RecordingsModal from "./components/RecordingsModal.svelte";
   import QuickConnectModal from "./components/QuickConnectModal.svelte";
   import NewConnectionPickerModal from "./components/NewConnectionPickerModal.svelte";
   import ContainerPickerModal from "./components/ContainerPickerModal.svelte";
@@ -490,6 +491,7 @@
       Boolean(store.connectionActionModal) ||
       Boolean(store.tabActionModal) ||
       Boolean(store.vaultUnlockPrompt) ||
+      store.recordingsView !== null ||
       Boolean(store.hostKeyPrompt) ||
       Boolean(store.containerPrompt) ||
       store.mcpApprovalOpen ||
@@ -789,6 +791,7 @@
   </div>
 
   <FileTransferPopup />
+  <RecordingsModal />
   <QuickConnectModal />
   <NewConnectionPickerModal />
   <ConnectionModal />

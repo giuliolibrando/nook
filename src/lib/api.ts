@@ -54,6 +54,7 @@ import type {
   SftpTransferProgressDto,
   SftpTransferResultDto,
   SnippetDto,
+  RecordingDto,
   SpawnedSession,
   SshAgentInfoDto,
   SshHostKeyCheckDto,
@@ -311,6 +312,28 @@ export async function spawnQuickConnect(
     cols,
     rows,
   });
+}
+
+export async function startRecording(sessionId: string, name: string): Promise<void> {
+  return invoke<void>("start_recording_cmd", { sessionId, name });
+}
+
+/** Ends a recording and returns its id, if there was one. */
+export async function stopRecording(sessionId: string): Promise<string | null> {
+  return invoke<string | null>("stop_recording_cmd", { sessionId });
+}
+
+export async function listRecordings(): Promise<RecordingDto[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<RecordingDto[]>("list_recordings_cmd");
+}
+
+export async function readRecordingText(id: string): Promise<string> {
+  return invoke<string>("read_recording_cmd", { id });
+}
+
+export async function deleteRecording(id: string): Promise<void> {
+  return invoke<void>("delete_recording_cmd", { id });
 }
 
 export async function writePty(sessionId: string, data: string): Promise<void> {

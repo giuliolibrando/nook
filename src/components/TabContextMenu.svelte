@@ -629,13 +629,37 @@
             onclick={() => {
               const id = tab.id;
               close();
-              store.toggleTabRecording(id);
+              void store.toggleTabRecording(id);
             }}
           >
-            <span class="lbl">{tab.recording ? tr("Stop Recording & Save…") : tr("Record Script…")}</span>
+            <span class="lbl">{tab.recording ? tr("Stop Recording") : tr("Start Recording")}</span>
             {#if tab.recording}
               <span class="rec-tag">REC</span>
             {/if}
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            title={tr("Types a line in bash or zsh, so that recordings also have the exit code of each command")}
+            onclick={() => {
+              const id = tab.id;
+              close();
+              void store.markShellCommands(id);
+            }}
+          >
+            <span class="lbl">{tr("Track Exit Codes")}</span>
+          </button>
+
+          <button
+            type="button"
+            class="ctx-item"
+            onclick={() => {
+              close();
+              store.recordingsView = {};
+            }}
+          >
+            <span class="lbl">{tr("Recordings…")}</span>
           </button>
 
           <button

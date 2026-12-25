@@ -302,6 +302,47 @@ fn strip_script_command_echo(
     (data, timing)
 }
 
+/// Redacts the secrets in terminal output that is kept in `pieces`, also those that two or more
+/// of them share. Returns whether there were any.
+///
+/// A match ends where its line does. The patterns also take a word on the next line, and with it
+/// would go line breaks and the marks of the shell, on which the reading of a recording relies.
+pub fn redact_pieces(pieces: &mut [String]) -> bool {
+    let config = SanitizeConfig::new().with_full_line_sanitization(false);
+    let text = pieces.concat();
+    let ranges: Vec<Range<usize>> = sensitive_value_ranges(&text, &config)
+        .into_iter()
+        .map(|r| {
+            let found = &text[r.clone()];
+            let end = ["\r", "\n", "\x1b]"]
+                .iter()
+                .filter_map(|stop| found.find(stop))
+                .min();
+            r.start..r.start + end.unwrap_or(found.len())
+        })
+        .filter(|r| !r.is_empty())
+        .collect();
+    let mut start = 0;
+    for piece in pieces {
+        let end = start + piece.len();
+        let mut clean = String::new();
+        let mut at = start;
+        for range in ranges.iter().filter(|r| r.start < end && start < r.end) {
+            clean.push_str(&text[at..range.start.max(at)]);
+            if start <= range.start {
+                clean.push_str(&config.replacement);
+            }
+            at = range.end.min(end);
+        }
+        if at != start {
+            clean.push_str(&text[at..end]);
+            *piece = clean;
+        }
+        start = end;
+    }
+    !ranges.is_empty()
+}
+
 // ---------------------------------------------------------------------------
 // Recording path helpers
 // ---------------------------------------------------------------------------
@@ -1359,5 +1400,16 @@ mod sanitize_tests {
             1,
             "overlapping matches merge into a single range"
         );
+    }
+
+    #[test]
+    fn redacts_a_secret_split_between_pieces_and_keeps_the_lines() {
+        let mut pieces =
+            ["a password: hun", "ter", "2 b\r\n", "Password: \r\nnext"].map(String::from);
+        assert!(redact_pieces(&mut pieces));
+        assert_eq!(pieces, ["a [REDACTED]", "", " b\r\n", "[REDACTED]\r\nnext"]);
+        let mut clean = ["ls\r\n".to_string()];
+        assert!(!redact_pieces(&mut clean));
+        assert_eq!(clean, ["ls\r\n"]);
     }
 }

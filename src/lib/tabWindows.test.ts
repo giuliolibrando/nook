@@ -73,12 +73,7 @@ describe("tabs in windows of their own", () => {
     expect(await store.confirmQuit()).toBe(true);
   });
 
-  it("keeps a tab that is being recorded, and one whose window did not open", async () => {
-    store.tabs = [{ ...terminal, recording: true }];
-    await store.moveTabToNewWindow("t-1");
-    expect(windows.openTabWindow).not.toHaveBeenCalled();
-    expect(store.toast?.kind).toBe("error");
-
+  it("keeps a tab whose window did not open", async () => {
     store.tabs = [{ ...terminal }];
     windows.openTabWindow.mockRejectedValue("no display");
     await store.moveTabToNewWindow("t-1");

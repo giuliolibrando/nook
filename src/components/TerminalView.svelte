@@ -52,7 +52,6 @@
   let fitAddon: FitAddon | null = null;
   let resizeObserver: ResizeObserver | null = null;
   let unregisterHandle: (() => void) | null = null;
-  const textDecoder = new TextDecoder();
   const displayDecoder = new TextDecoder();
   const textEncoder = new TextEncoder();
   let unlistenData: (() => void) | null = null;
@@ -592,9 +591,6 @@
         term.write(textEncoder.encode(applyTerminalHighlights(decodedText, compiledHighlights)));
       } else {
         term.write(bytes);
-      }
-      if (tab.recording) {
-        store.appendRecordingChunk(tab.id, textDecoder.decode(bytes, { stream: true }));
       }
     };
 

@@ -1858,6 +1858,13 @@
             </div>
             <ToggleSwitch bind:checked={draft.log_enabled} ariaLabel={tr("Enable Logging")} />
           </div>
+          <div class="cm-row">
+            <div class="cm-meta">
+              <strong>{tr("Record Every Session")}</strong>
+              <span>{tr("Keeps the whole session, to replay it or export its commands and their output. What you type without seeing it, such as passwords, is left out.")}</span>
+            </div>
+            <ToggleSwitch bind:checked={draft.session_recording_enabled} ariaLabel={tr("Record Every Session")} />
+          </div>
         </div>
 
         <div class="cm-card">

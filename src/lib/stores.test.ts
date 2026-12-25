@@ -411,61 +411,25 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(store.splitMode).toBe("none");
   });
 
-  it("offers to save a running recording before its tab closes or the app quits", async () => {
-    const saveText = vi
-      .spyOn(store as unknown as { saveText: () => Promise<boolean> }, "saveText")
-      .mockResolvedValue(false);
-    store.toggleTabRecording("t-a");
-    store.appendRecordingChunk("t-a", "hello\n");
+  it("records in the backend and shows the recording when it ends", async () => {
+    const api = await import("./api");
+    const start = vi.spyOn(api, "startRecording").mockResolvedValue(undefined);
+    const stop = vi.spyOn(api, "stopRecording").mockResolvedValue("a.cast");
+    const isRecording = () => store.tabs.find((t) => t.id === "t-a")?.recording;
+    store.tabs = store.tabs.map((t) => (t.id === "t-a" ? { ...t, sessionId: "s-a", title: "web" } : t));
+    await store.toggleTabRecording("t-a");
+    expect(start).toHaveBeenCalledWith("s-a", "web");
+    expect(isRecording()).toBe(true);
+    await store.toggleTabRecording("t-a");
+    expect(stop).toHaveBeenCalledWith("s-a");
+    expect(isRecording()).toBe(false);
+    expect(store.recordingsView).toEqual({ id: "a.cast" });
+    store.recordingsView = null;
 
-    // Neither saved nor discarded: the tab stays and still records.
-    const closing = store.closeTab("t-a", true);
-    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
-    dialogs.cancel();
-    await closing;
-    expect(store.tabs.find((t) => t.id === "t-a")?.recording).toBe(true);
-
-    store.settings = { ...store.settings, ui_confirm_close_connected_tab: false };
-    const quitting = store.confirmQuit();
-    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
-    dialogs.cancel();
-    expect(await quitting).toBe(false);
-
-    saveText.mockResolvedValue(true);
-    await store.closeTab("t-a", true);
-    expect(saveText).toHaveBeenLastCalledWith(
-      "Save Recording",
-      expect.stringContaining("-recording-"),
-      "hello\n",
-      expect.any(String),
-    );
-    expect(store.tabs.some((t) => t.id === "t-a")).toBe(false);
-    saveText.mockRestore();
-  });
-
-  it("records terminal chunks and exports recording log on stop", () => {
-    const origCreate = URL.createObjectURL;
-    const origRevoke = URL.revokeObjectURL;
-    let capturedBlob: Blob | null = null;
-    URL.createObjectURL = vi.fn((blob: Blob) => {
-      capturedBlob = blob;
-      return "blob:nook-rec";
-    });
-    URL.revokeObjectURL = vi.fn();
-
-    store.toggleTabRecording("t-a");
-    expect(store.tabs.find((t) => t.id === "t-a")?.recording).toBe(true);
-
-    store.appendRecordingChunk("t-a", "hello ");
-    store.appendRecordingChunk("t-a", "nook\n");
-
-    store.toggleTabRecording("t-a");
-    expect(store.tabs.find((t) => t.id === "t-a")?.recording).toBe(false);
-    expect(capturedBlob).not.toBeNull();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:nook-rec");
-
-    URL.createObjectURL = origCreate;
-    URL.revokeObjectURL = origRevoke;
+    start.mockRejectedValue("disk full");
+    await store.toggleTabRecording("t-a");
+    expect(isRecording()).toBe(false);
+    expect(store.toast?.kind).toBe("error");
   });
 
   it("never sends snippets or scripts to a background terminal when Welcome is active, and respects confirm_before_run", async () => {

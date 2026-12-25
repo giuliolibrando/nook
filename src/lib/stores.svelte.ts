@@ -77,6 +77,8 @@ import {
   unlockVaultBackend,
   unlockVaultProfile,
   updateGroup,
+  startRecording,
+  stopRecording,
   writePty,
   translateMenu,
 } from "./api";
@@ -142,6 +144,7 @@ import {
   type TabWindowState,
   type TerminalViewState,
 } from "./tabWindows";
+import { shellIntegration } from "./recording";
 import type { FileTransfer } from "./fileTransfers.svelte";
 import { dialogs } from "./dialogs.svelte";
 import { isDesktopProtocol, isProxyTab } from "./protocol";
@@ -345,7 +348,6 @@ class NookStore {
     string,
     TerminalHandle
   >();
-  private recordingBuffers = new Map<string, string[]>();
   private ephemeralDesktopPasswords = new Map<string, string>();
   private launchCounter = 0;
   /** Sessions being started, by tab. */
@@ -2864,6 +2866,7 @@ class NookStore {
         commandPreview: spawned.command_preview,
         status: spawned.connecting ? "connecting" : "connected",
         startedAt: new Date().toISOString(),
+        recording: spawned.recording ?? false,
         ...(takesTitle ? { title: spawned.title } : {}),
       });
       if (spawned.warning) this.showToast(spawned.warning, "error");
@@ -3819,7 +3822,7 @@ class NookStore {
   markSessionExited(sessionId: string): void {
     const tab = this.tabOfSession(sessionId);
     if (!tab) return;
-    this.patchTab(tab.id, { status: "exited" });
+    this.patchTab(tab.id, { status: "exited", recording: false });
     void this.loadHistory();
   }
 
@@ -3974,9 +3977,7 @@ class NookStore {
           danger: true,
         })
       : Promise.resolve(true);
-    this.quitConfirmation = question
-      .then((quit) => quit && this.settleRecordings(this.tabs))
-      .finally(() => {
+    this.quitConfirmation = question.finally(() => {
         this.quitConfirmation = null;
       });
     return this.quitConfirmation;
@@ -4007,7 +4008,6 @@ class NookStore {
       }
     }
     this.terminalHandles.delete(tab.id);
-    this.recordingBuffers.delete(tab.id);
   }
 
   private async closeWorkspacePane(workspaceTabId: string, paneTab: AppTab): Promise<void> {
@@ -4052,7 +4052,6 @@ class NookStore {
       await this.closeWorkspacePane(workspace.id, tab);
       return;
     }
-    if (!(await this.settleRecordings([tab]))) return;
     await this.endSession(tab);
     for (const pane of tab.workspacePanes ?? []) await this.endSession(pane.tab);
     void this.loadHistory();
@@ -4199,8 +4198,6 @@ class NookStore {
     const all = [tab, ...(tab.workspacePanes ?? []).map((p) => p.tab)];
     const reason = all.some((t) => this.pendingLaunches.has(t.id))
       ? tr("Wait until the session has started")
-      : all.some((t) => t.recording)
-        ? tr("Stop the recording first")
         : all.some((t) => this.sftpTransferTabs.includes(t.id))
           ? tr("Wait for the current operation to finish")
           : this.unsavedFiles([tab]).length > 0
@@ -4303,7 +4300,7 @@ class NookStore {
 
   /** Ends everything in this window, after asking; false when the user keeps it. */
   async endTabWindow(): Promise<boolean> {
-    if (!(await this.confirmClosingTabs(this.tabs, this.fileTransfers.length)) || !(await this.settleRecordings(this.tabs))) return false;
+    if (!(await this.confirmClosingTabs(this.tabs, this.fileTransfers.length))) return false;
     for (const tab of this.sessionTabs()) await this.endSession(tab);
     this.tabs = [];
     return true;
@@ -4326,59 +4323,8 @@ class NookStore {
     return Boolean(open);
   }
 
-  appendRecordingChunk(tabId: string, chunk: string): void {
-    const buf = this.recordingBuffers.get(tabId);
-    if (buf) {
-      buf.push(chunk);
-    }
-  }
-
-  /** Offers to save a recording; false when the user neither saved nor discarded it. */
-  private async settleRecording(tab: AppTab): Promise<boolean> {
-    const chunks = this.recordingBuffers.get(tab.id) ?? [];
-    if (chunks.length > 0) {
-      const safeName = tab.title.replace(/[^a-zA-Z0-9._-]+/g, "_");
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      const saved = await this.saveText(
-        tr("Save Recording"),
-        `${safeName}-recording-${stamp}.log`,
-        chunks.join(""),
-        tr("recording for \"{title}\"", { title: tab.title }),
-      );
-      if (
-        !saved &&
-        !(await dialogs.confirm({
-          title: tr("Discard the recording?"),
-          message: tr("The recording for \"{title}\" was not saved.", { title: tab.title }),
-          confirmLabel: tr("Discard"),
-          cancelLabel: tr("Keep Recording"),
-          danger: true,
-        }))
-      ) {
-        return false;
-      }
-    }
-    this.recordingBuffers.delete(tab.id);
-    this.patchTab(tab.id, { recording: false });
-    return true;
-  }
-
-  private recordingsBeingSettled: Promise<boolean> = Promise.resolve(true);
-
-  /** Offers to save the recordings of tabs that are about to close, one after the other. */
-  private settleRecordings(tabs: AppTab[]): Promise<boolean> {
-    this.recordingsBeingSettled = this.recordingsBeingSettled.then(async () => {
-      for (const { id } of tabs) {
-        const tab = this.findTab(id);
-        if (tab?.recording && !(await this.settleRecording(tab))) return false;
-      }
-      return true;
-    });
-    return this.recordingsBeingSettled;
-  }
-
   /** Saves text where the user chooses; the WebView of macOS ignores plain downloads. */
-  private async saveText(
+  async saveText(
     dialogTitle: string,
     filename: string,
     content: string,
@@ -4639,18 +4585,36 @@ class NookStore {
     );
   }
 
-  toggleTabRecording(tabId: string): void {
-    const target = this.tabs.find((t) => t.id === tabId);
-    if (!target) return;
-    if (target.recording) {
-      this.patchTab(tabId, { recording: false });
-      void this.settleRecording(target).then((settled) => {
-        if (!settled) this.patchTab(tabId, { recording: true });
-      });
-    } else {
-      this.recordingBuffers.set(tabId, []);
-      this.tabs = this.tabs.map((t) => (t.id === tabId ? { ...t, recording: true } : t));
-      this.showToast(tr("Recording session output for \"{title}\"…", { title: target.title }));
+  /** The list of recordings, open at the one with this id or at those with this name. */
+  recordingsView = $state<{ id?: string; name?: string } | null>(null);
+
+  /** Records a terminal from now on, or ends its recording and shows it. */
+  async toggleTabRecording(tabId: string): Promise<void> {
+    const target = this.findTab(tabId);
+    if (!target?.sessionId) return;
+    try {
+      if (target.recording) {
+        const id = await stopRecording(target.sessionId);
+        this.patchTab(tabId, { recording: false });
+        if (id) this.recordingsView = { id };
+      } else {
+        await startRecording(target.sessionId, target.title);
+        this.patchTab(tabId, { recording: true });
+        this.showToast(tr("Recording \"{title}\"…", { title: target.title }));
+      }
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  /** Makes the shell of a terminal tell where each command begins and how it ends. */
+  async markShellCommands(tabId: string): Promise<void> {
+    const target = this.findTab(tabId);
+    if (!target?.sessionId) return;
+    try {
+      await writePty(target.sessionId, shellIntegration());
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
   }
 

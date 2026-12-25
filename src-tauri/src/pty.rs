@@ -20,6 +20,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::auto_reply::{AutoReplies, Reply};
+use crate::recording::RecordingSlot;
 use crate::session_record::SessionRecord;
 
 /// Optional session log destination attached to a spawned PTY session.
@@ -368,6 +369,7 @@ pub(crate) struct SpawnedSession {
     /// The login is not over yet; `pty:ready` follows.
     pub(crate) connecting: bool,
     pub(crate) warning: Option<String>,
+    pub(crate) recording: bool,
 }
 
 /// Initial buffered output and exit status returned atomically by `attach_pty`.
@@ -493,6 +495,8 @@ pub(crate) struct PtyCommand {
     pub(crate) log: Option<PtyLogConfig>,
     pub(crate) record: SessionRecord,
     pub(crate) login: LoginCheck,
+    /// The folder for a recording of the whole session, when it is to be recorded.
+    pub(crate) record_in: Option<PathBuf>,
 }
 
 /// The terminal of a session, or `None` once it was closed.
@@ -627,6 +631,9 @@ struct PtySession {
     stream_state: Arc<Mutex<PtyStreamState>>,
     share: Option<SharedSessionMeta>,
     replies: Option<SharedReplies>,
+    recording: RecordingSlot,
+    /// Columns and rows.
+    size: (u16, u16),
 }
 
 type SharedReplies = Arc<Mutex<AutoReplies>>;
@@ -698,6 +705,7 @@ fn spawn_pty_reader_thread(
     output_buffer: Arc<Mutex<String>>,
     stream_state: Arc<Mutex<PtyStreamState>>,
     replies: Option<(PtyManager, SharedReplies)>,
+    recording: RecordingSlot,
 ) -> Result<(), String> {
     let mut log_writer = log_config.as_ref().and_then(SessionLog::open);
     let log_strip_ansi = log_config.as_ref().is_some_and(|c| c.strip_ansi);
@@ -711,6 +719,7 @@ fn spawn_pty_reader_thread(
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        recording.output(&buf[..n]);
                         let stripped = ansi.strip(&buf[..n]);
                         if let Some(ref mut log) = log_writer {
                             let data = if log_strip_ansi { &stripped } else { &buf[..n] };
@@ -747,6 +756,7 @@ fn spawn_pty_reader_thread(
                 let _ = writeln!(lw, "\n=== Session ended at {stamp} ===");
                 let _ = lw.flush();
             }
+            recording.stop();
             cleanup_secret_files(&thread_cleanup);
             let exit_code = wait_for_exit(&child);
             // Before the login, the last line says why it failed.
@@ -898,6 +908,7 @@ impl PtyManager {
             log: log_config,
             record,
             login,
+            record_in,
         } = command;
         let replies = replies.map(|r| Arc::new(Mutex::new(r)));
         let pty_system = native_pty_system();
@@ -964,6 +975,12 @@ impl PtyManager {
         let stream_state = Arc::new(Mutex::new(PtyStreamState::default()));
         let child_arc = Arc::new(Mutex::new(child));
         let master = Arc::new(Mutex::new(Some(pair.master)));
+        let recording = RecordingSlot::default();
+        let not_recording = record_in.and_then(|dir| {
+            let size = (cols.max(10), rows.max(4));
+            recording.start(&dir, &title, size).err()
+        });
+        let is_recording = recording.is_on();
         if cfg!(windows) {
             close_terminal_with_child(&master, Arc::clone(&child_arc));
         }
@@ -985,6 +1002,8 @@ impl PtyManager {
                     stream_state: Arc::clone(&stream_state),
                     share: None,
                     replies: replies.clone(),
+                    recording: recording.clone(),
+                    size: (cols.max(10), rows.max(4)),
                 },
             );
         }
@@ -1006,6 +1025,7 @@ impl PtyManager {
             output_buffer,
             stream_state,
             replies.map(|replies| (self.clone(), replies)),
+            recording,
         )?;
         if login == LoginCheck::None {
             record.mark_ready();
@@ -1018,7 +1038,8 @@ impl PtyManager {
             title,
             command_preview,
             connecting: login != LoginCheck::None,
-            warning: record.warning(),
+            warning: not_recording.or_else(|| record.warning()),
+            recording: is_recording,
         })
     }
 
@@ -1128,13 +1149,43 @@ impl PtyManager {
 
     /// Sends raw UTF-8 terminal input bytes to the PTY, without waiting for the program to read.
     pub(crate) fn write(&self, session_id: &str, data: &str) -> Result<(), String> {
+        let guard = self
+            .sessions
+            .lock()
+            .map_err(|_| "PTY session lock poisoned".to_string())?;
+        let session = guard
+            .get(session_id)
+            .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
+        // First, so that it comes before the answer of the program.
+        session.recording.input(data);
+        let sent = session.input.send(data);
+        drop(guard);
+        sent
+    }
+
+    /// Records a session from now on into a file in `dir`.
+    pub(crate) fn start_recording(
+        &self,
+        session_id: &str,
+        dir: &Path,
+        name: &str,
+    ) -> Result<(), String> {
+        let (recording, size) = self.recording_of(session_id)?;
+        recording.start(dir, name, size)
+    }
+
+    /// Ends the recording of a session, and returns its name if there was one.
+    pub(crate) fn stop_recording(&self, session_id: &str) -> Result<Option<String>, String> {
+        Ok(self.recording_of(session_id)?.0.stop())
+    }
+
+    fn recording_of(&self, session_id: &str) -> Result<(RecordingSlot, (u16, u16)), String> {
         self.sessions
             .lock()
             .map_err(|_| "PTY session lock poisoned".to_string())?
             .get(session_id)
-            .ok_or_else(|| format!("PTY session not found: {session_id}"))?
-            .input
-            .send(data)
+            .map(|s| (s.recording.clone(), s.size))
+            .ok_or_else(|| format!("PTY session not found: {session_id}"))
     }
 
     /// Updates the PTY window size (rows & columns).
@@ -1143,13 +1194,15 @@ impl PtyManager {
         reason = "mutex guard must remain held while resizing the borrowed PtySession master"
     )]
     pub(crate) fn resize(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
-        let guard = self
+        let mut guard = self
             .sessions
             .lock()
             .map_err(|_| "PTY session lock poisoned".to_string())?;
         let session = guard
-            .get(session_id)
+            .get_mut(session_id)
             .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
+        session.size = (cols.max(4), rows.max(2));
+        session.recording.resize(cols.max(4), rows.max(2));
         let master = session
             .master
             .lock()
@@ -1204,6 +1257,7 @@ impl PtyManager {
             // First, so that the signal does not count as the session's own exit.
             session.record.finish(None, None);
             session.input.stop();
+            session.recording.stop();
             if let Ok(mut child) = session.child.lock() {
                 let _ = child.kill();
             }
@@ -1223,6 +1277,7 @@ impl PtyManager {
         for session in drained {
             session.record.finish(None, None);
             session.input.stop();
+            session.recording.stop();
             if let Ok(mut child) = session.child.lock() {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -1356,6 +1411,7 @@ impl PtyManager {
                     meta.name
                 ));
             }
+            sess.recording.input(text);
             sess.input.send(text)?;
             let result = (id.clone(), meta);
             drop(guard);

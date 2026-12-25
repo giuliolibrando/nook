@@ -53,7 +53,8 @@
 - **Search:** find text in the output of a terminal (`Ctrl+Shift+F`).
 - **Automatic replies:** answer the prompts of a terminal, such as the password for `sudo`.
 - **Snippets and scripts:** reusable commands with variables, and an optional confirmation before they run.
-- **Recording and logs:** record a terminal session, or keep a log for each connection.
+- **Recording:** record a terminal from its tab menu, or every session of a connection. Nook lists the commands with their output, time and folder, and in bash and zsh also their exit code. Save the whole session as `.cast` for asciinema, or its commands as Markdown, JSON Lines or plain text. What you type without seeing it, such as a password, is not recorded.
+- **Logs:** keep a text log of the sessions of a connection.
 - **Languages:** English and Italian, following the system or chosen in **Settings → General & Appearance**.
 - **Keyboard:** a command palette (`Cmd/Ctrl+P`) and shortcuts you can change.
 

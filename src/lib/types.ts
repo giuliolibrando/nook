@@ -693,6 +693,17 @@ export interface SpawnedSession {
   /** The login is not over yet; `pty:ready` follows. */
   connecting?: boolean;
   warning?: string | null;
+  /** The connection has its sessions recorded. */
+  recording?: boolean;
+}
+
+/** A recorded session, in a file of its own. */
+export interface RecordingDto {
+  id: string;
+  title: string;
+  /** In seconds since 1970. */
+  started_at: number;
+  size_bytes: number;
 }
 
 export type ConnectionToolKind =

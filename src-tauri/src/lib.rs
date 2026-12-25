@@ -43,6 +43,7 @@ mod ops;
 mod port_knock;
 mod pty;
 mod rdp_files;
+mod recording;
 mod server_browser;
 mod session_record;
 mod settings_ext;
@@ -173,7 +174,7 @@ pub(crate) fn expand_home(raw: &str) -> std::path::PathBuf {
 }
 
 /// A connection name as it appears in the names of its logs.
-fn log_name(name: &str) -> String {
+pub(crate) fn log_name(name: &str) -> String {
     name.to_lowercase()
         .replace(|c: char| !c.is_ascii_alphanumeric(), "_")
 }
@@ -759,6 +760,7 @@ async fn launch_connection(
 ) -> Result<SpawnedSession, String> {
     let mut record = SessionRecord::default();
     let mut log = None;
+    let mut record_in = None;
     if let Some((conn, groups, _)) = launch.vault_context.clone() {
         let task_env = build_connection_task_env(&conn, &groups);
         for (k, v) in &task_env {
@@ -766,6 +768,9 @@ async fn launch_connection(
         }
         if let Ok(cm) = ConfigManager::new() {
             log = build_session_log_config_for_connection(&cm, Some(&conn), &launch.title);
+            record_in = conn
+                .session_recording_enabled
+                .then(|| recording::recordings_dir(&cm));
         }
         // The task may be what makes the server reachable, such as a VPN.
         let cancelled = Arc::clone(cancelled);
@@ -793,6 +798,7 @@ async fn launch_connection(
         app,
         PtyCommand {
             log,
+            record_in,
             replies,
             title: launch.title,
             program: launch.program,
@@ -891,6 +897,7 @@ async fn spawn_quick_connect(
         &app,
         PtyCommand {
             log: build_session_log_config(&launch.title),
+            record_in: None,
             title: launch.title,
             program: launch.program,
             args: launch.args,
@@ -911,6 +918,45 @@ async fn spawn_quick_connect(
 #[tauri::command]
 fn write_pty(pty: State<'_, PtyManager>, session_id: String, data: String) -> Result<(), String> {
     pty.write(&session_id, &data)
+}
+
+fn recordings_folder() -> Result<std::path::PathBuf, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Ok(recording::recordings_dir(&cm))
+}
+
+/// Records a terminal session from now on.
+#[tauri::command]
+async fn start_recording_cmd(
+    pty: State<'_, PtyManager>,
+    session_id: String,
+    name: String,
+) -> Result<(), String> {
+    pty.start_recording(&session_id, &recordings_folder()?, &name)
+}
+
+/// Ends the recording of a session, and returns its name if there was one.
+#[tauri::command]
+async fn stop_recording_cmd(
+    pty: State<'_, PtyManager>,
+    session_id: String,
+) -> Result<Option<String>, String> {
+    pty.stop_recording(&session_id)
+}
+
+#[tauri::command]
+async fn list_recordings_cmd() -> Result<Vec<recording::RecordingDto>, String> {
+    Ok(recording::list(&recordings_folder()?))
+}
+
+#[tauri::command]
+async fn read_recording_cmd(id: String) -> Result<String, String> {
+    recording::read(&recordings_folder()?, &id)
+}
+
+#[tauri::command]
+async fn delete_recording_cmd(id: String) -> Result<(), String> {
+    recording::delete(&recordings_folder()?, &id)
 }
 
 /// Resizes an active PTY session when xterm.js dimensions change.
@@ -2519,6 +2565,11 @@ pub fn run() {
             spawn_quick_connect,
             write_pty,
             resize_pty,
+            start_recording_cmd,
+            stop_recording_cmd,
+            list_recordings_cmd,
+            read_recording_cmd,
+            delete_recording_cmd,
             attach_pty,
             set_session_share_cmd,
             resolve_mcp_approval_cmd,

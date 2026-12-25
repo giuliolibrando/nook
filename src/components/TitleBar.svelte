@@ -211,7 +211,7 @@
           <span class="tab-badge broadcast" title={tr("Broadcast Input enabled")}>BC</span>
         {/if}
         {#if tab.recording}
-          <span class="tab-badge rec" title={tr("Recording output")}>●</span>
+          <span class="tab-badge rec" title={tr("Recording")}>●</span>
         {/if}
         {#if store.shareModeOf(tab) !== "none"}
           <span
