@@ -1044,7 +1044,9 @@ export type DesktopEvent =
   | { type: "error"; message: string }
   | { type: "disconnected"; reason: string | null }
   | { type: "audio_volume"; left: number; right: number }
-  | { type: "shared_folder_rejected"; name: string };
+  | { type: "shared_folder_rejected"; name: string }
+  /** Files were copied on the remote computer; none when something else was. */
+  | { type: "remote_files"; count: number; bytes: number };
 
 export interface DesktopTabConfig {
   connectionId: string | null;

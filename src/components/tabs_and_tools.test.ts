@@ -25,6 +25,8 @@ vi.mock("@xterm/xterm", () => ({
     writeln(): void {}
     onData(): void {}
     onSelectionChange(): void {}
+    onTitleChange(): void {}
+    parser = { registerOscHandler: () => ({ dispose() {} }) };
     getSelection(): string {
       return "";
     }

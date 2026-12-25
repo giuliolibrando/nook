@@ -21,7 +21,7 @@ pub(crate) fn begin() -> Result<String, String> {
 }
 
 /// Checks that `folder` is one that [`begin`] made.
-fn own_folder(folder: &str) -> Result<PathBuf, String> {
+pub(crate) fn own_folder(folder: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(folder);
     let prefix = format!("nook-sftp-open-{}-", std::process::id());
     let name = path.file_name().and_then(|n| n.to_str());

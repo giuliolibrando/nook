@@ -12,8 +12,8 @@ use rustconn_core::models::{
     ConnectionHistoryEntry, ProtocolConfig, RdpAudioMode, RdpClipboardDirection,
 };
 use rustconn_core::rdp_client::{
-    AudioFormatInfo, ClipboardFormatInfo, RdpClient, RdpClientCommand, RdpClientConfig,
-    RdpClientEvent, RdpCommandSender, SharedFolder,
+    AudioFormatInfo, RdpClient, RdpClientCommand, RdpClientConfig, RdpClientEvent,
+    RdpCommandSender, SharedFolder,
 };
 use rustconn_core::vnc_client::{
     VncClient, VncClientCommand, VncClientConfig, VncClientEvent, VncCommandSender,
@@ -24,6 +24,7 @@ use tauri::ipc::{Channel, Response};
 use uuid::Uuid;
 
 use crate::inventory::resolve_desktop_connection;
+use crate::rdp_files::{RdpFiles, SaveProgress, SavedFiles};
 use crate::session_record::SessionRecord;
 use crate::vault::VaultState;
 
@@ -122,12 +123,18 @@ pub(crate) enum DesktopEvent {
     SharedFolderRejected {
         name: String,
     },
+    /// The files that were copied on the remote computer; none when something else was.
+    RemoteFiles {
+        count: usize,
+        bytes: u64,
+    },
 }
 
 enum DesktopSender {
     Rdp {
         tx: RdpCommandSender,
         view_only: AtomicBool,
+        files: Arc<RdpFiles>,
     },
     Vnc {
         tx: VncCommandSender,
@@ -195,6 +202,10 @@ impl DesktopManager {
         let (title, config, history_entry) = Box::pin(build_rdp_config(vault, input)).await?;
         let target_preview = format!("rdp://{}:{}", config.host, config.port);
 
+        let files = Arc::new(RdpFiles::new(matches!(
+            config.clipboard_direction,
+            RdpClipboardDirection::Both | RdpClipboardDirection::LocalToRemote
+        )));
         let mut client = RdpClient::new(config);
         client
             .connect()
@@ -217,6 +228,7 @@ impl DesktopManager {
                     sender: DesktopSender::Rdp {
                         tx: cmd_tx.clone(),
                         view_only: AtomicBool::new(initial_view_only),
+                        files: Arc::clone(&files),
                     },
                     record: record.clone(),
                 },
@@ -229,7 +241,8 @@ impl DesktopManager {
         std::thread::Builder::new()
             .name(format!("nook-rdp-{}", &session_id[..8]))
             .spawn(move || {
-                pump_rdp_events(client, &cmd_tx, &on_frame, &on_event, &record);
+                pump_rdp_events(client, &cmd_tx, &on_frame, &on_event, &record, &files);
+                files.close();
                 if let Ok(mut guard) = sessions_ref.lock() {
                     guard.remove(&sid_thread);
                 }
@@ -330,7 +343,7 @@ impl DesktopManager {
         buttons: u8,
     ) -> Result<(), String> {
         self.with_session(session_id, |handle| match handle {
-            DesktopSender::Rdp { tx, view_only } => {
+            DesktopSender::Rdp { tx, view_only, .. } => {
                 if !view_only.load(Ordering::Relaxed) {
                     let _ = tx.send(RdpClientCommand::PointerEvent { x, y, buttons });
                 }
@@ -358,7 +371,7 @@ impl DesktopManager {
         vnc_buttons_mask: u8,
     ) -> Result<(), String> {
         self.with_session(session_id, |handle| match handle {
-            DesktopSender::Rdp { tx, view_only } => {
+            DesktopSender::Rdp { tx, view_only, .. } => {
                 if !view_only.load(Ordering::Relaxed) {
                     let cmd = if pressed {
                         RdpClientCommand::MouseButtonPress { x, y, button }
@@ -395,7 +408,7 @@ impl DesktopManager {
         vnc_buttons_mask: u8,
     ) -> Result<(), String> {
         self.with_session(session_id, |handle| match handle {
-            DesktopSender::Rdp { tx, view_only } => {
+            DesktopSender::Rdp { tx, view_only, .. } => {
                 if !view_only.load(Ordering::Relaxed) {
                     let _ = tx.send(RdpClientCommand::WheelEvent {
                         horizontal,
@@ -446,7 +459,7 @@ impl DesktopManager {
         pressed: bool,
     ) -> Result<(), String> {
         self.with_session(session_id, |handle| match handle {
-            DesktopSender::Rdp { tx, view_only } => {
+            DesktopSender::Rdp { tx, view_only, .. } => {
                 if view_only.load(Ordering::Relaxed) {
                     return;
                 }
@@ -546,10 +559,54 @@ impl DesktopManager {
         Ok(())
     }
 
+    fn rdp_files(&self, session_id: &str) -> Result<(RdpCommandSender, Arc<RdpFiles>), String> {
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp {
+                tx,
+                view_only,
+                files,
+            } if !view_only.load(Ordering::Relaxed) => Ok((tx.clone(), Arc::clone(files))),
+            DesktopSender::Rdp { .. } => Err("This session is view only".to_string()),
+            DesktopSender::Vnc { .. } => Err("Only RDP sessions can copy files".to_string()),
+        })?
+        .ok_or_else(|| "Desktop session not active".to_string())?
+    }
+
+    /// Puts the files of a drop on the clipboard of the remote computer.
+    pub(crate) fn offer_files(&self, session_id: &str, folder: String) -> Result<usize, String> {
+        match self.rdp_files(session_id) {
+            Ok((tx, files)) => files.offer(&tx, folder),
+            Err(e) => {
+                let _ = crate::dropped_files::end(&folder);
+                Err(e)
+            }
+        }
+    }
+
+    /// Saves the files that were copied on the remote computer.
+    pub(crate) async fn save_files(
+        &self,
+        session_id: &str,
+        folder: &std::path::Path,
+        report: impl FnMut(SaveProgress) + Send,
+    ) -> Result<SavedFiles, String> {
+        let (tx, files) = self.rdp_files(session_id)?;
+        files.save(&tx, folder, report).await
+    }
+
+    pub(crate) fn cancel_save(&self, session_id: &str) -> Result<(), String> {
+        self.with_session(session_id, |handle| {
+            if let DesktopSender::Rdp { files, .. } = handle {
+                files.cancel();
+            }
+        })?;
+        Ok(())
+    }
+
     /// Types text into the remote desktop as Unicode / keysym keystrokes.
     pub(crate) fn type_text(&self, session_id: &str, text: String) -> Result<(), String> {
         self.with_session(session_id, |handle| match handle {
-            DesktopSender::Rdp { tx, view_only } => {
+            DesktopSender::Rdp { tx, view_only, .. } => {
                 if !view_only.load(Ordering::Relaxed) {
                     let _ = tx.send(RdpClientCommand::AutotypeText {
                         text,
@@ -866,6 +923,7 @@ fn pump_rdp_events(
     on_frame: &Channel<Response>,
     on_event: &Channel<DesktopEvent>,
     record: &SessionRecord,
+    files: &RdpFiles,
 ) {
     let mut last_error: Option<String> = None;
     let mut audio_format: Option<AudioFormatInfo> = None;
@@ -909,20 +967,26 @@ fn pump_rdp_events(
                         break;
                     }
                 }
-                RdpClientEvent::ClipboardFormatsAvailable(formats) => {
-                    // Automatically fetch text formats when the remote clipboard updates.
-                    if formats
-                        .iter()
-                        .any(|f| f.id == ClipboardFormatInfo::UNICODE_TEXT)
-                    {
-                        let _ = cmd_tx.send(RdpClientCommand::RequestClipboardData {
-                            format_id: ClipboardFormatInfo::UNICODE_TEXT,
-                        });
-                    } else if formats.iter().any(|f| f.id == ClipboardFormatInfo::TEXT) {
-                        let _ = cmd_tx.send(RdpClientCommand::RequestClipboardData {
-                            format_id: ClipboardFormatInfo::TEXT,
-                        });
-                    }
+                // The clipboard channel only opens with this first, empty list.
+                RdpClientEvent::ClipboardInitiateCopy(formats) => {
+                    let _ = cmd_tx.send(RdpClientCommand::ClipboardCopy(formats));
+                }
+                // The engine asks for what was copied on the server: its text, then its files.
+                RdpClientEvent::ClipboardPasteRequest(format) => {
+                    let _ = cmd_tx.send(RdpClientCommand::RequestClipboardData {
+                        format_id: format.id,
+                    });
+                }
+                // The user pastes on the server.
+                RdpClientEvent::ClipboardDataReady { format_id, data } => {
+                    let _ = cmd_tx.send(RdpClientCommand::ClipboardData { format_id, data });
+                }
+                RdpClientEvent::ClipboardDataRequest(format) => {
+                    // There is no such thing here, but the server waits for an answer.
+                    let _ = cmd_tx.send(RdpClientCommand::ClipboardData {
+                        format_id: format.id,
+                        data: Vec::new(),
+                    });
                 }
                 RdpClientEvent::ClipboardText(text) => {
                     let _ = on_event.send(DesktopEvent::ClipboardText { text });
@@ -987,30 +1051,47 @@ fn pump_rdp_events(
                 RdpClientEvent::SharedFolderRejected { name } => {
                     let _ = on_event.send(DesktopEvent::SharedFolderRejected { name });
                 }
+                RdpClientEvent::ClipboardFileList(list) => {
+                    let (count, bytes) = files.set_offered(list);
+                    let _ = on_event.send(DesktopEvent::RemoteFiles { count, bytes });
+                }
+                RdpClientEvent::ClipboardFileContents { stream_id, data } => {
+                    files.part_received(stream_id, data);
+                }
+                RdpClientEvent::ClipboardFileError { stream_id } => files.part_refused(stream_id),
+                RdpClientEvent::FileClipboardUnsupported => files.set_unsupported(),
+                RdpClientEvent::FileContentsRequested {
+                    stream_id,
+                    file_index,
+                    is_size_request,
+                    offset,
+                    requested_size,
+                } => {
+                    files.being_read();
+                    let _ = cmd_tx.send(RdpClientCommand::ProvideFileContents {
+                        stream_id,
+                        file_index,
+                        request_size: is_size_request,
+                        offset,
+                        length: requested_size,
+                    });
+                }
                 // Intentionally ignored auxiliary RDP events (explicitly enumerated so new core
                 // variants produce a compile error until reviewed).
                 RdpClientEvent::CursorUpdate { .. }
                 | RdpClientEvent::CursorPosition { .. }
                 | RdpClientEvent::CursorDefault
                 | RdpClientEvent::CursorHidden
-                | RdpClientEvent::ClipboardInitiateCopy(_)
-                | RdpClientEvent::ClipboardDataRequest(_)
-                | RdpClientEvent::ClipboardDataReady { .. }
-                | RdpClientEvent::ClipboardPasteRequest(_)
-                | RdpClientEvent::ClipboardFileList(_)
-                | RdpClientEvent::ClipboardFileContents { .. }
+                | RdpClientEvent::ClipboardFormatsAvailable(_)
                 | RdpClientEvent::ClipboardFileSize { .. }
-                | RdpClientEvent::ClipboardFileError { .. }
                 | RdpClientEvent::AuthRequired
                 | RdpClientEvent::ServerMessage(_)
                 | RdpClientEvent::MicrophoneOpened { .. }
                 | RdpClientEvent::MicrophoneClosed
                 | RdpClientEvent::GraphicsModeActive { .. }
-                | RdpClientEvent::FileClipboardUnsupported
                 | RdpClientEvent::H264Unavailable { .. }
                 | RdpClientEvent::GfxDecodeFailure { .. }
-                | RdpClientEvent::GfxUnsupportedCodec { .. }
-                | RdpClientEvent::FileContentsRequested { .. } => {}
+                | RdpClientEvent::GfxUnsupportedCodec { .. } => {}
             }
         }
     }

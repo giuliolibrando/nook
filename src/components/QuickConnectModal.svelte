@@ -55,7 +55,7 @@
     const effectivePort = Number(port) || currentProto.port;
 
     // Smartly support pasting `user@host:port` into Host field.
-    const atIdx = rawHost.indexOf("@");
+    const atIdx = rawHost.lastIndexOf("@");
     if (atIdx > 0 && !user) {
       user = rawHost.slice(0, atIdx);
       rawHost = rawHost.slice(atIdx + 1);

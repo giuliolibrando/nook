@@ -245,7 +245,7 @@ impl MonitoringManager {
         }
 
         let ssh = background_ssh(vault, &conn, &connections, &groups, &settings, None).await?;
-        let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network);
+        let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network)?;
         let door = Door::on_the_way(&conn, &groups, jump.as_ref()).await;
 
         let interval_secs = conn
@@ -365,7 +365,7 @@ pub(crate) async fn background_ssh(
     let username = resolve_effective_username(conn, groups)
         .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
     refuse_option_as_destination(&conn.host, username.as_deref())?;
-    let jump = build_jump_launch_context(conn, connections, groups, &settings.network);
+    let jump = build_jump_launch_context(conn, connections, groups, &settings.network)?;
     Box::pin(crate::port_knock::knock_on_the_way(
         conn,
         groups,
@@ -675,6 +675,18 @@ mod monitoring_tests {
         Connection::new(host.into(), host.into(), 22, ProtocolConfig::Ssh(ssh))
     }
 
+    #[test]
+    fn a_deleted_jump_host_is_not_left_out() {
+        let bastion = server("bastion", None);
+        let target = server("target", Some(&bastion));
+        let network = AppSettings::default().network;
+        let error =
+            build_jump_launch_context(&target, std::slice::from_ref(&target), &[], &network)
+                .err()
+                .expect("refused");
+        assert!(error.contains("jump host of \"target\""), "{error}");
+    }
+
     #[tokio::test]
     async fn monitoring_goes_through_every_jump_host_with_its_own_key() {
         let first = server("first", None);
@@ -683,7 +695,8 @@ mod monitoring_tests {
         let connections = [first, second, target.clone()];
         let settings = AppSettings::default();
 
-        let jump = build_jump_launch_context(&target, &connections, &[], &settings.network);
+        let jump = build_jump_launch_context(&target, &connections, &[], &settings.network)
+            .expect("jump hosts");
         let hops = crate::resolve_jump_hops(jump.as_ref(), &[], &settings, &VaultState::new())
             .await
             .expect("hops");

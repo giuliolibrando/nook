@@ -55,6 +55,9 @@ fn quick_connect_parsing_and_askpass_flag() {
     assert_eq!(basic.args, vec!["-p", "2222", "admin@192.168.1.50"]);
     assert!(basic.supports_ssh_askpass);
 
+    let domain_user = parse_quick_connect("me@corp.example@mybox:2222").unwrap();
+    assert_eq!(domain_user.args, ["-p", "2222", "me@corp.example@mybox"]);
+
     let default_port = parse_quick_connect("mybox.local").unwrap();
     assert_eq!(default_port.args, vec!["mybox.local"]);
     assert!(default_port.supports_ssh_askpass);

@@ -675,6 +675,112 @@ async fn live_docker_rdp_embedded_client_connects_and_receives_frames() {
     );
 }
 
+/// Runs a command as the user of the X session, and gives what it prints.
+fn in_rdp_session(command: &str) -> String {
+    let script = format!("export DISPLAY=:10; {command}");
+    let output = std::process::Command::new("docker")
+        .args(["exec", "-u", "tester", "nook-lab-files", "bash", "-c"])
+        .arg(script)
+        .output()
+        .expect("docker");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Files dropped on a session can be pasted there, and those copied there can be saved here.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires live Docker container nook-lab-files with xrdp on 127.0.0.1:13389"]
+async fn live_docker_rdp_copies_files_both_ways() {
+    let (events, received) = std::sync::mpsc::channel();
+    let on_event = tauri::ipc::Channel::new(move |body| {
+        if let tauri::ipc::InvokeResponseBody::Json(json) = body {
+            let _ = events.send(json);
+        }
+        Ok(())
+    });
+    let wait_for = |wanted: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while std::time::Instant::now() < deadline {
+            if let Ok(event) = received.recv_timeout(Duration::from_millis(250))
+                && event.contains(wanted)
+            {
+                return event;
+            }
+        }
+        panic!("no {wanted}");
+    };
+    let desktop = crate::desktop::DesktopManager::new();
+    let input = serde_json::from_value(serde_json::json!({
+        "connection_id": null, "protocol": "rdp", "host": "127.0.0.1", "port": 13389,
+        "username": "tester", "password": "rc-test-pass-1", "domain": null,
+        "width": 1024, "height": 768, "ignore_certificate": true, "nla_enabled": false,
+    }))
+    .unwrap();
+    let vault = crate::vault::VaultState::new();
+    let on_frame = tauri::ipc::Channel::new(|_| Ok(()));
+    let started = Box::pin(desktop.start_session(&vault, input, on_frame, on_event))
+        .await
+        .unwrap();
+    let id = started.session_id;
+    wait_for("\"connected\"");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    // Text, both ways, without anything copied here first.
+    in_rdp_session("printf 'from there' | xclip -i -selection clipboard >/dev/null 2>&1");
+    wait_for("from there");
+    desktop.set_clipboard(&id, "from here".to_string()).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let pasted = in_rdp_session("timeout 5 xclip -o -selection clipboard");
+    assert_eq!(pasted, "from here");
+
+    // To the remote computer.
+    let folder = crate::dropped_files::begin().unwrap();
+    let big: Vec<u8> = (0..3_000_000_u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(Path::new(&folder).join("big file.bin"), &big).unwrap();
+    std::fs::write(Path::new(&folder).join("a.txt"), "hello").unwrap();
+    // xrdp leaves folders out, but must not lose count of the files after them.
+    std::fs::create_dir(Path::new(&folder).join("b")).unwrap();
+    std::fs::write(Path::new(&folder).join("z.txt"), "last").unwrap();
+    assert_eq!(desktop.offer_files(&id, folder.clone()).unwrap(), 3);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    // As a file manager does before it pastes.
+    in_rdp_session("xclip -o -selection clipboard -t x-special/gnome-copied-files");
+    let found = in_rdp_session(
+        "sleep 1; cd ~/thinclient_drives/.clipboard && find . -type f -exec wc -c {} +; cat a.txt z.txt",
+    );
+    assert!(
+        found.contains("3000000") && found.contains("hellolast"),
+        "{found}"
+    );
+
+    // From the remote computer.
+    in_rdp_session(
+        "mkdir -p /tmp/out/sub; head -c 2500000 /dev/urandom > /tmp/out/x.bin; echo hi > /tmp/out/sub/y.txt; \
+         printf 'copy\nfile:///tmp/out/x.bin\nfile:///tmp/out/sub/y.txt' \
+         | xclip -i -selection clipboard -t x-special/gnome-copied-files >/dev/null 2>&1",
+    );
+    wait_for("\"count\":2");
+    let target = std::env::temp_dir().join(format!("nook-rdp-live-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&target).unwrap();
+    let saved = desktop.save_files(&id, &target, |_| ()).await.unwrap();
+    let saved = serde_json::to_value(&saved).unwrap();
+    assert_eq!(saved, serde_json::json!({"files": 2, "cancelled": false}));
+    let sum = in_rdp_session("cksum < /tmp/out/x.bin");
+    let ours = std::process::Command::new("cksum")
+        .stdin(std::fs::File::open(target.join("x.bin")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(
+        sum.split_whitespace().collect::<Vec<_>>(),
+        String::from_utf8_lossy(&ours.stdout)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+    );
+    let _ = std::fs::remove_dir_all(target);
+    let _ = desktop.close(&id);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!Path::new(&folder).exists(), "the copy of the drop is gone");
+}
+
 // ===========================================================================
 // Block 3 (Live Docker) — SSH ProxyJump (Bastion -> Internal SSH, SFTP, Monitoring)
 // ===========================================================================

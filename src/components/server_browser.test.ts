@@ -139,8 +139,11 @@ describe("browsing through a server", () => {
     await store.browseThrough(conn);
     expect(mockedApi.spawnConnectionTool).not.toHaveBeenCalled();
     expect(mocked.openServerBrowser).toHaveBeenCalledWith("c-1", "edge", "Cancel", 1085);
+    // The browser depends on this window for its tunnel.
+    expect(store.canMoveTab(proxies()[0])).toBe(false);
     await store.serverBrowserClosed("browse-window-1");
     expect(proxies()).toHaveLength(1);
+    expect(store.canMoveTab(proxies()[0])).toBe(true);
   });
 
   it("closes the window with the tab of the tunnel", async () => {

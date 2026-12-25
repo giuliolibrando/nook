@@ -6,6 +6,7 @@ const PART_SIZE = 4 * 1024 * 1024;
 export interface DroppedFiles {
   /** The files and folders at the top of what was dropped, as entries of a temporary folder. */
   entries: FileEntryDto[];
+  folder: string;
   release(): Promise<void>;
 }
 
@@ -48,7 +49,10 @@ async function childrenOf(folder: FileSystemDirectoryEntry): Promise<FileSystemE
   }
 }
 
-/** Copies what was dropped to a temporary folder, from which it can be uploaded. */
+/**
+ * Copies what was dropped to a temporary folder, from which it can be uploaded. `onProgress` is
+ * called again and again, and stops the copy by throwing.
+ */
 export async function copyDropped(
   dropped: Dropped[],
   onProgress: (name: string) => void,
@@ -69,6 +73,7 @@ export async function copyDropped(
     let sent = 0;
     // An empty file is sent too, to be made.
     do {
+      onProgress(entry.name);
       const part = new Uint8Array(await file.slice(sent, sent + PART_SIZE).arrayBuffer());
       await addDroppedPart(folder, path, part);
       sent += PART_SIZE;
@@ -90,7 +95,7 @@ export async function copyDropped(
         permissions: "",
       });
     }
-    return { entries, release: () => endDrop(folder) };
+    return { entries, folder, release: () => endDrop(folder) };
   } catch (err) {
     await endDrop(folder).catch(() => undefined);
     throw err;

@@ -207,6 +207,14 @@ export async function createGroup(
   return invoke<InventorySnapshot>("create_group_cmd", { input, login, password });
 }
 
+/** Whether the vault for the password of a group, maybe a new one, is locked. */
+export async function checkGroupVault(
+  groupId: string | null,
+  parentId: string | null,
+): Promise<ConnectionSecretInfoDto> {
+  return invoke<ConnectionSecretInfoDto>("check_group_vault_cmd", { groupId, parentId });
+}
+
 export async function getSnippets(): Promise<SnippetDto[]> {
   if (!isTauriRuntime()) return [];
   return invoke<SnippetDto[]>("get_snippets");
@@ -504,6 +512,28 @@ export async function desktopRefresh(sessionId: string): Promise<void> {
 
 export async function desktopClipboardSet(sessionId: string, text: string): Promise<void> {
   return invoke<void>("desktop_clipboard_set", { sessionId, text });
+}
+
+/** Puts dropped files on the clipboard of the remote computer. It takes care of `folder`. */
+export async function desktopOfferFiles(sessionId: string, folder: string): Promise<number> {
+  return invoke<number>("desktop_offer_files", { sessionId, folder });
+}
+
+/** Saves the files that were copied on the remote computer into `folder`. */
+export async function desktopSaveFiles(
+  sessionId: string,
+  folder: string,
+  onProgress: (progress: SftpTransferProgressDto) => void,
+): Promise<{ files: number; cancelled: boolean }> {
+  return invoke<{ files: number; cancelled: boolean }>("desktop_save_files", {
+    sessionId,
+    folder,
+    onProgress: new Channel<SftpTransferProgressDto>(onProgress),
+  });
+}
+
+export async function desktopCancelSave(sessionId: string): Promise<void> {
+  return invoke<void>("desktop_cancel_save", { sessionId });
 }
 
 export async function desktopTypeText(sessionId: string, text: string): Promise<void> {

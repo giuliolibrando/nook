@@ -1134,8 +1134,40 @@ impl VaultState {
 
         let connection = crate::kubernetes::find_target(target_id, &connections, &groups)
             .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+        self.check_secret_of(&connection, &groups, &settings).await
+    }
 
-        let profile_id = resolve_secret_backend(&connection, &groups);
+    /// Checks the vault that a new password of a group goes to: one that is saved, with its
+    /// parent as the form has it, or a new one.
+    pub(crate) async fn check_group_vault(
+        &self,
+        cm: &ConfigManager,
+        group_id: Option<&str>,
+        parent_id: Option<&str>,
+    ) -> Result<ConnectionSecretInfoDto, String> {
+        let parse = |id: Option<&str>| {
+            id.map(Uuid::parse_str)
+                .transpose()
+                .map_err(|e| format!("Invalid group ID: {e}"))
+        };
+        let (group, parent) = (parse(group_id)?, parse(parent_id)?);
+        let (_, mut groups, settings) = load_config(cm)?;
+        if let Some(saved) = groups.iter_mut().find(|g| Some(g.id) == group) {
+            saved.parent_id = parent;
+        }
+        let mut member = Connection::new_ssh(String::new(), String::new(), 22);
+        member.group_id = group.or(parent);
+        member.password_source = PasswordSource::Inherit;
+        self.check_secret_of(&member, &groups, &settings).await
+    }
+
+    async fn check_secret_of(
+        &self,
+        connection: &Connection,
+        groups: &[ConnectionGroup],
+        settings: &AppSettings,
+    ) -> Result<ConnectionSecretInfoDto, String> {
+        let profile_id = resolve_secret_backend(connection, groups);
         let profile_name = profile_id.and_then(|id| {
             settings
                 .secrets
@@ -1144,7 +1176,7 @@ impl VaultState {
                 .find(|p| p.id == id)
                 .map(|p| p.name.as_str())
         });
-        let (mut effective, _) = self.effective_for_connection(&connection, &groups, &settings);
+        let (mut effective, _) = self.effective_for_connection(connection, groups, settings);
         self.hydrate_from_keyring(&mut effective, profile_id).await;
         let backend_id = backend_type_to_id(effective.preferred_backend).to_string();
         let backend_label = profile_name.map_or_else(
@@ -1176,7 +1208,7 @@ impl VaultState {
         }
 
         let resolved = self
-            .resolve_for_connection(&connection, &groups, &settings)
+            .resolve_for_connection(connection, groups, settings)
             .await
             .ok()
             .flatten();

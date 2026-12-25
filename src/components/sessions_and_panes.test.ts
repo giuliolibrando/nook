@@ -40,6 +40,8 @@ vi.mock("@xterm/xterm", () => ({
     attachCustomKeyEventHandler() {}
     onData() {}
     onSelectionChange() {}
+    onTitleChange() {}
+    parser = { registerOscHandler: () => ({ dispose() {} }) };
     write(data: unknown) {
       written.push(data);
     }

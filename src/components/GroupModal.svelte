@@ -60,8 +60,12 @@
     return store.groups.filter((g) => !own.has(g.id));
   });
 
+  let formId = 0;
+
   $effect(() => {
+    formId += 1;
     if (store.groupModalOpen) {
+      busy = false;
       const editing = store.editingGroup;
       if (editing) {
         name = editing.name;
@@ -99,9 +103,17 @@
     };
     const typed = login.has_password && password ? password : null;
     const savedLogin = $state.snapshot(login);
-    if (editing) await store.updateGroupById(editing.id, input, savedLogin, typed);
-    else await store.addGroup(input, savedLogin, typed);
+    const mine = formId;
+    const saved = editing
+      ? await store.updateGroupById(editing.id, input, savedLogin, typed)
+      : await store.addGroup(input, savedLogin, typed);
+    // Another form may be open by now, with what was typed in it.
+    if (mine !== formId) return;
     busy = false;
+    if (saved) {
+      store.groupModalOpen = false;
+      store.editingGroup = null;
+    }
   }
 
   function handleKeydown(e: KeyboardEvent): void {

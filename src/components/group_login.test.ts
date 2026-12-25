@@ -100,3 +100,20 @@ it("logs in by key when the group has one and no password", async () => {
   const methods = [...container.querySelectorAll("select")].filter((s) => s.querySelector('[value="public_key"]'));
   expect(methods.map((s) => s.value)).toEqual(["public_key"]);
 });
+
+it("unlocks the vault before it saves the password of a group", async () => {
+  const update = vi.spyOn(api, "updateGroup").mockResolvedValue(INVENTORY);
+  vi.spyOn(api, "checkGroupVault").mockResolvedValue({ needs_unlock: true, backend_label: "Vault" } as never);
+  const save = () => store.updateGroupById("g", { name: "Prod", parent_id: null } as never, GROUP.login!, "pw");
+  const refused = save();
+  await waitFor(() => expect(store.vaultUnlockPrompt?.connectionName).toBe("Prod"));
+  store.resolveVaultUnlockPrompt(false);
+  expect(await refused).toBe(false);
+  expect(update).not.toHaveBeenCalled();
+
+  const saved = save();
+  await waitFor(() => expect(store.vaultUnlockPrompt).not.toBeNull());
+  store.resolveVaultUnlockPrompt(true);
+  expect(await saved).toBe(true);
+  expect(update).toHaveBeenCalledTimes(1);
+});

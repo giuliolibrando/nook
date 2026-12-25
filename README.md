@@ -36,7 +36,7 @@
 - **Group logins:** give a group a username, password, key and jump host, and its connections use them.
 - **Port forwarding:** local, remote and SOCKS forwards, saved with the connection.
 - **Browse through a server (on macOS it needs version 14 or later):** a browser window whose pages go through an SSH server, for sites that only the server can reach, including the ones on its own `localhost`.
-- **RDP:** the sound of the remote computer, folders of yours as drives in the session, picture quality, one-way clipboard, and the admin session.
+- **RDP:** the sound of the remote computer, folders of yours as drives in the session, picture quality, one-way clipboard, and the admin session. Drop files on the session and paste them on the remote computer, or save here the ones you copy there.
 - **SPICE:** the desktop of a virtual machine, with TLS, a proxy, a shared folder and USB devices. It opens in `remote-viewer`, from the virt-viewer package, which you install yourself.
 - **Port knocking:** for a server that opens its SSH port only after a sequence of TCP or UDP knocks.
 - **Wake-on-LAN:** turn on the computer of a connection from its menu.
@@ -47,7 +47,7 @@
 ### Sessions
 
 - **Workspaces:** open several sessions together in a saved layout, with split panes and input broadcast to all of them.
-- **SFTP browser:** two panes, multi-select, transfers with progress and a Cancel button, and uploads of what you drop from the Finder or another file manager.
+- **SFTP browser:** two panes, multi-select, transfers with progress and a Cancel button, and uploads of what you drop from the Finder or another file manager. Files dropped on an SSH terminal go to the folder the shell is in.
 - **Separate windows:** move a tab to a window of its own and back; a terminal stays connected.
 - **Monitoring:** CPU, memory, load and network of the host under its terminal, and a mark on background tabs with new output.
 - **Search:** find text in the output of a terminal (`Ctrl+Shift+F`).

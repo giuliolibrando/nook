@@ -27,6 +27,14 @@
     }
   }
 
+  let flashing = $state(false);
+  $effect(() => {
+    if (store.activitiesFlash === 0) return;
+    flashing = true;
+    const timer = setTimeout(() => (flashing = false), 2400);
+    return () => clearTimeout(timer);
+  });
+
   function handleRailClick(section: RailSection): void {
     if (
       section === "connections" ||
@@ -138,6 +146,7 @@
       class={[
         "rail-item",
         !store.settingsOpen && store.activeRail === "activities" && store.sidebarOpen && "active",
+        flashing && "flashing",
       ]}
       onclick={() => handleRailClick("activities")}
       title={tr("Activities & History")}
@@ -228,5 +237,16 @@
   .rail-item.active {
     background: var(--bg-elevated);
     color: var(--text-primary);
+  }
+
+  .rail-item.flashing {
+    animation: rail-flash 0.6s ease-in-out 4;
+  }
+
+  @keyframes rail-flash {
+    50% {
+      color: #fff;
+      background: var(--accent-blue);
+    }
   }
 </style>

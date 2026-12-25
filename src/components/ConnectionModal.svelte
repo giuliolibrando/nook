@@ -684,7 +684,10 @@
     const isCurrent = thisForm();
     const saved = await store.persistCluster(input, password || null);
     if (!isCurrent()) return;
-    if (saved) clusterPassword = "";
+    if (saved) {
+      clusterPassword = "";
+      close();
+    }
     // It was saved without its password: saving again must not make another one.
     else if (cluster && input.id) cluster.id = input.id;
     busy = false;
@@ -969,15 +972,18 @@
     ) {
       void store.loadVaultStatus();
     }
+    // Another form may be open by now, with what was typed in it.
+    if (!isCurrent()) return;
     if (ok) {
       vaultPassword = "";
       vaultPasswordDirty = false;
       showVaultPassword = false;
-    } else if (payload.id && !draft.id && isCurrent()) {
+      close();
+    } else if (payload.id && !draft.id) {
       // It is saved without its password: trying again must not add it a second time.
       draft.id = payload.id;
     }
-    if (isCurrent()) busy = false;
+    busy = false;
   }
 
   function close(): void {

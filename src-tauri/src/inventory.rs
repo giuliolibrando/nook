@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use chrono::Utc;
 use rustconn_core::config::{AppSettings, ConfigManager};
+use rustconn_core::connection::jump_chain::{DanglingReason, find_dangling_bastions};
 use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
 use rustconn_core::connection::{JumpChain, resolve_jump_chain, resolve_proxy_jump_value};
 use rustconn_core::models::{
@@ -1334,14 +1335,14 @@ pub(crate) fn resolve_connection_launch_internal(
     );
 
     match connection.protocol {
-        ProtocolType::Sftp if !as_ssh => Ok(build_sftp_launch(
+        ProtocolType::Sftp if !as_ssh => build_sftp_launch(
             connection,
             &connections,
             &groups,
             &settings,
             effective_user,
             history_entry,
-        )),
+        ),
         ProtocolType::Ssh | ProtocolType::Sftp => {
             let mut launch = build_ssh_launch(
                 connection,
@@ -1522,7 +1523,7 @@ fn build_sftp_launch(
     settings: &AppSettings,
     effective_user: Option<String>,
     history_entry: ConnectionHistoryEntry,
-) -> LaunchCommand {
+) -> Result<LaunchCommand, String> {
     let mut args = Vec::new();
     if connection.port != 22 {
         args.push("-P".to_string());
@@ -1530,7 +1531,7 @@ fn build_sftp_launch(
     }
     args.extend(ssh_login_args(connection, groups));
     let jump_context =
-        build_jump_launch_context(connection, connections, groups, &settings.network);
+        build_jump_launch_context(connection, connections, groups, &settings.network)?;
     if jump_context.is_some()
         && let Some(jump) =
             resolve_proxy_jump_value(connection, connections, groups, &settings.network)
@@ -1544,7 +1545,7 @@ fn build_sftp_launch(
         None => host,
     };
     args.push(dest);
-    LaunchCommand {
+    Ok(LaunchCommand {
         title: format!("SFTP: {}", connection.name),
         program: "sftp".to_string(),
         args,
@@ -1553,7 +1554,7 @@ fn build_sftp_launch(
         supports_ssh_askpass: true,
         vault_context: Some((connection.clone(), groups.to_vec(), settings.clone())),
         jump_context,
-    }
+    })
 }
 
 fn build_cli_protocol_launch(
@@ -1672,18 +1673,34 @@ fn split_command_tokens(
 
 /// The jump hosts on the way to a connection. One with a `ProxyCommand` of its own has none, even
 /// if its group or the settings name some: that command is its route.
+///
+/// Fails when one of them was deleted: without it the connection would go straight to its host,
+/// which on this network may be another computer.
 pub(crate) fn build_jump_launch_context(
     connection: &Connection,
     connections: &[Connection],
     groups: &[ConnectionGroup],
     network: &rustconn_core::config::NetworkSettings,
-) -> Option<JumpLaunchContext> {
+) -> Result<Option<JumpLaunchContext>, String> {
     if effective_ssh_config(connection, groups).is_some_and(|c| c.proxy_command.is_some()) {
-        return None;
+        return Ok(None);
+    }
+    if let Some(gone) = find_dangling_bastions(connection, connections, groups, network)
+        .iter()
+        .find(|gone| gone.reason == DanglingReason::Missing)
+    {
+        let name = connections
+            .iter()
+            .find(|c| c.id == gone.source_id)
+            .map_or(&connection.name, |c| &c.name);
+        return Err(format!(
+            "The jump host of \"{name}\" no longer exists. Choose another one in the connection, in \
+             its group or in Settings"
+        ));
     }
     let chain = resolve_jump_chain(connection, connections, groups, network);
     if chain.is_empty() {
-        return None;
+        return Ok(None);
     }
     let hop_connections: Vec<Option<Connection>> = chain
         .hop_ids
@@ -1698,11 +1715,11 @@ pub(crate) fn build_jump_launch_context(
                 .and_then(|c| resolve_ssh_key_path(c, groups))
         })
         .collect();
-    Some(JumpLaunchContext {
+    Ok(Some(JumpLaunchContext {
         chain,
         hop_connections,
         hop_identity_files,
-    })
+    }))
 }
 
 fn build_ssh_launch(
@@ -1791,7 +1808,7 @@ fn build_ssh_launch(
     }
 
     let jump_context =
-        build_jump_launch_context(connection, connections, groups, &settings.network);
+        build_jump_launch_context(connection, connections, groups, &settings.network)?;
     Ok(LaunchCommand {
         title: connection.name.clone(),
         program: program.clone(),
@@ -1834,7 +1851,8 @@ pub(crate) fn parse_quick_connect(target: &str) -> Result<LaunchCommand, String>
         ("ssh", trimmed)
     };
 
-    let (user, host_port) = match body.split_once('@') {
+    // At the last `@`, like `ssh`: a user may be `name@domain`.
+    let (user, host_port) = match body.rsplit_once('@') {
         Some((u, rest)) if !u.is_empty() && !rest.is_empty() => (Some(u.to_string()), rest),
         _ => (None, body),
     };

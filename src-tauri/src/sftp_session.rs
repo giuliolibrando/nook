@@ -620,7 +620,7 @@ async fn login(
     option("ServerAliveCountMax=2".to_string());
     option("StrictHostKeyChecking=yes".to_string());
 
-    let jump = build_jump_launch_context(conn, &connections, &groups, &settings.network);
+    let jump = build_jump_launch_context(conn, &connections, &groups, &settings.network)?;
     let JumpHops { hops, passwords } =
         crate::resolve_jump_hops(jump.as_ref(), &groups, &settings, vault).await?;
     if !hops.is_empty() {

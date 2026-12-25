@@ -97,7 +97,50 @@ it("unlocks the vault to save a password, and otherwise keeps the form", async (
   store.resolveVaultUnlockPrompt(true);
   expect(await saved).toBe(true);
   expect(api.storeConnectionSecret).toHaveBeenCalledTimes(1);
-  expect(store.connectionModalOpen).toBe(false);
+});
+
+it("asks to unlock one vault at a time, and asks again only if it is still locked", async () => {
+  const input = (name: string) => ({ ...api.createEmptyConnectionDetail(), name, host: name });
+  mocked.saveConnectionDetail.mockImplementation(async (detail) => ({
+    connection_id: detail.name,
+    inventory: { config_dir: "", platform: "macos", groups: [], connections: [], warnings: [] },
+  }) as never);
+  mocked.checkConnectionSecret.mockResolvedValue(secretOf("Vault", true));
+  mocked.storeConnectionSecret.mockReset().mockResolvedValue("Vault");
+  const first = store.persistConnectionDetail(input("one"), "pw");
+  await vi.waitFor(() => expect(store.vaultUnlockPrompt?.connectionName).toBe("one"));
+  const second = store.persistConnectionDetail(input("two"), "pw");
+  await settle();
+  expect(store.vaultUnlockPrompt?.connectionName).toBe("one");
+  mocked.checkConnectionSecret.mockResolvedValue(secretOf("Vault", false));
+  store.resolveVaultUnlockPrompt(true);
+  expect(await Promise.all([first, second])).toEqual([true, true]);
+  expect(store.vaultUnlockPrompt).toBeNull();
+});
+
+it("does not close the next form when a slow save ends", async () => {
+  let finish = (): void => undefined;
+  const save = vi.spyOn(store, "persistConnectionDetail").mockImplementation(
+    () => new Promise((resolve) => (finish = () => resolve(true))),
+  );
+  render(ConnectionModal);
+  store.openConnectionFormWithProtocol("ssh", 22);
+  await settle();
+  await fireEvent.input(screen.getByLabelText("Connection name"), { target: { value: "slow" } });
+  for (const field of document.querySelectorAll(".cm-input.lg")) {
+    await fireEvent.input(field, { target: { value: "slow" } });
+  }
+  await fireEvent.submit(document.querySelector("form")!);
+  await vi.waitFor(() => expect(save).toHaveBeenCalled());
+  store.closeConnectionForm();
+  await settle();
+  store.openConnectionFormWithProtocol("ssh", 22);
+  await settle();
+  finish();
+  await settle();
+  expect(store.connectionModalOpen).toBe(true);
+  store.closeConnectionForm();
+  save.mockRestore();
 });
 
 it("does not test what has no server", async () => {

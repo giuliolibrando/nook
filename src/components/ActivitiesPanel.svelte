@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatLocale, rich, tr, trBackend } from "../lib/i18n.svelte";
+  import { cancelFileTransfer, type FileTransfer } from "../lib/fileTransfers.svelte";
   import { isDesktopProtocol, isProxyTab as isTunnelTab, protocolLabel } from "../lib/protocol";
   import { quickTarget } from "../lib/quickTarget";
   import { store } from "../lib/stores.svelte";
@@ -41,7 +42,14 @@
   );
 
   const activeBgTasks = $derived.by(() => {
-    const items: { id: string; title: string; subtitle: string; progress: number | null }[] = [
+    const items: { id: string; title: string; subtitle: string; progress: number | null; copy?: FileTransfer }[] = [
+      ...store.fileTransfers.map((copy) => ({
+        id: copy.id,
+        title: copy.title,
+        subtitle: `${copy.status} · ${copy.destination}`,
+        progress: copy.percent,
+        copy,
+      })),
       ...store.backgroundTasks,
     ];
     for (const [gid, busy] of Object.entries(store.refreshingGroups)) {
@@ -289,10 +297,28 @@
                     <path d="M5.5 3.5v9M3.5 5.5l2-2 2 2M10.5 12.5v-9M8.5 10.5l2 2 2-2" />
                   </svg>
                   <span class="row-name">{task.title}</span>
+                  {#if task.copy}
+                    <button
+                      class="act-ico danger task-cancel"
+                      title={tr("Cancel Copy")}
+                      aria-label={tr("Cancel Copy")}
+                      disabled={task.copy.cancelling}
+                      onclick={() => task.copy && cancelFileTransfer(task.copy)}
+                    >
+                      ×
+                    </button>
+                  {/if}
                 </div>
-                <div class="task-bar-row">
-                  <span class="row-sub">{task.subtitle}</span>
-                  <div class="prog-track">
+                <div class={["task-bar-row", task.copy && "stacked"]}>
+                  <span class="row-sub" title={task.subtitle}>{task.subtitle}</span>
+                  <div
+                    class="prog-track"
+                    role="progressbar"
+                    aria-label={task.title}
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow={task.progress}
+                  >
                     <div
                       class={["prog-fill", task.progress === null && "indeterminate"]}
                       style={task.progress !== null ? `width: ${Math.min(100, Math.max(4, task.progress))}%` : undefined}
@@ -633,6 +659,20 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+  }
+
+  .task-bar-row.stacked {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .stacked .prog-track {
+    width: 100%;
+  }
+
+  .task-cancel {
+    margin-left: auto;
+    flex-shrink: 0;
   }
 
   .prog-track {

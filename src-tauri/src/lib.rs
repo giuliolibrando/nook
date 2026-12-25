@@ -42,6 +42,7 @@ mod mcp;
 mod ops;
 mod port_knock;
 mod pty;
+mod rdp_files;
 mod server_browser;
 mod session_record;
 mod settings_ext;
@@ -1087,6 +1088,40 @@ fn desktop_clipboard_set(
     desktop.set_clipboard(&session_id, text)
 }
 
+/// Puts dropped files on the clipboard of the remote computer. `folder` is of `begin_drop_cmd`.
+#[tauri::command]
+async fn desktop_offer_files(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    folder: String,
+) -> Result<usize, String> {
+    desktop.offer_files(&session_id, folder)
+}
+
+/// Saves the files that were copied on the remote computer into `folder`.
+#[tauri::command]
+async fn desktop_save_files(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    folder: String,
+    on_progress: Channel<rdp_files::SaveProgress>,
+) -> Result<rdp_files::SavedFiles, String> {
+    let report = |progress| {
+        let _ = on_progress.send(progress);
+    };
+    desktop
+        .save_files(&session_id, std::path::Path::new(&folder), report)
+        .await
+}
+
+#[tauri::command]
+fn desktop_cancel_save(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+) -> Result<(), String> {
+    desktop.cancel_save(&session_id)
+}
+
 /// Types text into the remote desktop as synthetic keystrokes.
 #[tauri::command]
 fn desktop_type_text(
@@ -1200,6 +1235,17 @@ async fn check_connection_secret_cmd(
     connection_id: String,
 ) -> Result<ConnectionSecretInfoDto, String> {
     vault.check_connection_secret(&connection_id).await
+}
+
+/// Whether the vault that a new password of a group goes to is locked.
+#[tauri::command]
+async fn check_group_vault_cmd(
+    vault: State<'_, VaultState>,
+    group_id: Option<String>,
+    parent_id: Option<String>,
+) -> Result<ConnectionSecretInfoDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    Box::pin(vault.check_group_vault(&cm, group_id.as_deref(), parent_id.as_deref())).await
 }
 
 /// Reveals a saved connection's password from the configured vault on explicit user request,
@@ -2488,6 +2534,9 @@ pub fn run() {
             desktop_resize,
             desktop_refresh,
             desktop_clipboard_set,
+            desktop_offer_files,
+            desktop_save_files,
+            desktop_cancel_save,
             desktop_type_text,
             desktop_set_view_only,
             close_desktop_session,
@@ -2500,6 +2549,7 @@ pub fn run() {
             unlock_vault_profile_cmd,
             lock_vault_profile_cmd,
             check_connection_secret_cmd,
+            check_group_vault_cmd,
             reveal_connection_secret_cmd,
             copy_text_cmd,
             read_text_cmd,

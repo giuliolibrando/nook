@@ -7,6 +7,7 @@ import {
   checkConnectionOnline,
   wakeConnection,
   checkConnectionSecret,
+  checkGroupVault,
   checkConnectionHostKeys,
   checkQuickConnectHostKey,
   clearHistory,
@@ -87,6 +88,7 @@ import type {
   AppTab,
   ConnectionDetailDto,
   ConnectionDto,
+  ConnectionSecretInfoDto,
   ExpandedScript,
   LibraryDraft,
   ConnectionToolKind,
@@ -140,6 +142,7 @@ import {
   type TabWindowState,
   type TerminalViewState,
 } from "./tabWindows";
+import type { FileTransfer } from "./fileTransfers.svelte";
 import { dialogs } from "./dialogs.svelte";
 import { isDesktopProtocol, isProxyTab } from "./protocol";
 import {
@@ -705,7 +708,6 @@ class NookStore {
       if (!saved) return false;
       this.clusterReads.delete(saved.group_id);
       this.applyInventory(saved.inventory);
-      this.closeConnectionForm();
       this.showEdited(!isNew ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), saved);
       if (this.expandedGroups[saved.group_id]) {
         void this.refreshDynamicFolderById(saved.group_id);
@@ -1274,9 +1276,6 @@ class NookStore {
       } else {
         this.showEdited(input.id ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), res);
       }
-
-      this.connectionModalOpen = false;
-      this.editingConnection = null;
       return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
@@ -1434,11 +1433,19 @@ class NookStore {
     );
   }
 
+  /** Offers to unlock the vault that a new password of a group goes to. */
+  private async prepareGroupPassword(id: string | null, input: GroupInput, password: string | null): Promise<boolean> {
+    if (!password) return true;
+    const action = tr("save the password of \"{name}\"", { name: input.name });
+    const check = () => checkGroupVault(id, input.parent_id);
+    return this.unlockVaultFor(input.name, action, check);
+  }
+
   async addGroup(input: GroupInput, login: GroupLoginDto, password: string | null): Promise<boolean> {
     try {
+      if (!(await this.prepareGroupPassword(null, input, password))) return false;
       const snap = await createGroup(input, login, password);
       this.applyInventory(snap);
-      this.groupModalOpen = false;
       this.showToast(tr("Group \"{name}\" created", { name: input.name }));
       return true;
     } catch (err) {
@@ -1827,7 +1834,6 @@ class NookStore {
       const saved = await this.saveWithPassword(input, () => saveFolder(input, password));
       if (!saved) return false;
       this.applyInventory(saved.inventory);
-      this.folderForm = null;
       this.showEdited(!isNew ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), saved);
       if (this.expandedGroups[saved.group_id]) {
         void this.refreshDynamicFolderById(saved.group_id);
@@ -1860,13 +1866,12 @@ class NookStore {
     password: string | null,
   ): Promise<boolean> {
     try {
+      if (!(await this.prepareGroupPassword(groupId, input, password))) return false;
       const snap = await this.editWithPasswords((...force) =>
         updateGroup(groupId, input, login, password, ...force),
       );
       if (!snap) return false;
       this.applyInventory(snap);
-      this.groupModalOpen = false;
-      this.editingGroup = null;
       this.showEdited(tr("Group \"{name}\" updated", { name: input.name }), snap);
       return true;
     } catch (err) {
@@ -2117,32 +2122,51 @@ class NookStore {
     if (conn.password_source === "none" || conn.password_source === "prompt") {
       return true;
     }
-    let info;
-    try {
-      info = await checkConnectionSecret(conn.id);
-    } catch {
-      return true;
+    return this.unlockVaultFor(conn.name, actionLabel, () => checkConnectionSecret(conn.id));
+  }
+
+  /** The answer to the question on screen. */
+  private vaultAnswer: Promise<boolean> = Promise.resolve(false);
+
+  private askToUnlock(question: Omit<NonNullable<NookStore["vaultUnlockPrompt"]>, "resolve">): Promise<boolean> {
+    this.vaultAnswer = new Promise((resolve) => {
+      this.vaultUnlockPrompt = { ...question, resolve };
+    });
+    return this.vaultAnswer;
+  }
+
+  /** Asks to unlock the vault that `check` finds locked. Returns false when the user does not. */
+  private async unlockVaultFor(
+    name: string,
+    actionLabel: string,
+    check: () => Promise<ConnectionSecretInfoDto>,
+  ): Promise<boolean> {
+    let info: ConnectionSecretInfoDto;
+    for (;;) {
+      try {
+        info = await check();
+      } catch {
+        return true;
+      }
+      if (!info?.needs_unlock) return true;
+      if (!this.vaultUnlockPrompt) break;
+      // One question at a time. Its answer may unlock this vault too.
+      await this.vaultAnswer;
     }
-    if (!info?.needs_unlock) {
-      return true;
-    }
-    return new Promise<boolean>((resolve) => {
-      this.vaultUnlockPrompt = {
-        connectionName: conn.name,
-        actionLabel,
-        backendLabel: info.backend_label,
-        accountHint: info.account_hint ?? null,
-        backendId: info.backend_id,
-        profileId: info.profile_id ?? null,
-        keyringLabel:
-          info.keyring_label ??
-          (/Mac/i.test(navigator.platform)
-            ? "macOS Keychain"
-            : /Win/i.test(navigator.platform)
-              ? tr("Windows Encrypted Storage")
-              : tr("System Keyring")),
-        resolve,
-      };
+    return this.askToUnlock({
+      connectionName: name,
+      actionLabel,
+      backendLabel: info.backend_label,
+      accountHint: info.account_hint ?? null,
+      backendId: info.backend_id,
+      profileId: info.profile_id ?? null,
+      keyringLabel:
+        info.keyring_label ??
+        (/Mac/i.test(navigator.platform)
+          ? "macOS Keychain"
+          : /Win/i.test(navigator.platform)
+            ? tr("Windows Encrypted Storage")
+            : tr("System Keyring")),
     });
   }
 
@@ -2152,7 +2176,7 @@ class NookStore {
     prompt?.resolve(unlocked);
   }
 
-  promptUnlockVaultProfile(prof: {
+  async promptUnlockVaultProfile(prof: {
     id: string;
     name: string;
     backend_type: string;
@@ -2169,17 +2193,15 @@ class NookStore {
         : this.platform === "windows"
           ? tr("Windows Encrypted Storage")
           : tr("System Keyring");
-    return new Promise<boolean>((resolve) => {
-      this.vaultUnlockPrompt = {
-        connectionName: prof.name,
-        actionLabel: tr("test \"{name}\"", { name: prof.name }),
-        backendLabel: `${prof.backend_label} · ${prof.name}`,
-        accountHint,
-        backendId: prof.backend_type,
-        profileId: prof.id,
-        keyringLabel,
-        resolve,
-      };
+    while (this.vaultUnlockPrompt) await this.vaultAnswer;
+    return this.askToUnlock({
+      connectionName: prof.name,
+      actionLabel: tr("test \"{name}\"", { name: prof.name }),
+      backendLabel: `${prof.backend_label} · ${prof.name}`,
+      accountHint,
+      backendId: prof.backend_type,
+      profileId: prof.id,
+      keyringLabel,
     });
   }
 
@@ -3677,7 +3699,8 @@ class NookStore {
 
     let username: string | null = null;
     let hostPort = trimmed;
-    const atIdx = trimmed.indexOf("@");
+    // At the last one, like `ssh`: a user may be `name@domain`.
+    const atIdx = trimmed.lastIndexOf("@");
     if (atIdx > 0 && atIdx < trimmed.length - 1) {
       username = trimmed.slice(0, atIdx);
       hostPort = trimmed.slice(atIdx + 1);
@@ -3873,6 +3896,17 @@ class NookStore {
     return true;
   }
 
+  /** Copies of files that go on outside a file browser. */
+  fileTransfers = $state<FileTransfer[]>([]);
+
+  /** Grows when the button of Activities has to draw the eye. */
+  activitiesFlash = $state(0);
+
+  /** Asks for what a connection needs before files go to its server. */
+  prepareFileTransfer(conn: ConnectionDto): Promise<boolean> {
+    return this.prepareConnection(conn, tr("send files to \"{name}\"", { name: conn.name }));
+  }
+
   /** Tabs of the SFTP browsers that are copying files. */
   sftpTransferTabs = $state<string[]>([]);
 
@@ -3880,7 +3914,7 @@ class NookStore {
   unsavedEdits = $state<Record<string, string>>({});
 
   /** What closing `tabs` would lose, or `null` when there is nothing to ask about. */
-  private closingLosses(tabs: AppTab[], windows: TabWindowState[] = [], drafts: string[] = []): string | null {
+  private closingLosses(tabs: AppTab[], windows: TabWindowState[] = [], drafts: string[] = [], copies = 0): string | null {
     const live = this.settings.ui_confirm_close_connected_tab
       ? windows.reduce((sum, w) => sum + w.live, this.liveSessionCount(tabs))
       : 0;
@@ -3888,6 +3922,7 @@ class NookStore {
     const losses = [
       ...(files.length > 0 ? [tr("Unsaved changes to {files} will be lost.", { files: files.join(", ") })] : []),
       ...(live > 0 ? [trn(live, "{n} active session will be disconnected.", "{n} active sessions will be disconnected.")] : []),
+      ...(copies > 0 ? [trn(copies, "{n} copy of files will be interrupted.", "{n} copies of files will be interrupted.")] : []),
     ];
     return losses.length > 0 ? losses.join(" ") : null;
   }
@@ -3914,8 +3949,8 @@ class NookStore {
   }
 
   /** Asks once before closing tabs that still hold live sessions. */
-  private async confirmClosingTabs(tabs: AppTab[]): Promise<boolean> {
-    const message = this.closingLosses(tabs);
+  private async confirmClosingTabs(tabs: AppTab[], copies = 0): Promise<boolean> {
+    const message = this.closingLosses(tabs, [], [], copies);
     if (!message) return true;
     return dialogs.confirm({
       title: tabs.length === 1 ? tr("Close \"{title}\"?", { title: tabs[0].title }) : tr("Close {count} tabs?", { count: tabs.length }),
@@ -3930,7 +3965,7 @@ class NookStore {
   /** Asks before quitting with live sessions or unsaved edits; repeated requests share the same question. */
   confirmQuit(): Promise<boolean> {
     if (this.quitConfirmation) return this.quitConfirmation;
-    const message = this.closingLosses(this.tabs, Object.values(this.tabWindows), this.libraryDraft?.names);
+    const message = this.closingLosses(this.tabs, Object.values(this.tabWindows), this.libraryDraft?.names, this.fileTransfers.length);
     const question = message
       ? dialogs.confirm({
           title: tr("Quit Nook?"),
@@ -4151,6 +4186,8 @@ class NookStore {
   }
 
   canMoveTab(tab: AppTab): boolean {
+    // The window that browses through it asks this one about its tunnel.
+    if ([...this.serverBrowsers.values()].some((browser) => browser.tabId === tab.id)) return false;
     return ["terminal", "desktop", "sftp", "web", "workspace"].includes(tab.kind);
   }
 
@@ -4266,7 +4303,7 @@ class NookStore {
 
   /** Ends everything in this window, after asking; false when the user keeps it. */
   async endTabWindow(): Promise<boolean> {
-    if (!(await this.confirmClosingTabs(this.tabs)) || !(await this.settleRecordings(this.tabs))) return false;
+    if (!(await this.confirmClosingTabs(this.tabs, this.fileTransfers.length)) || !(await this.settleRecordings(this.tabs))) return false;
     for (const tab of this.sessionTabs()) await this.endSession(tab);
     this.tabs = [];
     return true;

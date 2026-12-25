@@ -23,6 +23,9 @@
     writePty,
   } from "../lib/api";
   import { applyTerminalHighlights, compileHighlightRules } from "../lib/highlight";
+  import { entriesOfDrop, hasFiles } from "../lib/droppedFiles";
+  import { sendDroppedFiles } from "../lib/fileTransfers.svelte";
+  import { RemoteFolder } from "../lib/remoteFolder";
   import { store } from "../lib/stores.svelte";
   import { isTerminalReply, pasted, textOfPaste } from "../lib/terminalInput";
   import TerminalFindBar from "./TerminalFindBar.svelte";
@@ -521,6 +524,11 @@
     // Unless keys are meant for the session, those of the app go on to its own handler.
     term.attachCustomKeyEventHandler((e) => e.type !== "keydown" || !store.takesKeyFromSession(e));
     term.open(containerEl);
+    term.onTitleChange((title) => remoteFolder.onTitle(title));
+    term.parser.registerOscHandler(7, (uri) => {
+      remoteFolder.onReport(uri);
+      return true;
+    });
     void applyTerminalColorTheme(s.terminal_color_theme);
 
     const onHostPaste = (e: ClipboardEvent): void => {
@@ -727,6 +735,40 @@
     };
   }
 
+  const remoteFolder = new RemoteFolder();
+  /** Files are being dragged over the terminal. */
+  let dropping = $state(false);
+  let droppingTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function onFilesOver(e: DragEvent): void {
+    if (tab.protocol !== "ssh" || tab.launch?.kind === "local" || !hasFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    dropping = true;
+    // It comes again and again until the pointer leaves, which not every web view tells well.
+    clearTimeout(droppingTimer);
+    droppingTimer = setTimeout(() => (dropping = false), 400);
+  }
+
+  function onFilesDropped(e: DragEvent): void {
+    if (!dropping || !hasFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dropping = false;
+    if (!connection) {
+      store.showToast(tr("Save this server as a connection to send files to it"), "error");
+      return;
+    }
+    // Such a terminal is in a container, and SFTP would put the files on the server around it.
+    if (/\b(pct (enter|exec)|qm terminal|(docker|podman|kubectl) .*exec)\b/.test(connDetail?.ssh_startup_command ?? "")) {
+      store.showToast(tr("Files cannot be sent here: this terminal is inside a container or VM of the server"), "error");
+      return;
+    }
+    const dropped = entriesOfDrop(e);
+    if (dropped.length > 0) void sendDroppedFiles(connection, remoteFolder.sftpPath, dropped);
+  }
+
   let attachHelper: ((sid: string) => Promise<void>) | null = null;
 
   async function handleReconnect(): Promise<void> {
@@ -760,6 +802,7 @@
     if (!nextSid || !activeSessionId || nextSid === activeSessionId || !term) return;
     activeSessionId = nextSid;
     lastExitCode = null;
+    remoteFolder.reset();
     // The monitor belonged to the previous session.
     monitoringActive = false;
     monitoringError = null;
@@ -813,6 +856,7 @@
       void stopMonitoring(tab.sessionId);
     }
     clearTimeout(silenceTimer);
+    clearTimeout(droppingTimer);
     resizeObserver?.disconnect();
     removePasteListener?.();
     unregisterHandle?.();
@@ -832,8 +876,11 @@
   }}
 />
 
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class={["terminal-pane", !visible && "hidden"]}
+  ondragover={onFilesOver}
+  ondrop={onFilesDropped}
   style={terminalBg ? `background: ${terminalBg}` : undefined}
 >
   {#if proxyAddress && tab.status === "connected"}
@@ -858,6 +905,12 @@
     bind:this={containerEl}
     oncontextmenu={(e) => void handleRightClick(e)}
   ></div>
+
+  {#if dropping}
+    <div class="drop-hint">
+      <span>{tr("Drop to send to {name}", { name: tab.title })}</span>
+    </div>
+  {/if}
 
   {#if find}
     <TerminalFindBar
@@ -1354,6 +1407,27 @@
     background: var(--accent-blue);
     border-color: var(--accent-blue);
     color: #fff;
+  }
+
+  .drop-hint {
+    position: absolute;
+    inset: 6px;
+    z-index: 20;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
+    border: 2px dashed var(--accent-blue);
+    border-radius: 10px;
+  }
+
+  .drop-hint span {
+    padding: 8px 14px;
+    background: var(--bg-surface);
+    border-radius: 8px;
   }
 
   .terminal-pane.hidden {

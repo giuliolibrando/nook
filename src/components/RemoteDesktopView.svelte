@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr, trBackend } from "../lib/i18n.svelte";
+  import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
   import {
     checkConnectionSecret,
@@ -25,6 +25,8 @@
     domCodeToRdpScancode,
     domKeyToX11Keysym,
   } from "../lib/keymap";
+  import { entriesOfDrop, hasFiles } from "../lib/droppedFiles";
+  import { offerDroppedFiles, saveRemoteFiles } from "../lib/fileTransfers.svelte";
   import { RemoteAudio } from "../lib/remoteAudio";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, DesktopEvent } from "../lib/types";
@@ -84,6 +86,9 @@
   const audio = new RemoteAudio();
   /** The mute button appears with the first sound. */
   let hasAudio = $state(false);
+  /** Files on the clipboard of the remote computer. */
+  let remoteFileCount = $state(0);
+  let savingFiles = $state(false);
   let muted = $state(false);
   /** The failure is reported once, not for every copy on the remote side. */
   let clipboardFailureShown = false;
@@ -329,6 +334,10 @@
         store.showToast(tr("The remote computer refused the shared folder “{name}”", { name: ev.name }), "error");
         break;
       }
+      case "remote_files": {
+        remoteFileCount = ev.count;
+        break;
+      }
       case "error": {
         errorMessage = trBackend(ev.message);
         break;
@@ -355,6 +364,7 @@
     pressedKeys.clear();
     audio.close();
     hasAudio = false;
+    remoteFileCount = 0;
     displayControlReady = false;
     rttMs = null;
     store.updateTabState(tab.id, { sessionId: undefined, status: "exited" });
@@ -641,6 +651,28 @@
     }
   }
 
+  function onFilesOver(e: DragEvent): void {
+    if (protocol !== "rdp" || phase !== "connected" || viewOnly || !hasFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  }
+
+  function onFilesDropped(e: DragEvent): void {
+    if (protocol !== "rdp" || phase !== "connected" || viewOnly || !sessionId || !hasFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dropped = entriesOfDrop(e);
+    if (dropped.length > 0) void offerDroppedFiles(sessionId, tab.title, dropped);
+  }
+
+  async function saveFiles(): Promise<void> {
+    if (!sessionId || savingFiles) return;
+    savingFiles = true;
+    await saveRemoteFiles(sessionId, tab.title, remoteFileCount);
+    savingFiles = false;
+  }
+
   async function toggleViewOnly(): Promise<void> {
     viewOnly = !viewOnly;
     if (sessionId) {
@@ -843,6 +875,17 @@
         {clipboardSyncEnabled ? tr("Clip Sync") : tr("Clip Off")}
       </button>
 
+      {#if remoteFileCount > 0 && !viewOnly}
+        <button
+          class="tb-btn active"
+          title={tr("Save here the files that were copied on the remote computer")}
+          disabled={savingFiles}
+          onclick={() => void saveFiles()}
+        >
+          {trn(remoteFileCount, "Save {n} File…", "Save {n} Files…")}
+        </button>
+      {/if}
+
       {#if hasAudio}
         <button
           class={["tb-btn", !muted && "active"]}
@@ -897,7 +940,13 @@
     </div>
   {/if}
 
-  <div class={["viewport", scaleMode === "actual" && "scrollable"]} bind:this={viewportEl}>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class={["viewport", scaleMode === "actual" && "scrollable"]}
+    bind:this={viewportEl}
+    ondragover={onFilesOver}
+    ondrop={onFilesDropped}
+  >
     <canvas
       bind:this={canvasEl}
       class={[

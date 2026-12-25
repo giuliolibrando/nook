@@ -103,7 +103,8 @@ mod tests {
     }
 
     async fn door(conn: &Connection, all: &[Connection]) -> Option<(String, Vec<u16>)> {
-        let jump = build_jump_launch_context(conn, all, &[], &NetworkSettings::default());
+        let jump = build_jump_launch_context(conn, all, &[], &NetworkSettings::default())
+            .expect("jump hosts");
         let door = Door::on_the_way(conn, &[], jump.as_ref()).await?;
         let ports = door.sequence.knocks.iter().map(|k| k.port).collect();
         Some((door.host, ports))

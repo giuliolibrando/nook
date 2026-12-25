@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr, trn } from "../lib/i18n.svelte";
+  import { tr } from "../lib/i18n.svelte";
   import { onDestroy, onMount } from "svelte";
   import {
     sftpCancelTransfer,
@@ -26,6 +26,7 @@
   import { copyDropped, entriesOfDrop, hasFiles, type Dropped } from "../lib/droppedFiles";
   import { NO_SELECTION, selectionAfterClick, type PaneSelection } from "../lib/sftpSelection";
   import { store } from "../lib/stores.svelte";
+  import { confirmOverwrite, formatSize, progressPercent, progressStatus, skippedNote } from "../lib/transfer";
   import type {
     AppTab,
     DirListingDto,
@@ -45,8 +46,6 @@
 
   type PaneSide = "local" | "remote";
   type SortCol = "name" | "size" | "modified";
-
-  const MAX_LISTED_CONFLICTS = 12;
 
   interface ContextMenuState {
     x: number;
@@ -236,12 +235,8 @@
     }
   }
 
-  function formatSize(bytes: number, isDir: boolean): string {
-    if (isDir) return "—";
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  function entrySize(entry: FileEntryDto): string {
+    return entry.is_dir ? "—" : formatSize(entry.size);
   }
 
   function joinPath(dir: string, name: string): string {
@@ -286,21 +281,6 @@
     }
   }
 
-  function confirmOverwrite(paths: string[], where: string): Promise<boolean> {
-    const one = paths.length === 1;
-    const listed = paths.slice(0, MAX_LISTED_CONFLICTS);
-    if (paths.length > listed.length) listed.push(tr("and {count} more", { count: paths.length - listed.length }));
-    return dialogs.confirm({
-      title: one ? tr("Overwrite the existing item?") : tr("Overwrite {count} existing items?", { count: paths.length }),
-      message: one
-        ? tr("This is already {where}. Files are replaced; folders keep what else they hold.", { where })
-        : tr("These are already {where}. Files are replaced; folders keep what else they hold.", { where }),
-      detail: listed.join("\n"),
-      confirmLabel: tr("Overwrite"),
-      danger: true,
-    });
-  }
-
   /** While it is on, closing the tab asks first and moving it to another window is refused. */
   function setWorking(on: boolean): void {
     transferBusy = on;
@@ -343,9 +323,7 @@
         }
         result = await run(true);
       }
-      const skipped = result.skipped
-        ? ` ${trn(result.skipped, "Skipped {n} link or special file.", "Skipped {n} links or special files.")}`
-        : "";
+      const skipped = skippedNote(result.skipped);
       if (result.cancelled) {
         store.showToast(
           upload
@@ -375,26 +353,12 @@
     void sftpCancelTransfer(transfer.id);
   }
 
-  const transferPercent = $derived.by(() => {
-    const p = transfer?.progress;
-    if (!p) return 0;
-    if (p.bytes_total > 0) return Math.min(100, Math.floor((p.bytes_done / p.bytes_total) * 100));
-    return p.files_total > 0 ? Math.floor((p.files_done / p.files_total) * 100) : 100;
-  });
+  const transferPercent = $derived(transfer?.progress ? progressPercent(transfer.progress) : 0);
 
   const transferStatus = $derived.by(() => {
     if (!transfer) return "";
     if (transfer.cancelling) return tr("Cancelling…");
-    const p = transfer.progress;
-    if (!p) return tr("Preparing…");
-    const parts = [
-      tr("{done} of {total}", { done: formatSize(Math.min(p.bytes_done, p.bytes_total), false), total: formatSize(p.bytes_total, false) }),
-    ];
-    if (p.files_total > 1) {
-      parts.unshift(tr("File {done} of {files_total}", { done: Math.min(p.files_done + 1, p.files_total), files_total: p.files_total }));
-    }
-    if (p.rate) parts.push(p.rate);
-    return parts.join(" · ");
+    return transfer.progress ? progressStatus(transfer.progress) : tr("Preparing…");
   });
 
   async function openViewEdit(side: PaneSide, entry: FileEntryDto): Promise<void> {
@@ -887,7 +851,7 @@
                     </span>
                     <span class="entry-name">{entry.name}</span>
                   </td>
-                  <td class="num meta-cell">{formatSize(entry.size, entry.is_dir)}</td>
+                  <td class="num meta-cell">{entrySize(entry)}</td>
                   <td class="meta-cell">{entry.modified}</td>
                   <td class="mono meta-cell">{entry.permissions}</td>
                 </tr>
@@ -1087,7 +1051,7 @@
                     </span>
                     <span class="entry-name">{entry.name}</span>
                   </td>
-                  <td class="num meta-cell">{formatSize(entry.size, entry.is_dir)}</td>
+                  <td class="num meta-cell">{entrySize(entry)}</td>
                   <td class="meta-cell">{entry.modified}</td>
                   <td class="mono meta-cell">{entry.permissions}</td>
                 </tr>

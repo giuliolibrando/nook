@@ -94,8 +94,11 @@
     const input = { ...$state.snapshot(folder), name: folder.name.trim() };
     const form = folder;
     const saved = await store.persistFolder(input, typedPassword(input));
+    // Another form may be open by now, with what was typed in it.
+    if (folder !== form) return;
+    if (saved) close();
     // It was saved without its password: saving again must not make another one.
-    if (!saved && input.id && folder === form) folder.id = input.id;
+    else if (input.id) folder.id = input.id;
     busy = false;
   }
 

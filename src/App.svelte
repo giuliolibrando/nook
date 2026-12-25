@@ -13,6 +13,7 @@
   import SftpBrowserView from "./components/SftpBrowserView.svelte";
   import SpiceView from "./components/SpiceView.svelte";
   import WebBookmarkView from "./components/WebBookmarkView.svelte";
+  import FileTransferPopup from "./components/FileTransferPopup.svelte";
   import QuickConnectModal from "./components/QuickConnectModal.svelte";
   import NewConnectionPickerModal from "./components/NewConnectionPickerModal.svelte";
   import ContainerPickerModal from "./components/ContainerPickerModal.svelte";
@@ -787,6 +788,7 @@
     </main>
   </div>
 
+  <FileTransferPopup />
   <QuickConnectModal />
   <NewConnectionPickerModal />
   <ConnectionModal />

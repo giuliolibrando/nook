@@ -168,6 +168,8 @@ vi.mock("@xterm/xterm", () => ({
       mocked.type = type;
       return { dispose: () => {} };
     }
+    onTitleChange(): void {}
+    parser = { registerOscHandler: () => ({ dispose() {} }) };
     onSelectionChange(): { dispose: () => void } {
       return { dispose: () => {} };
     }
