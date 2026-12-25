@@ -887,7 +887,8 @@ pub(crate) fn duplicate_connection_with_cm(
         .cloned()
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
-    connections.push(copy_of_connection(&source));
+    let copy = copy_of_connection(&source, &connections);
+    connections.push(copy);
 
     cm.save_connections(&connections)
         .map_err(|e| format!("Failed to save duplicated connection: {e}"))?;
@@ -895,10 +896,15 @@ pub(crate) fn duplicate_connection_with_cm(
 }
 
 /// A new connection with the settings of `source`.
-pub(crate) fn copy_of_connection(source: &Connection) -> Connection {
+pub(crate) fn copy_of_connection(source: &Connection, existing: &[Connection]) -> Connection {
     let mut copy = source.clone();
     copy.id = Uuid::new_v4();
-    copy.name = format!("{} (Copy)", copy.name);
+    copy.name = format!("{} (Copy)", source.name);
+    let mut number = 2;
+    while existing.iter().any(|c| c.name == copy.name) {
+        copy.name = format!("{} (Copy {number})", source.name);
+        number += 1;
+    }
     copy.is_dynamic = false;
     copy.created_at = Utc::now();
     copy.updated_at = Utc::now();

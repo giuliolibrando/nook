@@ -72,7 +72,7 @@ pub(crate) fn list_import_sources() -> Vec<ImportSourceDto> {
     vec![
         source_card(
             "rustconn_native",
-            "RustConn Native (.rcn)",
+            "Nook and RustConn (.rcn)",
             "Import from a RustConn native export file",
             "code-file",
             true,

@@ -279,3 +279,14 @@ fn ssh_does_not_get_the_variables_of_a_connection() {
     );
     assert_eq!(crate::client_env(&conn, &env).count(), 7);
 }
+
+#[test]
+fn each_copy_has_its_own_name() {
+    let web = Connection::new_ssh("web".to_string(), "192.0.2.1".to_string(), 22);
+    let mut all = vec![web.clone()];
+    for expected in ["web (Copy)", "web (Copy 2)", "web (Copy 3)"] {
+        let copy = crate::inventory::copy_of_connection(&web, &all);
+        assert_eq!(copy.name, expected);
+        all.push(copy);
+    }
+}

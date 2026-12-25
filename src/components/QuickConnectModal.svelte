@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tr } from "../lib/i18n.svelte";
   import { isDesktopProtocol } from "../lib/protocol";
-  import { quickTarget } from "../lib/quickTarget";
+  import { isQuickHost, quickTarget } from "../lib/quickTarget";
   import { store } from "../lib/stores.svelte";
 
   const QUICK_PROTOCOLS = [
@@ -24,6 +24,7 @@
   let busy = $state(false);
   let hostEl = $state<HTMLInputElement | null>(null);
 
+  const hostError = $derived(Boolean(host.trim()) && !isQuickHost(host));
   const currentProto = $derived(
     QUICK_PROTOCOLS.find((p) => p.id === protocol) ?? QUICK_PROTOCOLS[0],
   );
@@ -66,7 +67,7 @@
 
   async function submit(e: Event): Promise<void> {
     e.preventDefault();
-    if (!host.trim() || busy) return;
+    if (!host.trim() || hostError || busy) return;
     busy = true;
     const target = buildTargetString();
     const secret = password || null;
@@ -152,9 +153,13 @@
                 type="text"
                 placeholder={tr("hostname or IP address (e.g., 192.168.1.50)")}
                 bind:value={host}
+                aria-invalid={hostError ? "true" : undefined}
                 required
               />
             </div>
+            {#if hostError}
+              <span class="host-error" role="alert">{tr("The host is not valid, or its port is not from 1 to 65535.")}</span>
+            {/if}
           </div>
         </div>
 
@@ -239,7 +244,7 @@
 
         <div class="qc-actions">
           <button type="button" class="btn-cancel" onclick={close}>{tr("Cancel")}</button>
-          <button type="submit" class="btn-connect" disabled={busy || !host.trim()}>
+          <button type="submit" class="btn-connect" disabled={busy || !host.trim() || hostError}>
             {busy ? tr("Connecting…") : tr("Connect")}
           </button>
         </div>
@@ -319,6 +324,13 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .host-error {
+    display: block;
+    margin-top: 5px;
+    font-size: 11.5px;
+    color: var(--status-red);
   }
 
   .qc-row {

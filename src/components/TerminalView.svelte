@@ -569,7 +569,12 @@
         const lines: string[] = [];
         for (let i = 0; i < buf.length; i += 1) {
           const line = buf.getLine(i);
-          if (line) lines.push(line.translateToString(true));
+          if (!line) continue;
+          // A long line goes on in the next rows, up to its last column.
+          const goesOn = buf.getLine(i + 1)?.isWrapped ?? false;
+          const text = line.translateToString(!goesOn);
+          if (line.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
+          else lines.push(text);
         }
         return lines.join("\n").trimEnd();
       },

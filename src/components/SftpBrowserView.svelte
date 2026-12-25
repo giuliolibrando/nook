@@ -1658,6 +1658,7 @@
 
   /* ── File Table ── */
   .table-wrap {
+    container-type: inline-size;
     flex: 1;
     overflow: auto;
     min-height: 0;
@@ -1680,11 +1681,28 @@
   }
 
   .col-mod {
-    width: 110px;
+    width: 136px;
   }
 
   .col-perm {
     width: 96px;
+  }
+
+  /* The name stays readable: the others leave the room to it. */
+  @container (max-width: 470px) {
+    .col-perm,
+    th:nth-child(4),
+    td:nth-child(4) {
+      display: none;
+    }
+  }
+
+  @container (max-width: 360px) {
+    .col-mod,
+    th:nth-child(3),
+    td:nth-child(3) {
+      display: none;
+    }
   }
 
   thead th {

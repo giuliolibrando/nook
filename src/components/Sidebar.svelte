@@ -55,6 +55,10 @@
   let resizing = $state(false);
   let filterMenuOpen = $state(false);
   let dragOverRoot = $state(false);
+  // Dropped on a group, which keeps the event for itself.
+  $effect(() => {
+    if (!store.draggingConnectionId) dragOverRoot = false;
+  });
   let dragOverUngroupedId = $state<string | null>(null);
 
   const TYPE_FILTERS: { id: "active" | "proxmox" | "ssh" | "vnc_rdp"; label: string }[] = [
@@ -267,7 +271,8 @@
                   <span>{tr("Favorites / Starred")}</span>
                 </button>
 
-                {#each availableTags.slice(0, 8) as tag (tag)}
+                <div class="fp-tags">
+                {#each availableTags as tag (tag)}
                   <button
                     type="button"
                     class={["fp-item", store.filterTags.includes(tag) && "checked"]}
@@ -283,6 +288,7 @@
                     <span class="fp-tag-label">{tag}</span>
                   </button>
                 {/each}
+                </div>
               </div>
 
               <div class="fp-footer">
@@ -330,10 +336,10 @@
         }}
       >
         {#if store.loading}
-          <div class="empty-state">{tr("Loading RustConn inventory…")}</div>
+          <div class="empty-state">{tr("Loading connections…")}</div>
         {:else if store.loadError}
           <div class="empty-state error">
-            <p>{tr("Could not read RustConn config:")}</p>
+            <p>{tr("Could not read the configuration:")}</p>
             <small>{store.loadError}</small>
           </div>
         {:else if tree.roots.length === 0 && tree.ungrouped.length === 0}
@@ -450,8 +456,8 @@
           </button>
           <button
             class="footer-btn"
-            title={tr("Reload RustConn config")}
-            aria-label={tr("Reload RustConn config")}
+            title={tr("Reload the configuration")}
+            aria-label={tr("Reload the configuration")}
             onclick={() => void store.loadInventory()}
           >
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
@@ -587,6 +593,11 @@
       0 2px 6px rgba(0, 0, 0, 0.35);
     padding: 6px;
     z-index: 60;
+  }
+
+  .fp-tags {
+    max-height: 230px;
+    overflow-y: auto;
   }
 
   .fp-section {

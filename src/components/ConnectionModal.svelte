@@ -11,6 +11,7 @@
     revealConnectionSecret,
     testHostPort,
   } from "../lib/api";
+  import { groupPaths } from "../lib/groupPaths";
   import { store } from "../lib/stores.svelte";
   import type { ClusterDto, ClusterProbeDto, ConnectionDetailDto, GroupLoginDto } from "../lib/types";
   import ConnAdvancedSection from "./connection/ConnAdvancedSection.svelte";
@@ -153,6 +154,7 @@
   const hasAddress = $derived(!["serial", "zerotrust", "kubernetes"].includes(draft.protocol.toLowerCase()));
   const isSshLike = $derived(["ssh", "sftp"].includes(draft.protocol.toLowerCase()));
   const usesKnock = $derived(isSshLike || draft.protocol === "mosh");
+  const sortedGroups = $derived([...groupPaths(store.groups)].sort((a, b) => a[1].localeCompare(b[1])));
   const inherited = $derived(store.inheritedLogin(draft.group_id));
   const jumps = $derived(
     Boolean(
@@ -1300,8 +1302,8 @@
               onchange={(e) => setGroup(e.currentTarget.value || null)}
             >
               <option value="">{tr("(Root)")}</option>
-              {#each store.groups as g (g.id)}
-                <option value={g.id}>{g.name}</option>
+              {#each sortedGroups as [id, path] (id)}
+                <option value={id}>{path}</option>
               {/each}
             </select>
           </div>

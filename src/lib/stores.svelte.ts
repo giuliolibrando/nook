@@ -2631,8 +2631,19 @@ class NookStore {
     const byGroup = new Map<string, ConnectionDto[]>();
     const ungrouped: ConnectionDto[] = [];
 
+    // A group found by its name shows all that it holds.
+    const parents = new Map(this.groups.map((g) => [g.id, g]));
+    const isInFoundGroup = (id: string | null): boolean => {
+      if (!q || hasFilters) return false;
+      for (let g = id ? parents.get(id) : undefined, n = 0; g && n < 64; n += 1) {
+        if (g.name.toLowerCase().includes(q)) return true;
+        g = g.parent_id ? parents.get(g.parent_id) : undefined;
+      }
+      return false;
+    };
+
     for (const conn of this.connections) {
-      if (!matchesFilter(conn)) continue;
+      if (!matchesFilter(conn) && !isInFoundGroup(conn.group_id)) continue;
       if (conn.group_id) {
         const list = byGroup.get(conn.group_id) ?? [];
         list.push(conn);
@@ -3343,7 +3354,9 @@ class NookStore {
       }
       if (!(await this.ensureConnectionVaultUnlocked(conn, actionLabel))) return false;
       if (!usesSsh) return true;
-      return await this.ensureHostKeysTrusted(() => checkConnectionHostKeys(conn.id));
+      return await this.ensureHostKeysTrusted(() =>
+        this.sayConnecting(conn.name, () => checkConnectionHostKeys(conn.id)),
+      );
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
       return false;
@@ -3538,8 +3551,39 @@ class NookStore {
     await this.openTerminalTab({ kind: "local" }, { title: tr("Local Shell"), protocol: "local" });
   }
 
+  /** The connections that are being opened: a slow server takes a while before its tab is there. */
+  private opening = new Map<string, Promise<string | null>>();
+
   /** Opens a connection, or shows its open session. Returns the tab it is in. */
   async openConnection(conn: ConnectionDto, forceNew = false): Promise<string | null> {
+    const already = this.opening.get(conn.id);
+    if (already && !forceNew) return already;
+    const opened = this.openConnectionNow(conn, forceNew);
+    this.opening.set(conn.id, opened);
+    try {
+      return await opened;
+    } finally {
+      if (this.opening.get(conn.id) === opened) this.opening.delete(conn.id);
+    }
+  }
+
+  /** Runs `check`, and says so when the server takes its time to answer. */
+  private async sayConnecting<T>(name: string, check: () => Promise<T>): Promise<T> {
+    let shown: typeof this.toast = null;
+    const timer = setTimeout(() => {
+      shown = { message: tr("Connecting to {title}…", { title: name }), kind: "info" };
+      this.toast = shown;
+      shown = this.toast;
+    }, 600);
+    try {
+      return await check();
+    } finally {
+      clearTimeout(timer);
+      if (shown && this.toast === shown) this.toast = null;
+    }
+  }
+
+  private async openConnectionNow(conn: ConnectionDto, forceNew: boolean): Promise<string | null> {
     this.selectedConnectionId = conn.id;
 
     if (conn.protocol === "web") {
@@ -3675,6 +3719,11 @@ class NookStore {
     let url: string;
     if (rawHost.startsWith("http://") || rawHost.startsWith("https://")) {
       url = rawHost;
+      // The port of the scheme stands for none: it is what the form starts with.
+      const hasPort = /^https?:\/\/(\[[^\]]*\]|[^/?#:]*):\d/.test(rawHost);
+      if (!hasPort && conn.port > 0 && conn.port !== 80 && conn.port !== 443) {
+        url = rawHost.replace(/^https?:\/\/[^/?#]*/, (origin) => `${origin}:${conn.port}`);
+      }
     } else {
       const scheme = conn.port === 80 || conn.port === 8080 ? "http" : "https";
       const defaultPort = scheme === "https" ? 443 : 80;

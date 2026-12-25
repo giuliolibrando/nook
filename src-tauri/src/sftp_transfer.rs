@@ -283,7 +283,15 @@ fn walk_local(items: &[TransferItem], remote_dir: &str) -> Result<LocalTree, Str
     for item in items {
         let path = expand_tilde_local(&item.path);
         // The selected item may be a link; the ones inside a folder are not followed.
-        let meta = std::fs::metadata(&path).map_err(|e| read_error(&path, e))?;
+        let meta = match std::fs::metadata(&path) {
+            Ok(meta) => meta,
+            // It leads nowhere: the others can go.
+            Err(_) if path.is_symlink() => {
+                tree.skipped += 1;
+                continue;
+            }
+            Err(e) => return Err(read_error(&path, e)),
+        };
         pending.push((path, meta, remote_dir.to_string(), 0));
     }
     while let Some((path, meta, parent, depth)) = pending.pop() {
@@ -838,6 +846,23 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    #[test]
+    fn a_link_that_leads_nowhere_does_not_stop_the_others() {
+        let base = std::env::temp_dir().join(format!("nook-walk-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&base).expect("dir");
+        fs::write(base.join("good"), "x").expect("file");
+        std::os::unix::fs::symlink(base.join("gone"), base.join("broken")).expect("link");
+        let item = |name: &str| TransferItem {
+            path: base.join(name).display().to_string(),
+            is_dir: false,
+            size: 0,
+        };
+        let tree = walk_local(&[item("broken"), item("good")], "/srv").expect("walk");
+        assert_eq!((tree.files.len(), tree.skipped), (1, 1));
+        assert!(walk_local(&[item("missing")], "/srv").is_err());
+        let _ = fs::remove_dir_all(&base);
+    }
 
     /// A folder for each side, and a session with a local `sftp-server`.
     struct Fixture {

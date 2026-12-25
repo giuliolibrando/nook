@@ -311,7 +311,10 @@ describe("Quick Connect", () => {
     mockedApi.checkQuickConnectHostKey.mockRejectedValue(new Error("Invalid IPv6 host syntax"));
     render(QuickConnectModal);
     store.quickConnectOpen = true;
-    await fireEvent.input(await screen.findByLabelText("Host"), { target: { value: "[::1" } });
+    await fireEvent.input(await screen.findByLabelText("Host"), { target: { value: "[::1]:22x" } });
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(document.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(true);
+    await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "[zz]" } });
     await fireEvent.submit(document.querySelector("form")!);
     await vi.waitFor(() => expect(store.toast?.message).toBe("Invalid IPv6 host syntax"));
     await tick();

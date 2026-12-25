@@ -1103,6 +1103,7 @@
   .settings-root {
     flex: 1;
     display: flex;
+    min-width: 0;
     min-height: 0;
     background: var(--bg-app);
     color: var(--text-primary);
@@ -1361,6 +1362,17 @@
     padding: 12px 16px;
     border-top: 1px solid var(--border-subtle);
     text-align: left;
+  }
+
+  /* What does not fit beside its name goes below it. */
+  @media (max-width: 1100px) {
+    .settings-root :global(.s-row) {
+      flex-wrap: wrap;
+    }
+
+    .settings-root :global(.s-row > .s-meta) {
+      flex-basis: 180px;
+    }
   }
 
   .settings-root :global(.s-row:first-of-type) {

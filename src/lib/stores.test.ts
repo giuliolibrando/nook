@@ -187,6 +187,27 @@ describe("NookStore — buildTree, search, sort, and multi-select filters", () =
     ];
   });
 
+  it("shows what is in a group found by its name", () => {
+    store.searchQuery = "casa";
+    const [casa] = store.buildTree().roots;
+    expect(casa.children[0].connections.map((c) => c.id)).toEqual(["c-pve-2", "c-pve-1"]);
+    store.searchQuery = "";
+  });
+
+  it("opens a web connection on its port", () => {
+    const urlOf = (host: string, port: number): string | undefined => {
+      store.tabs = [];
+      store.openWebBookmark(makeConn({ id: "w", name: "w", host, port, protocol: "web" }));
+      return store.tabs[0]?.webConfig?.url;
+    };
+    expect(urlOf("https://srv", 8443)).toBe("https://srv:8443");
+    expect(urlOf("https://srv/path?a=b:1", 8443)).toBe("https://srv:8443/path?a=b:1");
+    expect(urlOf("http://srv", 443)).toBe("http://srv");
+    expect(urlOf("https://srv:9000/x", 8443)).toBe("https://srv:9000/x");
+    expect(urlOf("https://[::1]", 8443)).toBe("https://[::1]:8443");
+    expect(urlOf("srv", 8443)).toBe("https://srv:8443");
+  });
+
   it("builds nested hierarchy and respects sort modes (order, name-asc, name-desc)", () => {
     const byOrder = store.buildTree();
     expect(byOrder.roots.map((n) => n.group.id)).toEqual(["g-work", "g-casa"]);

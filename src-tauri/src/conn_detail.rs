@@ -1442,7 +1442,7 @@ fn add_copy(connections: &mut Vec<Connection>, source_id: &str) -> Result<String
         .iter()
         .find(|c| c.id.to_string() == source_id)
         .ok_or_else(|| format!("Connection not found: {source_id}"))?;
-    let copy = copy_of_connection(source);
+    let copy = copy_of_connection(source, connections);
     let id = copy.id.to_string();
     connections.push(copy);
     Ok(id)

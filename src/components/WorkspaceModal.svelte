@@ -4,6 +4,7 @@
   import { protocolLabel } from "../lib/protocol";
   import CustomLayoutEditor from "./CustomLayoutEditor.svelte";
   import { countCustomPanes, createDefaultCustomLayout } from "../lib/customLayout";
+  import { groupPaths } from "../lib/groupPaths";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto, CustomLayoutNode, WorkspaceLayout } from "../lib/types";
 
@@ -94,21 +95,7 @@
       : (LAYOUTS.find((l) => l.id === layout) ?? LAYOUTS[0]),
   );
 
-  const groupPathMap = $derived.by(() => {
-    const byId = new Map(store.groups.map((g) => [g.id, g]));
-    const cache = new Map<string, string>();
-    const resolve = (id: string): string => {
-      const hit = cache.get(id);
-      if (hit !== undefined) return hit;
-      const g = byId.get(id);
-      if (!g) return "";
-      const path = g.parent_id ? `${resolve(g.parent_id)}/${g.name}` : g.name;
-      cache.set(id, path);
-      return path;
-    };
-    for (const g of store.groups) resolve(g.id);
-    return cache;
-  });
+  const groupPathMap = $derived(groupPaths(store.groups));
 
   const availableGroups = $derived.by(() => {
     const paths = new Set<string>();
@@ -662,6 +649,7 @@
   }
 
   .wm-select {
+    max-width: 200px;
     height: 32px;
     padding: 0 10px;
     border-radius: 7px;

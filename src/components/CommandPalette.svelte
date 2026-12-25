@@ -59,8 +59,8 @@
       },
       {
         id: "cmd-import",
-        label: tr("Import from ~/.ssh/config"),
-        detail: tr("Preview and import OpenSSH hosts"),
+        label: tr("Import Connections…"),
+        detail: tr("From a file or another program"),
         badge: tr("Action"),
         run: () => (store.importModalOpen = true),
       },
