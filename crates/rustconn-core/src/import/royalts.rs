@@ -40,6 +40,9 @@ const EMPTY_GUID: &str = "00000000-0000-0000-0000-000000000000";
 /// the cap keeps the walk terminating.
 const MAX_CREDENTIAL_INHERITANCE_DEPTH: usize = 32;
 
+/// The most a compressed document may take once expanded.
+const MAX_DOCUMENT_SIZE: u64 = 200 * 1024 * 1024;
+
 /// Protocol of a Royal TS connection object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RoyalProtocol {
@@ -779,13 +782,18 @@ impl RoyalTsImporter {
         let (index, _) =
             candidate.ok_or_else(|| parse_error("Compressed document is empty".to_string()))?;
 
-        let mut entry = archive
+        let entry = archive
             .by_index(index)
             .map_err(|e| parse_error(format!("Cannot read compressed document: {e}")))?;
         let mut content = String::new();
+        // The size it declares can be a wrong one.
         entry
+            .take(MAX_DOCUMENT_SIZE + 1)
             .read_to_string(&mut content)
             .map_err(|e| parse_error(format!("Cannot read compressed document: {e}")))?;
+        if content.len() as u64 > MAX_DOCUMENT_SIZE {
+            return Err(parse_error("Compressed document is too large".to_string()));
+        }
 
         Ok(content)
     }

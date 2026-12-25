@@ -49,6 +49,12 @@ use tracing::{debug, trace, warn};
 use super::dir_watcher::{DirectoryChange, DirectoryWatcher, WatchRequest};
 use super::{RdpClientEvent, SharedFolder};
 
+/// The most that is read for one request: the server chooses the length, and takes less.
+const MAX_READ: u32 = 4 * 1024 * 1024;
+
+/// The most that the server can have in its open print jobs, which are kept in memory.
+const MAX_PRINT_DATA: usize = 512 * 1024 * 1024;
+
 /// A cached directory entry returned one PDU at a time.
 #[derive(Debug, Clone)]
 struct CachedDirectoryEntry {
@@ -410,16 +416,20 @@ impl RdpdrBackend for RustConnRdpdrBackend {
             PrinterIoRequest::Write(write_req) => {
                 // Append streamed PostScript bytes; echo the length back.
                 let file_id = write_req.device_io_request.file_id;
-                let length = write_req.write_data.len() as u32;
-                if let Some(buf) = self.print_jobs.get_mut(&file_id) {
+                let mut length = write_req.write_data.len() as u32;
+                let mut status = NtStatus::SUCCESS;
+                let held: usize = self.print_jobs.values().map(Vec::len).sum();
+                if held + write_req.write_data.len() > MAX_PRINT_DATA {
+                    warn!("RDPDR printer: too much to print, the job is dropped");
+                    self.print_jobs.remove(&file_id);
+                    length = 0;
+                    status = NtStatus::UNSUCCESSFUL;
+                } else if let Some(buf) = self.print_jobs.get_mut(&file_id) {
                     buf.extend_from_slice(&write_req.write_data);
                 }
                 Ok(vec![SvcMessage::from(RdpdrPdu::DeviceWriteResponse(
                     DeviceWriteResponse {
-                        device_io_reply: DeviceIoResponse::new(
-                            write_req.device_io_request,
-                            NtStatus::SUCCESS,
-                        ),
+                        device_io_reply: DeviceIoResponse::new(write_req.device_io_request, status),
                         length,
                     },
                 ))])
@@ -787,7 +797,7 @@ impl RustConnRdpdrBackend {
         if let Some(file) = self.file_handles.get_mut(&file_id)
             && file.seek(SeekFrom::Start(req.offset)).is_ok()
         {
-            let mut buf = vec![0u8; req.length as usize];
+            let mut buf = vec![0u8; req.length.min(MAX_READ) as usize];
             match file.read(&mut buf) {
                 Ok(n) => {
                     buf.truncate(n);

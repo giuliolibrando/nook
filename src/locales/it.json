@@ -2282,6 +2282,10 @@
       "one": "{n} elemento non è stato spostato: {error}",
       "other": "{n} elementi non sono stati spostati: {error}"
     },
+    "{n} line": {
+      "one": "{n} riga",
+      "other": "{n} righe"
+    },
     "{n} minute": {
       "one": "{n} minuto",
       "other": "{n} minuti"

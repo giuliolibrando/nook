@@ -2282,6 +2282,10 @@
       "one": "{n} Element wurde nicht verschoben: {error}",
       "other": "{n} Elemente wurden nicht verschoben: {error}"
     },
+    "{n} line": {
+      "one": "{n} Zeile",
+      "other": "{n} Zeilen"
+    },
     "{n} minute": {
       "one": "{n} Minute",
       "other": "{n} Minuten"

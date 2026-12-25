@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { tr, trBackend } from "../lib/i18n.svelte";
+  import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { onDestroy, onMount, tick } from "svelte";
   import { onMcpApprovalExpired, onMcpApprovalRequest, resolveMcpApproval } from "../lib/api";
   import { store } from "../lib/stores.svelte";
+  import { visibleText } from "../lib/visibleText";
   import type { McpApprovalRequestEvent } from "../lib/types";
 
   let queue = $state<McpApprovalRequestEvent[]>([]);
@@ -12,8 +13,10 @@
 
   const active = $derived(queue[0] ?? null);
   const cleanedDetail = $derived(
-    active ? active.detail.replace(/[\r\n]+$/, "") : "",
+    active ? visibleText(active.detail, active.kind !== "open") : "",
   );
+  /** The rest of a long text is seen only by scrolling. */
+  const lineCount = $derived(cleanedDetail.split("\n").length);
   const boxLabel = $derived(
     active?.kind === "open" ? tr("CONNECTION DETAILS") : tr("COMMAND TO SEND"),
   );
@@ -129,6 +132,9 @@
         <div class="cmd-head">
           <span class="cmd-badge" aria-hidden="true">&gt;_</span>
           <span>{boxLabel}</span>
+          {#if lineCount > 1}
+            <span class="cmd-lines">{trn(lineCount, "{n} line", "{n} lines")}</span>
+          {/if}
         </div>
         <pre class="cmd-body">{#if active.kind !== "open"}<span class="cmd-prompt">$ </span>{/if}{cleanedDetail}</pre>
       </div>
@@ -241,6 +247,11 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     color: var(--text-secondary);
+  }
+
+  .cmd-lines {
+    margin-left: auto;
+    color: var(--status-amber);
   }
 
   .cmd-badge {

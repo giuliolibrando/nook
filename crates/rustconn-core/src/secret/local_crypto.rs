@@ -75,14 +75,15 @@ fn derive_machine_key_inner() -> Vec<u8> {
         // Generate and persist a random key if it doesn't exist
         if std::fs::create_dir_all(data_dir.join("rustconn")).is_ok() {
             let key = uuid::Uuid::new_v4().to_string();
-            if std::fs::write(&key_file, &key).is_ok() {
-                // Restrict permissions to owner-only (0600)
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ =
-                        std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600));
-                }
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            // Only its owner can read it, from the start.
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let written = options
+                .open(&key_file)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, key.as_bytes()));
+            if written.is_ok() {
                 return key.into_bytes();
             }
         }

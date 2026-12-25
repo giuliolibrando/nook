@@ -303,6 +303,20 @@ fn plain_name(name: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
+/// Remembers that everything may be typed into a terminal, unless it is no longer shared: that may
+/// have changed while the question was open.
+fn allow_all(
+    pty: &PtyManager,
+    sessions: &Mutex<HashSet<String>>,
+    session_id: &str,
+) -> Result<(), String> {
+    pty.check_shared_writable(session_id)?;
+    if let Ok(mut guard) = sessions.lock() {
+        guard.insert(session_id.to_string());
+    }
+    Ok(())
+}
+
 fn handle_mcp_request(
     app: &AppHandle,
     pty: &PtyManager,
@@ -368,8 +382,8 @@ fn handle_mcp_request(
                 ) {
                     Ok(ApprovalDecision::AllowOnce) => {}
                     Ok(ApprovalDecision::AllowAll) => {
-                        if let Ok(mut guard) = allow_all_sessions.lock() {
-                            guard.insert(session_id.clone());
+                        if let Err(message) = allow_all(pty, allow_all_sessions, &session_id) {
+                            return Response::Error { message };
                         }
                     }
                     Ok(ApprovalDecision::Deny | ApprovalDecision::Withdrawn) => {

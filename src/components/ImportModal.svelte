@@ -3,6 +3,7 @@
   import { listImportSources, pickImportFile } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import { whenText } from "../lib/automaticCommands";
+  import { visibleText } from "../lib/visibleText";
   import type { ImportAppliedDto, ImportedCommands, ImportSourceDto } from "../lib/types";
 
   let sources = $state<ImportSourceDto[]>([]);
@@ -220,7 +221,7 @@
                 <strong>{item.name}</strong>
                 {#each item.commands as command}
                   <span>{whenText(command.when)}</span>
-                  <pre>{command.command}</pre>
+                  <pre>{visibleText(command.command)}</pre>
                 {/each}
               </li>
             {/each}

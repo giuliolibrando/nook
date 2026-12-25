@@ -674,7 +674,8 @@ pub(crate) struct AutomaticCommand {
     pub(crate) command: String,
 }
 
-/// Whether an option can make `ssh` run a program or read another file.
+/// Whether an option can make `ssh` run a program or read another file, or give the server or
+/// the network something of this computer.
 fn is_risky_ssh_option(name: &str) -> bool {
     let name = name.to_lowercase();
     [
@@ -690,6 +691,9 @@ fn is_risky_ssh_option(name: &str) -> bool {
         "knownhosts",
         "forward",
         "tunnel",
+        "gatewayports",
+        "delegatecredentials",
+        "sendenv",
     ]
     .iter()
     .any(|part| name.contains(part))

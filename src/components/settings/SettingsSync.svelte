@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { pickDirectory } from "../../lib/api";
   import { whenText } from "../../lib/automaticCommands";
+  import { visibleText } from "../../lib/visibleText";
   import { cloudSync, type FolderPreview } from "../../lib/cloudSync.svelte";
   import { dialogs } from "../../lib/dialogs.svelte";
   import { formatLocale, tr, trBackend, trn } from "../../lib/i18n.svelte";
@@ -384,7 +385,7 @@
           <span class="waiting-name">{item.name}</span>
           {#each item.commands as command}
             <span>{whenText(command.when)}</span>
-            <pre>{command.command}</pre>
+            <pre>{visibleText(command.command)}</pre>
           {/each}
         </div>
         <button type="button" class="s-btn-subtle" disabled={busy} onclick={() => void cloudSync.allow([item.key])}>

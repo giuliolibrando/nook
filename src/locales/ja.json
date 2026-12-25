@@ -2239,6 +2239,9 @@
     "{n} item was not moved: {error}": {
       "other": "{n} 個の項目を移動できませんでした: {error}"
     },
+    "{n} line": {
+      "other": "{n} 行"
+    },
     "{n} minute": {
       "other": "{n} 分"
     },
