@@ -433,13 +433,9 @@ mod tests {
             Request::Send { session, text, .. } => Response::Error {
                 message: format!("{session} {}", text.len()),
             },
-            Request::Confirm { action } => {
-                // A question the user takes a while to answer.
-                std::thread::sleep(Duration::from_millis(400));
-                Response::Answer {
-                    allowed: matches!(action, ConfirmAction::Open { .. }),
-                }
-            }
+            Request::Confirm { action } => Response::Answer {
+                allowed: matches!(action, ConfirmAction::Open { .. }),
+            },
         })
     }
 
@@ -485,7 +481,22 @@ mod tests {
             .tempdir_in("/tmp")
             .expect("dir");
         let path = dir.path().join("s.sock");
-        let _server = Server::start_checking(path.clone(), handler(), |_| true).expect("server");
+        let (asked, question) = std::sync::mpsc::channel();
+        let (answer, answered) = std::sync::mpsc::channel::<()>();
+        let answered = std::sync::Mutex::new(answered);
+        let others = handler();
+        // The user answers only after the other request has got its reply.
+        let handler: Handler = Arc::new(move |request, peer| {
+            if matches!(request, Request::Confirm { .. }) {
+                let _ = asked.send(());
+                let answered = answered.lock().expect("lock");
+                return Response::Answer {
+                    allowed: answered.recv_timeout(Duration::from_secs(20)).is_ok(),
+                };
+            }
+            others(request, peer)
+        });
+        let _server = Server::start_checking(path.clone(), handler, |_| true).expect("server");
         let asking = {
             let path = path.clone();
             std::thread::spawn(move || {
@@ -500,13 +511,14 @@ mod tests {
                 )
             })
         };
-        std::thread::sleep(Duration::from_millis(100));
-        let started = std::time::Instant::now();
+        question
+            .recv_timeout(Duration::from_secs(20))
+            .expect("question");
         assert!(request(&path, &Request::List).is_ok());
-        assert!(started.elapsed() < Duration::from_millis(300));
+        answer.send(()).expect("still asking");
         assert!(matches!(
             asking.join().expect("join"),
-            Ok(Response::Answer { allowed: false })
+            Ok(Response::Answer { allowed: true })
         ));
         assert!(
             Request::Confirm {
