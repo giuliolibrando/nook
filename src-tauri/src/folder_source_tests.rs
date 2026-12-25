@@ -261,3 +261,21 @@ async fn the_session_settings_of_a_proxmox_folder_are_saved() {
         "it is asked about when it comes from outside"
     );
 }
+
+#[test]
+fn ssh_does_not_get_the_variables_of_a_connection() {
+    let mut conn = Connection::new_ssh("a".to_string(), "192.0.2.1".to_string(), 22);
+    for name in ["BASH_ENV", "PATH", "SHELL", "LD_PRELOAD"] {
+        let variable = rustconn_core::variables::Variable::new(name, "x");
+        conn.local_variables.insert(name.to_string(), variable);
+    }
+    let env = crate::build_connection_task_env(&conn, &[]);
+    assert!(env.contains_key("PATH"));
+    let given: Vec<_> = crate::client_env(&conn, &env).map(|(k, _)| k).collect();
+    assert_eq!(given.len(), 3);
+    assert!(given.iter().all(|name| name.starts_with("NOOK_")));
+    conn.protocol_config = rustconn_core::models::ProtocolConfig::Kubernetes(
+        rustconn_core::models::KubernetesConfig::default(),
+    );
+    assert_eq!(crate::client_env(&conn, &env).count(), 7);
+}

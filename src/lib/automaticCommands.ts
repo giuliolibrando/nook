@@ -18,6 +18,10 @@ export function whenText(when: AutomaticCommand["when"]): string {
       return tr("Parts of this computer opened to the server");
     case "login":
       return tr("On the server, after login");
+    case "variables":
+      return tr("Variables of the commands above");
+    case "log":
+      return tr("Where the log of its sessions is written");
     case "reply":
       return tr("Typed as an automatic reply");
   }

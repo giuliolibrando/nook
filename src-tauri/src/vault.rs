@@ -603,7 +603,7 @@ pub(crate) fn find_connection(connections: &[Connection], id: Uuid) -> Result<&C
 
 /// Applies `change` to the password source of a connection as it is on disk now: the vault
 /// may have taken seconds, and other edits may have been saved meanwhile.
-fn update_password_source(
+pub(crate) fn update_password_source(
     cm: &ConfigManager,
     id: Uuid,
     change: impl FnOnce(&PasswordSource) -> Option<PasswordSource>,

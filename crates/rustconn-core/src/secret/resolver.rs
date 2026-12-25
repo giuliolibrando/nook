@@ -1025,6 +1025,8 @@ impl CredentialResolver {
                     PasswordSource::Inherit => {
                         // explicitly continue to parent
                     }
+                    // The user types it: the password of a folder further up is another one.
+                    PasswordSource::Prompt => return Ok(None),
                     _ => {}
                 }
             }

@@ -198,6 +198,37 @@ pub(crate) fn session_log_dir(
     ))
 }
 
+/// What of `task_env` the program that opens the connection gets as well.
+///
+/// The variables of the connection can come from a file or another computer, and ones such as
+/// `PATH`, `BASH_ENV` or `LD_PRELOAD` make `ssh` and others run any program. Only `kubectl` and
+/// the command of a Custom Command get them: there the user is asked about them before.
+fn client_env<'a>(
+    conn: &rustconn_core::models::Connection,
+    task_env: &'a std::collections::HashMap<String, String>,
+) -> impl Iterator<Item = (&'a String, &'a String)> {
+    let with_variables = matches!(
+        conn.protocol_config,
+        rustconn_core::models::ProtocolConfig::Kubernetes(_)
+            | rustconn_core::models::ProtocolConfig::ZeroTrust(_)
+    );
+    task_env
+        .iter()
+        .filter(move |(name, _)| with_variables || name.starts_with("NOOK_"))
+}
+
+/// Whether a log at `template` can end up outside the folder of the logs.
+pub(crate) fn leaves_log_folder(template: &str) -> bool {
+    let template = template.trim();
+    let is_default = template == rustconn_core::session::LogConfig::default().path_template;
+    let path = expand_home(template);
+    !is_default
+        && (path != std::path::Path::new(template)
+            || template.starts_with(['/', '\\'])
+            || template.as_bytes().get(1) == Some(&b':')
+            || template.split(['/', '\\']).any(|part| part == ".."))
+}
+
 /// The log file of the session `name` started at `date`, in `log_dir` unless the connection's own
 /// `template` says otherwise.
 pub(crate) fn session_log_path(
@@ -772,7 +803,7 @@ async fn launch_connection(
     let mut record_in = None;
     if let Some((conn, groups, _)) = launch.vault_context.clone() {
         let task_env = build_connection_task_env(&conn, &groups);
-        for (k, v) in &task_env {
+        for (k, v) in client_env(&conn, &task_env) {
             launch.env.entry(k.clone()).or_insert_with(|| v.clone());
         }
         if let Ok(cm) = ConfigManager::new() {

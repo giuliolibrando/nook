@@ -24,7 +24,7 @@ use crate::config_write::config_write_lock;
 use crate::extras::{ImportAppliedDto, ImportedCommands};
 use crate::folder_source::store_password;
 use crate::inventory::{InventorySnapshot, load_inventory_with_cm, refuse_option_as_destination};
-use crate::vault::{VaultState, load_config};
+use crate::vault::{VaultState, load_config, update_password_source};
 
 /// Metadata for one import source card in the Import Connections modal.
 #[derive(Debug, Clone, Serialize)]
@@ -638,6 +638,7 @@ pub(crate) async fn import_source(
             continue;
         };
         if let Err(error) = saved {
+            ask_after_all(&cm, id);
             applied.passwords_not_imported += 1;
             applied
                 .issues
@@ -645,6 +646,22 @@ pub(crate) async fn import_source(
         }
     }
     Ok(applied)
+}
+
+/// Makes the connection or group `id` ask for the password that could not be saved. The vault may
+/// have one of the same name, which is not for it.
+fn ask_after_all(cm: &ConfigManager, id: Uuid) {
+    let _ = update_password_source(cm, id, |_| Some(PasswordSource::Prompt));
+    let _lock = config_write_lock();
+    let Ok(mut groups) = cm.load_groups() else {
+        return;
+    };
+    if let Some(group) = groups.iter_mut().find(|g| g.id == id) {
+        group.password_source = Some(PasswordSource::Prompt);
+        if let Err(error) = cm.save_groups(&groups) {
+            tracing::warn!(%error, "The group of a password that was not saved still looks for it");
+        }
+    }
 }
 
 /// Finds the group each imported group stands for: the one with its id, else the one at the same
@@ -762,6 +779,53 @@ fn ask_for_passwords(result: &mut ImportResult) -> usize {
     left_out
 }
 
+/// Keeps the passwords saved here from the connections and groups of a file, which are looked up
+/// by names that the file chooses: they ask for theirs, unless it came with them. Returns how many
+/// would have used a saved one.
+fn keep_passwords_apart(
+    result: &mut ImportResult,
+    existing: &[ConnectionGroup],
+    keeps_passwords: bool,
+) -> usize {
+    let credentials = &result.credentials;
+    let came_along = |id: &Uuid| {
+        let password = credentials.get(id).and_then(|c| c.password.as_ref());
+        keeps_passwords && password.is_some()
+    };
+    let is_here = |id: Option<Uuid>| existing.iter().any(|g| Some(g.id) == id);
+    for group in &mut result.groups {
+        let is_own = match &group.password_source {
+            Some(PasswordSource::Vault) => came_along(&group.id),
+            // The user is asked before about the command.
+            Some(PasswordSource::Script(_) | PasswordSource::Prompt) => true,
+            Some(PasswordSource::Variable(_)) => false,
+            Some(PasswordSource::Inherit | PasswordSource::None) | None => {
+                !is_here(group.parent_id)
+            }
+        };
+        if !is_own {
+            group.password_source = Some(PasswordSource::Prompt);
+        }
+    }
+    let mut asking = 0;
+    for conn in &mut result.connections {
+        let is_own = match &conn.password_source {
+            PasswordSource::Vault => came_along(&conn.id),
+            PasswordSource::Script(_) | PasswordSource::Prompt => true,
+            PasswordSource::Inherit => conn.group_id.is_some() && !is_here(conn.group_id),
+            // Without one, the vault is searched all the same.
+            PasswordSource::Variable(_) | PasswordSource::None => false,
+        };
+        // An entry of the vault that the file names.
+        conn.vault_entry = None;
+        if !is_own {
+            asking += usize::from(conn.password_source != PasswordSource::None);
+            conn.password_source = PasswordSource::Prompt;
+        }
+    }
+    asking
+}
+
 /// Gives the connections without a group the one of their source, creating it when needed.
 fn put_in_fallback_group(result: &mut ImportResult, source_id: &str, existing: &[ConnectionGroup]) {
     if result.connections.iter().all(|c| c.group_id.is_some()) {
@@ -848,6 +912,37 @@ fn passwords_of_added(result: &mut ImportResult) -> LeftPasswords {
         .collect()
 }
 
+/// Decides which passwords the added connections use. Returns how many are left out, and those to
+/// put in the vault.
+fn split_passwords(
+    result: &mut ImportResult,
+    existing: &[ConnectionGroup],
+    source_id: &str,
+    keeps_passwords: bool,
+    issues: &mut Vec<String>,
+) -> (usize, LeftPasswords) {
+    let left_out = if keeps_passwords {
+        0
+    } else {
+        ask_for_passwords(result)
+    };
+    // A program on this computer has the connections of the user; a file can be of anybody.
+    if !source_id.ends_with("_auto") {
+        let asking = keep_passwords_apart(result, existing, keeps_passwords);
+        if asking > 0 {
+            issues.push(format!(
+                "Imported connections that ask for their password instead of using a saved one: {asking}"
+            ));
+        }
+    }
+    let passwords = if keeps_passwords {
+        passwords_of_added(result)
+    } else {
+        Vec::new()
+    };
+    (left_out, passwords)
+}
+
 /// The passwords that still have to go to the vault, by the connection or group they are of.
 type LeftPasswords = Vec<(Uuid, Credentials)>;
 
@@ -932,11 +1027,13 @@ fn merge_source(
     }
 
     link_jump_hosts(&mut result, &final_ids, &existing_conns);
-    let (passwords_not_imported, passwords) = if keeps_passwords {
-        (0, passwords_of_added(&mut result))
-    } else {
-        (ask_for_passwords(&mut result), Vec::new())
-    };
+    let (passwords_not_imported, passwords) = split_passwords(
+        &mut result,
+        &existing_groups,
+        source_id,
+        keeps_passwords,
+        &mut issues,
+    );
     issues.extend(result.warnings.iter().map(ToString::to_string));
 
     let imported_count = result.connections.len();
@@ -1144,5 +1241,113 @@ mod tests {
         write("touch two");
         let (done, _) = import(&asked.waiting).expect("import");
         assert_eq!((done.imported_count, done.waiting.len()), (2, 0));
+    }
+
+    #[test]
+    fn a_file_does_not_get_the_passwords_saved_here() {
+        let tmp = TempConfigDir::new("import-passwords");
+        let mut production = ConnectionGroup::new("Production".into());
+        production.password_source = Some(PasswordSource::Vault);
+        tmp.cm.save_groups(&[production]).expect("groups");
+
+        let mut theirs = ConnectionGroup::new("production".into());
+        theirs.password_source = Some(PasswordSource::Vault);
+        let mut inner = ConnectionGroup::new("Inner".into());
+        inner.parent_id = Some(theirs.id);
+        let mut apart = ConnectionGroup::new("Apart".into());
+        apart.password_source = Some(PasswordSource::Vault);
+        let conn = |name: &str, source: PasswordSource, group: Option<&ConnectionGroup>| {
+            let mut conn = ssh(name, "192.0.2.66");
+            conn.password_source = source;
+            conn.group_id = group.map(|g| g.id);
+            conn
+        };
+        let mut export = NativeExport::new();
+        export.connections = vec![
+            conn("db", PasswordSource::Vault, None),
+            conn("none", PasswordSource::None, None),
+            conn("var", PasswordSource::Variable("SECRET".into()), None),
+            conn("same folder", PasswordSource::Inherit, Some(&theirs)),
+            conn("inner", PasswordSource::Inherit, Some(&inner)),
+        ];
+        export.groups = vec![theirs, inner, apart];
+        let file = tmp.path.join("export.rcn");
+        export.to_file(&file).expect("export");
+        let done =
+            run_import_source_with_cm(&tmp.cm, "rustconn_native", file.to_str()).expect("import");
+        assert_eq!(done.imported_count, 5);
+        assert!(done.issues.iter().any(|i| i.ends_with("a saved one: 3")));
+
+        for conn in tmp.cm.load_connections().expect("connections") {
+            // The folder of this one stops the search for a password.
+            let expected = if conn.name == "inner" {
+                PasswordSource::Inherit
+            } else {
+                PasswordSource::Prompt
+            };
+            assert_eq!(conn.password_source, expected, "{}", conn.name);
+        }
+        for group in tmp.cm.load_groups().expect("groups") {
+            let expected = match group.name.as_str() {
+                "Production" => Some(PasswordSource::Vault),
+                "Inner" | "Apart" => Some(PasswordSource::Prompt),
+                _ => None,
+            };
+            assert_eq!(group.password_source, expected, "{}", group.name);
+        }
+    }
+
+    #[test]
+    fn a_password_that_came_with_the_file_is_used() {
+        use super::{ImportResult, keep_passwords_apart};
+        let mut conn = ssh("db", "192.0.2.66");
+        conn.password_source = PasswordSource::Vault;
+        let password = secrecy::SecretString::from("theirs".to_string());
+        let mut result = ImportResult::default();
+        let credentials = rustconn_core::models::Credentials {
+            username: None,
+            password: Some(password),
+            domain: None,
+        };
+        result.credentials.insert(conn.id, credentials);
+        result.connections = vec![conn];
+        assert_eq!(keep_passwords_apart(&mut result, &[], true), 0);
+        assert_eq!(result.connections[0].password_source, PasswordSource::Vault);
+    }
+
+    #[test]
+    fn variables_and_the_path_of_a_log_are_shown_when_they_matter() {
+        use crate::cloud_sync::commands_of;
+        use rustconn_core::automation::ConnectionTask;
+        let shown = |c: &Connection| -> Vec<(String, String)> {
+            let commands = commands_of(c).into_iter();
+            commands.map(|c| (c.when, c.command)).collect()
+        };
+        let pair = |when: &str, command: &str| (when.to_string(), command.to_string());
+        let mut conn = ssh("a", "192.0.2.1");
+        let variable = rustconn_core::variables::Variable::new("PATH", "/x");
+        conn.local_variables.insert("PATH".into(), variable);
+        assert!(shown(&conn).is_empty());
+        conn.pre_connect_task = Some(ConnectionTask::new_pre_connect("true"));
+        let expected = [pair("before_connect", "true"), pair("variables", "PATH=/x")];
+        assert_eq!(shown(&conn), expected);
+
+        conn.pre_connect_task = None;
+        let own = rustconn_core::session::LogConfig::default().path_template;
+        for (path, is_shown) in [
+            ("~/.ssh/authorized_keys", true),
+            ("${HOME}/.bashrc", true),
+            ("/tmp/x", true),
+            ("../x", true),
+            ("a\\..\\..\\x", true),
+            ("C:\\x", true),
+            ("${connection_name}_${date}.log", false),
+            ("lab/${connection_name}.log", false),
+            (own.as_str(), false),
+        ] {
+            conn.log_config = Some(rustconn_core::session::LogConfig::new(path));
+            let expected: Vec<_> = is_shown.then(|| pair("log", path)).into_iter().collect();
+            assert_eq!(shown(&conn), expected);
+        }
     }
 }

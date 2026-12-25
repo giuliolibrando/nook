@@ -286,7 +286,7 @@
         <div class="sec-head">
           <div>
             <h3>{tr("General & Appearance")}</h3>
-            <p class="sec-sub">{tr("Theme, sidebar layout, startup behavior, workspaces, and AI assistants")}</p>
+            <p class="sec-sub">{tr("Theme, sidebar layout, startup behavior, workspaces, and sharing")}</p>
           </div>
         </div>
 

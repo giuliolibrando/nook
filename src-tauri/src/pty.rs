@@ -192,14 +192,7 @@ impl SessionLog {
             }
             prune_expired_logs(parent, config.retention_days);
         }
-        // Without a date in its name, a log goes on where the previous session left it.
-        let is_full = |path: &Path| {
-            config.max_bytes > 0 && path.metadata().is_ok_and(|m| m.len() >= config.max_bytes)
-        };
-        let mut part = 1;
-        while is_full(&log_part_path(&config.path, part)) {
-            part += 1;
-        }
+        let part = Self::free_part(config, 1);
         let (writer, written) = Self::open_part(config, part)?;
         let format = config.timestamp_format.trim();
         let is_valid = !format.is_empty()
@@ -212,6 +205,24 @@ impl SessionLog {
             written,
             at_line_start: true,
         })
+    }
+
+    /// The first part from `part` on that can be written to. Without a date in its name, a log
+    /// goes on where the previous session left it.
+    fn free_part(config: &PtyLogConfig, mut part: u32) -> u32 {
+        let is_free = |path: &Path| match path.symlink_metadata() {
+            Ok(m) if m.is_file() => {
+                let is_full = config.max_bytes > 0 && m.len() >= config.max_bytes;
+                // The path is anything the user, or an imported file, says: only a log goes on.
+                !is_full && (m.len() == 0 || is_nook_log(path))
+            }
+            Ok(_) => false,
+            Err(_) => true,
+        };
+        while !is_free(&log_part_path(&config.path, part)) {
+            part += 1;
+        }
+        part
     }
 
     fn open_part(config: &PtyLogConfig, part: u32) -> Option<(BufWriter<File>, u64)> {
@@ -258,10 +269,11 @@ impl SessionLog {
                 let (rest_of_line, next) = data.split_at(line_end.unwrap_or(0));
                 self.write_text(rest_of_line);
                 data = next;
-                if let Some((writer, written)) = Self::open_part(&self.config, self.part + 1) {
+                let part = Self::free_part(&self.config, self.part + 1);
+                if let Some((writer, written)) = Self::open_part(&self.config, part) {
                     self.writer = writer;
                     self.written = written;
-                    self.part += 1;
+                    self.part = part;
                 }
             }
         }
@@ -1918,6 +1930,39 @@ mod log_retention_tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         std::fs::remove_dir_all(&dir).expect("remove");
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_log_is_never_written_to() {
+        let dir = std::env::temp_dir().join(format!("nook-logs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let own = dir.join("authorized_keys");
+        std::fs::write(&own, "mine\n").expect("write");
+        let mut paths = vec![own.clone()];
+        #[cfg(unix)]
+        {
+            let link = dir.join("link");
+            std::os::unix::fs::symlink(dir.join("new"), &link).expect("link");
+            paths.push(link);
+        }
+        for path in paths {
+            let config = PtyLogConfig {
+                path: path.clone(),
+                timestamps: false,
+                timestamp_format: String::new(),
+                strip_ansi: true,
+                retention_days: 0,
+                max_bytes: 0,
+                own_files: None,
+            };
+            let mut log = SessionLog::open(&config).expect("open");
+            log.write(b"theirs\n");
+            let part = std::fs::read_to_string(super::log_part_path(&path, 2)).expect("part");
+            assert!(part.ends_with("theirs\n"));
+        }
+        assert_eq!(std::fs::read_to_string(&own).expect("read"), "mine\n");
+        assert!(!dir.join("new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

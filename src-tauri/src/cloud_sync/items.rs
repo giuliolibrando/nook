@@ -700,9 +700,37 @@ pub(crate) fn commands_of<T: Serialize>(item: &T) -> Vec<AutomaticCommand> {
     automatic_commands(&fields_of(item, &[]))
 }
 
+/// What the entity runs without being asked, and what decides how that runs.
+fn automatic_commands(fields: &Fields) -> Vec<AutomaticCommand> {
+    let mut found = listed_commands(fields);
+    let gets_variables =
+        |c: &AutomaticCommand| matches!(c.when.as_str(), "before_connect" | "after_disconnect");
+    let client = fields.get("protocol_config").map(|p| &p["type"]);
+    let is_run_with_them =
+        client.is_some_and(|t| *t == json!("Kubernetes") || *t == json!("ZeroTrust"));
+    let mut more = Vec::new();
+    if is_run_with_them || found.iter().any(gets_variables) {
+        let variables = plain_variables(fields.get("local_variables"));
+        more.extend(variables.into_iter().map(|v| ("variables", v)));
+    }
+    let log = fields
+        .get("log_config")
+        .and_then(|l| l["path_template"].as_str());
+    if let Some(path) = log.filter(|path| crate::leaves_log_folder(path)) {
+        more.push(("log", path.to_string()));
+    }
+    for (when, command) in more {
+        found.push(AutomaticCommand {
+            when: when.to_string(),
+            command,
+        });
+    }
+    found
+}
+
 /// The variables of a session as `name=value`, without the secret values.
-fn plain_variables(session: &Value) -> Vec<String> {
-    let variables = session["local_variables"].as_object();
+fn plain_variables(variables: Option<&Value>) -> Vec<String> {
+    let variables = variables.and_then(Value::as_object);
     let text = |variable: &Value| {
         let name = variable["name"].as_str().unwrap_or_default();
         let value = variable["value"].as_str();
@@ -716,8 +744,8 @@ fn plain_variables(session: &Value) -> Vec<String> {
         .collect()
 }
 
-/// What the entity runs without being asked.
-fn automatic_commands(fields: &Fields) -> Vec<AutomaticCommand> {
+/// The commands in the fields of the entity.
+fn listed_commands(fields: &Fields) -> Vec<AutomaticCommand> {
     let mut found = Vec::new();
     let mut in_sessions = Vec::new();
     let mut add = |when: &str, command: Option<&Value>| {
@@ -758,7 +786,7 @@ fn automatic_commands(fields: &Fields) -> Vec<AutomaticCommand> {
         }
         let session = kubernetes.and_then(|k| k.get("session"));
         // `kubectl` runs with them, and one like `PATH` decides which programs it finds.
-        for variable in session.map(plain_variables).unwrap_or_default() {
+        for variable in plain_variables(session.and_then(|s| s.get("local_variables"))) {
             add("folder", Some(&json!(variable)));
         }
         let guests = folder.pointer("/proxmox/session");
@@ -815,6 +843,8 @@ fn automatic_commands(fields: &Fields) -> Vec<AutomaticCommand> {
     }
     add("login", fields.get("key_sequence"));
     add("login", fields.get("postpend"));
+    // The variables of a cluster are there already.
+    in_sessions.retain(|c| c.when != "variables" || !found.iter().any(|f| f.command == c.command));
     found.extend(in_sessions);
     found
 }
