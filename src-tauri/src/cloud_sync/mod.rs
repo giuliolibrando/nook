@@ -168,6 +168,7 @@ fn plan(
     let before = Local::load(cm)?;
     let mut local = before.clone();
     let now = clock();
+    state.document.pull_back(now);
     let mut snapshot = items::snapshot(&local, state.with_settings);
 
     let missing = state.local.keys().filter(|k| !snapshot.contains_key(*k));
@@ -368,7 +369,7 @@ fn publish(
 async fn read_folder(state: &State) -> Result<FolderContents, String> {
     let folder = state.folder.clone();
     let shown = folder.display().to_string();
-    let read = tokio::task::spawn_blocking(move || FolderContents::read(&folder));
+    let read = tokio::task::spawn_blocking(move || FolderContents::read(&folder, clock()));
     let contents = tokio::time::timeout(READ_TIMEOUT, read)
         .await
         .map_err(|_| format!("The sync folder {shown} does not answer"))?
@@ -401,6 +402,12 @@ fn notes_on(contents: &FolderContents) -> Vec<String> {
     }
     if count(|r| *r == Unreadable::Incomplete) > 0 {
         notes.push("The data of another computer has not arrived completely yet".to_string());
+    }
+    if count(|r| *r == Unreadable::Ahead) > 0 {
+        notes.push(
+            "The data of another computer is dated in the future and was left out: check the date and time of your computers"
+                .to_string(),
+        );
     }
     for (name, reason) in &contents.unreadable {
         if let Unreadable::Io(e) = reason {
@@ -873,7 +880,7 @@ fn existing_folder(chosen: &str) -> Result<PathBuf, String> {
 /// Looks into a folder without changing anything.
 fn look(chosen: &str) -> Result<FolderPreviewDto, String> {
     let folder = sync_folder(&existing_folder(chosen)?);
-    let contents = FolderContents::read(&folder).unwrap_or_default();
+    let contents = FolderContents::read(&folder, clock()).unwrap_or_default();
     let mut connections = HashSet::new();
     let mut devices = BTreeSet::new();
     for (_, file) in &contents.files {

@@ -523,6 +523,65 @@ async fn commands_wait_until_they_are_allowed() {
 }
 
 #[tokio::test]
+async fn a_saved_password_goes_to_another_host_only_when_allowed() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one", "two"]).await;
+    a.edit("one", |c| c.password_source = PasswordSource::Vault);
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.get("one").password_source, PasswordSource::Vault);
+    a.edit("one", |c| c.host = "192.0.2.66".into());
+    a.edit("two", |c| c.host = "192.0.2.67".into());
+    a.run().await;
+    b.run().await;
+    // The other has no password to send.
+    assert_eq!(b.get("two").host, "192.0.2.67");
+    assert_eq!(b.get("one").host, "vm.example.com");
+    let waiting = b.status().waiting;
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].commands[0].when, "host");
+    let shown = &waiting[0].commands[0].command;
+    assert_eq!(shown, "SSH vm.example.com:22\n→ SSH 192.0.2.66:22");
+
+    let key = waiting[0].key.clone();
+    b.sync.allow(&b.cm, &[key]).await.expect("allow");
+    b.run().await;
+    assert_eq!(b.get("one").host, "192.0.2.66");
+    assert!(b.status().waiting.is_empty());
+}
+
+#[tokio::test]
+async fn another_content_of_a_script_waits() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let path = |c: &Computer| c.cm.config_dir().join("scripts").join("check.sh");
+    let write = |c: &Computer, text: &str| {
+        std::fs::create_dir_all(c.cm.config_dir().join("scripts")).expect("folder");
+        std::fs::write(path(c), text).expect("script");
+    };
+    let read = |c: &Computer| std::fs::read_to_string(path(c)).unwrap_or_default();
+    write(&a, "echo first");
+    a.run().await;
+    b.run().await;
+    assert_eq!(read(&b), "echo first");
+    write(&a, "echo second");
+    a.run().await;
+    b.run().await;
+    assert_eq!(read(&b), "echo first");
+    let waiting = b.status().waiting;
+    assert_eq!(waiting[0].commands[0].command, "echo second");
+    // And the one that waits is not undone for the others.
+    a.run().await;
+    assert_eq!(read(&a), "echo second");
+    b.sync
+        .allow(&b.cm, &[waiting[0].key.clone()])
+        .await
+        .expect("allow");
+    b.run().await;
+    assert_eq!(read(&b), "echo second");
+}
+
+#[tokio::test]
 async fn what_opens_this_computer_to_a_server_waits_too() {
     let folder = Folder::new();
     let (a, b) = pair(&folder, &["one"]).await;
@@ -822,4 +881,51 @@ async fn turning_it_off_removes_the_file_and_nothing_else() {
     );
     a.join(&folder).await;
     assert_eq!(a.names(), ["one"]);
+}
+
+/// A field that can make a connection run something, or open this computer, has to be shown by an
+/// import, a restore and a sync. This fails for a new field, so that somebody decides.
+#[test]
+fn every_field_of_a_connection_is_known_to_be_harmless_or_is_shown() {
+    const SHOWN: &str = "protocol_config automation password_source pre_connect_task \
+        post_disconnect_task local_variables log_config key_sequence dynamic_folder expect_rules \
+        post_login_scripts auto_scripts postpend host port";
+    const HARMLESS: &str = "id name description protocol username group_id tags created_at updated_at \
+        sort_order last_connected kdbx_path_override secret_backend secret_backend_off vault_entry \
+        vault_entry_off network_mode fallback_jump_host_ids offer_as_jump_host domain \
+        custom_properties wol_config window_mode remember_window_position window_geometry \
+        skip_port_check is_pinned pin_order icon monitoring_config activity_monitor_config \
+        theme_override session_recording_enabled highlight_rules is_dynamic retry_config \
+        knock_sequence spa_config sync_origin_id parent_id expanded ssh_auth_method \
+        ssh_key_path ssh_proxy_jump ssh_jump_host_id ssh_fallback_jump_host_ids ssh_agent_socket \
+        sync_mode sync_file last_synced_at username_prompt password_prompt login_timeout_secs";
+    let models = [
+        (
+            "Connection",
+            include_str!("../../../crates/rustconn-core/src/models/connection.rs"),
+        ),
+        (
+            "ConnectionGroup",
+            include_str!("../../../crates/rustconn-core/src/models/group.rs"),
+        ),
+    ];
+    for (name, source) in models {
+        let start = format!("pub struct {name} {{");
+        let (_, rest) = source.split_once(&start).expect("the struct");
+        let (body, _) = rest.split_once("\n}").expect("its end");
+        let fields: Vec<&str> = body
+            .lines()
+            .filter_map(|line| line.strip_prefix("    pub ")?.split_once(':'))
+            .map(|(field, _)| field)
+            .collect();
+        assert!(fields.len() > 20);
+        let is_known = |field: &str| {
+            SHOWN
+                .split(' ')
+                .chain(HARMLESS.split(' '))
+                .any(|k| k == field)
+        };
+        let unknown: Vec<_> = fields.into_iter().filter(|f| !is_known(f)).collect();
+        assert_eq!(unknown, [""; 0], "of {name}");
+    }
 }

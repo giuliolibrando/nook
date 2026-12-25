@@ -32,7 +32,7 @@ Passwords that are in another vault already can still be used and deleted.
 
 If you disable or do not configure this policy, users choose any vault.</string>
       <string id="AllowIgnoringCertificates">Allow certificate checks to be turned off</string>
-      <string id="AllowIgnoringCertificates_Help">If you disable this policy, the options of a connection that turn off the check of the server's certificate (RDP, SPICE, WinRM) have no effect. A user can still accept the certificate of an RDP server seen for the first time, after comparing it.
+      <string id="AllowIgnoringCertificates_Help">If you disable this policy, the options of a connection that turn off the check of the server's certificate (RDP, SPICE, WinRM) have no effect. A user can still accept the certificate of an RDP server seen for the first time, after comparing it, and that of a site opened through a server. The policy does not change the options of ssh.
 
 If you enable it or do not configure it, users decide for each connection.</string>
       <string id="AllowSessionRecording">Allow sessions to be recorded</string>

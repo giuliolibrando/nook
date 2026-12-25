@@ -32,7 +32,7 @@ Le password già presenti in un altro vault si possono ancora usare ed eliminare
 
 Se disabiliti o non configuri questo criterio, gli utenti scelgono qualsiasi vault.</string>
       <string id="AllowIgnoringCertificates">Consenti di disattivare il controllo dei certificati</string>
-      <string id="AllowIgnoringCertificates_Help">Se disabiliti questo criterio, le opzioni di una connessione che disattivano il controllo del certificato del server (RDP, SPICE, WinRM) non hanno effetto. L'utente può comunque accettare il certificato di un server RDP visto per la prima volta, dopo averlo confrontato.
+      <string id="AllowIgnoringCertificates_Help">Se disabiliti questo criterio, le opzioni di una connessione che disattivano il controllo del certificato del server (RDP, SPICE, WinRM) non hanno effetto. L'utente può comunque accettare il certificato di un server RDP visto per la prima volta, dopo averlo confrontato, e quello di un sito aperto tramite un server. Il criterio non cambia le opzioni di ssh.
 
 Se lo abiliti o non lo configuri, decidono gli utenti per ogni connessione.</string>
       <string id="AllowSessionRecording">Consenti la registrazione delle sessioni</string>

@@ -472,6 +472,8 @@ export interface RestoreArchiveResultDto {
   files_count: number;
   /** The archive with the files as they were before, unless there were none. */
   previous_path: string | null;
+  /** Commands that the user has to allow first; nothing was restored if there are some. */
+  waiting: ImportedCommands[];
 }
 
 export interface HostOnlineCheckDto {

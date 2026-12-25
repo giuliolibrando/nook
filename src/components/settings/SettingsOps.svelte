@@ -6,6 +6,7 @@
     resetMonitoringOverrides,
     restoreSettingsArchive,
   } from "../../lib/api";
+  import { commandsText } from "../../lib/automaticCommands";
   import { dialogs } from "../../lib/dialogs.svelte";
   import { store } from "../../lib/stores.svelte";
   import type { SettingsDto } from "../../lib/types";
@@ -86,7 +87,18 @@
         danger: true,
       });
       if (!ok) return;
-      const res = await restoreSettingsArchive(restorePath.trim());
+      let res = await restoreSettingsArchive(restorePath.trim());
+      if (res.waiting.length > 0) {
+        const allowed = await dialogs.confirm({
+          title: tr("Allow These Commands?"),
+          message: tr("Nothing has been restored yet. Connections in this backup run commands that none of yours runs now. Allow them only if the backup is yours."),
+          detail: commandsText(res.waiting),
+          confirmLabel: tr("Allow and Restore"),
+          danger: true,
+        });
+        if (!allowed) return;
+        res = await restoreSettingsArchive(restorePath.trim(), res.waiting);
+      }
       store.restartNotice =
         tr("A backup was restored. Quit and reopen Nook to use it: until then, changes to settings are not saved.") +
         (res.previous_path ? tr(" The previous files are in {previous_path}", { previous_path: res.previous_path }) : "");

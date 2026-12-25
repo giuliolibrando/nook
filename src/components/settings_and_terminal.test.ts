@@ -380,6 +380,7 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     vi.mocked(restoreSettingsArchive).mockResolvedValue({
       files_count: 3,
       previous_path: "/tmp/before-restore.zip",
+      waiting: [],
     });
     const draft: SettingsDto = { ...DEFAULT_SETTINGS };
     render(SettingsOps, { props: { section: "backup", draft, oncommit: vi.fn() } });
@@ -398,6 +399,23 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     await vi.waitFor(() => expect(store.restartNotice).toContain("/tmp/before-restore.zip"));
     expect(restoreSettingsArchive).toHaveBeenCalledTimes(1);
     store.restartNotice = null;
+  });
+
+  it("SettingsOps shows the commands of a backup and restores it only when they are allowed", async () => {
+    vi.mocked(pickImportFile).mockResolvedValue("/tmp/backup.zip");
+    const waiting = [{ name: "web", commands: [{ when: "before_connect" as const, command: "touch marker" }] }];
+    vi.mocked(restoreSettingsArchive).mockReset();
+    vi.mocked(restoreSettingsArchive).mockResolvedValueOnce({ files_count: 0, previous_path: null, waiting });
+    render(SettingsOps, { props: { section: "backup", draft: { ...DEFAULT_SETTINGS }, oncommit: vi.fn() } });
+    const button = screen.getByRole("button", { name: /Restore Settings/i });
+    await fireEvent.click(button);
+    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
+    dialogs.accept();
+    await vi.waitFor(() => expect(dialogs.current?.kind === "confirm" && dialogs.current.options.detail).toContain("touch marker"));
+    dialogs.cancel();
+    await vi.waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    expect(restoreSettingsArchive).toHaveBeenCalledTimes(1);
+    expect(store.restartNotice).toBeNull();
   });
 
   it("ConnAdvancedSection edits theme overrides and adds/removes Highlight Rules", async () => {

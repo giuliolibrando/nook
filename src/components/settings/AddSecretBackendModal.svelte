@@ -426,6 +426,10 @@
               {tr("Path to your encrypted vault file (e.g. inside a synced folder). Leave blank to create an isolated vault in the config directory.")}
             </span>
           </label>
+        {:else if selectedType === "passbolt"}
+          <div class="info-box">
+            {tr("Nook uses the configuration of the Passbolt CLI. That program takes a password only on its command line, so while Nook saves one, other programs on this computer can read it.")}
+          </div>
         {:else}
           <div class="info-box">
             {tr("This provider uses its standard local configuration and does not require an extra endpoint or file path.")}

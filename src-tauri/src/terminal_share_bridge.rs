@@ -15,11 +15,16 @@ use rustconn_core::terminal_share::{
     ConfirmAction, DEFAULT_LINES, MAX_LINES, Peer, Request, Response, Server, SharedTerminal,
     last_lines, socket_path,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::Emitter;
 use uuid::Uuid;
 
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long the same thing cannot be asked again after the user refused it.
+const PAUSE_AFTER_DENIAL: Duration = Duration::from_secs(30);
+
+const NO_LONGER_SHARED: &str = "This terminal is no longer shared";
 
 const TURNED_OFF: &str = "Sharing with AI assistants is turned off in Nook's settings";
 
@@ -29,8 +34,8 @@ enum ApprovalDecision {
     AllowOnce,
     AllowAll,
     Deny,
-    /// Sharing was turned off while the request waited.
-    Withdrawn,
+    /// Sharing ended while the request waited; with the reason.
+    Withdrawn(&'static str),
 }
 
 /// Payload emitted on the `mcp:approval-request` event for the frontend approval dialog.
@@ -45,8 +50,60 @@ pub(crate) struct McpApprovalRequestEvent {
     pub(crate) session_id: Option<String>,
 }
 
-/// Requests that wait for the user's decision, by request ID.
-type Pending = Arc<Mutex<HashMap<String, mpsc::Sender<ApprovalDecision>>>>;
+/// The questions to the user.
+#[derive(Default)]
+struct Approvals {
+    /// Those that wait for a decision, by request ID, with what they are about: a terminal, or a
+    /// kind of action.
+    waiting: HashMap<String, (String, mpsc::Sender<ApprovalDecision>)>,
+    /// When the user last refused something.
+    refused: HashMap<String, Instant>,
+}
+
+impl Approvals {
+    /// Adds a question, unless the user has just refused the same.
+    fn ask(
+        &mut self,
+        id: &str,
+        subject: &str,
+        answer: mpsc::Sender<ApprovalDecision>,
+        now: Instant,
+    ) -> Result<(), String> {
+        self.refused
+            .retain(|_, at| now.duration_since(*at) < PAUSE_AFTER_DENIAL);
+        if self.refused.contains_key(subject) {
+            return Err("The user has just refused: do not ask again now".to_string());
+        }
+        let waiting = (subject.to_string(), answer);
+        self.waiting.insert(id.to_string(), waiting);
+        Ok(())
+    }
+
+    /// Passes on the answer of the user. A refusal is for everything that waits about the same.
+    fn answer(&mut self, id: &str, decision: ApprovalDecision, now: Instant) {
+        let Some((subject, answer)) = self.waiting.remove(id) else {
+            return;
+        };
+        let _ = answer.send(decision);
+        if decision == ApprovalDecision::Deny {
+            self.close(Some(&subject), decision);
+            self.refused.insert(subject, now);
+        }
+    }
+
+    /// Answers what waits about `subject`, or everything.
+    fn close(&mut self, subject: Option<&str>, decision: ApprovalDecision) {
+        self.waiting.retain(|_, (about, answer)| {
+            let stays = subject.is_some_and(|s| s != about);
+            if !stays {
+                let _ = answer.send(decision);
+            }
+            stays
+        });
+    }
+}
+
+type Pending = Arc<Mutex<Approvals>>;
 
 /// Holds the background `terminal_share` server and interactive approval state.
 pub(crate) struct TerminalShareBridge {
@@ -92,9 +149,7 @@ impl TerminalShareBridge {
                 guard.clear();
             }
             if let Ok(mut guard) = self.pending.lock() {
-                for (_, waiting) in guard.drain() {
-                    let _ = waiting.send(ApprovalDecision::Withdrawn);
-                }
+                guard.close(None, ApprovalDecision::Withdrawn(TURNED_OFF));
             }
         }
     }
@@ -147,23 +202,22 @@ impl TerminalShareBridge {
             "allow_all" => ApprovalDecision::AllowAll,
             _ => ApprovalDecision::Deny,
         };
-        let sender = {
-            let mut guard = self
-                .pending
-                .lock()
-                .map_err(|_| "Approval queue lock poisoned".to_string())?;
-            guard.remove(request_id)
-        };
-        if let Some(tx) = sender {
-            let _ = tx.send(parsed);
-        }
+        self.pending
+            .lock()
+            .map_err(|_| "Approval queue lock poisoned".to_string())?
+            .answer(request_id, parsed, Instant::now());
         Ok(())
     }
 
-    /// Clears any remembered `Allow All` permission when sharing is revoked or downgraded.
+    /// Clears any remembered `Allow All` permission when sharing is revoked or downgraded, and
+    /// withdraws the questions about the terminal.
     pub(crate) fn revoke_allow_all(&self, session_id: &str) {
         if let Ok(mut guard) = self.allow_all_sessions.lock() {
             guard.remove(session_id);
+        }
+        if let Ok(mut guard) = self.pending.lock() {
+            let withdrawn = ApprovalDecision::Withdrawn(NO_LONGER_SHARED);
+            guard.close(Some(session_id), withdrawn);
         }
     }
 }
@@ -182,7 +236,8 @@ fn request_user_approval(
         let mut guard = pending
             .lock()
             .map_err(|_| "Approval queue lock poisoned".to_string())?;
-        guard.insert(request_id.clone(), tx);
+        let subject = session_id.as_deref().unwrap_or(kind);
+        guard.ask(&request_id, subject, tx, Instant::now())?;
     }
 
     let event = McpApprovalRequestEvent {
@@ -195,30 +250,25 @@ fn request_user_approval(
     };
     if let Err(err) = app.emit("mcp:approval-request", event) {
         if let Ok(mut guard) = pending.lock() {
-            guard.remove(&request_id);
+            guard.waiting.remove(&request_id);
         }
         return Err(format!("Failed to prompt user for approval: {err}"));
     }
 
     let decision = rx.recv_timeout(APPROVAL_TIMEOUT);
     if let Ok(mut guard) = pending.lock() {
-        guard.remove(&request_id);
+        guard.waiting.remove(&request_id);
     }
     // Every window asks, so that the user sees it in the one in front. Without this the dialog
     // would stay in the others, or after the time is over, and its answer would do nothing.
     if let Err(err) = app.emit("mcp:approval-over", &request_id) {
         tracing::warn!(%err, "Could not withdraw an approval request");
     }
-    if let Ok(decision) = decision
-        && decision != ApprovalDecision::Withdrawn
-    {
-        return Ok(decision);
+    match decision {
+        Ok(ApprovalDecision::Withdrawn(reason)) => Err(reason.to_string()),
+        Ok(decision) => Ok(decision),
+        Err(_) => Err("Approval request timed out".to_string()),
     }
-    Err(if decision.is_ok() {
-        TURNED_OFF.to_string()
-    } else {
-        "Approval request timed out".to_string()
-    })
 }
 
 /// Walks up the parent process chain of the connected MCP process
@@ -386,7 +436,7 @@ fn handle_mcp_request(
                             return Response::Error { message };
                         }
                     }
-                    Ok(ApprovalDecision::Deny | ApprovalDecision::Withdrawn) => {
+                    Ok(ApprovalDecision::Deny | ApprovalDecision::Withdrawn(_)) => {
                         return Response::Error {
                             message: "Command denied by user".to_string(),
                         };
@@ -430,7 +480,7 @@ fn handle_mcp_request(
 
 #[cfg(test)]
 mod tests {
-    use super::plain_name;
+    use super::*;
 
     #[test]
     fn a_declared_name_cannot_rewrite_the_question() {
@@ -440,5 +490,30 @@ mod tests {
             Some("x wants nothing.")
         );
         assert_eq!(plain_name("\"\n"), None);
+    }
+
+    #[test]
+    fn a_refusal_ends_the_questions_about_the_same_terminal_for_a_while() {
+        let mut approvals = Approvals::default();
+        let start = Instant::now();
+        let ask = |approvals: &mut Approvals, id: &str, subject: &str, now| {
+            let (tx, rx) = mpsc::channel();
+            approvals.ask(id, subject, tx, now).map(|()| rx)
+        };
+        let first = ask(&mut approvals, "1", "a", start).expect("asked");
+        let second = ask(&mut approvals, "2", "a", start).expect("asked");
+        let other = ask(&mut approvals, "3", "b", start).expect("asked");
+        approvals.answer("1", ApprovalDecision::Deny, start);
+        assert_eq!(first.try_recv(), Ok(ApprovalDecision::Deny));
+        assert_eq!(second.try_recv(), Ok(ApprovalDecision::Deny));
+        assert!(other.try_recv().is_err());
+        assert!(ask(&mut approvals, "4", "a", start).is_err());
+        assert!(ask(&mut approvals, "5", "a", start + PAUSE_AFTER_DENIAL).is_ok());
+
+        // The end of the sharing withdraws the questions, and is no refusal.
+        let withdrawn = ApprovalDecision::Withdrawn(NO_LONGER_SHARED);
+        approvals.close(Some("b"), withdrawn);
+        assert_eq!(other.try_recv(), Ok(withdrawn));
+        assert!(ask(&mut approvals, "6", "b", start).is_ok());
     }
 }

@@ -1,5 +1,7 @@
 import type { AutomaticCommand } from "./cloudSync.svelte";
 import { tr } from "./i18n.svelte";
+import type { ImportedCommands } from "./types";
+import { visibleText } from "./visibleText";
 
 /** When and where a command that nobody types runs. */
 export function whenText(when: AutomaticCommand["when"]): string {
@@ -22,7 +24,19 @@ export function whenText(when: AutomaticCommand["when"]): string {
       return tr("Variables of the commands above");
     case "log":
       return tr("Where the log of its sessions is written");
+    case "host":
+      return tr("Where its saved password will be sent");
+    case "script":
+      return tr("The new content of the script");
     case "reply":
       return tr("Typed as an automatic reply");
   }
+}
+
+/** The commands of several connections, as text for a question to the user. */
+export function commandsText(items: ImportedCommands[]): string {
+  const lines = items.map((item) =>
+    [visibleText(item.name), ...item.commands.map((c) => `  ${whenText(c.when)}:\n    ${visibleText(c.command)}`)].join("\n"),
+  );
+  return lines.join("\n\n");
 }

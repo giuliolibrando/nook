@@ -37,6 +37,15 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// How long a deletion is remembered at least, in microseconds: a year.
 const DELETION_MEMORY: i64 = 365 * 24 * 60 * 60 * 1_000_000;
 
+/// How far ahead the clock of another computer may be, in microseconds: a day.
+///
+/// A later edit wins, so a file with times from the future would win over everything that is
+/// changed until then.
+const CLOCK_TOLERANCE: i64 = 24 * 60 * 60 * 1_000_000;
+
+/// The first of December 2026. A clock that says less was never set, and judges no other.
+const EARLIEST_CLOCK: i64 = 1_796_083_200_000_000;
+
 /// A time, in microseconds since 1970. Later edits always have a greater one,
 /// also when the clock of the computer is behind the others.
 pub type Stamp = i64;
@@ -89,6 +98,15 @@ impl Entity {
     #[must_use]
     pub fn latest(&self) -> Stamp {
         self.stamps.values().copied().fold(self.at, Stamp::max)
+    }
+
+    /// Dates at `clock` what claims to be from later than `limit`.
+    fn pull_back(&mut self, limit: Stamp, clock: Stamp) {
+        for at in self.stamps.values_mut().chain([&mut self.at]) {
+            if *at > limit {
+                *at = clock;
+            }
+        }
     }
 
     fn set(&mut self, field: &str, value: Value, at: Stamp) {
@@ -252,6 +270,29 @@ impl Document {
         });
     }
 
+    /// Time of the last edit or deletion.
+    fn latest(&self) -> Stamp {
+        let edits = self.entities.values().map(Entity::latest);
+        edits
+            .chain(self.deleted.values().copied())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Corrects times that a wrong clock left in the document: nothing could be edited after them.
+    pub fn pull_back(&mut self, clock: Stamp) {
+        if clock < EARLIEST_CLOCK {
+            return;
+        }
+        let limit = clock.saturating_add(CLOCK_TOLERANCE);
+        for entity in self.entities.values_mut() {
+            entity.pull_back(limit, clock);
+        }
+        for at in self.deleted.values_mut().filter(|at| **at > limit) {
+            *at = clock;
+        }
+    }
+
     /// Forgets deletions older than a year that no computer has still to learn
     /// about. `others` must be the documents of all of them.
     pub fn forget_old_deletions(&mut self, others: &[&Self], clock: Stamp) {
@@ -327,6 +368,12 @@ impl DeviceFile {
             && self.vaults == other.vaults
     }
 
+    /// Whether something in it was changed later than `clock` allows.
+    fn is_ahead_of(&self, clock: Stamp) -> bool {
+        let vault = self.vault.as_ref().map_or(0, |v| v.entries.latest());
+        self.document.latest().max(vault) > clock.saturating_add(CLOCK_TOLERANCE)
+    }
+
     /// Name of the file of `device_id`.
     #[must_use]
     pub fn file_name(device_id: Uuid) -> String {
@@ -353,6 +400,8 @@ pub enum Unreadable {
     Incomplete,
     /// Written by a version with a newer format.
     Newer,
+    /// It has edits from the future, which would win over all others.
+    Ahead,
     /// The system does not let us read it.
     Io(String),
 }
@@ -368,11 +417,11 @@ pub struct FolderContents {
 }
 
 impl FolderContents {
-    /// Reads every file of a computer in `folder`.
+    /// Reads every file of a computer in `folder`. `clock` is the time now.
     ///
     /// # Errors
     /// When the folder itself cannot be read.
-    pub fn read(folder: &Path) -> std::io::Result<Self> {
+    pub fn read(folder: &Path, clock: Stamp) -> std::io::Result<Self> {
         let mut contents = Self::default();
         let mut names: Vec<String> = std::fs::read_dir(folder)?
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
@@ -390,6 +439,9 @@ impl FolderContents {
             } else if is_device_file(&name) {
                 let path = folder.join(&name);
                 match read_file(&path) {
+                    Ok(file) if file.is_ahead_of(clock) => {
+                        contents.unreadable.push((name, Unreadable::Ahead));
+                    }
                     Ok(file) => contents.files.push((path, file)),
                     Err(reason) => contents.unreadable.push((name, reason)),
                 }
@@ -593,6 +645,32 @@ mod tests {
     }
 
     #[test]
+    fn times_from_the_future_are_left_out_or_corrected() {
+        let clock = EARLIEST_CLOCK + 1;
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (name, at) in [("ok", clock + CLOCK_TOLERANCE), ("ahead", i64::MAX)] {
+            let mut file = DeviceFile::new(Uuid::new_v4(), name.into(), clock);
+            file.document.deleted.insert("connection/a".into(), at);
+            file.write(dir.path()).expect("write");
+        }
+        let found = FolderContents::read(dir.path(), clock).expect("read");
+        assert_eq!(found.files.len(), 1);
+        assert_eq!(found.files[0].1.device_name, "ok");
+        assert_eq!(found.unreadable[0].1, Unreadable::Ahead);
+
+        // What an earlier version took over can be edited again.
+        let mut document = Document::default();
+        document.deleted.insert("connection/a".into(), i64::MAX);
+        let mut entity = Entity::default();
+        entity.set("host", serde_json::json!("old"), i64::MAX);
+        document.entities.insert("connection/b".into(), entity);
+        document.pull_back(1);
+        assert_eq!(document.latest(), i64::MAX, "a clock that was never set");
+        document.pull_back(clock);
+        assert_eq!(document.latest(), clock);
+    }
+
+    #[test]
     fn incomplete_newer_and_foreign_files_are_told_apart() {
         let dir = tempfile::tempdir().expect("tempdir");
         let id = Uuid::new_v4();
@@ -614,7 +692,7 @@ mod tests {
         put(".nook-5.json.icloud", b"bplist");
         put("holiday.json", b"{}");
 
-        let found = FolderContents::read(dir.path()).expect("read");
+        let found = FolderContents::read(dir.path(), 0).expect("read");
         assert_eq!(found.files.len(), 2);
         assert!(found.files.iter().all(|(_, f)| f.same_content(&file)));
         assert_eq!(

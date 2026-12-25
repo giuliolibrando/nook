@@ -4,6 +4,7 @@
   "description": "Default desktop capabilities for Nook",
   "windows": ["main", "tab-*"],
   "permissions": [
+    "allow-app",
     "core:default",
     "core:window:allow-start-dragging",
     "core:window:allow-minimize",

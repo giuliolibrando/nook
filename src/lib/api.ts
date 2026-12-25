@@ -1114,8 +1114,11 @@ export async function backupSettingsArchive(
   return invoke<BackupArchiveResultDto>("backup_settings_archive_cmd", { destPath });
 }
 
-export async function restoreSettingsArchive(srcPath: string): Promise<RestoreArchiveResultDto> {
-  return invoke<RestoreArchiveResultDto>("restore_settings_archive_cmd", { srcPath });
+export async function restoreSettingsArchive(
+  srcPath: string,
+  allowed: ImportedCommands[] = [],
+): Promise<RestoreArchiveResultDto> {
+  return invoke<RestoreArchiveResultDto>("restore_settings_archive_cmd", { srcPath, allowed });
 }
 
 export async function resetAllSettings(): Promise<SettingsDto> {

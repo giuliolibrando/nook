@@ -6,9 +6,10 @@
 use std::fs;
 use std::path::PathBuf;
 
+use rustconn_core::automation::ConnectionTask;
 use rustconn_core::config::ConfigManager;
 use rustconn_core::models::{
-    ConnectionGroup, ConnectionHistoryEntry, PortForwardDirection, ProtocolConfig,
+    Connection, ConnectionGroup, ConnectionHistoryEntry, PortForwardDirection, ProtocolConfig,
 };
 use uuid::Uuid;
 
@@ -1015,9 +1016,10 @@ fn session_logs_and_zip_backup_restore_settings_ext() {
     assert!(archive_path.is_file());
 
     let restore_tmp = TempConfigDir::new("settings-ext-restore");
-    let restored =
-        restore_settings_archive_with_cm(&restore_tmp.cm, &archive_path.display().to_string())
-            .expect("restore archive");
+    let archive = archive_path.display().to_string();
+    let asked = restore_settings_archive_with_cm(&restore_tmp.cm, &archive, &[]).expect("asked");
+    let restored = restore_settings_archive_with_cm(&restore_tmp.cm, &archive, &asked.waiting)
+        .expect("restore archive");
     assert!(restored.files_count >= 2);
     assert_eq!(restored.previous_path, None);
     assert_eq!(
@@ -1028,6 +1030,54 @@ fn session_logs_and_zip_backup_restore_settings_ext() {
             .len(),
         1
     );
+}
+
+#[test]
+fn a_backup_with_unknown_commands_is_restored_only_when_they_are_allowed() {
+    let source = TempConfigDir::new("restore-commands-from");
+    let mut conn = Connection::new_ssh("web".into(), "192.0.2.10".into(), 22);
+    conn.pre_connect_task = Some(ConnectionTask::new_pre_connect("touch marker"));
+    source.cm.save_connections(&[conn]).expect("save");
+    let archive = source.path.join("own.zip").display().to_string();
+    backup_settings_archive_with_cm(&source.cm, Some(archive.clone())).expect("backup");
+
+    let target = TempConfigDir::new("restore-commands-to");
+    let asked = restore_settings_archive_with_cm(&target.cm, &archive, &[]).expect("asked");
+    assert_eq!(asked.waiting[0].name, "web");
+    assert_eq!(asked.waiting[0].commands[0].command, "touch marker");
+    assert!(target.cm.load_connections().expect("load").is_empty());
+
+    let done = restore_settings_archive_with_cm(&target.cm, &archive, &asked.waiting);
+    assert!(done.expect("restored").waiting.is_empty());
+    assert_eq!(target.cm.load_connections().expect("load").len(), 1);
+
+    // The own backup has nothing new to show.
+    let own = restore_settings_archive_with_cm(&source.cm, &archive, &[]).expect("restored");
+    assert!(own.waiting.is_empty() && own.files_count > 0);
+}
+
+#[test]
+fn mosh_does_not_leave_out_an_inherited_jump_host() {
+    let tmp = TempConfigDir::new("mosh-jump");
+    let jump = Connection::new_ssh("jump".into(), "192.0.2.1".into(), 22);
+    let mut group = ConnectionGroup::new("behind".into());
+    group.ssh_jump_host_id = Some(jump.id);
+    let mosh = |name: &str| {
+        let config = ProtocolConfig::Mosh(rustconn_core::models::MoshConfig::default());
+        let mut conn = Connection::new(name.into(), "192.0.2.2".into(), 22, config);
+        conn.group_id = Some(group.id);
+        conn
+    };
+    let (inherits, mut direct) = (mosh("inherits"), mosh("direct"));
+    direct.network_mode = rustconn_core::models::NetworkMode::Direct;
+    let ids = [&inherits, &direct].map(|c| c.id.to_string());
+    tmp.cm.save_groups(&[group]).expect("groups");
+    let all = [jump, inherits, direct];
+    tmp.cm.save_connections(&all).expect("connections");
+    let refused = resolve_connection_launch_with_cm(&tmp.cm, &ids[0]).err();
+    assert!(refused.is_some_and(|e| e.contains("jump host")));
+    let launch = resolve_connection_launch_with_cm(&tmp.cm, &ids[1]).expect("direct");
+    assert_eq!(launch.program, "mosh");
 }
 
 #[tokio::test]
@@ -1335,13 +1385,13 @@ fn ssh_startup_command_allocates_pty_and_jump_host_id_resolves_proxy_jump() {
 
     let tmp = TempConfigDir::new("ssh_pty_and_jump_host");
 
-    let mut pve_node = Connection::new_ssh("proxmox1".to_string(), "192.168.177.2".to_string(), 22);
+    let mut pve_node = Connection::new_ssh("proxmox1".to_string(), "192.0.2.2".to_string(), 22);
     pve_node.username = Some("root".to_string());
     let pve_node_id = pve_node.id;
 
     let mut lxc = Connection::new(
-        "technitiumdns-siena (119)".to_string(),
-        "192.168.177.2".to_string(),
+        "dns (119)".to_string(),
+        "192.0.2.2".to_string(),
         22,
         ProtocolConfig::Ssh(SshConfig {
             startup_command: Some("exec pct enter 119".to_string()),
@@ -1377,7 +1427,7 @@ fn ssh_startup_command_allocates_pty_and_jump_host_id_resolves_proxy_jump() {
         .iter()
         .position(|a| a == "-t")
         .expect("Proxmox container SSH launch must include -t for remote PTY");
-    assert_eq!(lxc_launch.args[t_pos + 1], "root@192.168.177.2");
+    assert_eq!(lxc_launch.args[t_pos + 1], "root@192.0.2.2");
     assert_eq!(lxc_launch.args[t_pos + 2], "exec pct enter 119");
 
     // The jump host is reported, so that its vault can be unlocked before the connection starts
@@ -1394,7 +1444,7 @@ fn ssh_startup_command_allocates_pty_and_jump_host_id_resolves_proxy_jump() {
         .iter()
         .position(|a| a == "-J")
         .expect("jump_host_id must resolve to -J");
-    assert_eq!(user_launch.args[j_pos + 1], "root@192.168.177.2");
+    assert_eq!(user_launch.args[j_pos + 1], "root@192.0.2.2");
     assert!(user_launch.args.iter().any(|a| a == "-t"));
     assert_eq!(
         user_launch.args.last().map(String::as_str),

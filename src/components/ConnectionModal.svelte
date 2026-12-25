@@ -1050,6 +1050,7 @@
             <input
               type="text"
               class="cm-input lg"
+              aria-label={hostField[0]}
               placeholder={hostField[1]}
               bind:value={draft.host}
               required={draft.protocol !== "kubernetes"}
@@ -1596,6 +1597,9 @@
             {/if}
 
             {#if draft.protocol === "vnc"}
+              <div class="cm-empty-well">
+                {tr("VNC does not prove which computer answers, and many servers do not encrypt the session. On a network you do not trust, forward its port with an SSH connection and connect to 127.0.0.1.")}
+              </div>
               <div class="cm-row">
                 <div class="cm-meta">
                   <strong>{tr("Scale to Fit")}</strong>
@@ -1667,7 +1671,7 @@
             <div class="cm-row">
               <div class="cm-meta">
                 <strong>{tr("Use HTTPS")}</strong>
-                <span>{tr("Encrypts the connection, usually on port 5986. The certificate of the server is not checked.")}</span>
+                <span>{tr("Encrypts the connection, usually on port 5986. The certificate of the server is not checked: on a network you do not trust, forward its port with an SSH connection and connect to 127.0.0.1.")}</span>
               </div>
               <ToggleSwitch
                 checked={draft.winrm_use_ssl}

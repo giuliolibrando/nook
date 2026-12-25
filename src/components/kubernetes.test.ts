@@ -162,9 +162,7 @@ describe("Kubernetes wizard", () => {
     await fireEvent.input(await screen.findByLabelText("Connection name"), {
       target: { value: "Next" },
     });
-    const host = document.querySelector<HTMLInputElement>(
-      "input.cm-input.lg[required]:not([aria-label])",
-    )!;
+    const host = await screen.findByLabelText("Host");
     await fireEvent.input(host, { target: { value: "next.lan" } });
     const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Save" });
     expect(button.disabled).toBe(false);

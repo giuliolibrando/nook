@@ -49,7 +49,28 @@ impl PendingLaunches {
     }
 }
 
+/// The variable that would change what `command` does when `cmd` puts its value in: that happens
+/// before the command is read, so the value can be a command itself.
+#[cfg(any(windows, test))]
+fn unsafe_in_cmd<'a>(command: &str, env: &'a HashMap<String, String>) -> Option<&'a str> {
+    let command = command.to_ascii_uppercase();
+    env.iter()
+        .filter(|(_, value)| value.contains(['&', '|', '<', '>', '^', '%', '"', '\n', '\r']))
+        .map(|(name, _)| name.as_str())
+        .find(|name| {
+            let name = name.to_ascii_uppercase();
+            // `%NAME%`, or a part of it as in `%NAME:~0,3%`.
+            command.contains(&format!("%{name}%")) || command.contains(&format!("%{name}:"))
+        })
+}
+
 fn spawn_shell(command: &str, env: &HashMap<String, String>) -> Result<Child, String> {
+    #[cfg(windows)]
+    if let Some(name) = unsafe_in_cmd(command, env) {
+        return Err(format!(
+            "The task was not run: the value of {name} has characters that Windows would take for commands"
+        ));
+    }
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt as _;
@@ -329,6 +350,22 @@ mod tests {
     use rustconn_core::models::ProtocolConfig;
 
     static NEVER: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn a_value_that_cmd_would_run_is_found_where_it_is_used() {
+        let env = |value: &str| HashMap::from([("NOOK_NAME".to_string(), value.to_string())]);
+        let bad = env("a & b");
+        assert_eq!(unsafe_in_cmd("echo %nook_name%", &bad), Some("NOOK_NAME"));
+        assert_eq!(
+            unsafe_in_cmd("echo %NOOK_NAME:~0,3%", &bad),
+            Some("NOOK_NAME")
+        );
+        assert_eq!(unsafe_in_cmd("echo %NOOK_HOST%", &bad), None);
+        assert_eq!(
+            unsafe_in_cmd("echo %NOOK_NAME%", &env("web 1 (test)")),
+            None
+        );
+    }
 
     fn connection(folder: Option<Uuid>) -> Connection {
         let mut conn = Connection::new(

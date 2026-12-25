@@ -853,6 +853,48 @@ fn listed_commands(fields: &Fields) -> Vec<AutomaticCommand> {
     found
 }
 
+/// Where a connection leads, for the user: its protocol, address and jump host.
+fn destination(fields: &Fields, doc: &Document) -> String {
+    let text = |value: Option<&Value>| match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    };
+    let protocol = fields.get("protocol_config");
+    let of_protocol = |name: &str| text(protocol.and_then(|p| p.get(name)));
+    let mut shown = format!(
+        "{} {}:{}",
+        of_protocol("type").to_uppercase(),
+        text(fields.get("host")),
+        text(fields.get("port"))
+    );
+    let jump = of_protocol("jump_host_id");
+    let named = doc.entities.get(&format!("connection/{jump}"));
+    let jump = named.map_or(jump, |e| text(e.get("name")));
+    for jump in [jump, of_protocol("proxy_jump")] {
+        if !jump.is_empty() {
+            shown.push_str(" via ");
+            shown.push_str(&jump);
+        }
+    }
+    shown
+}
+
+/// The change of where a connection leads, when a password would go there without the user typing
+/// it.
+fn moved_password(own: &Fields, arriving: &Fields, doc: &Document) -> Option<AutomaticCommand> {
+    let gives_one = |fields: &Fields| {
+        fields
+            .get("password_source")
+            .is_some_and(|s| *s != json!("none") && *s != json!("prompt"))
+    };
+    let (from, to) = (destination(own, doc), destination(arriving, doc));
+    (from != to && (gives_one(own) || gives_one(arriving))).then(|| AutomaticCommand {
+        when: "host".to_string(),
+        command: format!("{from}\n→ {to}"),
+    })
+}
+
 /// An entity that waits until the user has seen what it runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Waiting {
@@ -1042,7 +1084,10 @@ fn apply_list<T: Item>(
         if let Some(sent) = &sent {
             arriving.retain(|name, _| !sent.kept.contains(name));
         }
-        let commands = automatic_commands(&arriving);
+        let mut commands = automatic_commands(&arriving);
+        if let Some(sent) = sent.as_ref().filter(|_| T::KIND == "connection") {
+            commands.extend(moved_password(&sent.data, &arriving, doc));
+        }
         let allowed = |c: &AutomaticCommand| {
             known.contains(c) || approved.is_some_and(|list| list.contains(c))
         };
@@ -1202,6 +1247,21 @@ pub(super) fn apply(doc: &Document, local: &Local, with_settings: bool, trust: &
             out.refused.push(name);
             continue;
         };
+        let command = AutomaticCommand {
+            when: "script".to_string(),
+            command: content.to_string(),
+        };
+        // It is run by its name, so another content would go unnoticed.
+        let is_another = (out.local.scripts.get(&name)).is_some_and(|own| own != content);
+        let allowed = trust.approved.get(key);
+        if is_another && !trust.all && !allowed.is_some_and(|list| list.contains(&command)) {
+            out.waiting.push(Waiting {
+                key: key.clone(),
+                name,
+                commands: vec![command],
+            });
+            continue;
+        }
         match out.local.scripts.insert(name.clone(), content.to_string()) {
             None => out.changes.added.push(name),
             Some(old) if old != content => out.changes.updated.push(name),

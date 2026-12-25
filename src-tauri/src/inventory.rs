@@ -5,9 +5,12 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use chrono::Utc;
-use rustconn_core::config::{AppSettings, ConfigManager};
+use rustconn_core::config::{AppSettings, ConfigManager, NetworkSettings};
 use rustconn_core::connection::jump_chain::{DanglingReason, find_dangling_bastions};
-use rustconn_core::connection::ssh_inheritance::{resolve_ssh_agent_socket, resolve_ssh_key_path};
+use rustconn_core::connection::ssh_inheritance::{
+    resolve_ssh_agent_socket, resolve_ssh_jump_host_id, resolve_ssh_key_path,
+    resolve_ssh_proxy_jump,
+};
 use rustconn_core::connection::{JumpChain, resolve_jump_chain, resolve_proxy_jump_value};
 use rustconn_core::models::{
     Connection, ConnectionGroup, ConnectionHistoryEntry, KubernetesConfig, MoshConfig,
@@ -1057,6 +1060,21 @@ pub(crate) fn resolve_host_key_launch(connection_id: &str) -> Result<LaunchComma
     Ok(launch)
 }
 
+/// Mosh talks to the host itself, over UDP. Going there directly would silently leave out a jump
+/// host that the user counts on.
+fn refuse_jump_host_for_mosh(
+    connection: &Connection,
+    groups: &[ConnectionGroup],
+    network: &NetworkSettings,
+) -> Result<(), String> {
+    let jumps = resolve_ssh_jump_host_id(connection, groups, network).is_some()
+        || resolve_ssh_proxy_jump(connection, groups, network).is_some();
+    if jumps {
+        return Err("Mosh cannot go through a jump host, and this connection inherits one. Use SSH, or set its Network Mode to Direct".to_string());
+    }
+    Ok(())
+}
+
 /// The saved connections that are jump hosts on the way to a connection, the first hop first.
 pub(crate) fn jump_host_connection_ids(
     cm: &ConfigManager,
@@ -1363,6 +1381,7 @@ pub(crate) fn resolve_connection_launch_internal(
             Ok(launch)
         }
         ProtocolType::Mosh => {
+            refuse_jump_host_for_mosh(connection, &groups, &settings.network)?;
             let mut effective = connection.clone();
             effective.username = effective_user;
             if let ProtocolConfig::Mosh(ref mut cfg) = effective.protocol_config

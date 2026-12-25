@@ -24,7 +24,7 @@ They are values of `Software\Policies\Nook`, in `HKEY_LOCAL_MACHINE` or `HKEY_CU
 | `AllowSharingWithAI` | `REG_DWORD` | `0`: AI assistants cannot reach Nook over MCP |
 | `AllowSavingPasswords` | `REG_DWORD` | `0`: Nook saves and syncs no passwords |
 | `AllowedVaults` | `REG_MULTI_SZ` | The only vaults where passwords can be saved |
-| `AllowIgnoringCertificates` | `REG_DWORD` | `0`: the options that skip the certificate check of RDP, SPICE and WinRM have no effect |
+| `AllowIgnoringCertificates` | `REG_DWORD` | `0`: the options that skip the certificate check of RDP, SPICE and WinRM have no effect. The certificate of an RDP server or of a site opened through a server can still be accepted, and the options of `ssh` do not change |
 | `AllowSessionRecording` | `REG_DWORD` | `0`: sessions cannot be recorded |
 | `AllowUpdateCheck` | `REG_DWORD` | `0`: Nook does not look for new versions |
 | `SessionLogging` | `REG_DWORD` | `1`: every terminal session is logged; `0`: none is |

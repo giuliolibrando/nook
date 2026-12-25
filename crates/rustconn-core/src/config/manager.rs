@@ -1998,6 +1998,35 @@ impl ConfigManager {
         Ok(entries)
     }
 
+    /// Reads the groups and connections of a backup archive without restoring anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the archive cannot be read or holds a damaged file.
+    pub fn read_backup_items(src: &Path) -> ConfigResult<(Vec<ConnectionGroup>, Vec<Connection>)> {
+        let entries = Self::read_archive(src)?;
+        let text_of = |file: &str| {
+            let entry = entries.iter().find(|(name, _)| name == file);
+            entry.map(|(_, content)| String::from_utf8_lossy(content))
+        };
+        let damaged = |e: toml::de::Error| ConfigError::Deserialize(e.to_string());
+        let groups = match text_of(GROUPS_FILE) {
+            Some(text) => {
+                let file: GroupsFile = toml::from_str(&text).map_err(damaged)?;
+                file.groups.into_owned()
+            }
+            None => Vec::new(),
+        };
+        let connections = match text_of(CONNECTIONS_FILE) {
+            Some(text) => {
+                let file: ConnectionsFile = toml::from_str(&text).map_err(damaged)?;
+                file.connections.into_owned()
+            }
+            None => Vec::new(),
+        };
+        Ok((groups, connections))
+    }
+
     /// Restores configuration files from a ZIP backup archive.
     ///
     /// Only known configuration files are extracted; unknown entries are

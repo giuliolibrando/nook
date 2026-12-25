@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use chrono::Local;
 use rustconn_core::config::{AppSettings, ConfigManager};
+use rustconn_core::error::ConfigError;
+use rustconn_core::models::{Connection, ConnectionGroup};
 use rustconn_core::protocol::{
     ClientInfo, detect_kubectl, detect_mosh, detect_rdp_client, detect_spice_client,
     detect_ssh_client, detect_telnet_client, detect_vnc_client, detect_waypipe,
@@ -16,8 +18,9 @@ use rustconn_core::ssh_agent::SshAgentManager;
 use rustconn_core::terminal_themes::TerminalTheme;
 use serde::{Deserialize, Serialize};
 
+use crate::cloud_sync::commands_of;
 use crate::config_write::config_write_lock;
-use crate::extras::{SettingsDto, load_settings_with_cm};
+use crate::extras::{ImportedCommands, SettingsDto, load_settings_with_cm};
 use crate::{LOG_DATE, session_log_dir, session_log_path};
 
 /// One detected external binary or CLI tool.
@@ -98,6 +101,9 @@ pub(crate) struct RestoreArchiveResultDto {
     pub(crate) files_count: u32,
     /// The archive with the files as they were before, unless there were none.
     pub(crate) previous_path: Option<String>,
+    /// Commands that connections in the archive run by themselves and none here does. As long as
+    /// there are some that the user has not allowed, nothing is restored.
+    pub(crate) waiting: Vec<ImportedCommands>,
 }
 
 fn info_to_dto(id: &str, label: &str, info: ClientInfo) -> DetectedToolDto {
@@ -409,9 +415,12 @@ fn default_backup_path() -> PathBuf {
 }
 
 /// Restores configuration files from a ZIP backup archive.
-pub(crate) fn restore_settings_archive(src_path: &str) -> Result<RestoreArchiveResultDto, String> {
+pub(crate) fn restore_settings_archive(
+    src_path: &str,
+    allowed: &[ImportedCommands],
+) -> Result<RestoreArchiveResultDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    restore_settings_archive_with_cm(&cm, src_path)
+    restore_settings_archive_with_cm(&cm, src_path, allowed)
 }
 
 const WORKSPACES_FILE: &str = "workspaces.json";
@@ -465,21 +474,54 @@ pub(crate) fn save_workspaces_json_with_cm(cm: &ConfigManager, json: &str) -> Re
     Ok(())
 }
 
+/// What `groups` and `connections` run by themselves, by name.
+pub(crate) fn commands_by_name(
+    groups: &[ConnectionGroup],
+    connections: &[Connection],
+) -> Vec<ImportedCommands> {
+    let groups = groups.iter().map(|g| (&g.name, commands_of(g)));
+    let connections = connections.iter().map(|c| (&c.name, commands_of(c)));
+    groups
+        .chain(connections)
+        .filter(|(_, commands)| !commands.is_empty())
+        .map(|(name, commands)| ImportedCommands {
+            name: name.clone(),
+            commands,
+        })
+        .collect()
+}
+
 pub(crate) fn restore_settings_archive_with_cm(
     cm: &ConfigManager,
     src_path: &str,
+    allowed: &[ImportedCommands],
 ) -> Result<RestoreArchiveResultDto, String> {
     let src = Path::new(src_path.trim());
     if !src.is_file() {
         return Err(format!("Backup archive not found: {}", src.display()));
     }
     let _lock = config_write_lock();
-    let restored = cm
-        .restore_from_archive(src)
-        .map_err(|e| format!("Nothing was restored: {e}"))?;
+    let failed = |e: ConfigError| format!("Nothing was restored: {e}");
+    let (groups, connections) = ConfigManager::read_backup_items(src).map_err(failed)?;
+    // Unreadable files here are a reason to restore, and then nothing is known.
+    let known = commands_by_name(
+        &cm.load_groups().unwrap_or_default(),
+        &cm.load_connections().unwrap_or_default(),
+    );
+    let mut waiting = commands_by_name(&groups, &connections);
+    waiting.retain(|item| !known.contains(item) && !allowed.contains(item));
+    if !waiting.is_empty() {
+        return Ok(RestoreArchiveResultDto {
+            files_count: 0,
+            previous_path: None,
+            waiting,
+        });
+    }
+    let restored = cm.restore_from_archive(src).map_err(failed)?;
     Ok(RestoreArchiveResultDto {
         files_count: restored.files,
         previous_path: restored.previous.map(|p| p.display().to_string()),
+        waiting: Vec::new(),
     })
 }
 
@@ -983,7 +1025,7 @@ mod update_version_tests {
             .expect("backup");
         assert!(bak.files_count >= 1);
 
-        let restored = restore_settings_archive_with_cm(&cm_b, &archive.display().to_string())
+        let restored = restore_settings_archive_with_cm(&cm_b, &archive.display().to_string(), &[])
             .expect("restore");
         assert!(restored.files_count >= 1);
         assert_eq!(

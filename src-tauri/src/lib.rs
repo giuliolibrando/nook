@@ -13,6 +13,8 @@ mod app_menu;
 mod auto_reply;
 mod clipboard;
 mod cloud_sync;
+#[cfg(test)]
+mod command_permissions;
 mod config_migration;
 mod config_write;
 mod conn_detail;
@@ -1854,8 +1856,9 @@ fn backup_settings_archive_cmd(
 fn restore_settings_archive_cmd(
     app: AppHandle,
     src_path: String,
+    allowed: Vec<extras::ImportedCommands>,
 ) -> Result<RestoreArchiveResultDto, String> {
-    let restored = restore_settings_archive(&src_path)?;
+    let restored = restore_settings_archive(&src_path, &allowed)?;
     apply_sharing(&app, load_settings().ok().as_ref());
     Ok(restored)
 }
@@ -1997,10 +2000,12 @@ async fn spawn_connection_tool_cmd(
         prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
     withhold_password_from_host_key_question(&launch, &mut secret_env).await;
 
+    let log = build_session_log_config(&launch.title);
     pty.spawn(
         &app,
         PtyCommand {
             title: launch.title,
+            log,
             program: launch.program,
             args: launch.args,
             env: launch.env,
@@ -2474,6 +2479,10 @@ fn startup_problem_cmd(problem: State<'_, StartupProblem>) -> Option<String> {
 #[expect(
     clippy::too_many_lines,
     reason = "Tauri Builder::invoke_handler! registers all IPC commands in one flat macro table"
+)]
+#[allow(
+    clippy::large_stack_frames,
+    reason = "generate_context! runs its closure on a thread with a stack of its own"
 )]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

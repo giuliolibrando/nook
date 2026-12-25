@@ -377,7 +377,7 @@
   <div class="s-card">
     <div class="s-card-title">{tr("Commands")}</div>
     <p class="s-card-desc">
-      {tr("Connections can run commands by themselves. One that arrives with a command you have not seen waits here until you allow it.")}
+      {tr("Connections can run commands by themselves. One that arrives with a command you have not seen waits here until you allow it. So does a script with another content, and a connection with a saved password that now leads to another host.")}
     </p>
     {#each status.waiting as item (item.key)}
       <div class="s-row">
@@ -396,7 +396,7 @@
     <div class="s-row">
       <div class="s-meta">
         <strong>{tr("Allow all commands")}</strong>
-        <span>{tr("Do not ask. Only for a folder that nobody else can write to.")}</span>
+        <span>{tr("Do not ask about anything above. Only for a folder that nobody else can write to.")}</span>
       </div>
       {#key status}
         <ToggleSwitch
@@ -412,6 +412,7 @@
 
 {#if status}
   <p class="scope">
+    {tr("Whoever can write to the shared folder can change what is synced.")}
     {tr("Synced: connections, folders, snippets, scripts, workspaces and, if chosen, preferences. The shared folder holds them in readable form, so do not write passwords in snippets, scripts, or commands. Not synced: private keys, secret variables, automatic replies that type a password, fonts, window sizes, paths of programs, log folders, network proxy, sessions, and history.")}
   </p>
 {/if}

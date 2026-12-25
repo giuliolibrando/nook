@@ -19,11 +19,11 @@ use secrecy::SecretString;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::cloud_sync::commands_of;
 use crate::config_write::config_write_lock;
 use crate::extras::{ImportAppliedDto, ImportedCommands};
 use crate::folder_source::store_password;
 use crate::inventory::{InventorySnapshot, load_inventory_with_cm, refuse_option_as_destination};
+use crate::settings_ext::commands_by_name;
 use crate::vault::{VaultState, load_config, update_password_source};
 
 /// Metadata for one import source card in the Import Connections modal.
@@ -869,17 +869,9 @@ fn commands_to_allow(
     if source_id.ends_with("_auto") {
         return Vec::new();
     }
-    let groups = result.groups.iter().map(|g| (&g.name, commands_of(g)));
-    let connections = result.connections.iter();
-    groups
-        .chain(connections.map(|c| (&c.name, commands_of(c))))
-        .filter(|(_, commands)| !commands.is_empty())
-        .map(|(name, commands)| ImportedCommands {
-            name: name.clone(),
-            commands,
-        })
-        .filter(|item| !allowed.contains(item))
-        .collect()
+    let mut found = commands_by_name(&result.groups, &result.connections);
+    found.retain(|item| !allowed.contains(item));
+    found
 }
 
 /// The answer to an import that waits for the user to allow what is in `waiting`.
