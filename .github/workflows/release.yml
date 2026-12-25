@@ -111,7 +111,8 @@ jobs:
       - name: Make the Arch package
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y --no-install-recommends fakeroot libarchive-tools makepkg zstd
+          sudo apt-get install -y --no-install-recommends \
+            fakeroot libarchive-tools makepkg pacman-package-manager zstd
           # From the cache there may be packages of earlier versions.
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           packaging/linux/arch-package.sh \

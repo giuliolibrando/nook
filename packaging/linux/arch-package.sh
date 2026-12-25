@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Makes the Arch package from the .deb: arch-package.sh Nook_1.2.3_amd64.deb OUTPUT_DIR
-# Needs makepkg, fakeroot and bsdtar, and cannot run as root.
+# Needs makepkg, pacman-conf, fakeroot and bsdtar, and cannot run as root.
 set -euo pipefail
 
 deb=$(realpath "$1")
