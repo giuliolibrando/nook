@@ -401,7 +401,7 @@ pub(crate) async fn background_ssh(
     ))
 }
 
-/// Refreshes a Proxmox VE or script-backed dynamic folder and persists updated hosts/subgroups.
+/// Refreshes a Proxmox VE, Docker or script-backed dynamic folder and persists updated hosts/subgroups.
 pub(crate) async fn refresh_dynamic_folder(
     vault: &VaultState,
     group_id: &str,
@@ -441,7 +441,7 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
         let config = (&connections[..], &groups[..], &settings);
         crate::kubernetes::discover(vault, group, config).await
     } else {
-        discover_by_script_or_proxmox(
+        discover_by_script_or_server(
             vault,
             &cfg,
             base_id,
@@ -474,15 +474,14 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
     })
 }
 
-pub(crate) async fn discover_by_script_or_proxmox(
+pub(crate) async fn discover_by_script_or_server(
     vault: &VaultState,
     cfg: &DynamicFolderConfig,
     base_id: Uuid,
     (connections, groups, settings): (&[Connection], &[ConnectionGroup], &AppSettings),
     password: Option<secrecy::SecretString>,
 ) -> Result<rustconn_core::models::DynamicFolderResult, String> {
-    let mut login = if let Some(ref source) = cfg.proxmox {
-        let probe = proxmox::folder_probe(source, base_id);
+    let mut login = if let Some(probe) = crate::folder_source::server_probe(cfg, base_id) {
         let mut l = proxmox::folder_login(&probe, groups, connections, &settings.network);
         l.password = password;
         if l.password.is_none()
@@ -495,7 +494,7 @@ pub(crate) async fn discover_by_script_or_proxmox(
         proxmox::SshLogin::default()
     };
 
-    // Execute discovery (Proxmox VE over SSH or custom JSON script).
+    // Execute discovery (Proxmox VE or Docker over SSH, or custom JSON script).
     let exec_result = dynamic_folder::execute(cfg, &login).await;
     // Drop any resolved password immediately after discovery completes.
     login.password = None;
@@ -570,13 +569,16 @@ fn apply_dynamic_refresh_plan(
         crate::kubernetes::apply_session_settings(&mut plan.connections, source);
     }
     let mut applied_variables = Vec::new();
-    if let Some(source) = &cfg.proxmox {
+    if cfg.proxmox.is_some() || cfg.docker.is_some() {
+        let proxmox = cfg.proxmox.as_ref().and_then(|s| s.session.as_deref());
+        let docker = cfg.docker.as_ref().and_then(|s| s.session.as_deref());
+        let session = proxmox.or(docker);
         crate::folder_source::apply_session_settings(
             &mut plan.connections,
-            source,
+            session,
             &cfg.applied_variables,
         );
-        let session = source.session.iter();
+        let session = session.into_iter();
         applied_variables.extend(session.flat_map(|s| s.local_variables.keys().cloned()));
         applied_variables.sort();
     }

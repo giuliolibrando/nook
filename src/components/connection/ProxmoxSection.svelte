@@ -1,9 +1,8 @@
 <script lang="ts">
   import { tr } from "../../lib/i18n.svelte";
-  import { store } from "../../lib/stores.svelte";
   import type { FolderDto } from "../../lib/types";
-  import NumberStepper from "../settings/NumberStepper.svelte";
   import ToggleSwitch from "../settings/ToggleSwitch.svelte";
+  import FolderRoute from "./FolderRoute.svelte";
   import SshLoginRows from "./SshLoginRows.svelte";
 
   interface Props {
@@ -20,8 +19,6 @@
     password = $bindable(),
     keepsPassword,
   }: Props = $props();
-
-  const jumpHosts = $derived(store.connections.filter((c) => c.protocol === "ssh" && !c.is_dynamic));
 </script>
 
 {#if part === "server"}
@@ -50,28 +47,8 @@
       <ToggleSwitch bind:checked={folder.serial_fallback} ariaLabel={tr("Serial Console Fallback")} />
     </div>
   </div>
-  <div class="cm-card">
-    <div class="cm-card-title">{tr("Connection")}</div>
-    <div class="cm-row">
-      <div class="cm-meta">
-        <strong>{tr("Jump Host")}</strong>
-        <span>{tr("Reach the Proxmox host through this SSH connection, which must not ask for a password")}</span>
-      </div>
-      <select
-        class="cm-select lg"
-        aria-label={tr("Jump Host")}
-        value={folder.jump_host_id ?? ""}
-        onchange={(e) => (folder.jump_host_id = e.currentTarget.value || null)}
-      >
-        <option value="">{tr("None")}</option>
-        {#each jumpHosts as host (host.id)}
-          <option value={host.id}>{host.name}</option>
-        {/each}
-      </select>
-    </div>
-    <div class="cm-row">
-      <div class="cm-meta"><strong>{tr("Timeout (seconds)")}</strong></div>
-      <NumberStepper bind:value={folder.timeout_secs} min={1} max={600} ariaLabel={tr("Timeout")} />
-    </div>
-  </div>
+  <FolderRoute
+    bind:folder
+    jumpHint={tr("Reach the Proxmox host through this SSH connection, which must not ask for a password")}
+  />
 {/if}

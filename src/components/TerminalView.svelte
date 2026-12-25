@@ -6,6 +6,7 @@
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import {
     attachPty,
+    cloudSignIn,
     copyTextNative,
     decodeBase64ToBytes,
     getConnectionDetail,
@@ -29,9 +30,9 @@
   import { store } from "../lib/stores.svelte";
   import { isTerminalReply, pasted, textOfPaste } from "../lib/terminalInput";
   import TerminalFindBar from "./TerminalFindBar.svelte";
-  import { isProxyTab } from "../lib/protocol";
+  import { isCloudProtocol, isProxyTab } from "../lib/protocol";
   import type { TerminalViewState } from "../lib/tabWindows";
-  import type { AppTab, ConnectionDetailDto, MonitoringEventDto, PtyDataEvent } from "../lib/types";
+  import type { AppTab, CloudSignIn, ConnectionDetailDto, MonitoringEventDto, PtyDataEvent } from "../lib/types";
   import { paneModalFocus } from "../lib/modalFocus";
 
   let {
@@ -67,6 +68,8 @@
   let showExitDetails = $state(false);
   let reconnecting = $state(false);
   let lastExitCode = $state<number | null>(null);
+  /** The sign-in to a cloud that the end of this session asks for. */
+  let signIn = $state<(CloudSignIn & { output: string }) | null>(null);
   let activeSessionId = $state<string | null>(null);
 
   let connDetail = $state<ConnectionDetailDto | null>(null);
@@ -605,6 +608,27 @@
       }
     };
 
+    /** Looks in the last lines for the message of a tool whose sign-in has expired. */
+    const offerSignIn = () => {
+      if (!connection || !isCloudProtocol(connection.protocol)) return;
+      // Written before the last lines are on the screen of the terminal.
+      term?.write("", () => {
+        const buffer = term?.buffer.active;
+        if (!buffer || !connection) return;
+        const lines: string[] = [];
+        for (let y = Math.max(0, buffer.length - 200); y < buffer.length; y += 1) {
+          const line = buffer.getLine(y);
+          const text = line?.translateToString(true) ?? "";
+          if (line?.isWrapped) lines[lines.length - 1] = (lines.at(-1) ?? "") + text;
+          else lines.push(text);
+        }
+        const output = lines.filter((l) => l.trim()).slice(-15).join("\n");
+        void cloudSignIn(connection.id, output)
+          .then((found) => (signIn = found && { ...found, output }))
+          .catch(() => {});
+      });
+    };
+
     const handleExit = (exitedSid: string, exitCode: number | null) => {
       if (exitHandledFor === exitedSid) return;
       exitHandledFor = exitedSid;
@@ -618,6 +642,7 @@
         void store.closeTab(tab.id, true, false);
         return;
       }
+      if (exitCode !== 0) offerSignIn();
       const ended = exitCode
         ? tr("Session ended (exit {code})", { code: exitCode })
         : tr("Session ended");
@@ -795,6 +820,7 @@
   async function handleReconnect(): Promise<void> {
     if (reconnecting) return;
     reconnecting = true;
+    signIn = null;
     showExitDetails = false;
     try {
       await store.reconnectTab(tab.id);
@@ -1053,9 +1079,21 @@
         {/if}
       </div>
       <div class="exited-actions">
+        {#if signIn && connection}
+          <button
+            type="button"
+            class="bar-btn primary"
+            title={signIn.command}
+            onclick={() => {
+              if (connection && signIn) void store.openConnectionTool(connection, "cloud_sign_in", signIn.output);
+            }}
+          >
+            {tr("Sign In to {provider}", { provider: signIn.provider })}
+          </button>
+        {/if}
         <button
           type="button"
-          class="bar-btn primary"
+          class={["bar-btn", !signIn && "primary"]}
           disabled={reconnecting}
           onclick={() => void handleReconnect()}
         >

@@ -160,6 +160,8 @@ commands.allow = [
   "wake_connection_cmd",
   "read_connection_session_logs_cmd",
   "spawn_connection_tool_cmd",
+  "cloud_sign_in_cmd",
+  "spawn_bitwarden_login_cmd",
   "get_connection_detail_cmd",
   "save_connection_detail_cmd",
   "test_host_port_cmd",

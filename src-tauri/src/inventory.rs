@@ -19,7 +19,7 @@ use rustconn_core::models::{
 };
 use rustconn_core::protocol::{
     KubernetesProtocol, MoshProtocol, Protocol, SerialProtocol, SshProtocol, TelnetProtocol,
-    WinRmProtocol, ZeroTrustProtocol,
+    WinRmProtocol,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -46,6 +46,7 @@ pub(crate) struct GroupDto {
     pub(crate) description: Option<String>,
     pub(crate) is_dynamic: bool,
     pub(crate) is_proxmox: bool,
+    pub(crate) is_docker: bool,
     /// Whether the login of a dynamic folder has its password in the vault.
     pub(crate) uses_vault: bool,
     /// What its connections inherit where they have none of their own.
@@ -226,6 +227,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
 }
 
 fn connection_to_dto(c: Connection) -> ConnectionDto {
+    let protocol = crate::cloud::protocol_name(&c).to_string();
     let (ssh_key_path, ssh_proxy_jump, ssh_startup_command) = match &c.protocol_config {
         ProtocolConfig::Ssh(cfg) | ProtocolConfig::Sftp(cfg) => {
             let key = match &cfg.key_source {
@@ -252,7 +254,7 @@ fn connection_to_dto(c: Connection) -> ConnectionDto {
         port: c.port,
         username: c.username,
         domain: c.domain,
-        protocol: c.protocol.as_str().to_string(),
+        protocol,
         group_id: c.group_id.map(|id| id.to_string()),
         tags: c.tags,
         is_pinned: c.is_pinned,
@@ -325,6 +327,10 @@ pub(crate) fn load_inventory_with_cm(
             description: g.description,
             is_dynamic: g.dynamic_folder.is_some(),
             uses_vault: g.password_source == Some(PasswordSource::Vault),
+            is_docker: g
+                .dynamic_folder
+                .as_ref()
+                .is_some_and(|df| df.docker.is_some()),
             is_proxmox: g
                 .dynamic_folder
                 .as_ref()
@@ -1100,12 +1106,31 @@ pub(crate) fn resolve_connection_tool_launch(
     resolve_connection_tool_launch_with_cm(&cm, connection_id, tool_kind, arg)
 }
 
+/// The saved connection `connection_id`.
+pub(crate) fn find_connection(
+    cm: &ConfigManager,
+    connection_id: &str,
+) -> Result<Connection, String> {
+    let id = Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    connections
+        .into_iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))
+}
+
 pub(crate) fn resolve_connection_tool_launch_with_cm(
     cm: &ConfigManager,
     connection_id: &str,
     tool_kind: &str,
     arg: Option<&str>,
 ) -> Result<LaunchCommand, String> {
+    if tool_kind == "cloud_sign_in" {
+        let conn = find_connection(cm, connection_id)?;
+        return crate::cloud::sign_in_launch(&conn, arg.unwrap_or_default());
+    }
     let mut launch = resolve_connection_launch_internal(cm, connection_id, false, false)?;
     if launch.program != "ssh" {
         return Err("This tool requires an SSH connection".to_string());
@@ -1354,7 +1379,7 @@ pub(crate) fn resolve_connection_launch_internal(
         connection.name.clone(),
         connection.host.clone(),
         connection.port,
-        connection.protocol.as_str().to_string(),
+        crate::cloud::protocol_name(connection).to_string(),
         effective_user.clone(),
     );
 
@@ -1642,12 +1667,7 @@ fn build_cli_protocol_launch(
                 "picocom",
             )
         }
-        ProtocolType::ZeroTrust => (
-            ZeroTrustProtocol::new()
-                .build_command(connection)
-                .ok_or_else(|| "Failed to build the custom command".to_string())?,
-            "sh",
-        ),
+        ProtocolType::ZeroTrust => (crate::cloud::command(connection, effective_user)?, "sh"),
         ProtocolType::WinRm => {
             let mut effective = connection.clone();
             effective.username = effective_user;
@@ -1670,11 +1690,16 @@ fn build_cli_protocol_launch(
         }
     };
     let (program, args) = split_command_tokens(&tokens, fallback)?;
+    let env = if matches!(program.as_str(), "aws" | "az" | "gcloud") {
+        crate::cloud::tool_path()
+    } else {
+        HashMap::new()
+    };
     Ok(LaunchCommand {
         title: connection.name.clone(),
         program,
         args,
-        env: HashMap::new(),
+        env,
         history_entry: Some(history_entry),
         supports_ssh_askpass: false,
         vault_context: None,

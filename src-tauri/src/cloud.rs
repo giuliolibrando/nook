@@ -1,0 +1,323 @@
+//! Machines reached through the command line tool of a cloud: AWS Session Manager, Azure Bastion
+//! and Google Cloud IAP.
+//!
+//! RustConn stores them as Zero Trust connections. Here each is a protocol of its own; the other
+//! providers that such a connection can have keep the name `zerotrust`.
+
+use std::collections::HashMap;
+
+use rustconn_core::models::{
+    AwsSsmConfig, AzureBastionAuth, AzureBastionConfig, Connection, GcpIapConfig, ProtocolConfig,
+    ZeroTrustConfig, ZeroTrustProvider, ZeroTrustProviderConfig as Provider,
+};
+use rustconn_core::protocol::{Protocol, ZeroTrustProtocol, expired_credentials_login};
+use serde::{Deserialize, Serialize};
+
+use crate::inventory::LaunchCommand;
+
+/// The settings of the form. The machine itself is the host of the connection.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct CloudDto {
+    // AWS
+    pub(crate) region: String,
+    pub(crate) profile: String,
+    // Azure
+    pub(crate) resource_group: String,
+    pub(crate) bastion_name: String,
+    pub(crate) auth: AzureBastionAuth,
+    pub(crate) ssh_key: String,
+    // Google Cloud
+    pub(crate) zone: String,
+    pub(crate) project: String,
+}
+
+const fn provider_name(config: &Provider) -> Option<&'static str> {
+    match config {
+        Provider::AwsSsm(_) => Some("aws_ssm"),
+        Provider::AzureBastion(_) => Some("azure_bastion"),
+        Provider::GcpIap(_) => Some("gcp_iap"),
+        _ => None,
+    }
+}
+
+/// The protocol of a connection as the interface names it.
+pub(crate) fn protocol_name(conn: &Connection) -> &'static str {
+    match &conn.protocol_config {
+        ProtocolConfig::ZeroTrust(zt) => provider_name(&zt.provider_config),
+        _ => None,
+    }
+    .unwrap_or_else(|| conn.protocol.as_str())
+}
+
+/// A new configuration for one of the three protocols, or `None` for another one.
+pub(crate) fn new_config(protocol: &str, target: &str) -> Option<ZeroTrustConfig> {
+    let provider = match protocol {
+        "aws_ssm" => ZeroTrustProvider::AwsSsm,
+        "azure_bastion" => ZeroTrustProvider::AzureBastion,
+        "gcp_iap" => ZeroTrustProvider::GcpIap,
+        _ => return None,
+    };
+    let mut provider_config = match provider {
+        ZeroTrustProvider::AzureBastion => Provider::AzureBastion(AzureBastionConfig::default()),
+        ZeroTrustProvider::GcpIap => Provider::GcpIap(GcpIapConfig::default()),
+        _ => Provider::AwsSsm(AwsSsmConfig::default()),
+    };
+    *crate::conn_detail::zero_trust_target(&mut provider_config) = target.trim().to_string();
+    Some(ZeroTrustConfig {
+        provider,
+        provider_config,
+        custom_args: Vec::new(),
+    })
+}
+
+fn optional(value: &str) -> Option<String> {
+    Some(value.trim())
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+impl CloudDto {
+    pub(crate) fn of(config: &ProtocolConfig) -> Self {
+        let mut dto = Self::default();
+        let ProtocolConfig::ZeroTrust(zt) = config else {
+            return dto;
+        };
+        match &zt.provider_config {
+            Provider::AwsSsm(aws) => {
+                dto.region = aws.region.clone().unwrap_or_default();
+                if aws.profile != "default" {
+                    dto.profile.clone_from(&aws.profile);
+                }
+            }
+            Provider::AzureBastion(azure) => {
+                dto.resource_group.clone_from(&azure.resource_group);
+                dto.bastion_name.clone_from(&azure.bastion_name);
+                dto.auth = azure.auth;
+                dto.ssh_key = azure.ssh_key.clone().unwrap_or_default();
+            }
+            Provider::GcpIap(gcp) => {
+                dto.zone.clone_from(&gcp.zone);
+                dto.project = gcp.project.clone().unwrap_or_default();
+            }
+            _ => {}
+        }
+        dto
+    }
+
+    pub(crate) fn apply(&self, config: &mut ZeroTrustConfig) -> Result<(), String> {
+        match &mut config.provider_config {
+            Provider::AwsSsm(aws) => {
+                aws.region = optional(&self.region);
+                aws.profile = optional(&self.profile).unwrap_or_else(|| "default".to_string());
+            }
+            Provider::AzureBastion(azure) => {
+                azure.resource_group = self.resource_group.trim().to_string();
+                azure.bastion_name = self.bastion_name.trim().to_string();
+                azure.auth = self.auth;
+                azure.ssh_key =
+                    optional(&self.ssh_key).map(|k| crate::expand_home(&k).display().to_string());
+            }
+            Provider::GcpIap(gcp) => {
+                gcp.zone = self.zone.trim().to_string();
+                gcp.project = optional(&self.project);
+            }
+            _ => return Ok(()),
+        }
+        check(config)
+    }
+}
+
+/// Checks that a cloud connection is complete, and that its values can only be read as values.
+/// The connection may come from a file.
+pub(crate) fn check(config: &ZeroTrustConfig) -> Result<(), String> {
+    let none = String::new();
+    let fields = match &config.provider_config {
+        Provider::AwsSsm(aws) => vec![
+            ("Instance", &aws.target, true),
+            ("Region", aws.region.as_ref().unwrap_or(&none), false),
+            ("Profile", &aws.profile, false),
+        ],
+        Provider::AzureBastion(azure) => {
+            let key = azure.ssh_key.as_ref().unwrap_or(&none);
+            vec![
+                ("Resource ID", &azure.target_resource_id, true),
+                ("Resource Group", &azure.resource_group, true),
+                ("Bastion", &azure.bastion_name, true),
+                ("SSH Key", key, azure.auth == AzureBastionAuth::SshKey),
+            ]
+        }
+        Provider::GcpIap(gcp) => vec![
+            ("Instance", &gcp.instance, true),
+            ("Zone", &gcp.zone, true),
+            ("Project", gcp.project.as_ref().unwrap_or(&none), false),
+        ],
+        _ => return Ok(()),
+    };
+    for (name, value, needed) in fields {
+        if needed && value.trim().is_empty() {
+            return Err(format!("Fill in the field \"{name}\""));
+        }
+        // The tools are scripts on Windows, where `cmd` gives these characters a meaning.
+        let is_odd = |c: char| c.is_control() || "\"&|<>^%!".contains(c);
+        if value.trim_start().starts_with('-') || value.contains(is_odd) {
+            return Err(format!(
+                "The field \"{name}\" has characters that are not allowed"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The command of a cloud connection or of a custom command.
+pub(crate) fn command(conn: &Connection, user: Option<String>) -> Result<Vec<String>, String> {
+    let mut conn = conn.clone();
+    conn.username = user;
+    if let ProtocolConfig::ZeroTrust(zt) = &conn.protocol_config {
+        check(zt)?;
+    }
+    ZeroTrustProtocol::new()
+        .build_command(&conn)
+        .ok_or_else(|| "Failed to build the custom command".to_string())
+}
+
+/// The `PATH` that finds the tools of the clouds when Nook was not started from a shell.
+pub(crate) fn tool_path() -> HashMap<String, String> {
+    let path = rustconn_core::cli_download::get_extended_path();
+    HashMap::from([("PATH".to_string(), path)])
+}
+
+/// How to sign in again to the cloud of a connection.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct CloudLoginDto {
+    pub(crate) provider: String,
+    pub(crate) command: String,
+}
+
+fn login_of(conn: &Connection, output: &str) -> Option<rustconn_core::protocol::CloudLogin> {
+    let ProtocolConfig::ZeroTrust(zt) = &conn.protocol_config else {
+        return None;
+    };
+    provider_name(&zt.provider_config)?;
+    check(zt).ok()?;
+    expired_credentials_login(zt, output)
+}
+
+/// The sign-in that `output`, the last lines of the terminal, asks for.
+pub(crate) fn sign_in_needed(conn: &Connection, output: &str) -> Option<CloudLoginDto> {
+    login_of(conn, output).map(|login| CloudLoginDto {
+        provider: login.provider_name().to_string(),
+        command: login.command_line(),
+    })
+}
+
+/// Runs the sign-in of [`sign_in_needed`].
+pub(crate) fn sign_in_launch(conn: &Connection, output: &str) -> Result<LaunchCommand, String> {
+    let login = login_of(conn, output).ok_or("This connection does not ask to sign in")?;
+    Ok(LaunchCommand {
+        title: login.command_line(),
+        program: login.program().to_string(),
+        args: login.args().to_vec(),
+        env: tool_path(),
+        history_entry: None,
+        supports_ssh_askpass: false,
+        vault_context: None,
+        jump_context: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conn_detail::{get_connection_detail_with_cm, save_connection_detail_with_cm};
+    use crate::e2e_crud_tests::TempConfigDir;
+    use crate::inventory::resolve_connection_launch_with_cm;
+
+    fn saved(protocol: &str, target: &str, cloud: CloudDto) -> Result<Vec<String>, String> {
+        let tmp = TempConfigDir::new("cloud");
+        let mut config = new_config(protocol, target).expect("cloud");
+        let blank = ProtocolConfig::ZeroTrust(config.clone());
+        let mut conn = Connection::new("C".into(), target.into(), 0, blank);
+        conn.username = Some("ada".into());
+        tmp.cm.save_connections(&[conn.clone()]).expect("save");
+        let id = conn.id.to_string();
+        let mut detail = get_connection_detail_with_cm(&tmp.cm, &id)?;
+        assert_eq!(detail.protocol, protocol);
+        detail.cloud = cloud.clone();
+        save_connection_detail_with_cm(&tmp.cm, detail)?;
+        cloud.apply(&mut config)?;
+        let again = get_connection_detail_with_cm(&tmp.cm, &id)?;
+        assert_eq!(again.cloud, cloud);
+        let launch = resolve_connection_launch_with_cm(&tmp.cm, &id)?;
+        Ok(std::iter::once(launch.program).chain(launch.args).collect())
+    }
+
+    #[test]
+    fn each_cloud_runs_its_tool() {
+        let aws = CloudDto {
+            region: "eu-south-1".into(),
+            profile: "work".into(),
+            ..CloudDto::default()
+        };
+        assert_eq!(
+            saved("aws_ssm", "i-0abc", aws).expect("aws").join(" "),
+            "aws ssm start-session --target i-0abc --profile work --region eu-south-1"
+        );
+        let gcp = CloudDto {
+            zone: "europe-west8-a".into(),
+            ..CloudDto::default()
+        };
+        assert_eq!(
+            saved("gcp_iap", "vm", gcp).expect("gcp").join(" "),
+            "gcloud compute ssh ada@vm --zone europe-west8-a --tunnel-through-iap"
+        );
+        let azure = CloudDto {
+            resource_group: "rg".into(),
+            bastion_name: "b".into(),
+            auth: AzureBastionAuth::SshKey,
+            ssh_key: "/k".into(),
+            ..CloudDto::default()
+        };
+        assert_eq!(
+            saved("azure_bastion", "/subscriptions/x", azure)
+                .expect("azure")
+                .join(" "),
+            "az network bastion ssh --name b --resource-group rg --target-resource-id \
+             /subscriptions/x --auth-type ssh-key --username ada --ssh-key /k"
+        );
+    }
+
+    #[test]
+    fn a_missing_or_odd_value_is_refused() {
+        let missing = saved("gcp_iap", "vm", CloudDto::default()).expect_err("zone");
+        assert!(missing.contains("Zone"));
+        for bad in ["--ssh-flag=x", "a & calc", "a\nb"] {
+            let cloud = CloudDto {
+                zone: bad.into(),
+                ..CloudDto::default()
+            };
+            assert!(saved("gcp_iap", "vm", cloud).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_expired_sign_in_can_be_done_again() {
+        let mut config = new_config("aws_ssm", "i-0abc").expect("aws");
+        let cloud = CloudDto {
+            profile: "work".into(),
+            ..CloudDto::default()
+        };
+        cloud.apply(&mut config).expect("apply");
+        let conn = Connection::new(
+            "C".into(),
+            "i-0abc".into(),
+            0,
+            ProtocolConfig::ZeroTrust(config),
+        );
+        let output = "The SSO session has expired. Run aws sso login";
+        let launch = sign_in_launch(&conn, output).expect("launch");
+        assert_eq!(launch.program, "aws");
+        assert_eq!(launch.args, ["sso", "login", "--profile", "work"]);
+        assert!(sign_in_needed(&conn, "logout").is_none());
+    }
+}

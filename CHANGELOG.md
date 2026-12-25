@@ -5,6 +5,9 @@ What users notice in each version. The complete notes are on the [releases page]
 ## Unreleased
 
 ### Added
+- **Docker** in New Connection lists the containers of a host over SSH, like a Proxmox VE folder, and opens a shell in the one you choose. Those of a Compose project are in a folder of their own.
+- Connections through **AWS Session Manager**, **Azure Bastion** and **Google Cloud IAP**, with the command line tool of each. When the sign-in to the cloud has expired, a button does it again.
+- The question for the Bitwarden master password can open the sign-in of `bw` in a tab, which also asks for the 2FA code.
 - **Connect to All** in the menu of a group opens all its connections, each in its own tab.
 - **Open All in Separate Tabs** in the menu of a workspace opens its connections as normal tabs.
 - Who asks to watch a shared terminal is shown with the address next to the name.

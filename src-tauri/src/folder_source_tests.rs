@@ -31,6 +31,7 @@ fn folder(kind: SourceKind, name: &str) -> FolderDto {
         jump_host_id: None,
         ssh_through_host: true,
         serial_fallback: true,
+        include_stopped: true,
         session: None,
         script: String::new(),
         working_directory: None,
@@ -55,6 +56,30 @@ async fn save(tmp: &TempConfigDir, input: FolderDto) -> Result<String, String> {
     save_folder(&VaultState::new(), &tmp.cm, input, None)
         .await
         .map(|saved| saved.result.group_id)
+}
+
+#[tokio::test]
+async fn a_docker_folder_is_saved_and_edited() {
+    let tmp = TempConfigDir::new("docker-folder");
+    let docker = |host: &str| FolderDto {
+        host: host.to_string(),
+        username: Some("ada".to_string()),
+        include_stopped: false,
+        ..folder(SourceKind::Docker, "Containers")
+    };
+    for host in ["", "-oProxyCommand=x", "a b"] {
+        assert!(save(&tmp, docker(host)).await.is_err());
+    }
+    let id = save(&tmp, docker("dock.lan")).await.unwrap();
+    let mut saved = get_folder(&tmp.cm, &id).unwrap();
+    assert_eq!(saved.kind, SourceKind::Docker);
+    assert_eq!(saved.host, "dock.lan");
+    assert_eq!(saved.username.as_deref(), Some("ada"));
+    assert!(!saved.include_stopped);
+    assert!(saved.session.is_some());
+    saved.include_stopped = true;
+    save(&tmp, saved).await.unwrap();
+    assert!(get_folder(&tmp.cm, &id).unwrap().include_stopped);
 }
 
 #[tokio::test]
@@ -216,7 +241,7 @@ fn the_guests_get_the_session_settings_of_their_folder() {
         .extend([variable("own", "1"), variable("gone", "x")]);
     let node = Connection::new_ssh("node".to_string(), "192.0.2.1".to_string(), 22);
     let mut all = vec![vm.clone(), node.clone()];
-    apply_session_settings(&mut all, &source, &["gone".to_string()]);
+    apply_session_settings(&mut all, source.session.as_deref(), &["gone".to_string()]);
 
     let guest = &all[0];
     assert_eq!((guest.id, &guest.name), (vm.id, &vm.name));
@@ -234,7 +259,11 @@ fn the_guests_get_the_session_settings_of_their_folder() {
     assert_eq!(all[1], node);
 
     source.session = None;
-    apply_session_settings(&mut all, &source, &["vm_user".to_string()]);
+    apply_session_settings(
+        &mut all,
+        source.session.as_deref(),
+        &["vm_user".to_string()],
+    );
     assert!(!all[0].local_variables.contains_key("vm_user"));
 }
 

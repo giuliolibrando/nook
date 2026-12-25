@@ -12,6 +12,7 @@
 mod app_menu;
 mod auto_reply;
 mod clipboard;
+mod cloud;
 mod cloud_sync;
 #[cfg(test)]
 mod command_permissions;
@@ -2018,6 +2019,32 @@ async fn spawn_connection_tool_cmd(
     )
 }
 
+/// The sign-in that a cloud connection asks for in the last lines of its terminal.
+#[tauri::command]
+fn cloud_sign_in_cmd(
+    connection_id: &str,
+    output: &str,
+) -> Result<Option<cloud::CloudLoginDto>, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let conn = inventory::find_connection(&cm, connection_id)?;
+    Ok(cloud::sign_in_needed(&conn, output))
+}
+
+/// Opens the sign-in of the Bitwarden CLI in a terminal. It asks for the password and for the
+/// code of the second factor by itself.
+#[tauri::command]
+async fn spawn_bitwarden_login_cmd(
+    app: AppHandle,
+    pty: State<'_, PtyManager>,
+    profile_id: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<SpawnedSession, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let login = vault::bitwarden_login(&cm, profile_id.as_deref()).await?;
+    pty.spawn(&app, login, cols, rows)
+}
+
 /// Loads full 6-section details for an existing saved connection.
 #[tauri::command]
 fn get_connection_detail_cmd(connection_id: String) -> Result<ConnectionDetailDto, String> {
@@ -2694,6 +2721,8 @@ pub fn run() {
             wake_connection_cmd,
             read_connection_session_logs_cmd,
             spawn_connection_tool_cmd,
+            cloud_sign_in_cmd,
+            spawn_bitwarden_login_cmd,
             get_connection_detail_cmd,
             save_connection_detail_cmd,
             test_host_port_cmd,

@@ -12,6 +12,7 @@
     testHostPort,
   } from "../lib/api";
   import { groupPaths } from "../lib/groupPaths";
+  import { isCloudProtocol } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
   import type { ClusterDto, ClusterProbeDto, ConnectionDetailDto, GroupLoginDto } from "../lib/types";
   import { FormGuard } from "../lib/unsaved";
@@ -19,6 +20,7 @@
   import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
   import ConnLoggingSection from "./connection/ConnLoggingSection.svelte";
   import ConnVariablesSection from "./connection/ConnVariablesSection.svelte";
+  import CloudSection from "./connection/CloudSection.svelte";
   import ClusterSection from "./connection/ClusterSection.svelte";
   import IconField from "./connection/IconField.svelte";
   import { emptyRows, withPendingRows } from "./connection/pendingRows";
@@ -44,6 +46,9 @@
     // The id under which the backend stores a custom command.
     { id: "zerotrust", get label() { return tr("Custom Command"); }, port: 22, get hint() { return tr("CLI Tool"); } },
     { id: "kubernetes", label: "Kubernetes", port: 6443, get hint() { return tr("Kube API"); } },
+    { id: "aws_ssm", label: "AWS Session Manager", port: 0, hint: "SSM" },
+    { id: "azure_bastion", label: "Azure Bastion", port: 0, hint: "Azure" },
+    { id: "gcp_iap", label: "Google Cloud IAP", port: 0, hint: "IAP" },
     { id: "web", get label() { return tr("Web"); }, port: 443, hint: "HTTPS" },
   ] as const;
 
@@ -152,7 +157,13 @@
       : draft.protocol !== "kubernetes" && !draft.host.trim(),
   );
   /** Whether there is a server to reach: not for a device, a command or a pod. */
-  const hasAddress = $derived(!["serial", "zerotrust", "kubernetes"].includes(draft.protocol.toLowerCase()));
+  const isCloud = $derived(isCloudProtocol(draft.protocol));
+  const cloudMissing = $derived.by(() => {
+    const { zone, bastion_name, resource_group } = draft.cloud;
+    if (draft.protocol === "gcp_iap") return !zone.trim();
+    return draft.protocol === "azure_bastion" && !(bastion_name.trim() && resource_group.trim());
+  });
+  const hasAddress = $derived(!isCloud && !["serial", "zerotrust", "kubernetes"].includes(draft.protocol.toLowerCase()));
   const isSshLike = $derived(["ssh", "sftp"].includes(draft.protocol.toLowerCase()));
   const usesKnock = $derived(isSshLike || draft.protocol === "mosh");
   const sortedGroups = $derived([...groupPaths(store.groups)].sort((a, b) => a[1].localeCompare(b[1])));
@@ -887,7 +898,7 @@
 
   async function submit(e: Event): Promise<void> {
     e.preventDefault();
-    if (!draft.name.trim() || hostMissing || busy) return;
+    if (!draft.name.trim() || hostMissing || cloudMissing || busy) return;
     if (cluster) {
       await submitCluster();
       return;
@@ -1041,6 +1052,8 @@
             probing={testing}
             onprobe={(contextsOnly) => void probeCluster(contextsOnly)}
           />
+        {:else if isCloud}
+          <CloudSection bind:draft />
         {:else}
         <div class="cm-card">
           <div class="cm-card-title">{tr("Connection")}</div>
@@ -1096,7 +1109,7 @@
           {/if}
         </div>
 
-        {#if !isSerial}
+        {#if !isSerial && !isCloud}
           <div class="cm-card">
             <div class="cm-card-title">{tr("Authentication")}</div>
 
@@ -1665,6 +1678,8 @@
           <SpiceOptions bind:draft />
         {:else if isSerial}
           <SerialLine bind:draft />
+        {:else if isCloud}
+          <CloudSection bind:draft />
         {:else if draft.protocol === "winrm"}
           <div class="cm-card">
             <div class="cm-card-title">{tr("{label} Options", { label: currentProtoInfo.label })}</div>
@@ -1712,7 +1727,7 @@
       <button
         type="submit"
         class="cm-btn-blue save-btn"
-        disabled={busy || !draft.name.trim() || hostMissing}
+        disabled={busy || !draft.name.trim() || hostMissing || cloudMissing}
       >
         {busy ? tr("Saving…") : !cluster ? tr("Save") : step === 1 ? tr("Next ›") : tr("Finish")}
       </button>

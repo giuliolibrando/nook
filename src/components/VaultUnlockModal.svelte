@@ -115,6 +115,18 @@
         <div class="vu-err">{errorMsg}</div>
       {/if}
 
+      {#if prompt.backendId === "bitwarden"}
+        <div class="vu-signin">
+          {tr("Not signed in on this computer yet, or signed out?")}
+          <button
+            type="button"
+            class="vu-link"
+            disabled={busy}
+            onclick={() => void store.signInToBitwarden(prompt.profileId)}
+          >{tr("Sign in, also with a 2FA code")}</button>
+        </div>
+      {/if}
+
       <div class="vu-actions">
         <button type="button" class="vu-btn secondary" disabled={busy} onclick={cancel}>
           {tr("Cancel")}
@@ -129,6 +141,21 @@
 {/if}
 
 <style>
+  .vu-signin {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .vu-link {
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: var(--accent-blue);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
   .vu-backdrop {
     position: fixed;
     inset: 0;

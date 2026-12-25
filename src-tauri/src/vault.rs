@@ -361,6 +361,94 @@ async fn probe_bitwarden_account_hint(
     }
 }
 
+/// Runs `bw` for the vault of `effective` and returns what it prints.
+async fn run_bw(effective: &SecretSettings, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut cmd = tokio::process::Command::new(get_bw_cmd());
+    cmd.env("PATH", rustconn_core::cli_download::get_extended_path());
+    if let Some(ref dir) = effective.bitwarden_data_dir {
+        cmd.env("BITWARDENCLI_APPDATA_DIR", dir);
+    }
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output())
+        .await
+        .map_err(|_| "The Bitwarden CLI does not answer".to_string())?
+        .map_err(|e| format!("The Bitwarden CLI (bw) does not start: {e}"))?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        let error = String::from_utf8_lossy(&output.stderr);
+        Err(strip_ansi_sequences(error.trim()))
+    }
+}
+
+/// The sign-in of the Bitwarden CLI for the default vault or for a profile.
+///
+/// It runs in a terminal, so that every second factor works as `bw` asks for it and Nook sees
+/// neither the password nor the code. `bw` ends by printing the key of the session: that goes
+/// nowhere, and the vault is unlocked as usual afterwards.
+pub(crate) async fn bitwarden_login(
+    cm: &ConfigManager,
+    profile_id: Option<&str>,
+) -> Result<crate::pty::PtyCommand, String> {
+    let settings = cm
+        .load_settings()
+        .map_err(|e| format!("Settings could not be read: {e}"))?
+        .secrets;
+    let effective = match profile_id {
+        None => settings,
+        Some(id) => settings
+            .backend_profiles
+            .iter()
+            .find(|p| p.id.to_string() == id)
+            .map(|p| p.settings.clone())
+            .ok_or_else(|| format!("Backend profile not found: {id}"))?,
+    };
+    let status = run_bw(&effective, &["status"]).await?;
+    let status = serde_json::from_slice::<serde_json::Value>(&status).unwrap_or_default();
+    if status["status"]
+        .as_str()
+        .is_some_and(|s| s != "unauthenticated")
+    {
+        return Err("Bitwarden is signed in already. Enter the master password".to_string());
+    }
+    // `bw` changes the server only before the sign-in.
+    let server = effective.bitwarden_server_url.as_deref().map(str::trim);
+    let wanted = server.filter(|s| !s.is_empty()).unwrap_or("bitwarden.com");
+    if wanted.starts_with('-') {
+        return Err("The address of the Bitwarden server is not valid".to_string());
+    }
+    if server.is_some_and(|s| !s.is_empty()) || !status["serverUrl"].is_null() {
+        run_bw(&effective, &["config", "server", wanted]).await?;
+    }
+
+    let mut env = crate::cloud::tool_path();
+    if let Some(dir) = &effective.bitwarden_data_dir {
+        env.insert(
+            "BITWARDENCLI_APPDATA_DIR".to_string(),
+            dir.display().to_string(),
+        );
+    }
+    let bw = get_bw_cmd();
+    let (program, args) = if cfg!(windows) {
+        (
+            "cmd",
+            vec!["/C".to_string(), format!("{bw} login --raw >NUL")],
+        )
+    } else {
+        let script = "exec \"$0\" login --raw >/dev/null".to_string();
+        ("/bin/sh", vec!["-c".to_string(), script, bw])
+    };
+    Ok(crate::pty::PtyCommand {
+        title: "bw login".to_string(),
+        program: program.to_string(),
+        args,
+        env,
+        ..crate::pty::PtyCommand::default()
+    })
+}
+
 /// Whether `effective` lacks the secret its backend needs. Judge it after
 /// [`VaultState::hydrate_from_keyring`]: "remembered" alone does not mean the keyring
 /// still has it. Bitwarden is asked for its remembered password only when it unlocks.

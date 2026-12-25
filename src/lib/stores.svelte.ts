@@ -65,6 +65,7 @@ import {
   probeCluster,
   saveCluster,
   spawnConnection,
+  spawnBitwardenLogin,
   spawnConnectionTool,
   spawnLocalShell,
   spawnQuickConnect,
@@ -637,7 +638,7 @@ class NookStore {
 
   /** Asks for what the server of a dynamic folder needs before Nook logs in there. */
   private async prepareServer(folder: GroupDto, actionLabel: string): Promise<boolean> {
-    if (!(folder.cluster ? folder.cluster.is_remote : folder.is_proxmox)) return true;
+    if (!(folder.cluster ? folder.cluster.is_remote : folder.is_proxmox || folder.is_docker)) return true;
     for (const id of await jumpHostConnectionIds(folder.id)) {
       const hop = this.connections.find((c) => c.id === id);
       if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
@@ -1882,7 +1883,7 @@ class NookStore {
     this.groupModalOpen = true;
   }
 
-  /** The Proxmox VE or script folder that is open in its wizard. */
+  /** The Proxmox VE, Docker or script folder that is open in its wizard. */
   folderForm = $state<FolderDto | null>(null);
 
   openFolderForm(kind: FolderDto["kind"]): void {
@@ -1899,7 +1900,7 @@ class NookStore {
 
   /** Tries a folder in its wizard. Returns null when the user stopped it. */
   async probeFolder(input: FolderDto, password: string | null): Promise<FolderProbeDto | null> {
-    if (input.kind === "proxmox") {
+    if (input.kind !== "script") {
       const check = () => checkFolderHostKeys(input);
       if (!(await this.trustServer(input.jump_host_id, check, tr("test \"{host}\"", { host: input.host })))) return null;
     }
@@ -2915,6 +2916,8 @@ class NookStore {
     switch (launch.kind) {
       case "local":
         return spawnLocalShell(100, 30);
+      case "bitwarden_login":
+        return spawnBitwardenLogin(launch.profileId, 100, 30);
       case "connection":
         return spawnConnection(
           launch.connectionId,
@@ -3638,6 +3641,16 @@ class NookStore {
     this.settingsOpen = false;
   }
 
+  /** Opens the sign-in of Bitwarden in a tab, instead of the question for the master password. */
+  async signInToBitwarden(profileId: string | null): Promise<void> {
+    this.resolveVaultUnlockPrompt(false);
+    this.settingsOpen = false;
+    await this.openTerminalTab(
+      { kind: "bitwarden_login", profileId },
+      { title: tr("Bitwarden Sign-In"), protocol: "bitwarden" },
+    );
+  }
+
   async openLocalShell(): Promise<void> {
     await this.openTerminalTab({ kind: "local" }, { title: tr("Local Shell"), protocol: "local" });
   }
@@ -3993,7 +4006,7 @@ class NookStore {
     launch: SessionLaunch,
     action: "connect" | "reconnect",
   ): Promise<{ password: string | null } | null> {
-    if (launch.kind === "local") return { password: null };
+    if (launch.kind === "local" || launch.kind === "bitwarden_login") return { password: null };
     if (launch.kind === "quick") {
       const { target, protocol, usesPassword } = launch;
       if (

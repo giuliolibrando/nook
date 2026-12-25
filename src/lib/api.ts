@@ -19,6 +19,7 @@ import type {
   ClientsToolsDto,
   ConnectionDetailDto,
   ConnectionSecretInfoDto,
+  CloudSignIn,
   ConnectionToolKind,
   CopyPasswordResultDto,
   DesktopEvent,
@@ -943,7 +944,8 @@ export function createEmptyFolder(
     jump_host_id: null,
     ssh_through_host: true,
     serial_fallback: true,
-    session: kind === "proxmox" ? createEmptyConnectionDetail("ssh") : null,
+    include_stopped: true,
+    session: kind === "script" ? null : createEmptyConnectionDetail("ssh"),
     script: "",
     working_directory: null,
   };
@@ -1204,6 +1206,19 @@ export async function readConnectionSessionLogs(connectionId: string): Promise<S
   return invoke<SessionLogsDto>("read_connection_session_logs_cmd", { connectionId });
 }
 
+/** The sign-in that a cloud connection asks for in the last lines of its terminal. */
+export async function cloudSignIn(connectionId: string, output: string): Promise<CloudSignIn | null> {
+  return invoke<CloudSignIn | null>("cloud_sign_in_cmd", { connectionId, output });
+}
+
+export async function spawnBitwardenLogin(
+  profileId: string | null,
+  cols: number,
+  rows: number,
+): Promise<SpawnedSession> {
+  return invoke<SpawnedSession>("spawn_bitwarden_login_cmd", { profileId, cols, rows });
+}
+
 export async function spawnConnectionTool(
   connectionId: string,
   toolKind: ConnectionToolKind,
@@ -1281,6 +1296,16 @@ export function createEmptyConnectionDetail(
       shared_folder: "",
       compression: "auto",
       through_ssh: false,
+    },
+    cloud: {
+      region: "",
+      profile: "",
+      resource_group: "",
+      bastion_name: "",
+      auth: "aad",
+      ssh_key: "",
+      zone: "",
+      project: "",
     },
     winrm_use_ssl: false,
     rdp_ignore_cert: false,

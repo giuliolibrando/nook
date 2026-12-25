@@ -24,25 +24,25 @@ pub use connection::{
 pub use credentials::Credentials;
 pub use custom_property::{CustomProperty, PropertyType};
 pub use dynamic_folder::{
-    DynamicConnectionEntry, DynamicFolderConfig, DynamicFolderResult, KubernetesSource,
-    ProxmoxSource, ProxmoxSourceError,
+    DockerSource, DynamicConnectionEntry, DynamicFolderConfig, DynamicFolderResult,
+    KubernetesSource, ProxmoxSource, ProxmoxSourceError,
 };
 pub use group::{ConnectionGroup, collect_descendant_group_ids};
 pub use highlight::HighlightRule;
 pub use history::{ConnectionHistoryEntry, ConnectionStatistics, HistorySettings};
 pub use protocol::{
-    AwsSsmConfig, AzureBastionConfig, AzureSshConfig, BackspaceSends, BoundaryConfig,
-    CloudflareAccessConfig, DeleteSends, ElevatedCredentials, GcpIapConfig, GenericZeroTrustConfig,
-    HoopDevConfig, KubernetesConfig, MAX_ELEVATED_DELAY_MS, MoshConfig, MoshPredictMode,
-    OciBastionConfig, PortForward, PortForwardDirection, ProtocolConfig, ProtocolType,
-    RdpAudioMode, RdpClientMode, RdpClipboardDirection, RdpConfig, RdpDisplayMode, RdpGateway,
-    RdpKeyboardHook, RdpPerformanceMode, RdpSecurityLayer, RdpServerOs, Resolution, ScaleOverride,
-    SerialBaudRate, SerialConfig, SerialDataBits, SerialFlowControl, SerialParity, SerialStopBits,
-    SharedFolder, SpiceConfig, SpiceImageCompression, SshAuthMethod, SshConfig, SshKeySource,
-    TailscaleSshConfig, TeleportConfig, TelnetConfig, VncClientMode, VncConfig, VncDesktopSize,
-    VncPerformanceMode, WebBrowserMode, WebConfig, WinRmConfig, ZeroTrustConfig, ZeroTrustProvider,
-    ZeroTrustProviderConfig, build_remote_app_freerdp_args, freerdp_monitor_args,
-    parse_monitor_ids,
+    AwsSsmConfig, AzureBastionAuth, AzureBastionConfig, AzureSshConfig, BackspaceSends,
+    BoundaryConfig, CloudflareAccessConfig, DeleteSends, ElevatedCredentials, GcpIapConfig,
+    GenericZeroTrustConfig, HoopDevConfig, KubernetesConfig, MAX_ELEVATED_DELAY_MS, MoshConfig,
+    MoshPredictMode, OciBastionConfig, PortForward, PortForwardDirection, ProtocolConfig,
+    ProtocolType, RdpAudioMode, RdpClientMode, RdpClipboardDirection, RdpConfig, RdpDisplayMode,
+    RdpGateway, RdpKeyboardHook, RdpPerformanceMode, RdpSecurityLayer, RdpServerOs, Resolution,
+    ScaleOverride, SerialBaudRate, SerialConfig, SerialDataBits, SerialFlowControl, SerialParity,
+    SerialStopBits, SharedFolder, SpiceConfig, SpiceImageCompression, SshAuthMethod, SshConfig,
+    SshKeySource, TailscaleSshConfig, TeleportConfig, TelnetConfig, VncClientMode, VncConfig,
+    VncDesktopSize, VncPerformanceMode, WebBrowserMode, WebConfig, WinRmConfig, ZeroTrustConfig,
+    ZeroTrustProvider, ZeroTrustProviderConfig, build_remote_app_freerdp_args,
+    freerdp_monitor_args, parse_monitor_ids,
 };
 pub use smart_folder::SmartFolder;
 pub use snippet::{ScriptDelivery, Snippet, SnippetSort, SnippetTarget, SnippetVariable};

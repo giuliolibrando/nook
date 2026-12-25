@@ -1,10 +1,22 @@
 import type { AppTab, DesktopProtocol } from "./types";
 
+const SHORT_LABELS: Record<string, string> = {
+  // Custom commands are stored as a generic Zero Trust provider.
+  zerotrust: "CUSTOM",
+  aws_ssm: "AWS",
+  azure_bastion: "AZURE",
+  gcp_iap: "GCP",
+};
+
 /** The name of a protocol as shown in badges and lists. */
 export function protocolLabel(protocol: string): string {
   const name = protocol.toLowerCase();
-  // Custom commands are stored as a generic Zero Trust provider.
-  return name === "zerotrust" ? "CUSTOM" : name.toUpperCase();
+  return SHORT_LABELS[name] ?? name.toUpperCase();
+}
+
+/** Whether the machine is reached through the command line tool of a cloud. */
+export function isCloudProtocol(protocol: string): boolean {
+  return ["aws_ssm", "azure_bastion", "gcp_iap"].includes(protocol.toLowerCase());
 }
 
 export function isDesktopProtocol(protocol: string): protocol is DesktopProtocol {

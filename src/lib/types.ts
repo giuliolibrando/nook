@@ -9,6 +9,7 @@ export interface GroupDto {
   description: string | null;
   is_dynamic: boolean;
   is_proxmox: boolean;
+  is_docker?: boolean;
   /** Whether the login of a dynamic folder has its password in the vault. */
   uses_vault?: boolean;
   /** What its connections inherit where they have none of their own. */
@@ -120,10 +121,10 @@ export interface ClusterProbeDto {
   error: string | null;
 }
 
-/** A Proxmox VE or script folder in its wizard. */
+/** A Proxmox VE, Docker or script folder in its wizard. */
 export interface FolderDto {
   id: string | null;
-  kind: "proxmox" | "script";
+  kind: "proxmox" | "docker" | "script";
   name: string;
   icon: string | null;
   parent_id: string | null;
@@ -139,6 +140,8 @@ export interface FolderDto {
   ssh_through_host: boolean;
   /** Whether a VM without SSH opens its serial console. */
   serial_fallback: boolean;
+  /** Whether a Docker folder lists the containers that are not running. */
+  include_stopped: boolean;
   /** Logging, automation and the like for the sessions in the guests; a script has none. */
   session: ConnectionDetailDto | null;
   script: string;
@@ -616,6 +619,7 @@ export interface ConnectionDetailDto {
   rdp_admin_session: boolean;
   serial_line: SerialLineDto;
   spice: SpiceOptionsDto;
+  cloud: CloudDto;
   winrm_use_ssl: boolean;
   rdp_ignore_cert: boolean;
   rdp_disable_nla: boolean;
@@ -771,11 +775,32 @@ export type ConnectionToolKind =
   | "edit_remote_file"
   | "setup_key_auth"
   | "browser_tunnel"
-  | "run_local_script";
+  | "run_local_script"
+  | "cloud_sign_in";
+
+/** A machine behind AWS Session Manager, Azure Bastion or Google Cloud IAP. */
+export interface CloudDto {
+  region: string;
+  profile: string;
+  resource_group: string;
+  bastion_name: string;
+  auth: "aad" | "password" | "ssh_key";
+  ssh_key: string;
+  zone: string;
+  project: string;
+}
+
+/** How to sign in again to a cloud. */
+export interface CloudSignIn {
+  provider: string;
+  command: string;
+}
 
 /** What a terminal tab runs, so that Reconnect and Duplicate start the same thing again. */
 export type SessionLaunch =
   | { kind: "local" }
+  /** The sign-in of the Bitwarden CLI, for the default vault or a profile. */
+  | { kind: "bitwarden_login"; profileId: string | null }
   /** `asSsh`: a shell on the server of an SFTP connection. */
   /** `container`: the one to enter, in a pod of a cluster. */
   | { kind: "connection"; connectionId: string; asSsh?: boolean; container?: string }

@@ -7,6 +7,7 @@
   import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
   import ConnLoggingSection from "./connection/ConnLoggingSection.svelte";
   import ConnVariablesSection from "./connection/ConnVariablesSection.svelte";
+  import DockerSection from "./connection/DockerSection.svelte";
   import IconField from "./connection/IconField.svelte";
   import { emptyRows, withPendingRows } from "./connection/pendingRows";
   import ProxmoxSection from "./connection/ProxmoxSection.svelte";
@@ -18,6 +19,13 @@
       label: "Proxmox VE",
       get subtitle() { return tr("List the VMs and containers of a Proxmox VE host or cluster"); },
       icon: "fa-solid fa-server",
+      get name() { return tr("Homelab"); },
+      second: { id: "protocol", get label() { return tr("Options"); } },
+    },
+    docker: {
+      label: "Docker",
+      get subtitle() { return tr("List the containers of a Docker host"); },
+      icon: "fa-brands fa-docker",
       get name() { return tr("Homelab"); },
       second: { id: "protocol", get label() { return tr("Options"); } },
     },
@@ -82,7 +90,7 @@
   const parents = $derived(store.groups.filter((g) => g.id !== folder?.id));
 
   function typedPassword(form: FolderDto): string | null {
-    return (form.kind === "proxmox" && form.auth === "password" && password) || null;
+    return (form.kind !== "script" && form.auth === "password" && password) || null;
   }
 
   async function test(): Promise<void> {
@@ -187,6 +195,8 @@
 
       {#if folder.kind === "proxmox"}
         <ProxmoxSection part="server" bind:folder bind:password keepsPassword={hadPassword} />
+      {:else if folder.kind === "docker"}
+        <DockerSection part="server" bind:folder bind:password keepsPassword={hadPassword} />
       {:else}
         <ScriptSection part="command" bind:folder />
       {/if}
@@ -226,7 +236,9 @@
     {:else if folder.session && section !== "protocol"}
       <div class="cm-sec-head">
         <p>
-          {tr("These settings are for every VM and container of the folder, and reach them at its next refresh.")}
+          {folder.kind === "docker"
+            ? tr("These settings are for every container of the folder, and reach them at its next refresh.")
+            : tr("These settings are for every VM and container of the folder, and reach them at its next refresh.")}
         </p>
       </div>
       {#if section === "variables"}
@@ -240,6 +252,8 @@
       {/if}
     {:else if folder.kind === "proxmox"}
       <ProxmoxSection part="options" bind:folder bind:password keepsPassword={hadPassword} />
+    {:else if folder.kind === "docker"}
+      <DockerSection part="options" bind:folder bind:password keepsPassword={hadPassword} />
     {:else}
       <ScriptSection part="output" bind:folder />
     {/if}

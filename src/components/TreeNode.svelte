@@ -193,7 +193,7 @@
 
       {#if node.group.is_dynamic}
         <span class={["dyn-tag", node.group.dynamic_last_error && "err"]}>
-          {node.group.cluster ? "k8s" : node.group.is_proxmox ? "pve" : "dyn"}
+          {node.group.cluster ? "k8s" : node.group.is_proxmox ? "pve" : node.group.is_docker ? "docker" : "dyn"}
         </span>
       {/if}
     </button>
@@ -291,7 +291,7 @@
               </svg>
             </span>
           {:else if conn.protocol !== "ssh" && !isPod(conn)}
-            <span class="proto-pill">{conn.protocol}</span>
+            <span class="proto-pill">{protocolLabel(conn.protocol).toLowerCase()}</span>
           {/if}
         </span>
       </button>

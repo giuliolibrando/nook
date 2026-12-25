@@ -3840,10 +3840,16 @@ impl ZeroTrustConfig {
                 ("aws".to_string(), a)
             }
             ZeroTrustProviderConfig::GcpIap(cfg) => {
+                let instance = match username.map(str::trim).filter(|u| !u.is_empty()) {
+                    Some(user) if !cfg.instance.contains('@') => {
+                        format!("{user}@{}", cfg.instance)
+                    }
+                    _ => cfg.instance.clone(),
+                };
                 let mut a = vec![
                     "compute".to_string(),
                     "ssh".to_string(),
-                    cfg.instance.clone(),
+                    instance,
                     "--zone".to_string(),
                     cfg.zone.clone(),
                     "--tunnel-through-iap".to_string(),
@@ -3891,7 +3897,7 @@ impl ZeroTrustConfig {
                 ("gcloud".to_string(), a)
             }
             ZeroTrustProviderConfig::AzureBastion(cfg) => {
-                let a = vec![
+                let mut a = vec![
                     "network".to_string(),
                     "bastion".to_string(),
                     "ssh".to_string(),
@@ -3902,8 +3908,23 @@ impl ZeroTrustConfig {
                     "--target-resource-id".to_string(),
                     cfg.target_resource_id.clone(),
                     "--auth-type".to_string(),
-                    "AAD".to_string(),
+                    match cfg.auth {
+                        AzureBastionAuth::Aad => "AAD",
+                        AzureBastionAuth::Password => "password",
+                        AzureBastionAuth::SshKey => "ssh-key",
+                    }
+                    .to_string(),
                 ];
+                if cfg.auth != AzureBastionAuth::Aad
+                    && let Some(user) = username.map(str::trim).filter(|u| !u.is_empty())
+                {
+                    a.extend(["--username".to_string(), user.to_string()]);
+                }
+                if cfg.auth == AzureBastionAuth::SshKey
+                    && let Some(key) = &cfg.ssh_key
+                {
+                    a.extend(["--ssh-key".to_string(), key.clone()]);
+                }
                 ("az".to_string(), a)
             }
             ZeroTrustProviderConfig::AzureSsh(cfg) => {
@@ -4095,6 +4116,7 @@ impl ZeroTrustProviderConfig {
                 target_resource_id: field1.unwrap_or_default().to_string(),
                 resource_group: field2.unwrap_or_default().to_string(),
                 bastion_name: field3.unwrap_or_default().to_string(),
+                ..AzureBastionConfig::default()
             }),
             ZeroTrustProvider::AzureSsh => Self::AzureSsh(AzureSshConfig {
                 vm_name: field1.unwrap_or_default().to_string(),
@@ -4170,6 +4192,35 @@ pub struct AzureBastionConfig {
     pub resource_group: String,
     /// Bastion host name
     pub bastion_name: String,
+    /// How to log in to the machine
+    #[serde(default, skip_serializing_if = "AzureBastionAuth::is_aad")]
+    pub auth: AzureBastionAuth,
+    /// Private key file, for [`AzureBastionAuth::SshKey`]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_key: Option<String>,
+}
+
+/// How a machine behind Azure Bastion is logged in to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AzureBastionAuth {
+    /// With the Microsoft Entra ID account of the Azure CLI
+    #[default]
+    Aad,
+    /// With a user of the machine and a password, asked in the terminal
+    Password,
+    /// With a user of the machine and an SSH key
+    SshKey,
+}
+
+impl AzureBastionAuth {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "signature fixed by serde's skip_serializing_if"
+    )]
+    const fn is_aad(&self) -> bool {
+        matches!(self, Self::Aad)
+    }
 }
 
 /// Azure SSH (AAD) configuration

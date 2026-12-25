@@ -63,6 +63,7 @@ pub mod connection_link;
 pub mod crash_report;
 pub mod dialog_utils;
 pub mod display_geometry;
+pub mod docker;
 pub mod dynamic_folder;
 pub mod embedded_client_error;
 pub mod error;

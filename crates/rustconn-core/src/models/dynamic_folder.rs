@@ -46,6 +46,10 @@ pub struct DynamicFolderConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxmox: Option<ProxmoxSource>,
 
+    /// List the containers of a Docker host instead of running `script`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<DockerSource>,
+
     /// List the namespaces and pods of a Kubernetes cluster instead of running `script`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kubernetes: Option<KubernetesSource>,
@@ -98,6 +102,55 @@ pub struct ProxmoxSource {
     /// settings of the connection matter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<Box<crate::models::Connection>>,
+}
+
+/// The Docker host a dynamic folder lists the containers of.
+///
+/// The key or password comes from the folder, as for a [`ProxmoxSource`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DockerSource {
+    /// Host name or address
+    pub host: String,
+
+    /// SSH port of the host
+    #[serde(default = "ProxmoxSource::default_port")]
+    pub port: u16,
+
+    /// SSH user, who may use Docker or `sudo`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+
+    /// Whether the containers that are not running are listed too
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub include_stopped: bool,
+
+    /// Logging, automation, variables and the like for the sessions in the containers. Only
+    /// these settings of the connection matter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<Box<crate::models::Connection>>,
+}
+
+impl DockerSource {
+    /// A source for `host` with every container.
+    #[must_use]
+    pub fn new(host: impl Into<String>, port: u16, username: Option<String>) -> Self {
+        Self {
+            host: host.into(),
+            port,
+            username,
+            include_stopped: true,
+            session: None,
+        }
+    }
+
+    /// Checks that the host and the user can only be read as a destination.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`ProxmoxSource::validate`].
+    pub fn validate(&self) -> Result<(), ProxmoxSourceError> {
+        check_destination(&self.host, self.username.as_deref())
+    }
 }
 
 /// The Kubernetes cluster a dynamic folder lists the pods of, through `kubectl`.
@@ -173,18 +226,26 @@ const fn is_true(value: &bool) -> bool {
     *value
 }
 
-/// Why a Proxmox VE host or user cannot be used.
+/// Why a Proxmox VE or Docker host or its user cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProxmoxSourceError {
     /// No host was given.
-    #[error("The Proxmox host is empty")]
+    #[error("The host is empty")]
     EmptyHost,
     /// The field starts with "-", which ssh would read as an option.
-    #[error("The Proxmox {0} must not start with \"-\"")]
+    #[error("The {0} must not start with \"-\"")]
     LeadingDash(&'static str),
     /// The field holds whitespace or a control character.
-    #[error("The Proxmox {0} must not contain spaces or control characters")]
+    #[error("The {0} must not contain spaces or control characters")]
     BadCharacter(&'static str),
+}
+
+fn check_destination(host: &str, username: Option<&str>) -> Result<(), ProxmoxSourceError> {
+    if host.is_empty() {
+        return Err(ProxmoxSourceError::EmptyHost);
+    }
+    check_login_field("host", host)?;
+    username.map_or(Ok(()), |user| check_login_field("user", user))
 }
 
 /// Checks one field that ends up in ssh's destination.
@@ -210,14 +271,7 @@ impl ProxmoxSource {
     /// Returns which field is wrong: an empty host, or a host or user that
     /// starts with "-" or holds whitespace or a control character.
     pub fn validate(&self) -> Result<(), ProxmoxSourceError> {
-        if self.host.is_empty() {
-            return Err(ProxmoxSourceError::EmptyHost);
-        }
-        check_login_field("host", &self.host)?;
-        if let Some(user) = &self.username {
-            check_login_field("user", user)?;
-        }
-        Ok(())
+        check_destination(&self.host, self.username.as_deref())
     }
 
     /// A source for `host` with the default port and routes.
@@ -252,6 +306,7 @@ impl DynamicFolderConfig {
             last_refreshed_at: None,
             last_error: None,
             proxmox: None,
+            docker: None,
             kubernetes: None,
             standalone_connections: Vec::new(),
             applied_variables: Vec::new(),
@@ -261,8 +316,11 @@ impl DynamicFolderConfig {
     /// The settings for the sessions of the folder's connections, when it has some.
     pub fn session_mut(&mut self) -> Option<&mut crate::models::Connection> {
         let guests = self.proxmox.as_mut().and_then(|s| s.session.as_deref_mut());
+        let containers = self.docker.as_mut().and_then(|s| s.session.as_deref_mut());
         let pods = self.kubernetes.as_mut();
-        guests.or_else(|| pods.and_then(|s| s.session.as_deref_mut()))
+        guests
+            .or(containers)
+            .or_else(|| pods.and_then(|s| s.session.as_deref_mut()))
     }
 
     /// Default script timeout: 30 seconds

@@ -341,6 +341,13 @@
             ? tr("Unlocked in memory for this Nook session")
             : tr("Enter master password or token to unlock")}
         </span>
+        {#if vaultDraft.preferred_backend === "bitwarden" && !selectedBackendUnlocked}
+          <button
+            type="button"
+            class="sign-in-link"
+            onclick={() => void store.signInToBitwarden(null)}
+          >{tr("Sign in, also with a 2FA code")}</button>
+        {/if}
       </div>
       <div class="inline-controls">
         <input
@@ -680,6 +687,19 @@
 {/if}
 
 <style>
+  .sign-in-link {
+    align-self: flex-start;
+    margin-top: 4px;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    font-size: 12px;
+    color: var(--accent-blue);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
   .primary-block {
     padding: 4px 16px 14px;
     display: flex;

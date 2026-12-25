@@ -120,7 +120,7 @@
     {
       id: "infrastructure",
       get title() { return tr("INFRASTRUCTURE"); },
-      cols: 3,
+      cols: 4,
       items: [
         {
           id: "kubernetes",
@@ -137,11 +137,46 @@
           keywords: "proxmox pve vm lxc container hypervisor dynamic folder",
         },
         {
+          id: "docker",
+          label: "Docker",
+          get subtitle() { return tr("Containers of a host"); },
+          defaultPort: 22,
+          keywords: "docker container compose dynamic folder",
+        },
+        {
           id: "script",
           get label() { return tr("Dynamic Script"); },
           get subtitle() { return tr("From a command"); },
           defaultPort: 0,
           keywords: "dynamic script folder inventory json command discovery ansible",
+        },
+      ],
+    },
+    {
+      id: "cloud",
+      get title() { return tr("CLOUD"); },
+      cols: 3,
+      items: [
+        {
+          id: "aws_ssm",
+          label: "AWS Session Manager",
+          get subtitle() { return tr("Through the AWS CLI"); },
+          defaultPort: 0,
+          keywords: "aws amazon ssm systems manager session manager ec2 cloud",
+        },
+        {
+          id: "azure_bastion",
+          label: "Azure Bastion",
+          get subtitle() { return tr("Through the Azure CLI"); },
+          defaultPort: 0,
+          keywords: "azure microsoft bastion az vm cloud",
+        },
+        {
+          id: "gcp_iap",
+          label: "Google Cloud IAP",
+          get subtitle() { return tr("Through the gcloud CLI"); },
+          defaultPort: 0,
+          keywords: "gcp google cloud iap gcloud compute vm",
         },
       ],
     },
@@ -191,7 +226,7 @@
 
   function chooseCard(card: ProtocolCard): void {
     close();
-    if (card.id === "proxmox" || card.id === "script") {
+    if (card.id === "proxmox" || card.id === "docker" || card.id === "script") {
       store.openFolderForm(card.id);
       return;
     }
@@ -359,6 +394,14 @@
                           <circle cx="9" cy="9" r="6.2" />
                           <path d="M2.8 9h12.4M9 2.8a9 9 0 0 1 0 12.4M9 2.8a9 9 0 0 0 0 12.4" />
                         </svg>
+                      {:else if card.id === "docker"}
+                        <i class="fa-brands fa-docker"></i>
+                      {:else if card.id === "aws_ssm"}
+                        <i class="fa-brands fa-aws"></i>
+                      {:else if card.id === "azure_bastion"}
+                        <i class="fa-brands fa-microsoft"></i>
+                      {:else if card.id === "gcp_iap"}
+                        <i class="fa-brands fa-google"></i>
                       {:else if card.id === "script"}
                         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
                           <path d="M4.2 2.8h6.6l3 3v9.4H4.2V2.8Z" />
@@ -597,6 +640,10 @@
   .proto-card.selected .card-ico,
   .proto-card:hover .card-ico {
     color: var(--text-primary);
+  }
+
+  .card-ico i {
+    font-size: 17px;
   }
 
   .card-ico svg {

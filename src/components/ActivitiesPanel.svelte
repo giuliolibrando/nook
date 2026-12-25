@@ -60,7 +60,7 @@
         title: tr("Refreshing: {name}", { name: g?.name ?? tr("Dynamic folder") }),
         subtitle: g?.cluster
           ? tr("Kubernetes Cluster · Running")
-          : g?.is_proxmox ? tr("Proxmox VE Discovery · Running") : tr("Dynamic Folder · Running"),
+          : g?.is_proxmox ? tr("Proxmox VE Discovery · Running") : g?.is_docker ? tr("Docker Discovery · Running") : tr("Dynamic Folder · Running"),
         progress: null,
       });
     }

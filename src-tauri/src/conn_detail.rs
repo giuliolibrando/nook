@@ -27,6 +27,7 @@ use rustconn_core::wol::{MacAddress, WolConfig};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::cloud::CloudDto;
 use crate::config_write::config_write_lock;
 use crate::extras::HighlightRuleDto;
 use crate::inventory::{
@@ -360,6 +361,8 @@ pub(crate) struct ConnectionDetailDto {
     pub(crate) serial_line: SerialLineDto,
     #[serde(default)]
     pub(crate) spice: SpiceOptionsDto,
+    #[serde(default)]
+    pub(crate) cloud: CloudDto,
     #[serde(default)]
     pub(crate) winrm_use_ssl: bool,
     #[serde(default)]
@@ -697,7 +700,7 @@ pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
         id: Some(conn.id.to_string()),
         name: conn.name.clone(),
         icon: conn.icon.clone(),
-        protocol: conn.protocol.as_str().to_string(),
+        protocol: crate::cloud::protocol_name(conn).to_string(),
         host: shown_host(conn),
         port: conn.port,
         network_mode: match conn.network_mode {
@@ -751,6 +754,7 @@ pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
             ProtocolConfig::Spice(spice) => SpiceOptionsDto::from(spice),
             _ => SpiceOptionsDto::default(),
         },
+        cloud: CloudDto::of(&conn.protocol_config),
         winrm_use_ssl: matches!(
             &conn.protocol_config,
             ProtocolConfig::WinRm(winrm) if winrm.use_ssl
@@ -880,7 +884,7 @@ fn quote_shell_word(word: &str) -> String {
 }
 
 /// The part of a provider's configuration that says what to connect to.
-fn zero_trust_target(config: &mut ZeroTrustProviderConfig) -> &mut String {
+pub(crate) fn zero_trust_target(config: &mut ZeroTrustProviderConfig) -> &mut String {
     match config {
         ZeroTrustProviderConfig::AwsSsm(c) => &mut c.target,
         ZeroTrustProviderConfig::GcpIap(c) => &mut c.instance,
@@ -1022,7 +1026,11 @@ fn build_detail_protocol_config(input: &ConnectionDetailDto) -> Result<ProtocolC
             custom_args: Vec::new(),
         })),
         "web" => Ok(ProtocolConfig::Web(WebConfig::default())),
-        _ => {
+        other => {
+            if let Some(mut config) = crate::cloud::new_config(other, &input.host) {
+                input.cloud.apply(&mut config)?;
+                return Ok(ProtocolConfig::ZeroTrust(config));
+            }
             let mut cfg = SshConfig::default();
             apply_ssh_fields(&mut cfg, input)?;
             Ok(ProtocolConfig::Ssh(cfg))
@@ -1368,6 +1376,7 @@ fn update_existing_protocol_config(
         ProtocolConfig::Serial(serial) => input.serial_line.apply(serial),
         ProtocolConfig::Spice(spice) => input.spice.apply(spice),
         ProtocolConfig::WinRm(winrm) => winrm.use_ssl = input.winrm_use_ssl,
+        ProtocolConfig::ZeroTrust(zt) => input.cloud.apply(zt)?,
         _ => {}
     }
     Ok(())
@@ -1416,7 +1425,12 @@ pub(crate) fn save_connection_detail_with_cm(
 fn apply_protocol_config(conn: &mut Connection, input: &ConnectionDetailDto) -> Result<(), String> {
     let new_proto_cfg = build_detail_protocol_config(input)?;
     let new_proto = new_proto_cfg.protocol_type();
-    if conn.protocol == new_proto {
+    let is_same_cloud = !matches!(new_proto_cfg, ProtocolConfig::ZeroTrust(_))
+        || input
+            .protocol
+            .trim()
+            .eq_ignore_ascii_case(crate::cloud::protocol_name(conn));
+    if conn.protocol == new_proto && is_same_cloud {
         update_existing_protocol_config(&mut conn.protocol_config, input)?;
     } else {
         conn.protocol = new_proto;

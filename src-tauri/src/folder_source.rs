@@ -1,4 +1,4 @@
-//! What a dynamic folder lists: a Proxmox VE host or a script, as their wizards show and save
+//! What a dynamic folder lists: a Proxmox VE or Docker host or a script, as their wizards show and save
 //! it, and the parts that every kind of dynamic folder with a login shares.
 
 use std::path::PathBuf;
@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rustconn_core::config::{AppSettings, ConfigManager};
 use rustconn_core::dynamic_folder::descendant_group_ids;
 use rustconn_core::models::{
-    AutomationConfig, Connection, ConnectionGroup, Credentials, DynamicFolderConfig,
+    AutomationConfig, Connection, ConnectionGroup, Credentials, DockerSource, DynamicFolderConfig,
     PasswordSource, ProxmoxSource, SshAuthMethod,
 };
 use rustconn_core::proxmox;
@@ -26,10 +26,11 @@ use crate::vault_move::{self, Edited};
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SourceKind {
     Proxmox,
+    Docker,
     Script,
 }
 
-/// A Proxmox VE or script folder as its wizard shows and saves it.
+/// A Proxmox VE, Docker or script folder as its wizard shows and saves it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct FolderDto {
     pub(crate) id: Option<String>,
@@ -39,7 +40,7 @@ pub(crate) struct FolderDto {
     pub(crate) parent_id: Option<String>,
     pub(crate) description: Option<String>,
     pub(crate) timeout_secs: u64,
-    // Proxmox VE
+    // Proxmox VE and Docker
     pub(crate) host: String,
     pub(crate) port: u16,
     pub(crate) username: Option<String>,
@@ -49,12 +50,19 @@ pub(crate) struct FolderDto {
     pub(crate) jump_host_id: Option<String>,
     pub(crate) ssh_through_host: bool,
     pub(crate) serial_fallback: bool,
+    /// Whether a Docker folder lists the containers that are not running.
+    #[serde(default = "yes")]
+    pub(crate) include_stopped: bool,
     /// Logging, automation, variables and the like of the sessions in the guests.
     #[serde(default)]
     pub(crate) session: Option<Box<ConnectionDetailDto>>,
     // Script
     pub(crate) script: String,
     pub(crate) working_directory: Option<String>,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,13 +98,23 @@ pub(crate) fn is_given(password: Option<&SecretString>) -> bool {
     password.is_some_and(|p| !p.expose_secret().is_empty())
 }
 
+/// The login on the Proxmox VE or Docker host that `folder` lists, for the credentials of the
+/// folder `id`.
+pub(crate) fn server_probe(folder: &DynamicFolderConfig, id: Uuid) -> Option<Connection> {
+    let (host, port, user) = match (&folder.proxmox, &folder.docker) {
+        (Some(s), _) => (&s.host, s.port, &s.username),
+        (None, Some(s)) => (&s.host, s.port, &s.username),
+        (None, None) => return None,
+    };
+    Some(proxmox::folder_probe(host, port, user.as_deref(), id))
+}
+
 /// The login on the server that a dynamic folder asks, or `None` when it asks none.
 ///
 /// It has the id of the folder, so that whatever takes a connection takes a folder as well.
 pub(crate) fn login(group: &ConnectionGroup) -> Option<Connection> {
     crate::kubernetes::server_login(group).or_else(|| {
-        let source = group.dynamic_folder.as_ref()?.proxmox.as_ref()?;
-        let mut login = proxmox::folder_probe(source, group.id);
+        let mut login = server_probe(group.dynamic_folder.as_ref()?, group.id)?;
         login.id = group.id;
         login.name.clone_from(&group.name);
         Some(login)
@@ -134,7 +152,7 @@ fn apply_login(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), Str
     Ok(())
 }
 
-/// The session settings of a Proxmox VE folder that has none yet.
+/// The session settings of a Proxmox VE or Docker folder that has none yet.
 fn blank_guest_session() -> Connection {
     Connection::new_ssh("session".to_string(), String::new(), 22)
 }
@@ -144,17 +162,17 @@ fn blank_guest_session() -> Connection {
 /// before.
 pub(crate) fn apply_session_settings(
     connections: &mut [Connection],
-    source: &ProxmoxSource,
+    session: Option<&Connection>,
     applied: &[String],
 ) {
     for guest in connections.iter_mut().filter(|c| c.is_dynamic) {
         guest
             .local_variables
             .retain(|name, _| !applied.contains(name));
-        let Some(session) = &source.session else {
+        let Some(session) = session else {
             continue;
         };
-        let own = std::mem::replace(guest, (**session).clone());
+        let own = std::mem::replace(guest, session.clone());
         // The login on a serial console comes before the replies of the user.
         let mut automation = own.automation;
         let shared = std::mem::take(&mut guest.automation);
@@ -198,20 +216,22 @@ fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), St
     }
     let parent_id = parse_id(input.parent_id.as_deref(), "group")?;
     let mut icon = non_empty(input.icon.as_deref());
-    let (mut script, mut working_directory, mut source) = (String::new(), None, None);
+    let (mut script, mut working_directory) = (String::new(), None);
+    let (mut source, mut docker) = (None, None);
+    let guest_session = |old: Option<Box<Connection>>| match &input.session {
+        Some(input) => {
+            let old = old.map_or_else(blank_guest_session, |s| *s);
+            Ok::<_, String>(Some(Box::new(session_settings(old, input)?)))
+        }
+        None => Ok(old),
+    };
     match input.kind {
         SourceKind::Proxmox => {
             let old = group
                 .dynamic_folder
                 .as_ref()
                 .and_then(|f| f.proxmox.as_ref()?.session.clone());
-            let session = match &input.session {
-                Some(input) => {
-                    let old = old.map_or_else(blank_guest_session, |s| *s);
-                    Some(Box::new(session_settings(old, input)?))
-                }
-                None => old,
-            };
+            let session = guest_session(old)?;
             let proxmox = ProxmoxSource {
                 host: input.host.trim().to_string(),
                 port: input.port.max(1),
@@ -224,6 +244,23 @@ fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), St
             apply_login(group, input)?;
             icon = icon.or_else(|| Some("proxmox".to_string()));
             source = Some(proxmox);
+        }
+        SourceKind::Docker => {
+            let old = group
+                .dynamic_folder
+                .as_ref()
+                .and_then(|f| f.docker.as_ref()?.session.clone());
+            let host = DockerSource {
+                host: input.host.trim().to_string(),
+                port: input.port.max(1),
+                username: non_empty(input.username.as_deref()),
+                include_stopped: input.include_stopped,
+                session: guest_session(old)?,
+            };
+            host.validate().map_err(|e| e.to_string())?;
+            apply_login(group, input)?;
+            icon = icon.or_else(|| Some("fa-brands fa-docker".to_string()));
+            docker = Some(host);
         }
         SourceKind::Script => {
             script = non_empty(Some(&input.script))
@@ -244,6 +281,7 @@ fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), St
     folder.script = script;
     folder.working_directory = working_directory;
     folder.proxmox = source;
+    folder.docker = docker;
     folder.timeout_secs = input.timeout_secs.clamp(1, 600);
     folder.last_error = None;
     group.dynamic_folder = Some(folder);
@@ -264,12 +302,24 @@ pub(crate) fn get_folder(cm: &ConfigManager, group_id: &str) -> Result<FolderDto
         .dynamic_folder
         .as_ref()
         .filter(|f| f.kubernetes.is_none())
-        .ok_or_else(|| format!("\"{}\" is not a Proxmox VE or script folder", group.name))?;
+        .ok_or_else(|| {
+            format!(
+                "\"{}\" is not a Proxmox VE, Docker or script folder",
+                group.name
+            )
+        })?;
     let source = folder.proxmox.as_ref();
+    let docker = folder.docker.as_ref();
+    let server = server_probe(folder, group.id);
+    let session = source
+        .map(|s| &s.session)
+        .or_else(|| docker.map(|s| &s.session));
     Ok(FolderDto {
         id: Some(group.id.to_string()),
         kind: if source.is_some() {
             SourceKind::Proxmox
+        } else if docker.is_some() {
+            SourceKind::Docker
         } else {
             SourceKind::Script
         },
@@ -278,17 +328,20 @@ pub(crate) fn get_folder(cm: &ConfigManager, group_id: &str) -> Result<FolderDto
         parent_id: group.parent_id.map(|id| id.to_string()),
         description: group.description.clone(),
         timeout_secs: folder.timeout_secs,
-        host: source.map(|s| s.host.clone()).unwrap_or_default(),
-        port: source.map_or_else(ProxmoxSource::default_port, |s| s.port),
-        username: source.and_then(|s| s.username.clone()),
+        host: server.as_ref().map(|s| s.host.clone()).unwrap_or_default(),
+        port: server
+            .as_ref()
+            .map_or_else(ProxmoxSource::default_port, |s| s.port),
+        username: server.and_then(|s| s.username),
         auth: auth_of(group).to_string(),
         key_path: group.ssh_key_path.as_ref().map(|p| p.display().to_string()),
         jump_host_id: group.ssh_jump_host_id.map(|id| id.to_string()),
         ssh_through_host: source.is_none_or(|s| s.ssh_through_host),
         serial_fallback: source.is_none_or(|s| s.serial_fallback),
-        session: source.map(|s| {
+        include_stopped: docker.is_none_or(|s| s.include_stopped),
+        session: session.map(|s| {
             let blank = blank_guest_session();
-            Box::new(connection_to_detail(s.session.as_deref().unwrap_or(&blank)))
+            Box::new(connection_to_detail(s.as_deref().unwrap_or(&blank)))
         }),
         script: folder.script.clone(),
         working_directory: folder
@@ -532,7 +585,7 @@ pub(crate) async fn probe_folder(
     }
     let config = (&p.connections[..], &p.groups[..], &p.settings);
     let password = password.filter(|p| is_given(Some(p)));
-    let found = Box::pin(crate::ops::discover_by_script_or_proxmox(
+    let found = Box::pin(crate::ops::discover_by_script_or_server(
         vault, folder, p.group.id, config, password,
     ))
     .await?;

@@ -2,6 +2,7 @@
   import { tr, trn } from "../lib/i18n.svelte";
   import { onMount } from "svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
+  import { protocolLabel } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto, HistoryDto, WorkspaceLayout } from "../lib/types";
 
@@ -46,7 +47,7 @@
       const conn = h.connection_id ? (connById.get(h.connection_id) ?? null) : null;
       const isLocal = h.protocol.toLowerCase() === "local";
       const rawProto = (conn?.protocol ?? h.protocol).toLowerCase();
-      const protoLabel = rawProto === "zerotrust" ? "CUSTOM" : rawProto.toUpperCase();
+      const protoLabel = protocolLabel(rawProto);
       const hostLabel = (conn?.host ?? h.host ?? "").trim();
       const subtitle = isLocal
         ? tr("Local shell")
@@ -236,10 +237,8 @@
                     <strong>{conn.name}</strong>
                     <span>
                       {conn.host.trim()
-                        ? `${conn.host.trim()} · ${conn.protocol === "zerotrust" ? "CUSTOM" : conn.protocol.toUpperCase()}`
-                        : conn.protocol === "zerotrust"
-                          ? "CUSTOM"
-                          : conn.protocol.toUpperCase()}
+                        ? `${conn.host.trim()} · ${protocolLabel(conn.protocol)}`
+                        : protocolLabel(conn.protocol)}
                     </span>
                   </span>
                 </button>

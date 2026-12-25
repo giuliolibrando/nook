@@ -688,8 +688,8 @@ const SUDO_RULE_TIMEOUT_MS: u32 = 20_000;
 /// prompt inside the guest would get the host user's password. This rule
 /// answers `sudo`'s prompt once and is dropped after
 /// [`SUDO_RULE_TIMEOUT_MS`] if it never fires.
-fn sudo_password_rule(discovery: &Discovery) -> Option<ExpectRule> {
-    (discovery.sudo == Some(Sudo::Password)).then(|| {
+pub(crate) fn sudo_password_rule(sudo: Option<Sudo>) -> Option<ExpectRule> {
+    (sudo == Some(Sudo::Password)).then(|| {
         let mut rule = ExpectRule::new(
             crate::models::ElevatedCredentials::sudo_prompt_pattern(),
             ELEVATED_RESPONSE_TEMPLATE,
@@ -802,7 +802,7 @@ fn route_vm(
     let mut automation = serial_login_rules(!sudo_password);
     automation
         .expect_rules
-        .extend(sudo_password_rule(discovery));
+        .extend(sudo_password_rule(discovery.sudo));
     entry.automation = Some(automation);
     let login_hint = if sudo_password {
         format!(
@@ -945,10 +945,11 @@ pub fn discovery_to_entries(
                 entry.tags.push("container".to_string());
                 entry.protocol_config = console(SshKeySource::Inherit);
                 entry.inherit_credentials = true;
-                entry.automation = sudo_password_rule(discovery).map(|rule| AutomationConfig {
-                    expect_rules: vec![rule],
-                    ..AutomationConfig::default()
-                });
+                entry.automation =
+                    sudo_password_rule(discovery.sudo).map(|rule| AutomationConfig {
+                        expect_rules: vec![rule],
+                        ..AutomationConfig::default()
+                    });
             }
             GuestKind::Vm => {
                 description = route_vm(&mut entry, guest, discovery, &description);
@@ -995,15 +996,19 @@ pub struct SshLogin {
 
 /// A stand-in for the connections of the folder `group_id`.
 ///
-/// It is an SSH connection to the Proxmox host placed in the folder, set to
+/// It is an SSH connection to the host placed in the folder, set to
 /// inherit its key and password, as the generated guest connections are. The
 /// usual resolvers then give the credentials the discovery should log in with.
 #[must_use]
-pub fn folder_probe(source: &ProxmoxSource, group_id: uuid::Uuid) -> crate::models::Connection {
-    let mut conn =
-        crate::models::Connection::new_ssh(source.host.clone(), source.host.clone(), source.port);
+pub fn folder_probe(
+    host: &str,
+    port: u16,
+    username: Option<&str>,
+    group_id: uuid::Uuid,
+) -> crate::models::Connection {
+    let mut conn = crate::models::Connection::new_ssh(host.to_string(), host.to_string(), port);
     conn.group_id = Some(group_id);
-    conn.username.clone_from(&source.username);
+    conn.username = username.map(str::to_string);
     conn.password_source = crate::models::PasswordSource::Inherit;
     if let ProtocolConfig::Ssh(ref mut ssh) = conn.protocol_config {
         ssh.key_source = SshKeySource::Inherit;
@@ -1154,7 +1159,7 @@ pub fn explain_ssh_failure(host: &str, error: &str) -> String {
     if error.contains("timed out after") {
         // The time of the folder, not of the network: the host may only be slow.
         return format!(
-            "Listing the guests of {host} took longer than the timeout of this folder. Raise the timeout in the folder settings, then refresh ({})",
+            "Listing {host} took longer than the timeout of this folder. Raise the timeout in the folder settings, then refresh ({})",
             error.trim()
         );
     }
@@ -1185,7 +1190,7 @@ pub fn explain_ssh_failure(host: &str, error: &str) -> String {
         || error.contains("may not run sudo")
     {
         format!(
-            "The user may not use sudo on {host}, and pct and qm need root. Log in as root or as a user that may use sudo"
+            "The user may not use sudo on {host}, which is needed there. Log in as root or as a user that may use sudo"
         )
     } else if error.contains("pvesh: command not found") || error.contains("pvesh: not found") {
         format!("{host} has no pvesh command: it does not look like a Proxmox VE node")
@@ -1197,7 +1202,7 @@ pub fn explain_ssh_failure(host: &str, error: &str) -> String {
     {
         format!("{host} cannot be reached over SSH")
     } else {
-        format!("Listing the guests of {host} failed")
+        format!("Listing {host} failed")
     };
     format!("{hint} ({})", error.trim())
 }
@@ -1864,7 +1869,7 @@ mod tests {
                 "refused the folder's password",
             ),
             ("admin is not in the sudoers file.", "may not use sudo"),
-            ("something else", "Listing the guests of pve failed"),
+            ("something else", "Listing pve failed"),
         ];
         let msg = explain_ssh_failure(
             "pve",
@@ -1888,7 +1893,12 @@ mod tests {
         bastion.username = Some("ops".into());
         folder.ssh_jump_host_id = Some(bastion.id);
         let source = ProxmoxSource::new("pve.lan", 22, Some("root".into()));
-        let probe = folder_probe(&source, folder.id);
+        let probe = folder_probe(
+            &source.host,
+            source.port,
+            source.username.as_deref(),
+            folder.id,
+        );
         assert_eq!(
             probe.password_source,
             crate::models::PasswordSource::Inherit
