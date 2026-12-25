@@ -687,6 +687,63 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(store.tabs[0].workspaceCustomLayout).toEqual(layout.second);
   });
 
+  it("opens the connections of a workspace in tabs, without waiting for those that are off", async () => {
+    const api = await import("./api");
+    const known = { status: "known" } as never;
+    let refuse = (_: Error) => {};
+    const check = vi.spyOn(api, "checkConnectionHostKeys").mockImplementation((id) =>
+      id === "off" ? new Promise((_, reject) => (refuse = reject)) : Promise.resolve(known),
+    );
+    check.mockClear();
+    vi.mocked(api.spawnConnection).mockImplementation(async (id) => ({ session_id: `s-${id}`, title: id, command_preview: "ssh" }));
+    store.connections = ["one", "off", "two"].map((id) => makeConn({ id, name: id, protocol: "ssh" }));
+    store.tabs = [];
+    const opening = store.openWorkspaceInTabs({
+      id: "ws",
+      name: "Lab",
+      layout: "grid_2x2",
+      connectionIds: ["one", "off", "two", "two", "deleted"],
+      favorite: false,
+    });
+    // All are asked while the one that is off has not answered.
+    await until(() => check.mock.calls.length === 3);
+    refuse(new Error("no route to host"));
+    await opening;
+    expect(store.tabs.map((t) => [t.kind, t.connectionId])).toEqual([
+      ["terminal", "one"],
+      ["terminal", "two"],
+      ["terminal", "two"],
+    ]);
+    expect(store.toast?.message).toContain("no longer exists");
+    expect(store.toast?.message).toContain("off: no route to host");
+
+    // Those that are open are shown again. A key that is not known is asked about.
+    check.mockClear();
+    check.mockResolvedValue({ status: "unknown", known_hosts_name: "off", fingerprint: "SHA256:x" } as never);
+    const again = store.openConnections(store.connections);
+    await until(() => store.hostKeyPrompt !== null);
+    check.mockResolvedValue(known);
+    store.cancelHostKeyPrompt();
+    await again;
+    expect(check.mock.calls.every(([id]) => id === "off")).toBe(true);
+    expect(store.tabs).toHaveLength(3);
+    check.mockRestore();
+  });
+
+  it("asks once to unlock the vault for all, and opens none when the user does not", async () => {
+    const api = await import("./api");
+    const secret = vi.spyOn(api, "checkConnectionSecret").mockResolvedValue({ needs_unlock: true, backend_label: "Vault" } as never);
+    store.connections = ["a", "b"].map((id) => makeConn({ id, name: id, protocol: "rdp", password_source: "vault" }));
+    store.tabs = [];
+    const opening = store.openConnections(store.connections);
+    await until(() => store.vaultUnlockPrompt !== null);
+    store.resolveVaultUnlockPrompt(false);
+    await opening;
+    expect(store.vaultUnlockPrompt).toBeNull();
+    expect(store.tabs).toHaveLength(0);
+    secret.mockRestore();
+  });
+
   it("hides the sidebar when a workspace opens, only when told to", async () => {
     const api = await import("./api");
     vi.spyOn(api, "checkConnectionHostKeys").mockResolvedValue({ status: "known" } as never);

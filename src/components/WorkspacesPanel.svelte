@@ -42,7 +42,7 @@
     const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
     const x = Math.min(Math.max(8, e.clientX), Math.max(8, vw - 250));
-    const y = Math.min(Math.max(8, e.clientY), Math.max(8, vh - 350));
+    const y = Math.min(Math.max(8, e.clientY), Math.max(8, vh - 380));
     ctxMenu = { x, y, ws };
   }
 
@@ -226,6 +226,20 @@
     >
       <i class="fa-solid fa-play wctx-ico" aria-hidden="true"></i>
       <span>{tr("Open Workspace")}</span>
+    </button>
+
+    <button
+      type="button"
+      role="menuitem"
+      class="wctx-item"
+      onclick={() => {
+        const target = ctxMenu!.ws;
+        ctxMenu = null;
+        void store.openWorkspaceInTabs(target);
+      }}
+    >
+      <i class="fa-solid fa-table-columns wctx-ico" aria-hidden="true"></i>
+      <span>{tr("Open All in Separate Tabs")}</span>
     </button>
 
     {#if findOpenWorkspaceTab(ctxMenu.ws.id)}

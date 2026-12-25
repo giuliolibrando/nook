@@ -12,12 +12,14 @@
     const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
     const menuW = 216;
-    const menuH = 260;
+    const menuH = 300;
     return {
       left: Math.min(Math.max(8, menu.x), Math.max(8, vw - menuW - 8)),
       top: Math.min(Math.max(8, menu.y), Math.max(8, vh - menuH - 8)),
     };
   });
+
+  const connections = $derived(group ? store.connectionsOfGroup(group.id) : []);
 
   function close(): void {
     store.groupContextMenu = null;
@@ -42,6 +44,24 @@
     onclick={(e) => e.stopPropagation()}
     oncontextmenu={(e) => e.preventDefault()}
   >
+    {#if connections.length > 0}
+      <button
+        type="button"
+        class="gctx-item"
+        onclick={() => {
+          const targets = connections;
+          close();
+          void store.openConnections(targets);
+        }}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+          <path d="M4.5 3.3 12.2 8l-7.7 4.7V3.3Z" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>{tr("Connect to All ({n})", { n: connections.length })}</span>
+      </button>
+      <div class="gctx-sep"></div>
+    {/if}
+
     <button
       type="button"
       class="gctx-item"

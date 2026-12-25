@@ -234,6 +234,11 @@ function loadStoredWorkspaces(): WorkspaceDto[] {
   }
 }
 
+/** Whether a connection logs in with SSH, and so has host keys and jump hosts. */
+function usesSsh(conn: ConnectionDto): boolean {
+  return ["ssh", "sftp", "mosh"].includes(conn.protocol);
+}
+
 class NookStore {
   configDir = $state("");
   platform = $state("macos");
@@ -1353,7 +1358,12 @@ class NookStore {
     return count === connections.length;
   }
 
-  async openConnections(connections: ConnectionDto[]): Promise<void> {
+  /**
+   * Opens several connections, each in its own tab. The questions come one at a time, but the
+   * servers are asked for their keys all together, so that one that is off does not hold up the
+   * others. A connection that is in the list twice gets two tabs.
+   */
+  async openConnections(connections: ConnectionDto[], problems: string[] = []): Promise<void> {
     if (
       connections.length > 5 &&
       !(await dialogs.confirm({
@@ -1364,7 +1374,60 @@ class NookStore {
     ) {
       return;
     }
-    for (const conn of connections) await this.openConnection(conn);
+    const failed = (conn: ConnectionDto, err: unknown): void => {
+      problems.push(`${conn.name}: ${trBackend(err instanceof Error ? err.message : String(err))}`);
+    };
+    const checks = new Map<string, Promise<boolean>>();
+    const toCheck: ConnectionDto[] = [];
+    for (const conn of new Set(connections)) {
+      if (conn.protocol === "web" || this.clusterOfPod(conn) || this.openTabOf(conn)) continue;
+      try {
+        if (!(await this.unlockVaultsOf(conn, tr("connect to \"{name}\"", { name: conn.name })))) return;
+        toCheck.push(conn);
+      } catch (err) {
+        checks.set(conn.id, Promise.reject(err));
+      }
+    }
+    for (const conn of toCheck) checks.set(conn.id, this.hostKeysTrusted(conn));
+    // Each is looked at in its turn, maybe after it has failed.
+    for (const check of checks.values()) check.catch(() => {});
+
+    const starting: Promise<unknown>[] = [];
+    const seen = new Set<string>();
+    for (const conn of connections) {
+      const again = seen.has(conn.id);
+      seen.add(conn.id);
+      const check = checks.get(conn.id);
+      let ready = false;
+      try {
+        ready = check ? await this.sayConnecting(conn.name, () => check) : false;
+      } catch (err) {
+        if (!again) failed(conn, err);
+        continue;
+      }
+      if (ready) this.prepared.add(conn.id);
+      const opened = this.openConnection(conn, again);
+      // What is not ready may still ask something.
+      if (ready) starting.push(opened);
+      else await opened;
+    }
+    await Promise.all(starting);
+    for (const id of seen) this.prepared.delete(id);
+    if (problems.length > 0) this.showToast(problems.join("\n"), "error");
+  }
+
+  /** What a group shows in the sidebar, with its subgroups and in the same order. */
+  connectionsOfGroup(groupId: string): ConnectionDto[] {
+    const all = (node: GroupTreeNode): ConnectionDto[] => [...node.children.flatMap(all), ...node.connections];
+    const find = (nodes: GroupTreeNode[]): GroupTreeNode | undefined => {
+      for (const node of nodes) {
+        const found = node.group.id === groupId ? node : find(node.children);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    const node = find(this.buildTree().roots);
+    return node ? all(node) : [];
   }
 
   async removeConnections(connections: ConnectionDto[]): Promise<void> {
@@ -3314,6 +3377,18 @@ class NookStore {
   hostKeyPrompt = $state<SshHostKeyCheckDto | null>(null);
   private hostKeyPromptResolve: ((ok: boolean) => void) | null = null;
 
+  private static asksAboutKey({ status }: SshHostKeyCheckDto): boolean {
+    return status === "unknown" || status === "changed" || status === "revoked";
+  }
+
+  /** Whether a connection can start without a question about a host key. */
+  private async hostKeysTrusted(conn: ConnectionDto): Promise<boolean> {
+    return !usesSsh(conn) || !NookStore.asksAboutKey(await checkConnectionHostKeys(conn.id));
+  }
+
+  /** The connections that have passed the checks of `prepareConnection` a moment ago. */
+  private prepared = new Set<string>();
+
   /**
    * Shows every host key on the way that the user has not accepted yet. Returns false when the
    * connection must not go on.
@@ -3322,9 +3397,7 @@ class NookStore {
     let previous = "";
     for (;;) {
       const result = await check();
-      if (result.status !== "unknown" && result.status !== "changed" && result.status !== "revoked") {
-        return true;
-      }
+      if (!NookStore.asksAboutKey(result)) return true;
       const shown = `${result.known_hosts_name} ${result.fingerprint}`;
       if (result.status === "unknown" && shown === previous) {
         throw new Error(tr("The host key of {known_hosts_name} could not be saved", { known_hosts_name: result.known_hosts_name }));
@@ -3339,21 +3412,26 @@ class NookStore {
     }
   }
 
+  /** Unlocks the vaults with the passwords of a connection and of its jump hosts. */
+  private async unlockVaultsOf(conn: ConnectionDto, actionLabel: string): Promise<boolean> {
+    for (const id of usesSsh(conn) ? await jumpHostConnectionIds(conn.id) : []) {
+      const hop = this.connections.find((c) => c.id === id);
+      if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
+    }
+    return this.ensureConnectionVaultUnlocked(conn, actionLabel);
+  }
+
   /**
    * Asks for what a connection needs before it starts. The vaults come first: the key of a server
    * behind a jump host is read by logging in to the jump host.
    */
   private async prepareConnection(conn: ConnectionDto, actionLabel: string): Promise<boolean> {
-    const usesSsh = ["ssh", "sftp", "mosh"].includes(conn.protocol);
+    if (this.prepared.has(conn.id)) return true;
     try {
       const cluster = this.clusterOfPod(conn);
       if (cluster) return await this.prepareServer(cluster, actionLabel);
-      for (const id of usesSsh ? await jumpHostConnectionIds(conn.id) : []) {
-        const hop = this.connections.find((c) => c.id === id);
-        if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
-      }
-      if (!(await this.ensureConnectionVaultUnlocked(conn, actionLabel))) return false;
-      if (!usesSsh) return true;
+      if (!(await this.unlockVaultsOf(conn, actionLabel))) return false;
+      if (!usesSsh(conn)) return true;
       return await this.ensureHostKeysTrusted(() =>
         this.sayConnecting(conn.name, () => checkConnectionHostKeys(conn.id)),
       );
@@ -3381,6 +3459,24 @@ class NookStore {
     this.hostKeyPromptResolve = null;
     this.hostKeyPrompt = null;
     resolve?.(false);
+  }
+
+  /** What to say when connections of a workspace have been deleted. */
+  private missingFrom(ws: WorkspaceDto): string | null {
+    const missing = ws.connectionIds.filter((id) => !this.connections.some((c) => c.id === id)).length;
+    if (missing === 0) return null;
+    return trn(missing, "{n} connection of \"{name}\" no longer exists; edit the workspace to replace it", "{n} connections of \"{name}\" no longer exist; edit the workspace to replace them", { name: ws.name });
+  }
+
+  /** Opens the connections of a workspace as if each had been opened by itself. */
+  async openWorkspaceInTabs(ws: WorkspaceDto): Promise<void> {
+    const conns = ws.connectionIds.flatMap((id) => this.connections.find((c) => c.id === id) ?? []);
+    if (conns.length === 0) {
+      this.showToast(tr("No valid connections found in \"{name}\"", { name: ws.name }), "error");
+      return;
+    }
+    const missing = this.missingFrom(ws);
+    await this.openConnections(conns, missing ? [missing] : []);
   }
 
   async openWorkspace(ws: WorkspaceDto): Promise<void> {
@@ -3467,13 +3563,8 @@ class NookStore {
       activePaneId: panes[0].paneId,
     };
     this.activateNewTab(tab);
-    const missing = byPosition.length - conns.length;
-    if (missing > 0) {
-      this.showToast(
-        trn(missing, "{n} connection of \"{name}\" no longer exists; edit the workspace to replace it", "{n} connections of \"{name}\" no longer exist; edit the workspace to replace them", { name: ws.name }),
-        "error",
-      );
-    }
+    const missing = this.missingFrom(ws);
+    if (missing) this.showToast(missing, "error");
 
     await Promise.all(
       panes.map(({ tab: pane }) =>
@@ -3551,6 +3642,16 @@ class NookStore {
     await this.openTerminalTab({ kind: "local" }, { title: tr("Local Shell"), protocol: "local" });
   }
 
+  /** The tab that opening a connection shows again, if the settings want no second one. */
+  private openTabOf(conn: ConnectionDto): AppTab | undefined {
+    if (this.settings.ui_double_click_opens_new_session || conn.protocol === "sftp") return undefined;
+    return this.tabs.find(
+      (t) => t.connectionId === conn.id && t.kind !== "sftp" &&
+        t.launch?.kind !== "tool" &&
+        t.status !== "exited",
+    );
+  }
+
   /** The connections that are being opened: a slow server takes a while before its tab is there. */
   private opening = new Map<string, Promise<string | null>>();
 
@@ -3595,11 +3696,7 @@ class NookStore {
     if (cluster) return this.openPod(conn, cluster, forceNew);
 
     if (!forceNew && !this.settings.ui_double_click_opens_new_session && conn.protocol !== "sftp") {
-      const existing = this.tabs.find(
-        (t) => t.connectionId === conn.id && t.kind !== "sftp" &&
-          t.launch?.kind !== "tool" &&
-          t.status !== "exited",
-      );
+      const existing = this.openTabOf(conn);
       if (existing) {
         this.selectTab(existing.id);
         return existing.id;

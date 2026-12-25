@@ -46,7 +46,7 @@
 
 ### Sessions
 
-- **Workspaces:** open several sessions together in a saved layout, with split panes and input broadcast to all of them.
+- **Workspaces:** open several sessions together in a saved layout, with split panes and input broadcast to all of them. The connections of a workspace or of a group can also be opened all at once, each in its own tab.
 - **SFTP browser:** two panes, multi-select, transfers with progress and a Cancel button, and uploads of what you drop from the Finder or another file manager. Files dropped on an SSH terminal go to the folder the shell is in.
 - **Separate windows:** move a tab to a window of its own and back; a terminal stays connected.
 - **Monitoring:** CPU, memory, load and network of the host under its terminal, and a mark on background tabs with new output.

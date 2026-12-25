@@ -436,6 +436,22 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(store.groupModalInitialParentId).toBe("g-pve");
   });
 
+  it("connects to all of a group, with its subgroups, from its menu", async () => {
+    const open = vi.spyOn(store, "openConnections").mockResolvedValue(undefined);
+    const conn = (id: string, group_id: string | null) => sampleConn(id, id, "ssh", group_id);
+    store.groups = [sampleGroup("g", "Lab"), { ...sampleGroup("sub", "Sub"), parent_id: "g" }, sampleGroup("empty", "Empty")];
+    store.connections = [conn("a", "g"), conn("b", "sub"), conn("other", null)];
+    render(GroupContextMenu);
+    store.groupContextMenu = { x: 80, y: 80, group: store.groups[0] };
+    await fireEvent.click(await screen.findByText("Connect to All (2)"));
+    expect(open.mock.lastCall?.[0].map((c) => c.id)).toEqual(["b", "a"]);
+
+    store.groupContextMenu = { x: 80, y: 80, group: store.groups[2] };
+    expect(await screen.findByText("New Sub-Group…")).toBeTruthy();
+    expect(screen.queryByText(/Connect to All/)).toBeNull();
+    open.mockRestore();
+  });
+
   it("TabContextMenu pins tab and toggles Broadcast Input", async () => {
     const termTab = {
       id: "t-1",

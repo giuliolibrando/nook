@@ -61,7 +61,7 @@ describe("Sharing a terminal with a person", () => {
     const access = vi.spyOn(api, "setViewerAccess").mockResolvedValue(undefined);
     render(SessionShareModal);
     sessionShares.take({ ...share, viewers: [viewer] });
-    expect(await screen.findByText('Zoë asks to watch "web"')).toBeTruthy();
+    expect(await screen.findByText(`Zoë (${viewer.address}) asks to watch "web"`)).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Let In" }));
     expect(access).toHaveBeenLastCalledWith("s-1", 7, "watch");
 

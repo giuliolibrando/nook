@@ -146,8 +146,8 @@
   <div class="requests">
     {#each sessionShares.requests as { share: asked, viewer, title } (`${asked.session_id} ${viewer.id}`)}
       <div class="request" role="alertdialog" aria-label={tr("Request to watch")}>
-        <strong>{tr("{name} asks to watch \"{title}\"", { name: viewer.name || tr("Somebody"), title })}</strong>
-        <span class="muted">{tr("From {address}. The name is what they typed.", { address: viewer.address })}</span>
+        <strong>{tr("{name} ({address}) asks to watch \"{title}\"", { name: viewer.name || tr("Somebody"), address: viewer.address, title })}</strong>
+        <span class="muted">{tr("The name is what they typed. The address is where they connect from.")}</span>
         <div class="buttons">
           <button type="button" class="btn" onclick={() => void sessionShares.setAccess(asked, viewer, "none")}>{tr("Refuse")}</button>
           <button type="button" class="btn primary" onclick={() => void sessionShares.setAccess(asked, viewer, "watch")}>{tr("Let In")}</button>

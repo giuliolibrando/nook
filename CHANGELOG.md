@@ -4,6 +4,11 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ## Unreleased
 
+### Added
+- **Connect to All** in the menu of a group opens all its connections, each in its own tab.
+- **Open All in Separate Tabs** in the menu of a workspace opens its connections as normal tabs.
+- Who asks to watch a shared terminal is shown with the address next to the name.
+
 ### Security
 - Sync asks before a saved password goes to another host, and before a script gets another content. Files with dates in the future, which would win over every later change, are left out.
 - Restoring a backup shows the commands that none of your connections runs yet, and restores nothing until you allow them.
