@@ -691,7 +691,8 @@ fn non_empty_trimmed(value: Option<String>) -> Option<String> {
 fn clamp_desktop_dimensions(width: u16, height: u16) -> (u16, u16) {
     // Round width down to an even number (IronRDP / MS-RDPEDISP requirement).
     let w = (width.clamp(640, 4096)) & !1;
-    let h = (height.clamp(480, 2160)) & !1;
+    // A narrow pane is asked for as a tall desktop, so that it keeps its shape.
+    let h = (height.clamp(480, 4096)) & !1;
     (w, h)
 }
 
@@ -1225,6 +1226,6 @@ mod tests {
     fn clamp_desktop_dimensions_enforces_even_bounds() {
         assert_eq!(clamp_desktop_dimensions(300, 200), (640, 480));
         assert_eq!(clamp_desktop_dimensions(1365, 769), (1364, 768));
-        assert_eq!(clamp_desktop_dimensions(9000, 5000), (4096, 2160));
+        assert_eq!(clamp_desktop_dimensions(9000, 5000), (4096, 4096));
     }
 }

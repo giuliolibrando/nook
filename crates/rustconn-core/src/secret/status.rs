@@ -1511,6 +1511,26 @@ enum ShowFailure {
     Unusable,
 }
 
+/// A `KeePassXC` configuration that sets the language to English, written once per process to
+/// the user's own temporary directory. `None` when it cannot be written: the CLI then answers in
+/// the language of the system.
+#[cfg(target_os = "macos")]
+fn english_cli_config() -> Option<&'static Path> {
+    static CONFIG: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let path = crate::runtime_dir::secret_file_dir()?.join("nook-keepassxc-cli.ini");
+            match std::fs::write(&path, "[GUI]\nLanguage=en_US\n") {
+                Ok(()) => Some(path),
+                Err(e) => {
+                    tracing::warn!(?e, path = %path.display(), "could not write the keepassxc-cli language config");
+                    None
+                }
+            }
+        })
+        .as_deref()
+}
+
 /// Classifies a failed `keepassxc-cli show` from its stderr.
 ///
 /// String matching, because `keepassxc-cli` distinguishes these cases only in
@@ -1969,6 +1989,13 @@ impl KeePassStatus {
                 cmd.env("LC_CTYPE", lc_all);
             }
             cmd.env_remove("LC_ALL");
+        }
+        // On macOS Qt takes the language of the system and ignores the variables above, so a
+        // missing entry came back translated and was read as an unusable database. The language
+        // of KeePassXC's own configuration wins over it.
+        #[cfg(target_os = "macos")]
+        if let Some(config) = english_cli_config() {
+            cmd.env("KPXC_CONFIG", config);
         }
         cmd
     }
@@ -4126,5 +4153,10 @@ mod tests {
             matches!(lookup("PATH"), Some(Some(_))),
             "the extended PATH must still be injected"
         );
+        if cfg!(target_os = "macos") {
+            let config = lookup("KPXC_CONFIG").flatten().expect("KPXC_CONFIG");
+            let text = std::fs::read_to_string(config).expect("config is written");
+            assert!(text.contains("Language=en_US"), "{text}");
+        }
     }
 }

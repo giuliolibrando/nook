@@ -28,6 +28,7 @@
   import { entriesOfDrop, hasFiles } from "../lib/droppedFiles";
   import { offerDroppedFiles, saveRemoteFiles } from "../lib/fileTransfers.svelte";
   import { RemoteAudio } from "../lib/remoteAudio";
+  import { remoteDesktopSize } from "../lib/remoteSize";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, DesktopEvent } from "../lib/types";
 
@@ -166,11 +167,7 @@
     if (rect && rect.width > 0 && rect.height > 0) {
       lastVisibleSize = { width: rect.width, height: rect.height };
     }
-    const rawW = Math.floor(lastVisibleSize.width);
-    const rawH = Math.floor(lastVisibleSize.height);
-    const width = Math.max(640, Math.min(4096, rawW)) & ~1;
-    const height = Math.max(480, Math.min(2160, rawH)) & ~1;
-    return { width, height };
+    return remoteDesktopSize(lastVisibleSize.width, lastVisibleSize.height);
   }
 
   function handleFrame(buf: ArrayBuffer): void {

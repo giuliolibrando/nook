@@ -789,6 +789,56 @@ async fn an_encrypted_export_carries_the_passwords() {
     assert_eq!(inherited.expose_password(), Some("group-pw"));
 }
 
+/// A connection of the same name on another host is added, but its password does not take the
+/// place of the one saved here.
+#[tokio::test]
+async fn an_imported_password_does_not_replace_a_saved_one() {
+    use rustconn_core::export::ExportFormat;
+
+    use crate::exporters::{ExportRequest, export_to};
+    use crate::importers::import_source;
+
+    let prod = ConnectionGroup::new("Prod".to_string());
+    let mut theirs = ssh("db", Some(&prod));
+    theirs.host = "192.0.2.2".to_string();
+    let old = Fixture::keyring(&[theirs.clone()], std::slice::from_ref(&prod));
+    old.store(&theirs, "their-pw").await.expect("store");
+    let secret = || Some(SecretString::from("correct horse".to_string()));
+    let request = ExportRequest {
+        format: ExportFormat::Native,
+        group_id: Some(prod.id),
+        connection_ids: None,
+    };
+    let file = old.dir.join("out.rcn");
+    export_to(&old.vault, &old.cm, &request, secret(), file.clone())
+        .await
+        .expect("export");
+
+    let mine = ssh("db", Some(&prod));
+    let new = Fixture::keyring(std::slice::from_ref(&mine), std::slice::from_ref(&prod));
+    new.store(&mine, "my-pw").await.expect("store");
+    let applied = import_source(
+        &new.vault,
+        new.cm.clone(),
+        "rustconn_native".to_string(),
+        Some(file.display().to_string()),
+        secret(),
+        Vec::new(),
+    )
+    .await
+    .expect("import");
+
+    assert_eq!(
+        (applied.imported_count, applied.passwords_not_imported),
+        (1, 1)
+    );
+    assert!(applied.issues[0].contains("another connection with this name"));
+    assert_eq!(new.password(&mine).await.as_deref(), Some("my-pw"));
+    let saved = new.cm.load_connections().expect("connections");
+    let added = saved.iter().find(|c| c.id == theirs.id).expect("added");
+    assert_eq!(added.password_source, PasswordSource::Prompt);
+}
+
 /// A file for another program has the login that a connection takes from its group, and Nook
 /// reads its own files back.
 #[tokio::test]

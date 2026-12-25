@@ -17,6 +17,11 @@ What users notice in each version. The complete notes are on the [releases page]
 - The terminals of the SSH tools are logged like the others.
 - Tab stays inside an open dialog, and Escape asks before it discards changes.
 - Long translations are no longer cut.
+- An import no longer replaces the saved password of another connection with the same name: the imported one asks for its own.
+- A remote desktop in a narrow pane keeps the shape of the pane, without black bars.
+- A Proxmox VM keeps its user when it moves between SSH and its serial console.
+- A Proxmox folder says when the key of the host has changed, and when its timeout is too short.
+- On a Mac in a language other than English, a password that is not in KeePass is no longer taken for a database that cannot be read.
 
 ## [0.7.0](https://github.com/giuliolibrando/nook/releases/tag/v0.7.0) – 2026-12-25
 

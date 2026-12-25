@@ -1077,6 +1077,32 @@ impl VaultState {
         })
     }
 
+    /// Whether saving a password for the connection `id` would replace the one of another
+    /// connection: many vaults tell connections apart by their name alone.
+    pub(crate) async fn would_replace_password(
+        &self,
+        cm: &ConfigManager,
+        id: Uuid,
+    ) -> Result<bool, String> {
+        let (connections, groups, settings) = load_config(cm)?;
+        let connection = find_connection(&connections, id)?;
+        let vault_of = |c: &Connection| {
+            (
+                resolve_secret_backend(c, &groups),
+                resolve_kdbx_path_override(c, &groups),
+            )
+        };
+        let (backend, kdbx) = vault_of(connection);
+        let (store, _) = self.open_store_to_save(backend, kdbx, &settings).await?;
+        let key = store.key(connection, &groups);
+        Ok(connections.iter().any(|c| {
+            c.id != id
+                && !matches!(c.password_source, PasswordSource::Prompt)
+                && store.key(c, &groups) == key
+                && vault_of(c) == vault_of(connection)
+        }))
+    }
+
     /// Deletes stored credentials for a connection from the active vault backend. Returns a
     /// note for the user when the entry had to stay because another connection uses it.
     pub(crate) async fn delete_for_connection(

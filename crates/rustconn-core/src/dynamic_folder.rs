@@ -280,7 +280,7 @@ fn is_variable_reference(value: &str) -> bool {
 /// entry leaves the key source at its default) and the connection's own
 /// variables (those the entry does not set). What the entry sets still wins.
 ///
-/// Nothing is carried over when the planned connection no longer points where
+/// No credential is carried over when the planned connection no longer points where
 /// the old one did (another host, port or protocol): a script, or a host that
 /// answers for the folder, could otherwise send the saved credentials to a
 /// machine they were not set for by returning a known id with a new host.
@@ -301,6 +301,15 @@ pub fn keep_user_credentials(
         };
         if old.host != planned.host || old.port != planned.port || old.protocol != planned.protocol
         {
+            // A Proxmox VM moves between SSH to its own address and the serial console on its
+            // node when it stops and starts. Its user is a plain variable on both routes, which
+            // is no credential, so it follows the connection; the secret ones stay.
+            for (name, variable) in old.local_variables.iter().filter(|(_, v)| !v.is_secret) {
+                planned
+                    .local_variables
+                    .entry(name.clone())
+                    .or_insert_with(|| variable.clone());
+            }
             continue;
         }
         let entry_user = entry.username.as_deref();
@@ -1299,6 +1308,33 @@ mod tests {
         };
         assert_eq!(id(before), id(after));
         assert_ne!(id(before), id(plain), "a stable id is its own key");
+    }
+
+    /// The user of a VM survives its moves between SSH and the serial console of its node; a
+    /// secret does not follow it to the other host.
+    #[test]
+    fn plain_variables_follow_a_vm_to_another_host() {
+        use crate::variables::Variable;
+
+        let base = Uuid::new_v4();
+        let plan = |host: &str, existing: &[Connection]| {
+            let json = format!(r#"[{{"name":"vm","host":"{host}","stable_id":"vm-1"}}]"#);
+            let (entries, _) = parse_entries(&json).unwrap();
+            let mut plan = plan_dynamic_refresh(base, &entries);
+            keep_user_credentials(&mut plan, &entries, existing);
+            plan.connections
+        };
+        let mut first = plan("10.0.0.5", &[]);
+        let variables = &mut first[0].local_variables;
+        variables.insert("vm_user".into(), Variable::new("vm_user", "admin"));
+        variables.insert("token".into(), Variable::new_secret("token", "synthetic"));
+
+        let second = plan("pve1", &first);
+        assert_eq!(second[0].id, first[0].id);
+        assert_eq!(second[0].local_variables["vm_user"].value, "admin");
+        assert!(!second[0].local_variables.contains_key("token"));
+        let third = plan("10.0.0.5", &second);
+        assert_eq!(third[0].local_variables["vm_user"].value, "admin");
     }
 
     #[test]

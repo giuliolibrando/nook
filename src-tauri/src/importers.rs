@@ -624,16 +624,24 @@ pub(crate) async fn import_source(
             let conn = applied.inventory.connections.iter();
             let name = conn.clone().find(|c| c.id == id.to_string());
             let name = name.map_or_else(String::new, |c| c.name.clone());
-            let saved = vault
-                .store_for_connection_with_cm(
-                    &cm,
-                    &id.to_string(),
-                    credentials.username,
-                    password,
-                    credentials.domain,
-                )
-                .await;
-            (name, saved.map(|_| ()))
+            let saved = match vault.would_replace_password(&cm, id).await {
+                Ok(true) => Err(
+                    "the vault already has the password of another connection with this name"
+                        .to_string(),
+                ),
+                Ok(false) => vault
+                    .store_for_connection_with_cm(
+                        &cm,
+                        &id.to_string(),
+                        credentials.username,
+                        password,
+                        credentials.domain,
+                    )
+                    .await
+                    .map(|_| ()),
+                Err(error) => Err(error),
+            };
+            (name, saved)
         } else {
             continue;
         };

@@ -1144,12 +1144,24 @@ pub fn explain_ssh_failure(host: &str, error: &str) -> String {
     let error = &error
         .replace(&format!("{SUDO_MARKER}nopasswd"), "")
         .replace(&format!("{SUDO_MARKER}password"), "");
+    // `ssh` says "Host key verification failed" for a changed key too.
+    if error.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        return format!(
+            "The host key of {host} has changed. Check the host, then update known_hosts ({})",
+            error.trim()
+        );
+    }
+    if error.contains("timed out after") {
+        // The time of the folder, not of the network: the host may only be slow.
+        return format!(
+            "Listing the guests of {host} took longer than the timeout of this folder. Raise the timeout in the folder settings, then refresh ({})",
+            error.trim()
+        );
+    }
     let hint = if error.contains("Host key verification failed") {
         format!(
             "The host key of {host} is not known yet. Connect to {host} once over SSH and accept its key, then refresh"
         )
-    } else if error.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
-        format!("The host key of {host} has changed. Check the host, then update known_hosts")
     } else if error.contains("Permission denied") {
         format!(
             "{host} refused the login. Set a key or a stored password on this folder, and log in as root or as a user that may use sudo"
@@ -1182,7 +1194,6 @@ pub fn explain_ssh_failure(host: &str, error: &str) -> String {
     } else if error.contains("Connection refused")
         || error.contains("Connection timed out")
         || error.contains("No route to host")
-        || error.contains("timed out after")
     {
         format!("{host} cannot be reached over SSH")
     } else {
@@ -1823,6 +1834,14 @@ mod tests {
     fn ssh_failures_get_a_hint() {
         let cases = [
             ("Host key verification failed.", "not known yet"),
+            (
+                "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.",
+                "has changed",
+            ),
+            (
+                "SSH command timed out after 30s",
+                "took longer than the timeout of this folder",
+            ),
             (
                 "root@pve: Permission denied (publickey,password).",
                 "refused the login",
