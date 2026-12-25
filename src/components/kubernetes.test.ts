@@ -156,6 +156,18 @@ describe("Kubernetes wizard", () => {
     expect(input).toMatchObject({ name: "Prod", host: "k8s.lan", remote: true, namespaces: ["web"] });
     expect(input.session.local_variables[0].name).toBe("AWS_PROFILE");
     await waitFor(() => expect(store.connectionModalOpen).toBe(false));
+
+    // The next form can be saved: it does not wait for the one before.
+    store.openConnectionFormWithProtocol("ssh", 22);
+    await fireEvent.input(await screen.findByLabelText("Connection name"), {
+      target: { value: "Next" },
+    });
+    const host = document.querySelector<HTMLInputElement>(
+      "input.cm-input.lg[required]:not([aria-label])",
+    )!;
+    await fireEvent.input(host, { target: { value: "next.lan" } });
+    const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(button.disabled).toBe(false);
   });
 
   it("opens the cluster of a pod for editing, and keeps the saved password", async () => {

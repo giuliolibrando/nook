@@ -484,6 +484,8 @@
     formId += 1;
     if (!store.connectionModalOpen) return;
     const isCurrent = thisForm();
+    // A form that was closed while it saved must not leave this one waiting.
+    busy = false;
     loadingDetail = false;
     activeSection = "basic";
     tagInput = "";
@@ -975,7 +977,7 @@
       // It is saved without its password: trying again must not add it a second time.
       draft.id = payload.id;
     }
-    busy = false;
+    if (isCurrent()) busy = false;
   }
 
   function close(): void {
