@@ -38,6 +38,7 @@
 - **Browse through a server (macOS 14 or later, and Linux):** a browser window whose pages go through an SSH server, for sites that only the server can reach, including the ones on its own `localhost`.
 - **RDP:** the sound of the remote computer, folders of yours as drives in the session, picture quality, one-way clipboard, and the admin session.
 - **SPICE:** the desktop of a virtual machine, with TLS, a proxy, a shared folder and USB devices. It opens in `remote-viewer`, from the virt-viewer package, which you install yourself.
+- **Port knocking:** for a server that opens its SSH port only after a sequence of TCP or UDP knocks.
 - **Wake-on-LAN:** turn on the computer of a connection from its menu.
 - **Several at once:** select connections with `Cmd/Ctrl` or `Shift` to open, move, edit or delete them together.
 - **Import:** SSH config, Ansible, PuTTY, MobaXterm, mRemoteNG, Remmina, Royal TS, Remote Desktop Manager, SecureCRT, Asbru-CM, libvirt, `.rdp`, `.vv`, CSV and RustConn `.rcn` files.

@@ -629,6 +629,13 @@ async fn login(
         option(format!("ProxyCommand={proxy}"));
     }
 
+    Box::pin(crate::port_knock::knock_on_the_way(
+        conn,
+        &groups,
+        jump.as_ref(),
+    ))
+    .await;
+
     let password = vault_creds.and_then(|c| c.password);
     // `BatchMode=yes`, which `sftp -b` turns on by itself, disables SSH_ASKPASS.
     option(format!(
@@ -1136,6 +1143,32 @@ mod tests {
             shell.args.last().map(String::as_str),
             Some("ops@2001:db8::1")
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn sftp_knocks_before_it_logs_in() {
+        use rustconn_core::connection::knock::KnockSequence;
+        use rustconn_core::models::{Connection, ProtocolConfig, SshConfig};
+
+        let door = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("door");
+        let port = door.local_addr().expect("address").port();
+        let dir = std::env::temp_dir().join(format!("nook-knock-{}", Uuid::new_v4()));
+        let cm = ConfigManager::with_config_dir(dir.clone());
+        let mut conn = Connection::new(
+            "Closed".to_string(),
+            "127.0.0.1".to_string(),
+            22,
+            ProtocolConfig::Sftp(SshConfig::default()),
+        );
+        conn.knock_sequence = Some(KnockSequence::from_tcp_ports(&[port]));
+        let id = conn.id.to_string();
+        cm.save_connections(&[conn]).expect("save");
+        login(&cm, &VaultState::new(), &id).await.expect("login");
+        let knocked = tokio::time::timeout(Duration::from_secs(1), door.accept()).await;
+        assert!(matches!(knocked, Ok(Ok(_))), "nobody knocked");
         let _ = std::fs::remove_dir_all(dir);
     }
 

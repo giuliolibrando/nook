@@ -39,6 +39,7 @@ mod kubernetes_tests;
 mod locale_env;
 mod mcp;
 mod ops;
+mod port_knock;
 mod pty;
 #[cfg(not(windows))]
 mod server_browser;
@@ -646,6 +647,17 @@ async fn withhold_password_from_host_key_question(
     secret_env.retain(|e| !e.starts_with(&file_entry) && !e.starts_with("SSH_ASKPASS"));
 }
 
+async fn knock_before_connecting(launch: &inventory::LaunchCommand) {
+    if let Some((conn, groups, _)) = &launch.vault_context {
+        Box::pin(port_knock::knock_on_the_way(
+            conn,
+            groups,
+            launch.jump_context.as_ref(),
+        ))
+        .await;
+    }
+}
+
 /// Fails early when the server does not answer, if the user has asked for this check.
 async fn check_port_before_connecting(launch: &inventory::LaunchCommand) -> Result<(), String> {
     use rustconn_core::models::ProtocolType;
@@ -764,6 +776,7 @@ async fn launch_connection(
     }
     let record = record.with_history(launch.history_entry.take());
     let prepared = async {
+        knock_before_connecting(&launch).await;
         check_port_before_connecting(&launch).await?;
         let (mut secret_env, cleanup_paths) =
             prepare_ssh_askpass_and_proxy(&mut launch, vault).await?;
@@ -1908,6 +1921,7 @@ async fn spawn_connection_tool_cmd(
     rows: u16,
 ) -> Result<SpawnedSession, String> {
     let mut launch = resolve_connection_tool_launch(&connection_id, &tool_kind, arg.as_deref())?;
+    knock_before_connecting(&launch).await;
 
     let (mut secret_env, cleanup_paths) =
         prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
@@ -1957,7 +1971,15 @@ async fn save_connection_detail_cmd(
 
 /// Tests raw TCP reachability for a host & port before saving a connection.
 #[tauri::command]
-async fn test_host_port_cmd(host: String, port: u16) -> Result<HostOnlineCheckDto, String> {
+async fn test_host_port_cmd(
+    host: String,
+    port: u16,
+    knock: Option<port_knock::KnockDto>,
+) -> Result<HostOnlineCheckDto, String> {
+    if let Some(knock) = knock {
+        let (address, _) = conn_detail::server_address(&host, port);
+        port_knock::knock(address, knock.parse()?).await;
+    }
     test_host_port(&host, port).await
 }
 
@@ -2134,6 +2156,7 @@ async fn check_launch_host_keys(
             .filter_map(|e| e.split_once('='))
             .map(|(k, v)| (k.to_string(), v.to_string())),
     );
+    knock_before_connecting(launch).await;
     let result = check_host_keys(&launch.ssh_args(), &hops, &env, pending).await;
     for file in files {
         let _ = std::fs::remove_file(file);

@@ -296,7 +296,7 @@ pub fn execute_knock_sequence(
     let mut timings = Vec::with_capacity(sequence.knocks.len());
 
     // ponytail: resolve once, reuse first address; fine for <20 knocks
-    let base_addr: SocketAddr = format!("{host}:0")
+    let base_addr: SocketAddr = (host.trim_matches(['[', ']']), 0)
         .to_socket_addrs()
         .map_err(|e| KnockError::ResolutionFailed {
             host: host.to_string(),
@@ -322,7 +322,12 @@ pub fn execute_knock_sequence(
             }
             KnockProtocol::Udp => {
                 // UDP knock: send empty datagram
-                let socket = UdpSocket::bind("0.0.0.0:0")?;
+                let any = if addr.is_ipv6() {
+                    "[::]:0"
+                } else {
+                    "0.0.0.0:0"
+                };
+                let socket = UdpSocket::bind(any)?;
                 socket.set_write_timeout(Some(knock_timeout))?;
                 let _ = socket.send_to(&[], addr);
             }

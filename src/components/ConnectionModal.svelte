@@ -19,6 +19,7 @@
   import PortForwards from "./connection/PortForwards.svelte";
   import SerialLine from "./connection/SerialLine.svelte";
   import SharedFolders from "./connection/SharedFolders.svelte";
+  import PortKnock from "./connection/PortKnock.svelte";
   import SpiceOptions from "./connection/SpiceOptions.svelte";
   import WizardShell, { type TestResult } from "./connection/WizardShell.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
@@ -157,7 +158,15 @@
   /** Whether there is a server to reach: not for a device, a command or a pod. */
   const hasAddress = $derived(!["serial", "zerotrust", "kubernetes"].includes(draft.protocol.toLowerCase()));
   const isSshLike = $derived(["ssh", "sftp"].includes(draft.protocol.toLowerCase()));
+  const usesKnock = $derived(isSshLike || draft.protocol === "mosh");
   const inherited = $derived(store.inheritedLogin(draft.group_id));
+  const jumps = $derived(
+    Boolean(
+      draft.ssh_jump_host_id ||
+        draft.ssh_proxy_jump?.trim() ||
+        (draft.network_mode !== "direct" && inherited.ssh_jump_host_id),
+    ),
+  );
 
   function fromGroup(value: string | null, otherwise: string): string {
     return value ? tr("{value} (from the group)", { value }) : otherwise;
@@ -891,7 +900,14 @@
     testing = true;
     testResult = null;
     try {
-      const res = await testHostPort(host, port);
+      const sequence = usesKnock ? (draft.port_knock_sequence?.trim() ?? "") : "";
+      const res = await testHostPort(
+        host,
+        port,
+        sequence
+          ? { sequence, delay_ms: draft.port_knock_delay_ms, settle_ms: draft.port_knock_settle_ms }
+          : null,
+      );
       if (!isCurrent()) return;
       if (res.online) {
         const latency = res.latency_ms !== null && res.latency_ms !== undefined ? tr(" ({latency_ms} ms)", { latency_ms: res.latency_ms }) : "";
@@ -1473,6 +1489,7 @@
                 </button>
               </div>
             </div>
+            <PortKnock bind:draft {jumps} />
 
             <label class="cm-row check-row">
               <div class="cm-meta">
@@ -1692,6 +1709,11 @@
                 ariaLabel={tr("Use HTTPS")}
               />
             </div>
+          </div>
+        {:else if draft.protocol === "mosh"}
+          <div class="cm-card">
+            <div class="cm-card-title">{tr("{label} Options", { label: currentProtoInfo.label })}</div>
+            <PortKnock bind:draft />
           </div>
         {:else}
           <div class="cm-card">

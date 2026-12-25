@@ -652,6 +652,8 @@ export interface ConnectionDetailDto {
   retry_max_attempts: number;
   skip_port_check: boolean;
   port_knock_sequence: string | null;
+  port_knock_delay_ms: number;
+  port_knock_settle_ms: number;
   wol_mac_address: string | null;
   wol_broadcast_address: string;
   wol_port: number;

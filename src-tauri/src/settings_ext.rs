@@ -688,6 +688,9 @@ pub(crate) async fn check_connection_online(
         .find(|c| c.id == target_uuid)
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
+    let groups = cm.load_groups().unwrap_or_default();
+    crate::port_knock::knock_on_the_way(conn, &groups, None).await;
+
     let (host, port) = crate::conn_detail::server_address(&conn.host, conn.port);
     let timeout_secs = u64::from(settings.connection.port_check_timeout_secs.clamp(1, 30));
 

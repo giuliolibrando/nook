@@ -184,6 +184,8 @@ fn sample_full_ssh_detail(name: &str, host: &str, group_id: Option<String>) -> C
         retry_max_attempts: 4,
         skip_port_check: true,
         port_knock_sequence: Some("7000/tcp 8000/udp 9000/tcp".to_string()),
+        port_knock_delay_ms: 150,
+        port_knock_settle_ms: 400,
         wol_mac_address: Some("AA:BB:CC:DD:EE:FF".to_string()),
         wol_broadcast_address: "192.168.1.255".to_string(),
         wol_port: 9,
@@ -255,6 +257,8 @@ fn connection_detail_six_section_crud_roundtrip() {
         loaded.port_knock_sequence.as_deref(),
         Some("7000, 8000/udp, 9000")
     );
+    assert_eq!(loaded.port_knock_delay_ms, 150);
+    assert_eq!(loaded.port_knock_settle_ms, 400);
     assert_eq!(loaded.wol_mac_address.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
     assert_eq!(loaded.highlight_rules.len(), 1);
 

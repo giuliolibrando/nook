@@ -32,6 +32,7 @@ use crate::extras::HighlightRuleDto;
 use crate::inventory::{
     InventorySnapshot, copy_of_connection, load_inventory_with_cm, refuse_option_as_destination,
 };
+use crate::port_knock::KnockDto;
 use crate::settings_ext::HostOnlineCheckDto;
 use crate::spice_viewer::SpiceOptionsDto;
 use crate::vault::{
@@ -444,6 +445,10 @@ pub(crate) struct ConnectionDetailDto {
     pub(crate) skip_port_check: bool,
     #[serde(default)]
     pub(crate) port_knock_sequence: Option<String>,
+    #[serde(default = "default_knock_delay_ms")]
+    pub(crate) port_knock_delay_ms: u32,
+    #[serde(default = "default_knock_settle_ms")]
+    pub(crate) port_knock_settle_ms: u32,
     #[serde(default)]
     pub(crate) wol_mac_address: Option<String>,
     #[serde(default = "default_wol_broadcast")]
@@ -553,6 +558,14 @@ fn str_to_prop_type(s: &str) -> PropertyType {
         "protected" => PropertyType::Protected,
         _ => PropertyType::Text,
     }
+}
+
+const fn default_knock_delay_ms() -> u32 {
+    100
+}
+
+const fn default_knock_settle_ms() -> u32 {
+    200
 }
 
 fn format_knock_sequence(seq: &KnockSequence) -> String {
@@ -803,6 +816,14 @@ pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
         retry_max_attempts: conn.retry_config.as_ref().map_or(3, |r| r.max_attempts),
         skip_port_check: conn.skip_port_check,
         port_knock_sequence: conn.knock_sequence.as_ref().map(format_knock_sequence),
+        port_knock_delay_ms: conn
+            .knock_sequence
+            .as_ref()
+            .map_or_else(default_knock_delay_ms, |k| k.delay_ms),
+        port_knock_settle_ms: conn
+            .knock_sequence
+            .as_ref()
+            .map_or_else(default_knock_settle_ms, |k| k.settle_ms),
         wol_mac_address: conn.wol_config.as_ref().map(|w| w.mac_address.to_string()),
         wol_broadcast_address: conn
             .wol_config
@@ -1278,16 +1299,13 @@ fn apply_network_and_highlights(
 ) -> Result<(), String> {
     conn.skip_port_check = input.skip_port_check;
     conn.knock_sequence = match non_empty(input.port_knock_sequence.clone()) {
-        Some(raw) => {
-            let parsed = KnockSequence::parse(&raw)
-                .map_err(|e| format!("Invalid Port Knock sequence: {e}"))?;
-            Some(match conn.knock_sequence.take() {
-                Some(old) => KnockSequence {
-                    knocks: parsed.knocks,
-                    ..old
-                },
-                None => parsed,
-            })
+        Some(sequence) => {
+            let knock = KnockDto {
+                sequence,
+                delay_ms: input.port_knock_delay_ms,
+                settle_ms: input.port_knock_settle_ms,
+            };
+            Some(knock.parse()?)
         }
         None => None,
     };

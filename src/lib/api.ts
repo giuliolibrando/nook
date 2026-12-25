@@ -1236,6 +1236,8 @@ export function createEmptyConnectionDetail(
     retry_max_attempts: 3,
     skip_port_check: false,
     port_knock_sequence: null,
+    port_knock_delay_ms: 100,
+    port_knock_settle_ms: 200,
     wol_mac_address: null,
     wol_broadcast_address: "255.255.255.255",
     wol_port: 9,
@@ -1255,8 +1257,13 @@ export async function saveConnectionDetail(
   return invoke<SaveConnectionDetailResult>("save_connection_detail_cmd", { input, copyOf, force });
 }
 
-export async function testHostPort(host: string, port: number): Promise<HostOnlineCheckDto> {
-  return invoke<HostOnlineCheckDto>("test_host_port_cmd", { host, port });
+/** `knock` goes first, for a server that opens its port only after it. */
+export async function testHostPort(
+  host: string,
+  port: number,
+  knock: { sequence: string; delay_ms: number; settle_ms: number } | null = null,
+): Promise<HostOnlineCheckDto> {
+  return invoke<HostOnlineCheckDto>("test_host_port_cmd", { host, port, knock });
 }
 
 const KNOWN_HOST_KEY: SshHostKeyCheckDto = {

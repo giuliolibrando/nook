@@ -30,6 +30,7 @@ use crate::inventory::{
     refuse_option_as_destination, ssh_login_args,
 };
 use crate::jump_proxy::nested_proxy_command;
+use crate::port_knock::Door;
 use crate::vault::VaultState;
 
 /// Structured monitoring updates streamed to the terminal's bottom bar.
@@ -161,7 +162,7 @@ impl MonitoringManager {
         if !guard.get(&session_id).is_some_and(is_own) {
             return Ok(());
         }
-        let (ssh, mon_settings) = match prepared {
+        let (ssh, door, mon_settings) = match prepared {
             Ok(prepared) => prepared,
             Err(err) => {
                 guard.remove(&session_id);
@@ -170,9 +171,19 @@ impl MonitoringManager {
         };
         let exec = {
             let ssh = ssh.clone();
-            move |command| {
-                let ssh = ssh.clone();
-                async move { ssh.exec(command).await }
+            move |command: String| {
+                let (ssh, door) = (ssh.clone(), door.clone());
+                async move {
+                    let result = ssh.exec(command.clone()).await;
+                    match &door {
+                        // The server may have closed its port again since the last login.
+                        Some(door) if result.is_err() => {
+                            door.knock().await;
+                            ssh.exec(command).await
+                        }
+                        _ => result,
+                    }
+                }
             }
         };
         let (collector, mut rx) = start_collector(mon_settings, exec);
@@ -209,7 +220,7 @@ impl MonitoringManager {
         cm: &ConfigManager,
         vault: &VaultState,
         connection_id: &str,
-    ) -> Result<(SshExecSession, MonitoringSettings), String> {
+    ) -> Result<(SshExecSession, Option<Door>, MonitoringSettings), String> {
         let target_id =
             Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
         let connections = cm
@@ -234,6 +245,8 @@ impl MonitoringManager {
         }
 
         let ssh = background_ssh(vault, &conn, &connections, &groups, &settings, None).await?;
+        let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network);
+        let door = Door::on_the_way(&conn, &groups, jump.as_ref()).await;
 
         let interval_secs = conn
             .monitoring_config
@@ -246,7 +259,7 @@ impl MonitoringManager {
             ..MonitoringSettings::default()
         };
 
-        Ok((ssh, mon_settings))
+        Ok((ssh, door, mon_settings))
     }
 
     /// Stops an active host metrics collector for `session_id`.
@@ -334,7 +347,7 @@ pub(crate) struct DynamicRefreshSummaryDto {
 }
 
 /// An `ssh` for commands on the host of `conn`, logging in like its terminal does. `password`
-/// goes before the saved one. Connects to nothing yet.
+/// goes before the saved one. Does not log in yet, but knocks if the server wants it.
 pub(crate) async fn background_ssh(
     vault: &VaultState,
     conn: &Connection,
@@ -353,6 +366,12 @@ pub(crate) async fn background_ssh(
         .or_else(|| vault_creds.as_ref().and_then(|c| c.username.clone()));
     refuse_option_as_destination(&conn.host, username.as_deref())?;
     let jump = build_jump_launch_context(conn, connections, groups, &settings.network);
+    Box::pin(crate::port_knock::knock_on_the_way(
+        conn,
+        groups,
+        jump.as_ref(),
+    ))
+    .await;
     let jump = crate::resolve_jump_hops(jump.as_ref(), groups, settings, vault).await?;
     let agent_socket = resolve_ssh_agent_socket(conn, groups);
     let password = password.or_else(|| vault_creds.and_then(|c| c.password));
@@ -733,7 +752,7 @@ mod monitoring_tests {
                 .await
                 .expect("sftp")
                 .join(" ");
-            let (monitor, _) = super::MonitoringManager::prepare(&cm, &vault, &id)
+            let (monitor, _, _) = super::MonitoringManager::prepare(&cm, &vault, &id)
                 .await
                 .expect("monitor");
             let monitor = monitor.login_args().join(" ");
