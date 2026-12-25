@@ -1,0 +1,47 @@
+name: Dependencies
+
+# Looks for known vulnerabilities in what Nook is built with. Every week too, because new ones are
+# found in versions that do not change.
+on:
+  push:
+    branches:
+      - main
+    paths: ["Cargo.lock", "package-lock.json", ".github/workflows/dependencies.yml"]
+  pull_request:
+    branches:
+      - main
+    paths: ["Cargo.lock", "package-lock.json", ".github/workflows/dependencies.yml"]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+# Actions are pinned to a commit: a tag can be moved to other code.
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: npm packages
+        run: npm audit --audit-level=moderate
+
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        if: always()
+        with:
+          tool: cargo-audit@0.23.0
+
+      # Crates without a maintainer or with unsound parts are listed, but only a vulnerability fails.
+      - name: Rust crates
+        if: always()
+        run: cargo audit

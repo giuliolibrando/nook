@@ -15,13 +15,20 @@ once it is set up:
    gpg --armor --export "Nook packages" > packaging/linux/nook.asc
    ```
 
-3. Save the contents of `nook-packages-secret.asc` as the repository secret `LINUX_REPOSITORY_KEY`, and move
-   the file out of the repository. Commit `packaging/linux/nook.asc`, the public key: the packages carry it.
+3. In **Settings → Environments**, make the environment `linux-repositories` and allow only the branch `main`
+   to use it. Save the key as a secret of that environment, not of the whole repository, so that no other
+   workflow can read it:
+
+   ```bash
+   gh secret set LINUX_REPOSITORY_KEY --env linux-repositories < nook-packages-secret.asc
+   ```
+
+   Move the file out of the repository. Commit `packaging/linux/nook.asc`, the public key: the packages carry it.
 4. Set the repository variable `LINUX_REPOSITORIES` to `true`.
 
 Each release fills the repositories by itself, except for pre-releases. To fill them from a release
-that is already there, run the workflow by hand with its tag. Releases before the first one with an `.rpm`
-cannot be used.
+that is already there, run the workflow by hand with its tag. It takes only packages that `release.yml` made and attested, which
+it does since the version after 0.7.0, and none that is older than what is published.
 
 ## Packages that add the repository
 

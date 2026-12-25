@@ -23,6 +23,11 @@ jobs:
     if: vars.LINUX_REPOSITORIES == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Holds the key. Only main can use it.
+    environment: linux-repositories
+    permissions:
+      contents: read
+      attestations: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -41,6 +46,29 @@ jobs:
         run: |
           gh release download "$TAG" --dir packages \
             --pattern '*.deb' --pattern '*.rpm' --pattern '*.pkg.tar.zst'
+
+      # What is signed here is installed by the updates of those who added the repositories.
+      - name: Check that the release workflow made the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          for package in packages/*; do
+            gh attestation verify "$package" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG"
+          done
+
+      - name: Refuse an older version than the published one
+        env:
+          URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: |
+          new=$(dpkg-deb --field packages/*.deb Version)
+          published=$(curl -fsSL --retry 3 "$URL/apt/dists/stable/main/binary-amd64/Packages" | awk '$1 == "Version:" { print $2; exit }' || true)
+          if [ -n "$published" ] && dpkg --compare-versions "$new" lt "$published"; then
+            echo "Version $new is older than $published, which is published" >&2
+            exit 1
+          fi
 
       - name: Build and sign the repositories
         env:
