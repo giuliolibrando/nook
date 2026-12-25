@@ -860,7 +860,7 @@ class NookStore {
     void getStartupProblem()
       .then((problem) => (this.startupProblem = problem))
       .catch(() => {});
-    if (this.checkUpdatesOnStartup) {
+    if (this.checkUpdatesOnStartup && this.settings.policy.update_check) {
       void this.checkForUpdates(true);
     }
     if (!this.startupCompleted) {
@@ -4542,6 +4542,11 @@ class NookStore {
   /** Whether terminals can be shared with AI assistants. */
   get sharesWithAi(): boolean {
     return this.settings.sharing_enabled && this.settings.ai_sharing_enabled;
+  }
+
+  /** Whether an administrator decides this setting. */
+  isManaged(setting: keyof SettingsDto): boolean {
+    return this.settings.policy.managed.includes(setting);
   }
 
   /** Whether terminals can be shared with people. */

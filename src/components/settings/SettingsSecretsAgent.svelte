@@ -217,6 +217,9 @@
       agentBusy = false;
     }
   }
+
+  /** Whether an administrator lets passwords go in this vault. */
+  const allowed = (vault: string): boolean => store.settings.policy.vaults?.includes(vault) ?? true;
 </script>
 
 <div class="sec-head">
@@ -242,22 +245,29 @@
         bind:value={vaultDraft.preferred_backend}
         onchange={() => void saveVault()}
       >
-        <option value="macos_keychain">macOS Keychain</option>
-        <option value="libsecret">{tr("Linux Secret Service (libsecret)")}</option>
-        <option value="encrypted_file">{tr("Encrypted File (local)")}</option>
-        <option value="portable_encrypted_file">{tr("Portable Encrypted File")}</option>
-        <option value="kdbx_file">{tr("KeePass (.kdbx file)")}</option>
-        <option value="keepassxc">KeePassXC</option>
-        <option value="bitwarden">{tr("Bitwarden CLI (bw)")}</option>
-        <option value="onepassword">{tr("1Password CLI (op)")}</option>
-        <option value="pass">{tr("pass (Unix Password Store)")}</option>
-        <option value="passbolt">{tr("Passbolt CLI")}</option>
-        <option value="proton_pass">{tr("Proton Pass CLI")}</option>
+        <option value="macos_keychain" disabled={!allowed("macos_keychain")}>macOS Keychain</option>
+        <option value="libsecret" disabled={!allowed("libsecret")}>{tr("Linux Secret Service (libsecret)")}</option>
+        <option value="encrypted_file" disabled={!allowed("encrypted_file")}>{tr("Encrypted File (local)")}</option>
+        <option value="portable_encrypted_file" disabled={!allowed("portable_encrypted_file")}>{tr("Portable Encrypted File")}</option>
+        <option value="kdbx_file" disabled={!allowed("kdbx_file")}>{tr("KeePass (.kdbx file)")}</option>
+        <option value="keepassxc" disabled={!allowed("keepassxc")}>KeePassXC</option>
+        <option value="bitwarden" disabled={!allowed("bitwarden")}>{tr("Bitwarden CLI (bw)")}</option>
+        <option value="onepassword" disabled={!allowed("onepassword")}>{tr("1Password CLI (op)")}</option>
+        <option value="pass" disabled={!allowed("pass")}>{tr("pass (Unix Password Store)")}</option>
+        <option value="passbolt" disabled={!allowed("passbolt")}>{tr("Passbolt CLI")}</option>
+        <option value="proton_pass" disabled={!allowed("proton_pass")}>{tr("Proton Pass CLI")}</option>
       </select>
       <svg class="primary-select-chev" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6">
         <path d="M2.8 4.4 6 7.6l3.2-3.2" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </div>
+    {#if store.settings.policy.vaults || !store.settings.policy.saving_passwords}
+      <p class="primary-desc">
+        {store.settings.policy.saving_passwords
+          ? tr("Your organization chooses the vaults where passwords can be saved.")
+          : tr("Your organization does not allow passwords to be saved.")}
+      </p>
+    {/if}
     <p class="primary-desc">
       {tr("Choose the default secure storage for your secrets, SSH keys, and credentials.")}
     </p>

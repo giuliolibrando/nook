@@ -50,6 +50,11 @@ pub(super) fn merge(
     let Some(mut vault) = state.vault.clone().filter(|_| state.passwords) else {
         return Ok(Vec::new());
     };
+    // A rule that came after the sync was turned on. What is here already stays.
+    let vault_kind = SecretBackendType::PortableEncryptedFile;
+    if crate::policy::current().check_saving(vault_kind).is_err() {
+        return Ok(Vec::new());
+    }
     let mut strangers = BTreeSet::new();
     let mut written = None;
     let mut changed_here = false;
@@ -189,6 +194,8 @@ pub(super) async fn turn_on(
     passphrase: &SecretString,
     remember: bool,
 ) -> Result<Vec<String>, String> {
+    let policy = crate::policy::current();
+    policy.check_saving(SecretBackendType::PortableEncryptedFile)?;
     let (connections, groups, settings) = load_config(cm)?;
     let old_backend = settings.secrets.preferred_backend;
     if !is_machine_vault(old_backend) {
@@ -271,7 +278,7 @@ pub(super) async fn turn_on(
         None,
         passphrase.clone(),
     );
-    let (store, _) = vault.open_store(None, None, &new_settings).await?;
+    let (store, _) = vault.open_store_to_save(None, None, &new_settings).await?;
     let kept = copy_all(&store, found, &connections, &groups).await?;
 
     update_settings(cm, |settings| {

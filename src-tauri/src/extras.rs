@@ -80,6 +80,9 @@ pub(crate) struct HighlightRuleDto {
     reason = "SettingsDto mirrors RustConn AppSettings 1:1 across 12 Settings sections"
 )]
 pub(crate) struct SettingsDto {
+    /// The rules of an administrator, already put over the other fields.
+    #[serde(default)]
+    pub(crate) policy: crate::policy::PolicyDto,
     pub(crate) config_dir: String,
 
     // 1. Appearance
@@ -664,9 +667,11 @@ pub(crate) fn load_settings() -> Result<SettingsDto, String> {
 )]
 pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
     let config_dir = cm.config_dir().display().to_string();
-    let s = cm
+    let mut s = cm
         .load_settings()
         .unwrap_or_else(|_| AppSettings::default());
+    let policy = crate::policy::current();
+    policy.apply(&mut s);
 
     let ui_startup_action = match s.ui.startup_action {
         StartupAction::LocalShell => "local_shell".to_string(),
@@ -690,6 +695,7 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
 
     SettingsDto {
         config_dir,
+        policy: policy.dto(),
         ui_color_scheme: color_scheme_to_str(s.ui.color_scheme).to_string(),
         ui_accent_color: s
             .ui
@@ -951,8 +957,11 @@ pub(crate) fn save_settings_with_cm(
         .load_settings()
         .map_err(|e| format!("Settings could not be read: {e}"))?;
 
+    let own = current.clone();
     apply_ui_settings(&mut current, &input);
     apply_terminal_and_logs(&mut current, &input)?;
+    // What a rule decides came back from the interface as if the user had chosen it.
+    crate::policy::current().keep_own(&mut current, &own);
 
     current.connection.use_openh264 = input.connection_use_openh264;
     rustconn_core::rdp_client::openh264_download::set_openh264_enabled(

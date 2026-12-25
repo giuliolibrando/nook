@@ -279,8 +279,21 @@ export interface HighlightRuleDto {
   enabled: boolean;
 }
 
+/** The rules an administrator set, which the user cannot change. */
+export interface PolicyDto {
+  /** The fields of the settings that a rule decides. */
+  managed: string[];
+  update_check: boolean;
+  recording: boolean;
+  saving_passwords: boolean;
+  ignoring_certificates: boolean;
+  /** The vaults that may get passwords, or `null` for all. */
+  vaults: string[] | null;
+}
+
 export interface SettingsDto {
   config_dir: string;
+  policy: PolicyDto;
 
   // 1. Appearance
   ui_color_scheme: "system" | "light" | "dark" | "light_dark" | string;

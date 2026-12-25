@@ -1626,6 +1626,11 @@ fn build_cli_protocol_launch(
         ProtocolType::WinRm => {
             let mut effective = connection.clone();
             effective.username = effective_user;
+            if let ProtocolConfig::WinRm(winrm) = &mut effective.protocol_config
+                && !crate::policy::current().allows_ignoring_certificates()
+            {
+                winrm.accept_invalid_certs = false;
+            }
             (
                 WinRmProtocol::new()
                     .build_command(&effective)

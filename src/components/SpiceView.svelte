@@ -144,7 +144,7 @@
           bind:value={password}
         />
       </label>
-      {#if cfg?.connectionId}
+      {#if cfg?.connectionId && store.settings.policy.saving_passwords}
         <label class="check">
           <input type="checkbox" bind:checked={savePassword} />
           <span>{tr("Save password to Vault")}</span>

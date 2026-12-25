@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../lib/api";
 import { sessionShares } from "../lib/sessionShares.svelte";
@@ -6,6 +7,7 @@ import { store } from "../lib/stores.svelte";
 import type { AppTab, SessionShare } from "../lib/types";
 import ScreenshotPreviewModal from "./ScreenshotPreviewModal.svelte";
 import SessionShareModal from "./SessionShareModal.svelte";
+import SettingsView from "./SettingsView.svelte";
 import TabContextMenu from "./TabContextMenu.svelte";
 
 const tab: AppTab = { id: "t-1", kind: "terminal", title: "web", status: "connected", sessionId: "s-1" };
@@ -116,6 +118,40 @@ describe("The sharing switches of the settings", () => {
     for (const label of ["With a Person…", "With AI"]) {
       expect(Boolean(screen.queryByText(label)), label).toBe(shown.includes(label));
     }
+  });
+});
+
+describe("The rules of an administrator", () => {
+  const before = store.settings;
+
+  afterEach(() => {
+    cleanup();
+    store.tabContextMenu = null;
+    store.settings = before;
+  });
+
+  it("lock what they decide in the settings", () => {
+    const { container, unmount } = render(SettingsView);
+    expect(container.textContent).not.toContain("Managed by your organization");
+    unmount();
+    store.settings = { ...before, sharing_enabled: false, policy: { ...before.policy, managed: ["sharing_enabled"] } };
+    render(SettingsView);
+    expect(screen.getAllByText("Managed by your organization")).toHaveLength(1);
+    expect(screen.getByRole<HTMLButtonElement>("switch", { name: "Allow sharing" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("switch", { name: "Compact interface" }).disabled).toBe(false);
+  });
+
+  it("take the recording out of the menu, but let one end", async () => {
+    store.settings = { ...before, policy: { ...before.policy, recording: false } };
+    render(TabContextMenu);
+    store.tabContextMenu = { x: 0, y: 0, tab };
+    expect(await screen.findByText(/Duplicate/)).toBeTruthy();
+    await fireEvent.click(screen.getByText("Session & Output"));
+    expect(screen.queryByText("Start Recording")).toBeNull();
+    store.tabContextMenu = { x: 0, y: 0, tab: { ...tab, recording: true } };
+    await tick();
+    if (!screen.queryByText("Stop Recording")) await fireEvent.click(screen.getByText("Session & Output"));
+    expect(await screen.findByText("Stop Recording")).toBeTruthy();
   });
 });
 

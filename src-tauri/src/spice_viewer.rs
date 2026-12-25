@@ -354,7 +354,8 @@ fn client_config(conn: &Connection) -> Result<SpiceClientConfig, String> {
         return Err("This connection is set to go through an SSH server, which Nook cannot do for SPICE. Turn that off in its protocol settings.".to_string());
     }
     config.tls_enabled = spice.tls_enabled;
-    config.skip_cert_verify = spice.skip_cert_verify;
+    config.skip_cert_verify =
+        spice.skip_cert_verify && crate::policy::current().allows_ignoring_certificates();
     // Before it had a field of its own, the importer kept the subject in a tag.
     config.host_subject = spice.host_subject.clone().or_else(|| {
         let mut subjects = conn

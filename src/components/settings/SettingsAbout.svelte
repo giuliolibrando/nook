@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ManagedNote from "../ManagedNote.svelte";
   import { formatLocale, tr } from "../../lib/i18n.svelte";
   import { store } from "../../lib/stores.svelte";
   import ToggleSwitch from "./ToggleSwitch.svelte";
@@ -67,7 +68,7 @@
       <button
         type="button"
         class="s-btn-subtle"
-        disabled={store.checkingUpdate}
+        disabled={store.checkingUpdate || !store.settings.policy.update_check}
         onclick={() => void store.checkForUpdates(false)}
       >
         {store.checkingUpdate ? tr("Checking…") : tr("Check for Updates")}
@@ -134,8 +135,13 @@
           </svg>
         </span>
         <div class="status-copy">
-          <strong>{tr("Ready to check for updates")}</strong>
-          <span>{tr("Click \"Check for Updates\" to check GitHub Releases for a newer version")}</span>
+          {#if store.settings.policy.update_check}
+            <strong>{tr("Ready to check for updates")}</strong>
+            <span>{tr("Click \"Check for Updates\" to check GitHub Releases for a newer version")}</span>
+          {:else}
+            <strong>{tr("Nook does not look for updates")}</strong>
+            <ManagedNote when />
+          {/if}
         </div>
       </div>
     {/if}
@@ -143,7 +149,8 @@
     <div class="update-pref-row">
       <span class="pref-label">{tr("Check for updates on startup")}</span>
       <ToggleSwitch
-        checked={store.checkUpdatesOnStartup}
+        checked={store.checkUpdatesOnStartup && store.settings.policy.update_check}
+        disabled={!store.settings.policy.update_check}
         ariaLabel={tr("Check for updates on startup")}
         onchange={(val) => store.setCheckUpdatesOnStartup(val)}
       />

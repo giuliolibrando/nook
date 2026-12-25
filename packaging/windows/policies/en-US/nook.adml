@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Policies of Nook</displayName>
+  <description>Policies of Nook</description>
+  <resources>
+    <stringTable>
+      <string id="SUPPORTED_Nook">Nook 0.7 or later</string>
+      <string id="Nook">Nook</string>
+      <string id="Sharing">Sharing</string>
+      <string id="Security">Passwords and certificates</string>
+      <string id="Sessions">Sessions</string>
+      <string id="AllowSharing">Allow terminals to be shared</string>
+      <string id="AllowSharing_Help">If you disable this policy, no terminal can be shared, neither with people nor with AI assistants.
+
+If you enable it or do not configure it, users decide in the settings of Nook.</string>
+      <string id="AllowSharingWithPeople">Allow terminals to be shared with people</string>
+      <string id="AllowSharingWithPeople_Help">If you disable this policy, users cannot create a link that lets other people watch a terminal, or type into it, from their browser.
+
+If you enable it or do not configure it, users decide in the settings of Nook.</string>
+      <string id="AllowSharingWithAI">Allow terminals to be shared with AI assistants</string>
+      <string id="AllowSharingWithAI_Help">If you disable this policy, AI assistants cannot reach the terminals of Nook over the Model Context Protocol (MCP).
+
+If you enable it or do not configure it, users decide in the settings of Nook.</string>
+      <string id="AllowSavingPasswords">Allow passwords to be saved</string>
+      <string id="AllowSavingPasswords_Help">If you disable this policy, Nook does not save the passwords of connections and folders in any vault, does not remember the password that unlocks a vault, and does not sync passwords. Passwords that are saved already can still be used and deleted.
+
+If you enable it or do not configure it, users can save passwords.</string>
+      <string id="AllowedVaults">Vaults where passwords can be saved</string>
+      <string id="AllowedVaults_Help">If you enable this policy, Nook saves passwords only in the vaults of the list, one per line: bitwarden, onepassword, kdbx_file (KeePass), keepassxc, passbolt, proton_pass, encrypted_file (on this computer only), portable_encrypted_file (can be synced), libsecret (the system keyring).
+
+Passwords that are in another vault already can still be used and deleted.
+
+If you disable or do not configure this policy, users choose any vault.</string>
+      <string id="AllowIgnoringCertificates">Allow certificate checks to be turned off</string>
+      <string id="AllowIgnoringCertificates_Help">If you disable this policy, the options of a connection that turn off the check of the server's certificate (RDP, SPICE, WinRM) have no effect. A user can still accept the certificate of an RDP server seen for the first time, after comparing it.
+
+If you enable it or do not configure it, users decide for each connection.</string>
+      <string id="AllowSessionRecording">Allow sessions to be recorded</string>
+      <string id="AllowSessionRecording_Help">If you disable this policy, users cannot record terminal sessions, and connections set to record every session do not.
+
+This is separate from the session logs. If you enable it or do not configure it, users can record.</string>
+      <string id="AllowUpdateCheck">Allow Nook to look for updates</string>
+      <string id="AllowUpdateCheck_Help">If you disable this policy, Nook does not contact GitHub to look for a new version. Use it where you distribute the versions yourself.
+
+If you enable it or do not configure it, users can look for updates.</string>
+      <string id="SessionLogging">Keep session logs</string>
+      <string id="SessionLogging_Help">If you enable this policy, Nook writes a text log of the output of every terminal session, whatever users choose for a connection. The logs are written by Nook with the rights of the user, who can delete them unless the folder prevents it.
+
+If you disable it, no session is logged.
+
+If you do not configure it, users decide.</string>
+      <string id="SessionLogDirectory">Folder of the session logs</string>
+      <string id="SessionLogDirectory_Help">If you enable this policy, session logs go to this folder. It can hold variables, for example \\server\logs\%USERNAME%. Combine it with "Keep session logs", or users decide what is logged and a connection can name a folder of its own.
+
+If you disable or do not configure this policy, users choose the folder.</string>
+      <string id="SessionLogRetentionDays">Days to keep session logs</string>
+      <string id="SessionLogRetentionDays_Help">If you enable this policy, Nook removes session logs older than this number of days.
+
+If you disable or do not configure this policy, users choose the number.</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="AllowedVaults">
+        <multiTextBox refId="AllowedVaults">Vaults, one per line:</multiTextBox>
+      </presentation>
+      <presentation id="SessionLogDirectory">
+        <textBox refId="SessionLogDirectory"><label>Folder:</label></textBox>
+      </presentation>
+      <presentation id="SessionLogRetentionDays">
+        <decimalTextBox refId="SessionLogRetentionDays" defaultValue="30">Days:</decimalTextBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

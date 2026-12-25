@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ManagedNote from "./ManagedNote.svelte";
   import { LANGUAGES, rich, SYSTEM_LANGUAGE, tr } from "../lib/i18n.svelte";
   import { onDestroy, onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
@@ -568,9 +569,11 @@
             <div class="s-meta">
               <strong>{tr("Allow sharing")}</strong>
               <span>{tr("Let terminals be shared, with people or AI assistants. Turning this off stops every share.")}</span>
+              <ManagedNote when={store.isManaged("sharing_enabled")} />
             </div>
             <ToggleSwitch
               bind:checked={draft.sharing_enabled}
+              disabled={store.isManaged("sharing_enabled")}
               ariaLabel={tr("Allow sharing")}
               onchange={() => void commitSettings()}
             />
@@ -580,10 +583,11 @@
             <div class="s-meta">
               <strong>{tr("Share with people")}</strong>
               <span>{tr("Let other people watch a terminal in their browser, with a link that you create.")}</span>
+              <ManagedNote when={store.isManaged("person_sharing_enabled")} />
             </div>
             <ToggleSwitch
               bind:checked={draft.person_sharing_enabled}
-              disabled={!draft.sharing_enabled}
+              disabled={!draft.sharing_enabled || store.isManaged("person_sharing_enabled")}
               ariaLabel={tr("Share with people")}
               onchange={() => void commitSettings()}
             />
@@ -595,10 +599,11 @@
               <span>
                 {tr("Let an AI assistant reach the terminals you share with it. Turning this off stops every share and closes the MCP connection.")}
               </span>
+              <ManagedNote when={store.isManaged("ai_sharing_enabled")} />
             </div>
             <ToggleSwitch
               bind:checked={draft.ai_sharing_enabled}
-              disabled={!draft.sharing_enabled}
+              disabled={!draft.sharing_enabled || store.isManaged("ai_sharing_enabled")}
               ariaLabel={tr("Share with AI (MCP)")}
               onchange={() => void commitSettings()}
             />
@@ -845,9 +850,11 @@
             <div class="s-meta">
               <strong>{tr("Enable session logging")}</strong>
               <span>{tr("Record terminal activity to log files")}</span>
+              <ManagedNote when={store.isManaged("logging_enabled")} />
             </div>
             <ToggleSwitch
               bind:checked={draft.logging_enabled}
+              disabled={store.isManaged("logging_enabled")}
               ariaLabel={tr("Enable session logging")}
               onchange={() => void commitSettings()}
             />
@@ -857,11 +864,13 @@
             <div class="s-meta">
               <strong>{tr("Log directory")}</strong>
               <span>{tr("Relative to config dir or absolute path")}</span>
+              <ManagedNote when={store.isManaged("logging_directory")} />
             </div>
             <input
               type="text"
               class="s-input"
               bind:value={draft.logging_directory}
+              disabled={store.isManaged("logging_directory")}
               onblur={() => void commitSettings()}
             />
           </div>
@@ -870,9 +879,11 @@
             <div class="s-meta">
               <strong>{tr("Retention (days)")}</strong>
               <span>{tr("Automatically remove session logs older than this")}</span>
+              <ManagedNote when={store.isManaged("logging_retention_days")} />
             </div>
             <NumberStepper
               bind:value={draft.logging_retention_days}
+              disabled={store.isManaged("logging_retention_days")}
               min={1}
               max={365}
               onchange={() => void commitSettings()}
@@ -1374,6 +1385,11 @@
     color: var(--text-muted);
     margin-top: 2px;
     line-height: 1.35;
+  }
+
+  .settings-root :global(.s-input:disabled) {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .settings-root :global(.s-select),

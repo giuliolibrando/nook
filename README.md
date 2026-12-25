@@ -64,6 +64,7 @@
 - **Vaults:** macOS Keychain, Linux Secret Service, KeePass (`.kdbx`) and KeePassXC, Bitwarden, 1Password, `pass`, Passbolt, Proton Pass, or an encrypted file.
 - **Backup:** save the configuration to an archive, which is checked before it is restored.
 - **Sync between computers:** keep connections, folders, snippets, scripts, workspaces, and preferences the same through a folder you share already (iCloud Drive, Dropbox, Nextcloud, Syncthing, a network drive). No account and no server. Passwords only if you choose to, encrypted with a passphrase.
+- **Group Policy:** on Windows, an administrator can decide what users may share, where passwords are saved, which sessions are logged, and more. See [Group Policy for Nook](packaging/windows/policies/README.md).
 
 ### Share with AI
 

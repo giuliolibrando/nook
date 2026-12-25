@@ -864,6 +864,30 @@ impl VaultState {
         ConnectionStore::new(self.manager_for(effective), effective)
     }
 
+    /// Opens a vault to save a password in, if the rules of an administrator allow it.
+    pub(crate) async fn open_store_to_save(
+        &self,
+        profile_id: Option<Uuid>,
+        kdbx_override: Option<PathBuf>,
+        app_settings: &AppSettings,
+    ) -> Result<(ConnectionStore, String), String> {
+        let policy = crate::policy::current();
+        let effective = self.effective_for(profile_id, kdbx_override.clone(), app_settings);
+        policy.check_saving(effective.preferred_backend)?;
+        if policy.allows_vault(SecretBackendType::EncryptedFile) {
+            return self
+                .open_store(profile_id, kdbx_override, app_settings)
+                .await;
+        }
+        // The encrypted file is where a password goes when its vault does not answer.
+        let mut settings = app_settings.clone();
+        settings.secrets.enable_fallback = false;
+        for profile in &mut settings.secrets.backend_profiles {
+            profile.settings.enable_fallback = false;
+        }
+        self.open_store(profile_id, kdbx_override, &settings).await
+    }
+
     /// Opens a vault for writing: with its remembered secret if there is one, otherwise it
     /// has to be unlocked. Returns its label as well.
     ///
@@ -1017,7 +1041,7 @@ impl VaultState {
         let (connections, groups, settings) = load_config(cm)?;
         let connection = find_connection(&connections, target_id)?;
         let (store, _) = self
-            .open_store(
+            .open_store_to_save(
                 resolve_secret_backend(connection, &groups),
                 resolve_kdbx_path_override(connection, &groups),
                 &settings,
@@ -1366,6 +1390,7 @@ impl VaultState {
         backend: SecretBackendType,
         secret: &SecretString,
     ) -> Result<(), String> {
+        crate::policy::current().check_saving(backend)?;
         // A profile's scope is its id; the default vault has the scope in its settings.
         let scope = match profile_id {
             Some(id) => Some(id.to_string()),

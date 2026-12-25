@@ -40,6 +40,7 @@ mod kubernetes_tests;
 mod locale_env;
 mod mcp;
 mod ops;
+mod policy;
 mod port_knock;
 mod pty;
 mod rdp_files;
@@ -219,13 +220,16 @@ pub(crate) fn build_session_log_config_for_connection(
     conn: Option<&rustconn_core::models::Connection>,
     fallback_name: &str,
 ) -> Option<PtyLogConfig> {
-    let settings = cm.load_settings().ok()?;
+    let mut settings = cm.load_settings().ok()?;
+    let policy = policy::current();
+    policy.apply(&mut settings);
     let log_dir = session_log_dir(cm, &settings);
     let date_stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
 
     if let Some(c) = conn
         && let Some(ref lc) = c.log_config
         && lc.enabled
+        && !policy.decides_logging()
     {
         if lc.omit_output {
             return None;
@@ -771,8 +775,7 @@ async fn launch_connection(
         }
         if let Ok(cm) = ConfigManager::new() {
             log = build_session_log_config_for_connection(&cm, Some(&conn), &launch.title);
-            record_in = conn
-                .session_recording_enabled
+            record_in = (conn.session_recording_enabled && policy::current().allows_recording())
                 .then(|| recording::recordings_dir(&cm));
         }
         // The task may be what makes the server reachable, such as a VPN.
@@ -935,6 +938,9 @@ async fn start_recording_cmd(
     session_id: String,
     name: String,
 ) -> Result<(), String> {
+    if !policy::current().allows_recording() {
+        return Err("Your organization does not allow sessions to be recorded".to_string());
+    }
     pty.start_recording(&session_id, &recordings_folder()?, &name)
 }
 

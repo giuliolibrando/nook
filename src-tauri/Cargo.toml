@@ -57,6 +57,8 @@ webkit2gtk = { version = "3", features = ["v2_38"] }
 tauri = { version = "2", features = ["unstable"] }
 webview2-com = "0.39"
 windows-core = "0.62"
+# Group Policy, in the registry.
+windows-registry = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [lints]

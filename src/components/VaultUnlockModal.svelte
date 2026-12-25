@@ -103,10 +103,12 @@
         </button>
       </div>
 
-      <label class="vu-remember">
-        <input type="checkbox" bind:checked={remember} disabled={busy} />
-        <span>{tr("Remember in {keyringLabel}", { keyringLabel: prompt.keyringLabel })}</span>
-      </label>
+      {#if store.settings.policy.saving_passwords}
+        <label class="vu-remember">
+          <input type="checkbox" bind:checked={remember} disabled={busy} />
+          <span>{tr("Remember in {keyringLabel}", { keyringLabel: prompt.keyringLabel })}</span>
+        </label>
+      {/if}
 
       {#if errorMsg}
         <div class="vu-err">{errorMsg}</div>

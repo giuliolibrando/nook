@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ManagedNote from "../ManagedNote.svelte";
   import { pickDirectory, pickImportFile } from "../../lib/api";
   import { tr } from "../../lib/i18n.svelte";
   import { store } from "../../lib/stores.svelte";
@@ -66,8 +67,9 @@
       <div class="cm-meta">
         <strong>{tr("Do Not Check the Subject")}</strong>
         <span>{tr("Less safe. The viewer can still refuse a certificate it does not trust: choose its CA certificate instead.")}</span>
+        <ManagedNote when={!store.settings.policy.ignoring_certificates} />
       </div>
-      <ToggleSwitch bind:checked={draft.spice.skip_cert_verify} ariaLabel={tr("Do Not Check the Subject")} />
+      <ToggleSwitch bind:checked={draft.spice.skip_cert_verify} disabled={!store.settings.policy.ignoring_certificates} ariaLabel={tr("Do Not Check the Subject")} />
     </div>
   {/if}
 </div>

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Criteri di Nook</displayName>
+  <description>Criteri di Nook</description>
+  <resources>
+    <stringTable>
+      <string id="SUPPORTED_Nook">Nook 0.7 o successivo</string>
+      <string id="Nook">Nook</string>
+      <string id="Sharing">Condivisione</string>
+      <string id="Security">Password e certificati</string>
+      <string id="Sessions">Sessioni</string>
+      <string id="AllowSharing">Consenti la condivisione dei terminali</string>
+      <string id="AllowSharing_Help">Se disabiliti questo criterio, nessun terminale può essere condiviso, né con persone né con assistenti IA.
+
+Se lo abiliti o non lo configuri, decidono gli utenti nelle impostazioni di Nook.</string>
+      <string id="AllowSharingWithPeople">Consenti la condivisione dei terminali con le persone</string>
+      <string id="AllowSharingWithPeople_Help">Se disabiliti questo criterio, gli utenti non possono creare un link che permette ad altre persone di guardare un terminale, o di scriverci, dal browser.
+
+Se lo abiliti o non lo configuri, decidono gli utenti nelle impostazioni di Nook.</string>
+      <string id="AllowSharingWithAI">Consenti la condivisione dei terminali con assistenti IA</string>
+      <string id="AllowSharingWithAI_Help">Se disabiliti questo criterio, gli assistenti IA non possono raggiungere i terminali di Nook tramite il Model Context Protocol (MCP).
+
+Se lo abiliti o non lo configuri, decidono gli utenti nelle impostazioni di Nook.</string>
+      <string id="AllowSavingPasswords">Consenti il salvataggio delle password</string>
+      <string id="AllowSavingPasswords_Help">Se disabiliti questo criterio, Nook non salva le password di connessioni e cartelle in nessun vault, non ricorda la password che sblocca un vault e non sincronizza le password. Quelle già salvate si possono ancora usare ed eliminare.
+
+Se lo abiliti o non lo configuri, gli utenti possono salvare le password.</string>
+      <string id="AllowedVaults">Vault in cui si possono salvare le password</string>
+      <string id="AllowedVaults_Help">Se abiliti questo criterio, Nook salva le password solo nei vault dell'elenco, uno per riga: bitwarden, onepassword, kdbx_file (KeePass), keepassxc, passbolt, proton_pass, encrypted_file (solo su questo computer), portable_encrypted_file (si può sincronizzare), libsecret (il portachiavi di sistema).
+
+Le password già presenti in un altro vault si possono ancora usare ed eliminare.
+
+Se disabiliti o non configuri questo criterio, gli utenti scelgono qualsiasi vault.</string>
+      <string id="AllowIgnoringCertificates">Consenti di disattivare il controllo dei certificati</string>
+      <string id="AllowIgnoringCertificates_Help">Se disabiliti questo criterio, le opzioni di una connessione che disattivano il controllo del certificato del server (RDP, SPICE, WinRM) non hanno effetto. L'utente può comunque accettare il certificato di un server RDP visto per la prima volta, dopo averlo confrontato.
+
+Se lo abiliti o non lo configuri, decidono gli utenti per ogni connessione.</string>
+      <string id="AllowSessionRecording">Consenti la registrazione delle sessioni</string>
+      <string id="AllowSessionRecording_Help">Se disabiliti questo criterio, gli utenti non possono registrare le sessioni dei terminali, nemmeno con le connessioni impostate per registrarle tutte.
+
+Non riguarda i log delle sessioni. Se lo abiliti o non lo configuri, gli utenti possono registrare.</string>
+      <string id="AllowUpdateCheck">Consenti a Nook di cercare aggiornamenti</string>
+      <string id="AllowUpdateCheck_Help">Se disabiliti questo criterio, Nook non contatta GitHub per cercare una nuova versione. Usalo se distribuisci tu le versioni.
+
+Se lo abiliti o non lo configuri, gli utenti possono cercare aggiornamenti.</string>
+      <string id="SessionLogging">Tieni i log delle sessioni</string>
+      <string id="SessionLogging_Help">Se abiliti questo criterio, Nook scrive un log di testo con l'output di ogni sessione di terminale, qualunque cosa scelgano gli utenti per una connessione. I log sono scritti da Nook con i diritti dell'utente, che può eliminarli se la cartella non lo impedisce.
+
+Se lo disabiliti, nessuna sessione viene registrata nei log.
+
+Se non lo configuri, decidono gli utenti.</string>
+      <string id="SessionLogDirectory">Cartella dei log delle sessioni</string>
+      <string id="SessionLogDirectory_Help">Se abiliti questo criterio, i log delle sessioni vanno in questa cartella. Può contenere variabili, per esempio \\server\logs\%USERNAME%. Usalo insieme a "Tieni i log delle sessioni": altrimenti gli utenti decidono che cosa registrare e una connessione può indicare una cartella propria.
+
+Se disabiliti o non configuri questo criterio, gli utenti scelgono la cartella.</string>
+      <string id="SessionLogRetentionDays">Giorni di conservazione dei log delle sessioni</string>
+      <string id="SessionLogRetentionDays_Help">Se abiliti questo criterio, Nook rimuove i log delle sessioni più vecchi di questo numero di giorni.
+
+Se disabiliti o non configuri questo criterio, gli utenti scelgono il numero.</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="AllowedVaults">
+        <multiTextBox refId="AllowedVaults">Vault, uno per riga:</multiTextBox>
+      </presentation>
+      <presentation id="SessionLogDirectory">
+        <textBox refId="SessionLogDirectory"><label>Cartella:</label></textBox>
+      </presentation>
+      <presentation id="SessionLogRetentionDays">
+        <decimalTextBox refId="SessionLogRetentionDays" defaultValue="30">Giorni:</decimalTextBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

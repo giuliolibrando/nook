@@ -135,12 +135,17 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
+      - name: Pack the Group Policy templates
+        run: |
+          cd packaging/windows/policies
+          zip -r "$GITHUB_WORKSPACE/release-artifacts/Nook_policies.zip" .
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          mapfile -t ASSETS < <(find release-artifacts -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' \) | sort)
+          mapfile -t ASSETS < <(find release-artifacts -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' -o -name 'Nook_policies.zip' \) | sort)
           if [ "${#ASSETS[@]}" -eq 0 ]; then
             echo "No release assets found" >&2
             exit 1
@@ -154,6 +159,7 @@ jobs:
           - **macOS (Apple Silicon):** \`.dmg\` installer (unsigned — run \`xattr -cr /Applications/Nook.app\` after copying to Applications if Gatekeeper prompts)
           - **Linux (x86_64):** \`.deb\`, \`.rpm\` and Arch (\`.pkg.tar.zst\`) packages, and portable \`.AppImage\`
           - **Windows (x86_64):** \`.msi\` and NSIS \`.exe\` installers
+          - **Windows domains:** \`Nook_policies.zip\`, the Group Policy templates
           EOF
           )
           if gh release view "$TAG" >/dev/null 2>&1; then

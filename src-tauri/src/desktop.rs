@@ -798,7 +798,8 @@ async fn build_rdp_config(
         (host, cfg, history)
     };
 
-    cfg.ignore_certificate = input.ignore_certificate;
+    cfg.ignore_certificate =
+        input.ignore_certificate && crate::policy::current().allows_ignoring_certificates();
     cfg.ask_about_new_certificate = true;
     cfg.accepted_fingerprint = input.accepted_fingerprint;
     cfg.nla_enabled = input.nla_enabled;

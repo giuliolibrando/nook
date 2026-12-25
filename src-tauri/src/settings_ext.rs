@@ -715,9 +715,10 @@ pub(crate) fn read_connection_session_logs_with_cm(
     let target_uuid =
         uuid::Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
     let connections = cm.load_connections().unwrap_or_default();
-    let settings = cm
+    let mut settings = cm
         .load_settings()
         .unwrap_or_else(|_| AppSettings::default());
+    crate::policy::current().apply(&mut settings);
     let conn = connections
         .iter()
         .find(|c| c.id == target_uuid)
@@ -849,6 +850,9 @@ pub(crate) fn is_newer_version(current: &str, candidate: &str) -> bool {
 
 /// Queries GitHub Releases for the highest published version of Nook.
 pub(crate) async fn check_for_updates(include_prereleases: bool) -> Result<UpdateCheckDto, String> {
+    if !crate::policy::current().allows_update_check() {
+        return Err("Your organization does not allow Nook to look for updates".to_string());
+    }
     let current = env!("CARGO_PKG_VERSION").to_string();
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))

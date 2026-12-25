@@ -88,6 +88,14 @@ async function invoke<T>(
 
 export const DEFAULT_SETTINGS: SettingsDto = {
   config_dir: "",
+  policy: {
+    managed: [],
+    update_check: true,
+    recording: true,
+    saving_passwords: true,
+    ignoring_certificates: true,
+    vaults: null,
+  },
   ui_color_scheme: "dark",
   ui_accent_color: "#2f6df6",
   ui_screenshot_directory: "",

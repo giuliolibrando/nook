@@ -3574,6 +3574,7 @@ dependencies = [
  "webkit2gtk",
  "webview2-com",
  "windows-core",
+ "windows-registry 0.6.1",
  "windows-sys 0.61.2",
  "zeroize",
 ]

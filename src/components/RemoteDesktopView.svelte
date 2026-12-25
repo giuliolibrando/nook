@@ -1059,7 +1059,7 @@
                 <span>{tr("Enable NLA (CredSSP)")}</span>
               </label>
               <label class="check">
-                <input type="checkbox" bind:checked={ignoreCertificate} />
+                <input type="checkbox" bind:checked={ignoreCertificate} disabled={!store.settings.policy.ignoring_certificates} />
                 <span>{tr("Ignore TLS certificate")}</span>
               </label>
             {/if}
@@ -1067,7 +1067,7 @@
               <input type="checkbox" bind:checked={viewOnly} />
               <span>{tr("View only")}</span>
             </label>
-            {#if cfg?.connectionId}
+            {#if cfg?.connectionId && store.settings.policy.saving_passwords}
               <label class="check">
                 <input type="checkbox" bind:checked={savePasswordToVault} />
                 <span>{tr("Save password to Vault")}</span>

@@ -332,7 +332,7 @@ pub(crate) async fn store_password(
 ) -> Result<(), String> {
     use rustconn_core::secret as s;
     let (store, _) = vault
-        .open_store(
+        .open_store_to_save(
             s::resolve_group_secret_backend(Some(group.id), groups),
             s::resolve_group_kdbx_path_override(Some(group.id), groups),
             settings,

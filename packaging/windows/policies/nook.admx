@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="nook" namespace="Nook.Policies.Nook" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <supportedOn>
+    <definitions>
+      <definition name="SUPPORTED_Nook" displayName="$(string.SUPPORTED_Nook)" />
+    </definitions>
+  </supportedOn>
+  <categories>
+    <category name="Nook" displayName="$(string.Nook)" />
+    <category name="Sharing" displayName="$(string.Sharing)"><parentCategory ref="Nook" /></category>
+    <category name="Security" displayName="$(string.Security)"><parentCategory ref="Nook" /></category>
+    <category name="Sessions" displayName="$(string.Sessions)"><parentCategory ref="Nook" /></category>
+  </categories>
+  <policies>
+    <policy name="AllowSharing" class="Both" displayName="$(string.AllowSharing)" explainText="$(string.AllowSharing_Help)" key="Software\Policies\Nook" valueName="AllowSharing">
+      <parentCategory ref="Sharing" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowSharingWithPeople" class="Both" displayName="$(string.AllowSharingWithPeople)" explainText="$(string.AllowSharingWithPeople_Help)" key="Software\Policies\Nook" valueName="AllowSharingWithPeople">
+      <parentCategory ref="Sharing" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowSharingWithAI" class="Both" displayName="$(string.AllowSharingWithAI)" explainText="$(string.AllowSharingWithAI_Help)" key="Software\Policies\Nook" valueName="AllowSharingWithAI">
+      <parentCategory ref="Sharing" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowSavingPasswords" class="Both" displayName="$(string.AllowSavingPasswords)" explainText="$(string.AllowSavingPasswords_Help)" key="Software\Policies\Nook" valueName="AllowSavingPasswords">
+      <parentCategory ref="Security" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowIgnoringCertificates" class="Both" displayName="$(string.AllowIgnoringCertificates)" explainText="$(string.AllowIgnoringCertificates_Help)" key="Software\Policies\Nook" valueName="AllowIgnoringCertificates">
+      <parentCategory ref="Security" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowSessionRecording" class="Both" displayName="$(string.AllowSessionRecording)" explainText="$(string.AllowSessionRecording_Help)" key="Software\Policies\Nook" valueName="AllowSessionRecording">
+      <parentCategory ref="Sessions" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowUpdateCheck" class="Both" displayName="$(string.AllowUpdateCheck)" explainText="$(string.AllowUpdateCheck_Help)" key="Software\Policies\Nook" valueName="AllowUpdateCheck">
+      <parentCategory ref="Nook" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowedVaults" class="Both" displayName="$(string.AllowedVaults)" explainText="$(string.AllowedVaults_Help)" presentation="$(presentation.AllowedVaults)" key="Software\Policies\Nook">
+      <parentCategory ref="Security" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <elements>
+        <multiText id="AllowedVaults" valueName="AllowedVaults" required="true" />
+      </elements>
+    </policy>
+    <policy name="SessionLogging" class="Both" displayName="$(string.SessionLogging)" explainText="$(string.SessionLogging_Help)" key="Software\Policies\Nook" valueName="SessionLogging">
+      <parentCategory ref="Sessions" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="SessionLogDirectory" class="Both" displayName="$(string.SessionLogDirectory)" explainText="$(string.SessionLogDirectory_Help)" presentation="$(presentation.SessionLogDirectory)" key="Software\Policies\Nook">
+      <parentCategory ref="Sessions" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <elements>
+        <text id="SessionLogDirectory" valueName="SessionLogDirectory" required="true" expandable="true" />
+      </elements>
+    </policy>
+    <policy name="SessionLogRetentionDays" class="Both" displayName="$(string.SessionLogRetentionDays)" explainText="$(string.SessionLogRetentionDays_Help)" presentation="$(presentation.SessionLogRetentionDays)" key="Software\Policies\Nook">
+      <parentCategory ref="Sessions" />
+      <supportedOn ref="SUPPORTED_Nook" />
+      <elements>
+        <decimal id="SessionLogRetentionDays" valueName="SessionLogRetentionDays" required="true" minValue="1" maxValue="3650" />
+      </elements>
+    </policy>
+  </policies>
+</policyDefinitions>

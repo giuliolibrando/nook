@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ManagedNote from "./ManagedNote.svelte";
   import { untrack } from "svelte";
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import {
@@ -1197,6 +1198,8 @@
                       {tr("Will be removed from {selectedBackendDisplayLabel} when you save", { selectedBackendDisplayLabel })}
                     {:else if hasStoredSecret && !secretBackendChanged}
                       {tr("Stored securely in {selectedBackendDisplayLabel} · Click eye to reveal or type to replace", { selectedBackendDisplayLabel })}
+                    {:else if !store.settings.policy.saving_passwords}
+                      {tr("Your organization does not allow passwords to be saved.")}
                     {:else}
                       {tr("Will be stored securely in {selectedBackendDisplayLabel} · Enter password to save", { selectedBackendDisplayLabel })}
                     {/if}
@@ -1211,6 +1214,7 @@
                       !secretBackendChanged
                         ? "••••••••••••"
                         : tr("Enter password…")}
+                      disabled={!store.settings.policy.saving_passwords}
                       value={vaultPassword}
                       oninput={(e) => {
                         vaultPassword = e.currentTarget.value;
@@ -1602,8 +1606,9 @@
                 <div class="cm-meta">
                   <strong>{tr("Ignore TLS Certificate")}</strong>
                   <span>{tr("Accept self-signed RDP server certificates")}</span>
+                  <ManagedNote when={!store.settings.policy.ignoring_certificates} />
                 </div>
-                <ToggleSwitch bind:checked={draft.rdp_ignore_cert} />
+                <ToggleSwitch bind:checked={draft.rdp_ignore_cert} disabled={!store.settings.policy.ignoring_certificates} />
               </div>
               <div class="cm-row">
                 <div class="cm-meta">
@@ -1855,15 +1860,17 @@
             <div class="cm-meta">
               <strong>{tr("Enable Logging")}</strong>
               <span>{tr("Record session output to log files")}</span>
+              <ManagedNote when={store.isManaged("logging_enabled")} />
             </div>
-            <ToggleSwitch bind:checked={draft.log_enabled} ariaLabel={tr("Enable Logging")} />
+            <ToggleSwitch bind:checked={draft.log_enabled} disabled={store.isManaged("logging_enabled")} ariaLabel={tr("Enable Logging")} />
           </div>
           <div class="cm-row">
             <div class="cm-meta">
               <strong>{tr("Record Every Session")}</strong>
               <span>{tr("Keeps the whole session, to replay it or export its commands and their output. What you type without seeing it, such as passwords, is left out.")}</span>
+              <ManagedNote when={!store.settings.policy.recording} />
             </div>
-            <ToggleSwitch bind:checked={draft.session_recording_enabled} ariaLabel={tr("Record Every Session")} />
+            <ToggleSwitch bind:checked={draft.session_recording_enabled} disabled={!store.settings.policy.recording} ariaLabel={tr("Record Every Session")} />
           </div>
         </div>
 

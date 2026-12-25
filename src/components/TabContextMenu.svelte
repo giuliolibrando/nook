@@ -650,20 +650,22 @@
             <span class="lbl">{tr("Save Output…")}</span>
           </button>
 
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const id = tab.id;
-              close();
-              void store.toggleTabRecording(id);
-            }}
-          >
-            <span class="lbl">{tab.recording ? tr("Stop Recording") : tr("Start Recording")}</span>
-            {#if tab.recording}
-              <span class="rec-tag">REC</span>
-            {/if}
-          </button>
+          {#if tab.recording || store.settings.policy.recording}
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const id = tab.id;
+                close();
+                void store.toggleTabRecording(id);
+              }}
+            >
+              <span class="lbl">{tab.recording ? tr("Stop Recording") : tr("Start Recording")}</span>
+              {#if tab.recording}
+                <span class="rec-tag">REC</span>
+              {/if}
+            </button>
+          {/if}
 
           <button
             type="button"
