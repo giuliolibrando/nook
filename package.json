@@ -15,8 +15,8 @@
   "dependencies": {
     "@fortawesome/fontawesome-free": "^7.3.1",
     "@tauri-apps/api": "^2.5.0",
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/addon-web-links": "^0.11.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-web-links": "^0.12.0",
     "@xterm/xterm": "^5.5.0"
   },
   "devDependencies": {
@@ -24,8 +24,8 @@
     "@tauri-apps/cli": "^2.5.0",
     "@testing-library/svelte": "^5.4.2",
     "jsdom": "^31.3.0",
-    "svelte": "^5.29.0",
-    "svelte-check": "^4.1.5",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
     "typescript": "^5.8.0",
     "vite": "^6.3.0",
     "vitest": "^5.1.2"
