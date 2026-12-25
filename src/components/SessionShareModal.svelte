@@ -74,18 +74,29 @@
             <p class="muted">{tr("Their browser warns about the certificate, because Nook made it for this link. It is the right one if its SHA-256 fingerprint is:")}</p>
             <code>{share.fingerprint}</code>
           {:else}
-            <p class="warning">{tr("This link is not encrypted: others on the same network could read the session.")}</p>
+            <p class="warning">{tr("This link is not encrypted: others on the same network could read the session, and also type into it once a viewer can.")}</p>
           {/if}
           <h4>{tr("Viewers")}</h4>
           {#each share.viewers.filter((v) => v.allowed) as viewer (viewer.id)}
             <div class="viewer">
-              <strong>{viewer.name}</strong>
+              <strong>{viewer.name || tr("Somebody")}</strong>
               <span class="muted">{viewer.address}</span>
-              <button type="button" class="btn" onclick={() => void sessionShares.answer(share, viewer, false)}>{tr("Remove")}</button>
+              <span class="can-type">
+                {tr("Can type")}
+                <ToggleSwitch
+                  checked={viewer.can_type}
+                  onchange={(on) => void sessionShares.setAccess(share, viewer, on ? "type" : "watch")}
+                  ariaLabel={tr("{name} can type", { name: viewer.name || tr("Somebody") })}
+                />
+              </span>
+              <button type="button" class="btn" onclick={() => void sessionShares.setAccess(share, viewer, "none")}>{tr("Remove")}</button>
             </div>
           {:else}
             <p class="muted">{tr("Nobody is watching.")}</p>
           {/each}
+          {#if share.viewers.some((v) => v.can_type)}
+            <p class="warning">{tr("What they type runs as if you had typed it.")}</p>
+          {/if}
           <footer>
             <button type="button" class="btn danger" onclick={() => void sessionShares.stop(share)}>{tr("Stop Sharing")}</button>
             <button type="button" class="btn primary" onclick={close}>{tr("Done")}</button>
@@ -93,7 +104,7 @@
         </div>
       {:else}
         <form class="body" onsubmit={start}>
-          <p class="muted">{tr("They see this terminal live in their browser and cannot type into it. The link works until you stop or the session ends.")}</p>
+          <p class="muted">{tr("They see this terminal live in their browser, and can type into it only if you let them. The link works until you stop or the session ends.")}</p>
           <label class="row">
             <span>{tr("Network address")}</span>
             <select bind:value={address}>
@@ -134,8 +145,8 @@
         <strong>{tr("{name} asks to watch \"{title}\"", { name: viewer.name || tr("Somebody"), title })}</strong>
         <span class="muted">{tr("From {address}. The name is what they typed.", { address: viewer.address })}</span>
         <div class="buttons">
-          <button type="button" class="btn" onclick={() => void sessionShares.answer(asked, viewer, false)}>{tr("Refuse")}</button>
-          <button type="button" class="btn primary" onclick={() => void sessionShares.answer(asked, viewer, true)}>{tr("Let In")}</button>
+          <button type="button" class="btn" onclick={() => void sessionShares.setAccess(asked, viewer, "none")}>{tr("Refuse")}</button>
+          <button type="button" class="btn primary" onclick={() => void sessionShares.setAccess(asked, viewer, "watch")}>{tr("Let In")}</button>
         </div>
       </div>
     {/each}
@@ -280,8 +291,19 @@
     gap: 10px;
   }
 
-  .viewer .btn {
+  .viewer strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .can-type {
     margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
   }
 
   footer,

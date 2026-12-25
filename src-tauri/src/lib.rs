@@ -2576,7 +2576,7 @@ pub fn run() {
             session_share::start_session_share_cmd,
             session_share::stop_session_share_cmd,
             session_share::list_session_shares_cmd,
-            session_share::answer_viewer_cmd,
+            session_share::set_viewer_access_cmd,
             attach_pty,
             set_session_share_cmd,
             resolve_mcp_approval_cmd,

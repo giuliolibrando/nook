@@ -15,7 +15,7 @@ const share: SessionShare = {
   viewers: [],
   ended: false,
 };
-const viewer = { id: 7, name: "Zoë", address: "10.0.0.9", allowed: false };
+const viewer = { id: 7, name: "Zoë", address: "10.0.0.9", allowed: false, can_type: false };
 
 describe("Sharing a terminal with a person", () => {
   beforeEach(() => {
@@ -54,18 +54,24 @@ describe("Sharing a terminal with a person", () => {
   });
 
   it("asks about each viewer, only in the window that has the terminal", async () => {
-    const answer = vi.spyOn(api, "answerViewer").mockResolvedValue(undefined);
+    const access = vi.spyOn(api, "setViewerAccess").mockResolvedValue(undefined);
     render(SessionShareModal);
     sessionShares.take({ ...share, viewers: [viewer] });
     expect(await screen.findByText('Zoë asks to watch "web"')).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Let In" }));
-    expect(answer).toHaveBeenLastCalledWith("s-1", 7, true);
+    expect(access).toHaveBeenLastCalledWith("s-1", 7, "watch");
 
     sessionShares.take({ ...share, viewers: [{ ...viewer, allowed: true }] });
     await vi.waitFor(() => expect(screen.queryByText(/asks to watch/)).toBeNull());
     sessionShares.dialogTabId = "t-1";
-    await fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-    expect(answer).toHaveBeenLastCalledWith("s-1", 7, false);
+    await fireEvent.click(await screen.findByLabelText("Zoë can type"));
+    expect(access).toHaveBeenLastCalledWith("s-1", 7, "type");
+    sessionShares.take({ ...share, viewers: [{ ...viewer, allowed: true, can_type: true }] });
+    expect(await screen.findByText(/as if you had typed it/)).toBeTruthy();
+    await fireEvent.click(screen.getByLabelText("Zoë can type"));
+    expect(access).toHaveBeenLastCalledWith("s-1", 7, "watch");
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(access).toHaveBeenLastCalledWith("s-1", 7, "none");
 
     store.tabs = [];
     sessionShares.take({ ...share, viewers: [viewer] });

@@ -2,8 +2,8 @@
 //!
 //! Each share has a web server of its own, on the one address the user chose. The link carries a
 //! long random secret after the `#`, where browsers send it to no server. Whoever has it can only
-//! ask to watch, and sees nothing before the user agrees. The server takes no input for the
-//! terminal.
+//! ask to watch, and sees nothing before the user agrees. Each viewer then gets a key of their own,
+//! with which they can type once the user lets them, and only until the user takes that back.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -34,8 +34,12 @@ const MAX_CONNECTIONS: usize = 64;
 /// Those who watch and those who wait for an answer.
 const MAX_VIEWERS: usize = 16;
 const MAX_REQUEST: usize = 16 * 1024;
+/// Of one input, in bytes.
+const MAX_INPUT: usize = 64 * 1024;
 const REQUEST_TIME: Duration = Duration::from_secs(10);
 const WRITE_TIME: Duration = Duration::from_secs(15);
+/// How long the connection of someone who types stays open between two inputs.
+const IDLE_TIME: Duration = Duration::from_mins(1);
 const ANSWER_TIME: Duration = Duration::from_mins(5);
 const PING_EVERY: Duration = Duration::from_secs(15);
 
@@ -47,6 +51,7 @@ pub(crate) struct ViewerDto {
     address: String,
     /// The user has let them watch; until then they wait.
     allowed: bool,
+    can_type: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -61,19 +66,28 @@ pub(crate) struct SessionShareDto {
     ended: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Answer {
+/// What the user lets a viewer do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Access {
+    /// Not decided yet.
+    #[serde(skip)]
     Pending,
-    Allowed,
-    Refused,
+    Watch,
+    Type,
+    None,
 }
 
 struct Viewer {
     dto: ViewerDto,
-    answer: watch::Sender<Answer>,
+    /// Proves that an input comes from them.
+    key: String,
+    access: watch::Sender<Access>,
 }
 
 type Notify = Box<dyn Fn(SessionShareDto) + Send + Sync>;
+/// Types into the terminal.
+type Input = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 struct Share {
     session_id: String,
@@ -86,6 +100,7 @@ struct Share {
     next_viewer: AtomicU64,
     over: AtomicBool,
     notify: Notify,
+    input: Input,
 }
 
 impl Share {
@@ -111,52 +126,72 @@ impl Share {
         drop(viewers);
     }
 
-    /// Lets a viewer in, or sends them away.
-    fn answer(&self, viewer: u64, allow: bool) {
+    fn set_access(&self, viewer: u64, access: Access) {
         let mut viewers = self.viewers.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(found) = viewers.iter_mut().find(|v| v.dto.id == viewer) {
-            found.dto.allowed = allow;
-            found.answer.send_replace(if allow {
-                Answer::Allowed
-            } else {
-                Answer::Refused
-            });
+            found.dto.allowed = matches!(access, Access::Watch | Access::Type);
+            found.dto.can_type = access == Access::Type;
+            found.access.send_replace(access);
         }
         drop(viewers);
         self.changed();
     }
 
+    /// Types for the viewer with this key, if they may.
+    fn type_for(&self, key: &str, text: &str) -> bool {
+        let viewers = self.viewers.lock().unwrap_or_else(PoisonError::into_inner);
+        let may = viewers
+            .iter()
+            .any(|v| v.dto.can_type && constant_time_eq(v.key.as_bytes(), key.as_bytes()));
+        // Still locked, so that nothing is typed once the user has taken it back.
+        let typed = may && (self.input)(text).is_ok();
+        drop(viewers);
+        typed
+    }
+
     fn enter(self: &Arc<Self>, name: String, address: IpAddr) -> Option<Seat> {
+        let key = random_text()?;
         let mut viewers = self.viewers.lock().unwrap_or_else(PoisonError::into_inner);
         if viewers.len() >= MAX_VIEWERS {
             return None;
         }
         let id = self.next_viewer.fetch_add(1, Ordering::Relaxed);
-        let (sender, answer) = watch::channel(Answer::Pending);
+        let (sender, access) = watch::channel(Access::Pending);
         viewers.push(Viewer {
             dto: ViewerDto {
                 id,
                 name,
                 address: address.to_string(),
                 allowed: false,
+                can_type: false,
             },
-            answer: sender,
+            key: key.clone(),
+            access: sender,
         });
         drop(viewers);
         self.changed();
         Some(Seat {
             share: Arc::clone(self),
             id,
-            answer,
+            key,
+            access,
         })
     }
+}
+
+/// 256 random bits, fit for a URL and a header.
+fn random_text() -> Option<String> {
+    let mut bytes = [0_u8; 32];
+    ring::rand::SystemRandom::new().fill(&mut bytes).ok()?;
+    Some(data_encoding::BASE64URL_NOPAD.encode(&bytes))
 }
 
 /// The place of a viewer on the list, for as long as they are connected.
 struct Seat {
     share: Arc<Share>,
     id: u64,
-    answer: watch::Receiver<Answer>,
+    key: String,
+    access: watch::Receiver<Access>,
 }
 
 impl Drop for Seat {
@@ -190,7 +225,7 @@ impl Shares {
         address: IpAddr,
         encrypted: bool,
         (feed, ended): (ShareFeed, watch::Receiver<bool>),
-        notify: Notify,
+        (notify, input): (Notify, Input),
     ) -> Result<SessionShareDto, String> {
         let (tls, fingerprint) = if encrypted {
             let (tls, fingerprint) = self_signed_acceptor(address)
@@ -205,11 +240,8 @@ impl Shares {
         let bound = listener
             .local_addr()
             .map_err(|e| format!("Could not share the session: {e}"))?;
-        let mut secret = [0_u8; 32];
-        ring::rand::SystemRandom::new()
-            .fill(&mut secret)
-            .map_err(|_| "Could not share the session: no random numbers".to_string())?;
-        let secret = data_encoding::BASE64URL_NOPAD.encode(&secret);
+        let secret = random_text()
+            .ok_or_else(|| "Could not share the session: no random numbers".to_string())?;
         let scheme = if encrypted { "https" } else { "http" };
         let (session_id, title) = what;
         let share = Arc::new(Share {
@@ -223,6 +255,7 @@ impl Shares {
             next_viewer: AtomicU64::new(1),
             over: AtomicBool::new(false),
             notify,
+            input,
         });
         self.lock().insert(session_id, Arc::clone(&share));
         let dto = share.dto();
@@ -286,6 +319,8 @@ async fn accept(
         let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
             continue;
         };
+        // Each key typed is a small packet, and should not wait for others.
+        let _ = stream.set_nodelay(true);
         let (tls, share, ended) = (tls.clone(), Arc::clone(share), ended.clone());
         tokio::spawn(async move {
             let stream: Option<Box<dyn Connection>> = match tls {
@@ -305,17 +340,44 @@ async fn accept(
     }
 }
 
-async fn read_request(stream: &mut dyn Connection) -> std::io::Result<String> {
-    let mut request = Vec::new();
+/// Reads the head of a request; what comes after it stays in `buffer`.
+async fn read_head(stream: &mut dyn Connection, buffer: &mut Vec<u8>) -> std::io::Result<String> {
     let mut piece = [0_u8; 1024];
-    while !request.windows(4).any(|w| w == b"\r\n\r\n") && request.len() < MAX_REQUEST {
+    loop {
+        if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            let rest = buffer.split_off(end + 4);
+            let head = std::mem::replace(buffer, rest);
+            return Ok(String::from_utf8_lossy(&head).into_owned());
+        }
+        let n = stream.read(&mut piece).await?;
+        if n == 0 || buffer.len() > MAX_REQUEST {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        buffer.extend_from_slice(&piece[..n]);
+    }
+}
+
+/// Reads the input that follows the head of a request.
+async fn read_input(
+    stream: &mut dyn Connection,
+    head: &str,
+    buffer: &mut Vec<u8>,
+) -> std::io::Result<String> {
+    let length = header(head, "content-length")
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|n| *n <= MAX_INPUT)
+        .ok_or(std::io::ErrorKind::InvalidData)?;
+    let mut piece = [0_u8; 4096];
+    while buffer.len() < length {
         let n = stream.read(&mut piece).await?;
         if n == 0 {
-            break;
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
-        request.extend_from_slice(&piece[..n]);
+        buffer.extend_from_slice(&piece[..n]);
     }
-    Ok(String::from_utf8_lossy(&request).into_owned())
+    let rest = buffer.split_off(length);
+    String::from_utf8(std::mem::replace(buffer, rest))
+        .map_err(|_| std::io::ErrorKind::InvalidData.into())
 }
 
 fn header<'a>(request: &'a str, name: &str) -> Option<&'a str> {
@@ -353,9 +415,24 @@ async fn serve(
     stream: &mut dyn Connection,
     peer: IpAddr,
     share: &Arc<Share>,
-    ended: watch::Receiver<bool>,
+    mut ended: watch::Receiver<bool>,
 ) -> std::io::Result<()> {
-    let request = tokio::time::timeout(REQUEST_TIME, read_request(stream)).await??;
+    let mut buffer = Vec::new();
+    let mut request = tokio::time::timeout(REQUEST_TIME, read_head(stream, &mut buffer)).await??;
+    // Whoever types keeps the connection for what they type next.
+    while request.starts_with("POST /type ") {
+        let input = read_input(stream, &request, &mut buffer);
+        let input = tokio::time::timeout(REQUEST_TIME, input).await??;
+        let key = header(&request, "x-key").unwrap_or_default();
+        if !share.type_for(key, &input) {
+            return send(stream, &head("403 Forbidden", "text/plain", Some(0))).await;
+        }
+        send(stream, "HTTP/1.1 204 No Content\r\n\r\n").await?;
+        request = tokio::select! {
+            () = until(&mut ended, true) => return Ok(()),
+            next = tokio::time::timeout(IDLE_TIME, read_head(stream, &mut buffer)) => next??,
+        };
+    }
     let mut words = request.split_whitespace();
     let (method, path) = (words.next(), words.next().unwrap_or_default());
     let file = match path {
@@ -404,14 +481,14 @@ async fn watch_session(
     let deadline = tokio::time::sleep(ANSWER_TIME);
     tokio::pin!(deadline);
     loop {
-        let answer = *seat.answer.borrow_and_update();
-        match answer {
-            Answer::Allowed => break,
-            Answer::Refused => return send(stream, "n\n").await,
-            Answer::Pending => {}
+        let access = *seat.access.borrow_and_update();
+        match access {
+            Access::Pending => {}
+            Access::None => return send(stream, "n\n").await,
+            Access::Watch | Access::Type => break,
         }
         tokio::select! {
-            _ = seat.answer.changed() => {}
+            _ = seat.access.changed() => {}
             () = until(&mut ended, true) => return send(stream, "e\n").await,
             () = &mut deadline => return send(stream, "n\n").await,
             _ = ping.tick() => send(stream, "p\n").await?,
@@ -420,7 +497,9 @@ async fn watch_session(
         }
     }
     let title = serde_json::Value::from(seat.share.title.as_str());
-    send(stream, &format!("t{title}\n")).await?;
+    send(stream, &format!("t{title}\nv{}\n", seat.key)).await?;
+    // Tells whether they may type, also when that was decided at once.
+    seat.access.mark_changed();
     'start: loop {
         let Some(mut start) = seat.share.feed.join() else {
             return send(stream, "e\n").await;
@@ -440,8 +519,13 @@ async fn watch_session(
                     Err(RecvError::Lagged(_)) => continue 'start,
                     Err(RecvError::Closed) => return send(stream, "e\n").await,
                 },
-                () = until(&mut seat.answer, Answer::Refused) => {
-                    return send(stream, "k\n").await;
+                _ = seat.access.changed() => {
+                    let access = *seat.access.borrow_and_update();
+                    match access {
+                        Access::Type => send(stream, "i1\n").await?,
+                        Access::Watch | Access::Pending => send(stream, "i0\n").await?,
+                        Access::None => return send(stream, "k\n").await,
+                    }
                 }
                 () = until(&mut ended, true) => {
                     // The last output came just before.
@@ -524,13 +608,15 @@ pub(crate) async fn start_session_share_cmd(
     let notify: Notify = Box::new(move |dto| {
         let _ = app.emit("session-share:changed", dto);
     });
+    let (typist, target) = (pty.inner().clone(), session_id.clone());
+    let input: Input = Box::new(move |text| typist.write(&target, text));
     let started = shares
         .start(
             (session_id, title),
             address,
             encrypted,
             (feed.clone(), ended),
-            notify,
+            (notify, input),
         )
         .await;
     if started.is_err() {
@@ -557,16 +643,16 @@ pub(crate) async fn list_session_shares_cmd(
     Ok(shares.lock().values().map(|s| s.dto()).collect())
 }
 
-/// Lets a viewer in, or sends them away.
+/// Lets a viewer watch, or type too, or sends them away.
 #[tauri::command]
-pub(crate) async fn answer_viewer_cmd(
+pub(crate) async fn set_viewer_access_cmd(
     shares: State<'_, Shares>,
     session_id: String,
     viewer: u64,
-    allow: bool,
+    access: Access,
 ) -> Result<(), String> {
     if let Some(share) = shares.get(&session_id) {
-        share.answer(viewer, allow);
+        share.set_access(viewer, access);
     }
     Ok(())
 }
@@ -584,6 +670,7 @@ mod tests {
         dto: SessionShareDto,
         at: SocketAddr,
         secret: String,
+        typed: Arc<Mutex<String>>,
     }
 
     async fn share(screen: Option<&str>) -> Shared {
@@ -592,14 +679,22 @@ mod tests {
         let feed = ShareFeed::open(Arc::clone(&state), screen).expect("open");
         let shares = Shares::default();
         let what = ("id".to_string(), "web \"1\"".to_string());
+        let typed = Arc::new(Mutex::new(String::new()));
+        let target = Arc::clone(&typed);
+        let input: Input = Box::new(move |text| {
+            target.lock().expect("typed").push_str(text);
+            Ok(())
+        });
+        let out = (Box::new(|_| ()) as Notify, input);
         let dto = shares
-            .start(what, [127, 0, 0, 1].into(), false, feed, Box::new(|_| ()))
+            .start(what, [127, 0, 0, 1].into(), false, feed, out)
             .await
             .expect("start");
         let (at, secret) = dto.url["http://".len()..].split_once("/#").expect("url");
         Shared {
             at: at.parse().expect("address"),
             secret: secret.to_string(),
+            typed,
             state,
             shares,
             dto,
@@ -635,7 +730,8 @@ mod tests {
                 .await
                 .expect("in time")
                 .expect("read")?;
-            if line == "p" {
+            // The key differs each time.
+            if line == "p" || line.starts_with('v') {
                 continue;
             }
             return Some(line.strip_prefix('o').map_or_else(
@@ -675,11 +771,12 @@ mod tests {
         assert_eq!((viewer.name.as_str(), viewer.allowed), ("Zoë", false));
         say(&shared.state, "after");
 
-        live.answer(viewer.id, true);
+        live.set_access(viewer.id, Access::Watch);
         assert_eq!(next(&mut lines).await.as_deref(), Some(r#"t"web \"1\"""#));
         assert_eq!(next(&mut lines).await.as_deref(), Some("s0x0"));
         assert_eq!(next(&mut lines).await.as_deref(), Some("oscreen"));
         assert_eq!(next(&mut lines).await.as_deref(), Some("oafter"));
+        assert_eq!(next(&mut lines).await.as_deref(), Some("i0"));
         say(&shared.state, "live");
         assert_eq!(next(&mut lines).await.as_deref(), Some("olive"));
 
@@ -706,17 +803,18 @@ mod tests {
 
         let (_, mut refused) = get(shared.at, &ask(&shared.secret)).await;
         next(&mut refused).await;
-        live.answer(1, false);
+        live.set_access(1, Access::None);
         assert_eq!(next(&mut refused).await.as_deref(), Some("n"));
 
         let (_, mut removed) = get(shared.at, &ask(&shared.secret)).await;
         next(&mut removed).await;
-        live.answer(2, true);
+        live.set_access(2, Access::Watch);
         next(&mut removed).await;
         next(&mut removed).await;
         // The user chose to show it.
         assert_eq!(next(&mut removed).await.as_deref(), Some("obefore"));
-        live.answer(2, false);
+        next(&mut removed).await;
+        live.set_access(2, Access::None);
         assert_eq!(next(&mut removed).await.as_deref(), Some("k"));
 
         let (_, left) = get(shared.at, &ask(&shared.secret)).await;
@@ -724,5 +822,44 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(live.dto().viewers.is_empty());
         assert!(!shared.dto.ended);
+    }
+
+    #[tokio::test]
+    async fn types_only_for_whom_the_user_lets_and_while_they_do() {
+        let shared = share(None).await;
+        let live = shared.shares.get("id").expect("share");
+        let (_, mut lines) = get(shared.at, &ask(&shared.secret)).await;
+        next(&mut lines).await;
+        let key = || live.viewers.lock().expect("viewers")[0].key.clone();
+        let input = |key: &str, text: &str| {
+            let length = text.len();
+            format!("POST /type HTTP/1.1\r\nX-Key: {key}\r\nContent-Length: {length}\r\n\r\n{text}")
+        };
+        let typed = || shared.typed.lock().expect("typed").clone();
+        for access in [Access::Pending, Access::Watch] {
+            live.set_access(1, access);
+            assert!(get(shared.at, &input(&key(), "no")).await.0.contains("403"));
+        }
+        live.set_access(1, Access::Type);
+        for wrong in ["", "wrong", &shared.secret] {
+            assert!(get(shared.at, &input(wrong, "no")).await.0.contains("403"));
+        }
+        assert_eq!(typed(), "");
+
+        // Two on one connection, with a character of more than one byte.
+        let mut stream = TcpStream::connect(shared.at).await.expect("connect");
+        let both = input(&key(), "è") + &input(&key(), "ls\r");
+        stream.write_all(both.as_bytes()).await.expect("write");
+        let mut answers = [0_u8; 2 * "HTTP/1.1 204 No Content\r\n\r\n".len()];
+        stream.read_exact(&mut answers).await.expect("answers");
+        assert_eq!(typed(), "èls\r");
+
+        live.set_access(1, Access::Watch);
+        let late = input(&key(), "no");
+        stream.write_all(late.as_bytes()).await.expect("write");
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.expect("answer");
+        assert!(answer.contains("403"), "{answer}");
+        assert_eq!(typed(), "èls\r");
     }
 }

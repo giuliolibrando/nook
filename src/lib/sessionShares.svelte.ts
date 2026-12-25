@@ -1,6 +1,6 @@
-import { answerViewer, listSessionShares, onSessionShare, startSessionShare, stopSessionShare } from "./api";
+import { listSessionShares, onSessionShare, setViewerAccess, startSessionShare, stopSessionShare } from "./api";
 import { store } from "./stores.svelte";
-import type { AppTab, SessionShare, SessionViewer } from "./types";
+import type { AppTab, SessionShare, SessionViewer, ViewerAccess } from "./types";
 
 /** Someone who waits to watch a session of this window. */
 export interface ViewerRequest {
@@ -52,8 +52,8 @@ class SessionShares {
     return this.settle(stopSessionShare(share.session_id));
   }
 
-  answer(share: SessionShare, viewer: SessionViewer, allow: boolean): Promise<void> {
-    return this.settle(answerViewer(share.session_id, viewer.id, allow));
+  setAccess(share: SessionShare, viewer: SessionViewer, access: ViewerAccess): Promise<void> {
+    return this.settle(setViewerAccess(share.session_id, viewer.id, access));
   }
 
   private async settle(action: Promise<void>): Promise<void> {

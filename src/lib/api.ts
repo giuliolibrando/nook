@@ -56,6 +56,7 @@ import type {
   SnippetDto,
   RecordingDto,
   SessionShare,
+  ViewerAccess,
   ShareAddress,
   SpawnedSession,
   SshAgentInfoDto,
@@ -337,9 +338,9 @@ export async function listSessionShares(): Promise<SessionShare[]> {
   return invoke<SessionShare[]>("list_session_shares_cmd");
 }
 
-/** Lets a viewer of a session in, or sends them away. */
-export async function answerViewer(sessionId: string, viewer: number, allow: boolean): Promise<void> {
-  return invoke<void>("answer_viewer_cmd", { sessionId, viewer, allow });
+/** Lets a viewer of a session watch, or type too, or sends them away. */
+export async function setViewerAccess(sessionId: string, viewer: number, access: ViewerAccess): Promise<void> {
+  return invoke<void>("set_viewer_access_cmd", { sessionId, viewer, access });
 }
 
 export async function onSessionShare(cb: (share: SessionShare) => void): Promise<() => void> {

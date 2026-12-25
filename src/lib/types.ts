@@ -704,7 +704,11 @@ export interface SessionViewer {
   name: string;
   address: string;
   allowed: boolean;
+  can_type: boolean;
 }
+
+/** What the user lets a viewer do. */
+export type ViewerAccess = "none" | "watch" | "type";
 
 /** A session shared with other people. */
 export interface SessionShare {

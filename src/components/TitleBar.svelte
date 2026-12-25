@@ -2,6 +2,7 @@
   import { tr, trn } from "../lib/i18n.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { sessionShares } from "../lib/sessionShares.svelte";
+  import type { AppTab } from "../lib/types";
   import { store } from "../lib/stores.svelte";
 
   let tabStripEl = $state<HTMLDivElement | null>(null);
@@ -47,6 +48,8 @@
       await win.close();
     }
   }
+
+  const typing = (tab: AppTab): boolean => sessionShares.of(tab)?.viewers.some((v) => v.can_type) ?? false;
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -215,8 +218,8 @@
           <span class="tab-badge rec" title={tr("Recording")}>●</span>
         {/if}
         {#if sessionShares.of(tab)}
-          <span class="tab-badge share" title={tr("Shared with people in their browsers")}>
-            {trn(sessionShares.of(tab)?.viewers.filter((v) => v.allowed).length ?? 0, "{n} watching", "{n} watching")}
+          <span class="tab-badge share" title={typing(tab) ? tr("Somebody can type into it from their browser") : tr("Shared with people in their browsers")}>
+            {trn(sessionShares.of(tab)?.viewers.filter((v) => v.allowed).length ?? 0, "{n} watching", "{n} watching")}{typing(tab) ? " ✎" : ""}
           </span>
         {/if}
         {#if store.shareModeOf(tab) !== "none"}

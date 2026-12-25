@@ -1,5 +1,5 @@
 "use strict";
-// The page of someone who watches a session. It only reads: nothing here sends what is typed.
+// The page of someone who watches a session, and types into it when its owner lets them.
 
 const TEXTS = {
   en: {
@@ -15,6 +15,7 @@ const TEXTS = {
     invalid: "This link is not valid. Ask for a new one.",
     full: "Too many people are watching. Try again later.",
     readOnly: "Read-only",
+    canType: "You can type",
   },
   it: {
     heading: "Guarda un terminale",
@@ -29,6 +30,7 @@ const TEXTS = {
     invalid: "Questo link non è valido. Chiedine uno nuovo.",
     full: "Ci sono troppe persone che guardano. Riprova più tardi.",
     readOnly: "Sola lettura",
+    canType: "Puoi scrivere",
   },
 };
 const language = navigator.language.toLowerCase().startsWith("it") ? "it" : "en";
@@ -52,8 +54,56 @@ addEventListener("hashchange", () => location.reload());
 const secret = sessionStorage.getItem("secret");
 
 let term = null;
+/** Proves to the server who types. */
+let key = "";
+let canType = false;
+let typed = "";
+let sending = false;
+
+/** Sends what was typed, one piece after the other so that nothing arrives out of order. */
+async function type(data) {
+  // The page got or lost the focus, which only matters to the owner's own terminal.
+  if (!canType || data === "\x1b[I" || data === "\x1b[O") return;
+  typed += data;
+  if (sending) return;
+  sending = true;
+  try {
+    while (typed && canType) {
+      // Whole characters: some take two units.
+      const piece = Array.from(typed).slice(0, 10000).join("");
+      typed = typed.slice(piece.length);
+      const answer = await fetch("/type", { method: "POST", headers: { "X-Key": key }, body: piece });
+      if (!answer.ok) typed = "";
+    }
+  } catch {
+    typed = "";
+  }
+  sending = false;
+}
+
+/** Programs ask the terminal questions, and the owner's terminal answers them already. */
+function leaveQuestionsUnanswered() {
+  const ignore = () => true;
+  for (const id of [
+    { final: "c" },
+    { prefix: ">", final: "c" },
+    { prefix: "=", final: "c" },
+    { final: "n" },
+    { prefix: "?", final: "n" },
+    { intermediates: "$", final: "p" },
+    { prefix: "?", intermediates: "$", final: "p" },
+  ]) {
+    term.parser.registerCsiHandler(id, ignore);
+  }
+  term.parser.registerDcsHandler({ intermediates: "$", final: "q" }, ignore);
+  for (const id of [4, 10, 11, 12]) {
+    term.parser.registerOscHandler(id, (data) => data.includes("?"));
+  }
+}
 
 function say(message) {
+  canType = false;
+  if (term) term.options.disableStdin = true;
   $("ask").hidden = true;
   if (term) {
     $("state").textContent = message;
@@ -96,6 +146,8 @@ function open(data) {
   $("message").hidden = true;
   document.querySelector("header").hidden = false;
   $("state").textContent = text.readOnly;
+  leaveQuestionsUnanswered();
+  term.onData((data) => void type(data));
   term.open($("terminal"));
   requestAnimationFrame(fit);
 }
@@ -120,6 +172,16 @@ function handle(line) {
       break;
     case "o":
       term.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+      break;
+    case "v":
+      key = data;
+      break;
+    case "i":
+      canType = data === "1";
+      typed = "";
+      term.options.disableStdin = !canType;
+      $("state").textContent = canType ? text.canType : text.readOnly;
+      if (canType) term.focus();
       break;
     case "n":
       say(text.refused);
