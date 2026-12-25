@@ -797,7 +797,11 @@ mod tests {
         assert_eq!(next(&mut lines).await, None);
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(shared.shares.get("id").is_none());
-        assert!(TcpStream::connect(shared.at).await.is_err());
+        // Another test may have taken the port by now, but its link is another one.
+        if TcpStream::connect(shared.at).await.is_ok() {
+            let (status, _) = get(shared.at, &ask(&shared.secret)).await;
+            assert!(!status.contains("200"), "{status}");
+        }
     }
 
     #[tokio::test]
