@@ -1,4 +1,3 @@
-use ironrdp_cliprdr::CliprdrClient;
 use ironrdp_input::{Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations};
 use ironrdp_pdu::input::fast_path::FastPathInputEvent;
 use ironrdp_pdu::rdp::headers::ShareDataPdu;
@@ -6,6 +5,7 @@ use ironrdp_session::image::DecodedImage;
 use ironrdp_session::{ActiveStage, ActiveStageOutput};
 use ironrdp_tokio::FramedWrite;
 
+use super::super::clipboard_channel::{ClipboardChannel, on_channel};
 use super::super::{RdpClientCommand, RdpClientError, RdpClientEvent};
 
 #[expect(
@@ -211,7 +211,7 @@ pub(super) async fn process_command<W: FramedWrite>(
             // on_format_data_request serve local text even though local→remote
             // is disabled.
             let allow_local_to_remote = if let Some(cliprdr) =
-                active_stage.get_svc_processor_mut::<CliprdrClient>()
+                active_stage.get_svc_processor_mut::<ClipboardChannel>()
                 && let Some(backend) = cliprdr
                     .downcast_backend_mut::<super::super::clipboard::RustConnClipboardBackend>()
             {
@@ -280,7 +280,9 @@ pub(super) async fn process_command<W: FramedWrite>(
             handle_clipboard_data(active_stage, writer, format_id, data).await;
         }
         RdpClientCommand::ClipboardCopy(formats) => {
-            if clipboard_allows_local_to_remote(active_stage) {
+            // The empty list that opens the channel gives nothing away, and
+            // without it nothing could be copied from the server either.
+            if formats.is_empty() || clipboard_allows_local_to_remote(active_stage) {
                 handle_clipboard_copy(active_stage, writer, formats).await;
             } else {
                 tracing::trace!("clipboard local→remote suppressed by direction");
@@ -291,7 +293,8 @@ pub(super) async fn process_command<W: FramedWrite>(
             // pending_copy_data ahead of asking the GUI, so a payload parked by
             // an earlier explicit copy would shadow the new clipboard contents
             // exactly once (issue #261).
-            let allow = if let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>()
+            let allow = if let Some(cliprdr) =
+                active_stage.get_svc_processor_mut::<ClipboardChannel>()
                 && let Some(backend) = cliprdr
                     .downcast_backend_mut::<super::super::clipboard::RustConnClipboardBackend>()
             {
@@ -439,10 +442,10 @@ async fn send_file_contents_error<W: FramedWrite>(
     writer: &mut W,
     stream_id: u32,
 ) {
-    if let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() {
+    if let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>() {
         let response = ironrdp_cliprdr::pdu::FileContentsResponse::new_error(stream_id);
         if let Ok(messages) = cliprdr.submit_file_contents(response)
-            && let Ok(frame) = active_stage.process_svc_processor_messages(messages)
+            && let Ok(frame) = active_stage.process_svc_processor_messages(on_channel(messages))
         {
             let _ = writer.write_all(&frame).await;
         }
@@ -474,10 +477,10 @@ async fn handle_clipboard_data<W: FramedWrite>(
     format_id: u32,
     data: Vec<u8>,
 ) {
-    if let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() {
+    if let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>() {
         let response = ironrdp_cliprdr::pdu::OwnedFormatDataResponse::new_data(data.clone());
         if let Ok(messages) = cliprdr.submit_format_data(response)
-            && let Ok(frame) = active_stage.process_svc_processor_messages(messages)
+            && let Ok(frame) = active_stage.process_svc_processor_messages(on_channel(messages))
         {
             let _ = writer.write_all(&frame).await;
             tracing::debug!(
@@ -496,7 +499,7 @@ async fn handle_clipboard_data<W: FramedWrite>(
 /// announce.
 fn clipboard_allows_local_to_remote(active_stage: &mut ActiveStage) -> bool {
     active_stage
-        .get_svc_processor_mut::<CliprdrClient>()
+        .get_svc_processor_mut::<ClipboardChannel>()
         .and_then(|cliprdr| {
             cliprdr.downcast_backend_mut::<super::super::clipboard::RustConnClipboardBackend>()
         })
@@ -508,7 +511,7 @@ async fn handle_clipboard_copy<W: FramedWrite>(
     writer: &mut W,
     formats: Vec<super::super::ClipboardFormatInfo>,
 ) {
-    let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() else {
+    let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>() else {
         // The channel was never registered (clipboard disabled for this session)
         // or has gone away. Announcing was queued regardless — say so, rather
         // than dropping the format list without a trace. This was the silent
@@ -553,7 +556,7 @@ async fn handle_clipboard_copy<W: FramedWrite>(
         }
     };
 
-    let frame = match active_stage.process_svc_processor_messages(messages) {
+    let frame = match active_stage.process_svc_processor_messages(on_channel(messages)) {
         Ok(frame) => frame,
         Err(e) => {
             tracing::warn!(
@@ -598,7 +601,7 @@ async fn handle_initiate_file_copy<W: FramedWrite>(
 ) {
     use ironrdp_cliprdr::pdu::{ClipboardFileAttributes, FileDescriptor};
 
-    let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() else {
+    let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>() else {
         tracing::warn!(
             protocol = "rdp",
             file_count = files.len(),
@@ -641,7 +644,7 @@ async fn handle_initiate_file_copy<W: FramedWrite>(
         }
     };
 
-    match active_stage.process_svc_processor_messages(messages) {
+    match active_stage.process_svc_processor_messages(on_channel(messages)) {
         Ok(frame) => {
             if let Err(e) = writer.write_all(&frame).await {
                 tracing::warn!(
@@ -676,7 +679,7 @@ async fn handle_clipboard_request<W: FramedWrite>(
         "RequestClipboardData command received for format {}",
         format_id
     );
-    let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() else {
+    let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>() else {
         tracing::warn!("CLIPRDR channel not available");
         return;
     };
@@ -684,7 +687,7 @@ async fn handle_clipboard_request<W: FramedWrite>(
     let sent = match cliprdr.initiate_paste(format) {
         Ok(messages) => {
             tracing::debug!("initiate_paste succeeded");
-            match active_stage.process_svc_processor_messages(messages) {
+            match active_stage.process_svc_processor_messages(on_channel(messages)) {
                 Ok(frame) => match writer.write_all(&frame).await {
                     Ok(()) => {
                         tracing::debug!("Clipboard paste request sent for format {}", format_id);
@@ -709,7 +712,7 @@ async fn handle_clipboard_request<W: FramedWrite>(
     // No reply is coming for a request that never went out. The backend has to
     // know, or it would wait for that reply and drop the next genuine one.
     if !sent
-        && let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>()
+        && let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>()
         && let Some(backend) =
             cliprdr.downcast_backend_mut::<super::super::clipboard::RustConnClipboardBackend>()
     {
@@ -730,7 +733,7 @@ pub(super) async fn drive_clipboard_timeouts<W: FramedWrite>(
     active_stage: &mut ActiveStage,
     writer: &mut W,
 ) {
-    let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() else {
+    let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>() else {
         return;
     };
     let messages = match cliprdr.drive_timeouts() {
@@ -741,7 +744,7 @@ pub(super) async fn drive_clipboard_timeouts<W: FramedWrite>(
         }
     };
     // Most ticks have nothing to send, and then the frame is empty.
-    match active_stage.process_svc_processor_messages(messages) {
+    match active_stage.process_svc_processor_messages(on_channel(messages)) {
         Ok(frame) if frame.is_empty() => {}
         Ok(frame) => {
             if let Err(e) = writer.write_all(&frame).await {
@@ -807,7 +810,7 @@ fn fail_download(
     event_tx: &std::sync::mpsc::Sender<RdpClientEvent>,
     stream_id: u32,
 ) {
-    if let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>()
+    if let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>()
         && let Some(backend) =
             cliprdr.downcast_backend_mut::<super::super::clipboard::RustConnClipboardBackend>()
     {
@@ -851,7 +854,7 @@ fn resolve_range_length(
         return Some(length);
     }
     let backend = active_stage
-        .get_svc_processor_mut::<CliprdrClient>()
+        .get_svc_processor_mut::<ClipboardChannel>()
         .and_then(|cliprdr| {
             cliprdr.downcast_backend_mut::<super::super::clipboard::RustConnClipboardBackend>()
         });
@@ -876,7 +879,7 @@ fn resolve_range_length(
 /// Downloads a file from the *server's* clipboard (server → client).
 ///
 /// Turns a "Save N Files" request into a CLIPRDR File Contents *Request* PDU via
-/// [`CliprdrClient::request_file_contents`]. A `request_size` request asks for
+/// [`ironrdp_cliprdr::CliprdrClient::request_file_contents`]. A `request_size` request asks for
 /// the file size (`FileContentsFlags::SIZE`, fixed 8-byte reply, position 0);
 /// otherwise it asks for a byte range (`FileContentsFlags::RANGE`), trimmed to
 /// the bytes the server's file list says remain. The reply is delivered
@@ -920,7 +923,7 @@ async fn handle_download_file_contents<W: FramedWrite>(
         return;
     };
 
-    let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() else {
+    let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>() else {
         tracing::warn!(
             protocol = "rdp",
             stream_id,
@@ -943,7 +946,7 @@ async fn handle_download_file_contents<W: FramedWrite>(
         backend.expect_size_response(stream_id);
     }
     match cliprdr.request_file_contents(request) {
-        Ok(messages) => match active_stage.process_svc_processor_messages(messages) {
+        Ok(messages) => match active_stage.process_svc_processor_messages(on_channel(messages)) {
             Ok(frame) => {
                 if let Err(e) = writer.write_all(&frame).await {
                     tracing::warn!(
@@ -1004,7 +1007,7 @@ const MAX_UPLOAD_CHUNK: u32 = 8 * 1024 * 1024;
 /// (client → server), for a file we announced via `FileGroupDescriptorW`.
 ///
 /// This is the mirror of [`handle_download_file_contents`]: the server asked, we
-/// reply with [`CliprdrClient::submit_file_contents`]. Reached from
+/// reply with [`ironrdp_cliprdr::CliprdrClient::submit_file_contents`]. Reached from
 /// [`RdpClientCommand::ProvideFileContents`], which the GUI sends in response to
 /// [`RdpClientEvent::FileContentsRequested`].
 async fn handle_provide_file_contents<W: FramedWrite>(
@@ -1026,7 +1029,7 @@ async fn handle_provide_file_contents<W: FramedWrite>(
     );
 
     // Get the file path from the clipboard backend's stored local files
-    let file_path = if let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>()
+    let file_path = if let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>()
         && let Some(backend) =
             cliprdr.downcast_backend_mut::<super::super::clipboard::RustConnClipboardBackend>()
     {
@@ -1056,11 +1059,12 @@ async fn handle_provide_file_contents<W: FramedWrite>(
         if let Some(meta) = io_result {
             let size = meta.len();
             tracing::debug!("File size response: index={}, size={}", file_index, size);
-            if let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() {
+            if let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>() {
                 let response =
                     ironrdp_cliprdr::pdu::FileContentsResponse::new_size_response(stream_id, size);
                 if let Ok(messages) = cliprdr.submit_file_contents(response)
-                    && let Ok(frame) = active_stage.process_svc_processor_messages(messages)
+                    && let Ok(frame) =
+                        active_stage.process_svc_processor_messages(on_channel(messages))
                 {
                     let _ = writer.write_all(&frame).await;
                 }
@@ -1108,11 +1112,12 @@ async fn handle_provide_file_contents<W: FramedWrite>(
                 offset,
                 buf.len()
             );
-            if let Some(cliprdr) = active_stage.get_svc_processor_mut::<CliprdrClient>() {
+            if let Some(cliprdr) = active_stage.get_svc_processor_mut::<ClipboardChannel>() {
                 let response =
                     ironrdp_cliprdr::pdu::FileContentsResponse::new_data_response(stream_id, buf);
                 if let Ok(messages) = cliprdr.submit_file_contents(response)
-                    && let Ok(frame) = active_stage.process_svc_processor_messages(messages)
+                    && let Ok(frame) =
+                        active_stage.process_svc_processor_messages(on_channel(messages))
                 {
                     let _ = writer.write_all(&frame).await;
                 }

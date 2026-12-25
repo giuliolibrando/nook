@@ -25,6 +25,7 @@ use tokio::net::TcpStream;
 
 use super::super::audio::RustConnAudioBackend;
 use super::super::clipboard::RustConnClipboardBackend;
+use super::super::clipboard_channel::ClipboardChannel;
 #[cfg(feature = "gfx-h264")]
 use super::super::gfx_handler::{RustConnGfxHandler, try_load_openh264};
 use super::super::kerberos::{KerberosSettings, kerberos_settings_for};
@@ -782,7 +783,9 @@ async fn connect_once(
             config.clipboard_direction,
         );
         let cliprdr: CliprdrClient = ironrdp_cliprdr::Cliprdr::new(Box::new(clipboard_backend));
-        connector.static_channels.insert(cliprdr);
+        connector
+            .static_channels
+            .insert(ClipboardChannel::new(cliprdr));
         tracing::debug!(direction = ?config.clipboard_direction, "Clipboard channel enabled");
     }
 

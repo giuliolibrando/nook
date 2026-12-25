@@ -97,7 +97,8 @@ impl AudioFormatInfo {
 /// File information for clipboard file transfers (`FileGroupDescriptorW`)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardFileInfo {
-    /// File name (without path)
+    /// File name, after the folders it is in within the copied collection
+    /// (`site\\img\\a.png`)
     pub name: String,
     /// File size in bytes
     pub size: u64,

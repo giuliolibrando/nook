@@ -698,8 +698,14 @@ impl CliprdrBackend for RustConnClipboardBackend {
             .iter()
             .enumerate()
             .filter_map(|(index, file)| {
+                // With the folder it was copied in, or everything in a folder would seem
+                // to be next to it.
+                let name = match file.relative_path.as_deref() {
+                    Some(folder) if !folder.is_empty() => format!("{folder}\\{}", file.name),
+                    _ => file.name.clone(),
+                };
                 Some(ClipboardFileInfo::new(
-                    file.name.clone(),
+                    name,
                     file.file_size.unwrap_or(0),
                     file.attributes.map_or(0, |attributes| attributes.bits()),
                     file.last_write_time

@@ -52,6 +52,8 @@ pub mod audio;
 mod client;
 #[cfg(feature = "rdp-embedded")]
 pub mod clipboard;
+#[cfg(feature = "rdp-embedded")]
+mod clipboard_channel;
 mod config;
 #[cfg(feature = "rdp-embedded")]
 pub mod dir_watcher;
