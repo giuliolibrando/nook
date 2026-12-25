@@ -1938,13 +1938,14 @@ mod log_retention_tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let own = dir.join("authorized_keys");
         std::fs::write(&own, "mine\n").expect("write");
-        let mut paths = vec![own.clone()];
+        let link = dir.join("link");
         #[cfg(unix)]
-        {
-            let link = dir.join("link");
-            std::os::unix::fs::symlink(dir.join("new"), &link).expect("link");
-            paths.push(link);
-        }
+        std::os::unix::fs::symlink(dir.join("new"), &link).expect("link");
+        let paths = if cfg!(unix) {
+            vec![own.clone(), link]
+        } else {
+            vec![own.clone()]
+        };
         for path in paths {
             let config = PtyLogConfig {
                 path: path.clone(),
