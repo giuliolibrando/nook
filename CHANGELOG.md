@@ -1,0 +1,66 @@
+# Changelog
+
+What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
+
+## Unreleased
+
+### Security
+- Sync asks before a saved password goes to another host, and before a script gets another content. Files with dates in the future, which would win over every later change, are left out.
+- Restoring a backup shows the commands that none of your connections runs yet, and restores nothing until you allow them.
+- After you refuse a request of an AI assistant, it cannot ask about the same terminal for 30 seconds, and its other requests about it are refused too. Requests go away when the terminal is no longer shared.
+- Mosh no longer leaves out in silence a jump host that it cannot use: it does not connect.
+- On Windows, a task does not run if the value of one of its variables would be taken for a command.
+- The windows of Nook can call only the commands they need.
+- Releases come with checksums and with a proof of where they were built.
+
+### Fixed
+- The terminals of the SSH tools are logged like the others.
+- Tab stays inside an open dialog, and Escape asks before it discards changes.
+- Long translations are no longer cut.
+
+## [0.7.0](https://github.com/giuliolibrando/nook/releases/tag/v0.7.0) – 2026-12-25
+
+- Recording of terminal sessions, with the list of their commands, and export as asciinema, Markdown, JSON Lines or text
+- Sharing of a terminal with other people through a link, to watch or, if you allow it, to type
+- German, Spanish, French, Russian, Chinese (Simplified) and Japanese
+- Files dropped on a terminal or an RDP session
+- Repositories for apt, dnf and pacman, and packages for Fedora and Arch
+- Group Policy templates for Windows
+- Imported files show the commands they bring, and no longer use passwords that are already saved
+- The certificate of an RDP server has to be accepted the first time and when it changes
+
+## [0.6.1](https://github.com/giuliolibrando/nook/releases/tag/v0.6.1) – 2026-12-25
+
+- **Fixed**: connections could not be saved after a Kubernetes cluster was created or edited
+
+## [0.6.0](https://github.com/giuliolibrando/nook/releases/tag/v0.6.0) – 2026-12-25
+
+- Sync between computers through a shared folder
+- A browser whose pages go through an SSH server
+- SPICE, port knocking, Wake-on-LAN and logins of groups
+- Export of connections, also for other programs, and new SSH keys
+- Tabs in windows of their own
+
+## [0.5.0](https://github.com/giuliolibrando/nook/releases/tag/v0.5.0) – 2026-12-24
+
+- Italian
+- Search in the terminal, port forwarding and automatic replies
+- Sound and shared folders for RDP
+- AI assistants connect to Nook itself, on Windows too
+
+## [0.4.0](https://github.com/giuliolibrando/nook/releases/tag/v0.4.0) – 2026-12-24
+
+- Kubernetes clusters, and wizards for Proxmox VE and dynamic scripts
+- Sharing of a whole workspace with an AI assistant
+- Safer vaults, backups and host names
+- Zero Trust is gone from the interface: Custom Command does the same
+
+## [0.3.3](https://github.com/giuliolibrando/nook/releases/tag/v0.3.3) – 2026-12-24
+
+- SFTP transfers with progress and cancel, and selection of several files
+- Status of sessions that says what really happened
+- Host keys of jump hosts are checked too
+
+## Earlier versions
+
+See the [releases page](https://github.com/giuliolibrando/nook/releases).

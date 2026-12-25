@@ -1,0 +1,49 @@
+name: Something does not work
+description: A bug in Nook
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out passwords, and real host names and addresses. A security problem goes [here](https://github.com/giuliolibrando/nook/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, and what you saw instead. Screenshots help.
+      placeholder: |
+        1. Open an SFTP connection
+        2. Drop a folder on the remote side
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Nook
+      description: In Settings → About & Updates
+      placeholder: 0.7.0
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [macOS, Windows, Linux (.deb), Linux (.rpm), Linux (Arch package), Linux (AppImage)]
+    validations:
+      required: true
+  - type: input
+    id: system-version
+    attributes:
+      label: Version of the system
+      placeholder: Ubuntu 24.04, macOS 15.2, Windows 11
+  - type: input
+    id: protocol
+    attributes:
+      label: Protocol, if it is about a connection
+      placeholder: SSH through a jump host
+  - type: textarea
+    id: more
+    attributes:
+      label: Messages and logs
+      render: text

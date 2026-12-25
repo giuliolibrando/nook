@@ -104,7 +104,7 @@ The [wiki](https://github.com/giuliolibrando/nook/wiki) explains each part of No
 Download the latest build from [GitHub Releases](https://github.com/giuliolibrando/nook/releases):
 
 - **macOS (Apple Silicon):** Open the `.dmg` and drag Nook to `/Applications`.  
-  *(Unsigned build: if Gatekeeper blocks it, run `xattr -cr /Applications/Nook.app`.)*
+  *(Not signed by Apple: if Gatekeeper blocks it, run `xattr -dr com.apple.quarantine /Applications/Nook.app`.)*
 - **Linux (`x86_64`):**
   - Debian and Ubuntu: `sudo apt install ./Nook_*_amd64.deb`
   - Fedora: `sudo dnf install ./Nook-*.x86_64.rpm`
@@ -135,6 +135,10 @@ For production builds: `npm run tauri build` (bundles are written to `target/rel
 ### Translations
 
 The interface is written in English in the sources, and `src/locales/<language>.json` holds its translations. To add a language, copy `it.json`, name it after the language (`pl.json`), and translate the values: Nook finds the file by itself. `npm test` lists the texts that are missing or no longer used.
+
+### Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to propose a change, [CHANGELOG.md](CHANGELOG.md) what is new, and [SECURITY.md](SECURITY.md) how to report a vulnerability in private.
 
 ## Credits & License
 
