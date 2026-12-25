@@ -38,7 +38,8 @@ afterEach(async (context) => {
 after(async () => {
   await app?.close().catch(() => {});
   driver?.stop();
-  rmSync(home, { recursive: true, force: true });
+  // What the app started may still write there for a moment.
+  rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 test("the window opens and reads its configuration", async () => {
