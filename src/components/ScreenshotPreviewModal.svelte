@@ -154,6 +154,6 @@
   }
 
   .btn.danger {
-    color: var(--accent-red, #e5484d);
+    color: var(--status-red);
   }
 </style>

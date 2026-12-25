@@ -340,7 +340,7 @@
 
   .btn.danger,
   .error {
-    color: var(--accent-red, #e5484d);
+    color: var(--status-red);
   }
 
   .btn.danger {
@@ -348,7 +348,7 @@
   }
 
   .warning {
-    color: var(--accent-amber, #f5b942);
+    color: var(--status-amber);
     line-height: 1.45;
   }
 

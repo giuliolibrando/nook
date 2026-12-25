@@ -27,6 +27,9 @@
   let editing = $state(false);
   let draftText = $state("");
   let errorMsg = $state<string | null>(null);
+  let inputEl = $state<HTMLInputElement | null>(null);
+  /** The value before the user typed: what is left of a number that is not accepted. */
+  let valueBefore = 0;
   let holdTimeout: ReturnType<typeof setTimeout> | null = null;
   let holdInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -43,6 +46,15 @@
       }
     });
   });
+
+  // A form with a number that is not accepted must not be saved without it.
+  $effect(() => inputEl?.setCustomValidity(errorMsg ?? ""));
+
+  function restore(): void {
+    if (value === valueBefore) return;
+    value = valueBefore;
+    onchange?.(valueBefore);
+  }
 
   function update(next: number): void {
     if (disabled) return;
@@ -67,10 +79,12 @@
     const parsed = parseCandidate(raw);
     if (parsed === null) {
       errorMsg = raw.trim() === "" ? null : tr("Enter a number ({min}–{max})", { min, max });
+      restore();
       return;
     }
     if (parsed < min || parsed > max) {
       errorMsg = tr("Value must be between {min} and {max}", { min, max });
+      restore();
       return;
     }
     errorMsg = null;
@@ -164,10 +178,14 @@
       aria-label={ariaLabel}
       aria-invalid={errorMsg ? "true" : undefined}
       {disabled}
-      value={editing ? draftText : formattedValue}
+      bind:this={inputEl}
+      value={editing || errorMsg ? draftText : formattedValue}
       onfocus={(e) => {
         editing = true;
-        draftText = String(value);
+        if (!errorMsg) {
+          valueBefore = value;
+          draftText = String(value);
+        }
         (e.currentTarget as HTMLInputElement).select();
       }}
       oninput={(e) => handleInput((e.currentTarget as HTMLInputElement).value)}
@@ -218,7 +236,7 @@
   }
 
   .stepper.invalid {
-    border-color: var(--accent-red);
+    border-color: var(--status-red);
   }
 
   .stepper.disabled {
@@ -264,7 +282,7 @@
 
   .step-err {
     font-size: 11px;
-    color: var(--accent-red);
+    color: var(--status-red);
     line-height: 1.2;
   }
 </style>

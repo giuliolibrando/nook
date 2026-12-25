@@ -336,7 +336,7 @@
   .actions .danger,
   .error,
   .exit.failed {
-    color: var(--accent-red, #e5484d);
+    color: var(--status-red);
   }
 
   .command {

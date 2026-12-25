@@ -951,6 +951,14 @@ class NookStore {
     });
   }
 
+  /** Follows the light or dark mode of the computer while Nook is open. */
+  followSystemTheme(): void {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    window
+      .matchMedia("(prefers-color-scheme: light)")
+      .addEventListener("change", () => this.applyAppearanceSettings());
+  }
+
   applyAppearanceSettings(s: SettingsDto = this.settings): void {
     if (typeof document === "undefined") return;
     const root = document.documentElement;

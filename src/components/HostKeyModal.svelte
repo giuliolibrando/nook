@@ -164,7 +164,7 @@
   }
 
   .hk-modal.changed {
-    border-color: var(--accent-red);
+    border-color: var(--status-red);
   }
 
   .hk-header {
@@ -191,7 +191,7 @@
 
   .hk-icon.danger {
     background: rgba(239, 68, 68, 0.18);
-    color: var(--accent-red);
+    color: var(--status-red);
   }
 
   .hk-heading h2 {
@@ -238,7 +238,7 @@
   }
 
   .hk-val.danger-text {
-    color: var(--accent-red);
+    color: var(--status-red);
   }
 
   .hk-note {
@@ -252,8 +252,8 @@
     padding: 8px 10px;
     border-radius: 6px;
     background: rgba(239, 68, 68, 0.14);
-    border: 1px solid var(--accent-red);
-    color: var(--accent-red);
+    border: 1px solid var(--status-red);
+    color: var(--status-red);
     font-size: 12px;
   }
 

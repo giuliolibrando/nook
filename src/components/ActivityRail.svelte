@@ -229,6 +229,13 @@
     overflow-wrap: normal;
   }
 
+  /* Its long words do not fit in the bar. */
+  .rail-item span:lang(de) {
+    -webkit-hyphens: auto;
+    hyphens: auto;
+    overflow-wrap: break-word;
+  }
+
   .rail-item:hover {
     background: var(--bg-hover);
     color: var(--text-primary);

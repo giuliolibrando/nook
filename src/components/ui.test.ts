@@ -522,5 +522,17 @@ describe("Svelte 5 Component UI Tests", () => {
     await fireEvent.blur(input);
     expect(screen.getByRole("alert").textContent).toContain("1");
     expect(screen.getByRole("alert").textContent).toContain("65535");
+    // Neither the number typed so far is kept, nor does the form save without it.
+    await fireEvent.focus(input);
+    for (const typed of ["9", "999", "99999"]) await fireEvent.input(input, { target: { value: typed } });
+    await fireEvent.blur(input);
+    expect(latest).toBe(2202);
+    expect(input.value).toBe("99999");
+    expect(input.checkValidity()).toBe(false);
+    await fireEvent.focus(input);
+    await fireEvent.input(input, { target: { value: "80" } });
+    await fireEvent.blur(input);
+    expect(latest).toBe(80);
+    expect(input.checkValidity()).toBe(true);
   });
 });

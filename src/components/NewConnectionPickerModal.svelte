@@ -285,7 +285,7 @@
                   <button
                     type="button"
                     class={["proto-card", selectedCardId === card.id && "selected"]}
-                    onmouseenter={() => {
+                    onmousemove={() => {
                       const idx = flatVisible.findIndex((c) => c.id === card.id);
                       if (idx !== -1) selectedIdx = idx;
                     }}

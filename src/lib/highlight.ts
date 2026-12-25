@@ -94,6 +94,11 @@ export function applyTerminalHighlights(
 ): string {
   if (rules.length === 0 || !chunk) return chunk;
 
+  return rules.reduce(applyRule, chunk);
+}
+
+/** The codes that an earlier rule added are left alone as well. */
+function applyRule(chunk: string, rule: CompiledHighlightRule): string {
   let result = "";
   let lastIndex = 0;
   ANSI_ESCAPE_RE.lastIndex = 0;
@@ -101,24 +106,20 @@ export function applyTerminalHighlights(
   let match: RegExpExecArray | null;
   while ((match = ANSI_ESCAPE_RE.exec(chunk)) !== null) {
     if (match.index > lastIndex) {
-      result += highlightPlainSegment(chunk.slice(lastIndex, match.index), rules);
+      result += highlightPlainSegment(chunk.slice(lastIndex, match.index), rule);
     }
     result += match[0];
     lastIndex = match.index + match[0].length;
   }
 
   if (lastIndex < chunk.length) {
-    result += highlightPlainSegment(chunk.slice(lastIndex), rules);
+    result += highlightPlainSegment(chunk.slice(lastIndex), rule);
   }
 
   return result;
 }
 
-function highlightPlainSegment(segment: string, rules: CompiledHighlightRule[]): string {
-  let out = segment;
-  for (const rule of rules) {
-    rule.regex.lastIndex = 0;
-    out = out.replace(rule.regex, (m) => (m ? `${rule.prefix}${m}${rule.suffix}` : m));
-  }
-  return out;
+function highlightPlainSegment(segment: string, rule: CompiledHighlightRule): string {
+  rule.regex.lastIndex = 0;
+  return segment.replace(rule.regex, (m) => (m ? `${rule.prefix}${m}${rule.suffix}` : m));
 }

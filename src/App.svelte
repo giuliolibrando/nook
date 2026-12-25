@@ -470,6 +470,7 @@
   function refreshTabWindow(): void {
     if (!store.tabWindow) return;
     void store.loadSettings();
+    store.followSystemTheme();
     void store.loadKeybindings();
     void store.loadInventory();
   }
