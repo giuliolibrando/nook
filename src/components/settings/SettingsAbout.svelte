@@ -230,7 +230,7 @@
       <button
         type="button"
         class="link-pill"
-        onclick={() => void store.openReleaseUrl("https://github.com/giuliolibrando/nook#readme")}
+        onclick={() => void store.openReleaseUrl("https://github.com/giuliolibrando/nook/wiki")}
       >
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="2" width="10" height="12" rx="1.5" />
