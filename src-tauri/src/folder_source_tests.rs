@@ -2,12 +2,14 @@
 
 #![allow(clippy::unwrap_used, reason = "tests unwrap expected values directly")]
 
-use rustconn_core::models::{PasswordSource, SshAuthMethod};
+use rustconn_core::automation::ExpectRule;
+use rustconn_core::models::{Connection, PasswordSource, ProxmoxSource, SshAuthMethod};
 use secrecy::SecretString;
 
 use crate::e2e_crud_tests::TempConfigDir;
 use crate::folder_source::{
-    FolderDto, SourceKind, get_folder, host_key_launch, probe_folder, save_folder,
+    FolderDto, SourceKind, apply_session_settings, get_folder, host_key_launch, probe_folder,
+    save_folder,
 };
 use crate::kubernetes::find_target;
 use crate::vault::VaultState;
@@ -29,6 +31,7 @@ fn folder(kind: SourceKind, name: &str) -> FolderDto {
         jump_host_id: None,
         ssh_through_host: true,
         serial_fallback: true,
+        session: None,
         script: String::new(),
         working_directory: None,
     }
@@ -186,4 +189,75 @@ async fn a_script_folder_is_tried_saved_and_edited() {
     );
     assert_eq!(source.working_directory, None);
     assert!(group.ssh_auth_method.is_none());
+}
+
+#[test]
+fn the_guests_get_the_session_settings_of_their_folder() {
+    let variable = |name: &str, value: &str| {
+        let mut v = rustconn_core::variables::Variable::new(name, value);
+        v.is_secret = false;
+        (name.to_string(), v)
+    };
+    let mut session = Connection::new_ssh("session".to_string(), String::new(), 22);
+    session.session_recording_enabled = true;
+    session
+        .local_variables
+        .extend([variable("vm_user", "admin")]);
+    session.automation.expect_rules = vec![ExpectRule::new("more", " ")];
+    let mut source = ProxmoxSource::new("pve", 22, None);
+    source.session = Some(Box::new(session));
+
+    let mut vm = Connection::new_ssh("web".to_string(), "192.0.2.9".to_string(), 2222);
+    vm.is_dynamic = true;
+    vm.username = Some("${vm_user}".to_string());
+    vm.password_source = PasswordSource::Inherit;
+    vm.automation.expect_rules = vec![ExpectRule::new("login:", "root")];
+    vm.local_variables
+        .extend([variable("own", "1"), variable("gone", "x")]);
+    let node = Connection::new_ssh("node".to_string(), "192.0.2.1".to_string(), 22);
+    let mut all = vec![vm.clone(), node.clone()];
+    apply_session_settings(&mut all, &source, &["gone".to_string()]);
+
+    let guest = &all[0];
+    assert_eq!((guest.id, &guest.name), (vm.id, &vm.name));
+    assert_eq!((&guest.host, guest.port), (&vm.host, 2222));
+    assert_eq!(guest.username, vm.username);
+    assert_eq!(guest.password_source, PasswordSource::Inherit);
+    assert!(guest.session_recording_enabled);
+    let mut names: Vec<_> = guest.local_variables.keys().cloned().collect();
+    names.sort();
+    assert_eq!(names, ["own", "vm_user"]);
+    let rules = &guest.automation.expect_rules;
+    let patterns: Vec<_> = rules.iter().map(|r| r.pattern.as_str()).collect();
+    assert_eq!(patterns, ["login:", "more"]);
+    // A node is an ordinary connection, which the user edits.
+    assert_eq!(all[1], node);
+
+    source.session = None;
+    apply_session_settings(&mut all, &source, &["vm_user".to_string()]);
+    assert!(!all[0].local_variables.contains_key("vm_user"));
+}
+
+#[tokio::test]
+async fn the_session_settings_of_a_proxmox_folder_are_saved() {
+    let tmp = TempConfigDir::new("pve-session");
+    let id = save(&tmp, proxmox_folder("pve.lan")).await.unwrap();
+    let mut form = get_folder(&tmp.cm, &id).unwrap();
+    let session = form.session.as_mut().expect("a form for the session");
+    assert!(!session.session_recording_enabled);
+    session.session_recording_enabled = true;
+    session.pre_connect_command = Some("true".to_string());
+    save(&tmp, form).await.unwrap();
+
+    let form = get_folder(&tmp.cm, &id).unwrap();
+    let session = form.session.expect("session");
+    assert!(session.session_recording_enabled);
+    assert_eq!(session.pre_connect_command.as_deref(), Some("true"));
+    let group = &tmp.cm.load_groups().unwrap()[0];
+    let commands = crate::cloud_sync::commands_of(group);
+    assert_eq!(
+        commands.len(),
+        1,
+        "it is asked about when it comes from outside"
+    );
 }

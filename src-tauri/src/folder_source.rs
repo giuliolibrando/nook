@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use rustconn_core::config::{AppSettings, ConfigManager};
 use rustconn_core::dynamic_folder::descendant_group_ids;
 use rustconn_core::models::{
-    Connection, ConnectionGroup, Credentials, DynamicFolderConfig, PasswordSource, ProxmoxSource,
-    SshAuthMethod,
+    AutomationConfig, Connection, ConnectionGroup, Credentials, DynamicFolderConfig,
+    PasswordSource, ProxmoxSource, SshAuthMethod,
 };
 use rustconn_core::proxmox;
 use secrecy::{ExposeSecret, SecretString};
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::config_write::config_write_lock;
+use crate::conn_detail::{ConnectionDetailDto, connection_to_detail, session_settings};
 use crate::inventory::{
     InventorySnapshot, LaunchCommand, load_inventory_with_cm, resolve_ssh_target_launch,
 };
@@ -48,6 +49,9 @@ pub(crate) struct FolderDto {
     pub(crate) jump_host_id: Option<String>,
     pub(crate) ssh_through_host: bool,
     pub(crate) serial_fallback: bool,
+    /// Logging, automation, variables and the like of the sessions in the guests.
+    #[serde(default)]
+    pub(crate) session: Option<Box<ConnectionDetailDto>>,
     // Script
     pub(crate) script: String,
     pub(crate) working_directory: Option<String>,
@@ -130,6 +134,62 @@ fn apply_login(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), Str
     Ok(())
 }
 
+/// The session settings of a Proxmox VE folder that has none yet.
+fn blank_guest_session() -> Connection {
+    Connection::new_ssh("session".to_string(), String::new(), 22)
+}
+
+/// Gives every guest the session settings of its folder. How a guest is reached and logged in
+/// to stays, as do the variables of its own. `applied` are the variables that the folder gave
+/// before.
+pub(crate) fn apply_session_settings(
+    connections: &mut [Connection],
+    source: &ProxmoxSource,
+    applied: &[String],
+) {
+    for guest in connections.iter_mut().filter(|c| c.is_dynamic) {
+        guest
+            .local_variables
+            .retain(|name, _| !applied.contains(name));
+        let Some(session) = &source.session else {
+            continue;
+        };
+        let own = std::mem::replace(guest, (**session).clone());
+        // The login on a serial console comes before the replies of the user.
+        let mut automation = own.automation;
+        let shared = std::mem::take(&mut guest.automation);
+        automation.expect_rules.extend(shared.expect_rules);
+        guest.automation = AutomationConfig {
+            expect_rules: automation.expect_rules,
+            username_prompt: automation.username_prompt.or(shared.username_prompt),
+            password_prompt: automation.password_prompt.or(shared.password_prompt),
+            login_timeout_secs: automation.login_timeout_secs.or(shared.login_timeout_secs),
+            ..shared
+        };
+        let mut variables = own.local_variables;
+        variables.extend(std::mem::take(&mut guest.local_variables));
+        guest.local_variables = variables;
+
+        guest.id = own.id;
+        guest.name = own.name;
+        guest.description = own.description;
+        guest.protocol = own.protocol;
+        guest.host = own.host;
+        guest.port = own.port;
+        guest.username = own.username;
+        guest.domain = own.domain;
+        guest.group_id = own.group_id;
+        guest.tags = own.tags;
+        guest.protocol_config = own.protocol_config;
+        guest.password_source = own.password_source;
+        guest.offer_as_jump_host = own.offer_as_jump_host;
+        guest.icon = own.icon;
+        guest.is_dynamic = true;
+        guest.created_at = own.created_at;
+        guest.updated_at = own.updated_at;
+    }
+}
+
 /// Changes `group` to what the wizard says.
 fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), String> {
     let name = input.name.trim();
@@ -141,12 +201,24 @@ fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), St
     let (mut script, mut working_directory, mut source) = (String::new(), None, None);
     match input.kind {
         SourceKind::Proxmox => {
+            let old = group
+                .dynamic_folder
+                .as_ref()
+                .and_then(|f| f.proxmox.as_ref()?.session.clone());
+            let session = match &input.session {
+                Some(input) => {
+                    let old = old.map_or_else(blank_guest_session, |s| *s);
+                    Some(Box::new(session_settings(old, input)?))
+                }
+                None => old,
+            };
             let proxmox = ProxmoxSource {
                 host: input.host.trim().to_string(),
                 port: input.port.max(1),
                 username: non_empty(input.username.as_deref()).or_else(|| Some("root".to_string())),
                 ssh_through_host: input.ssh_through_host,
                 serial_fallback: input.serial_fallback,
+                session,
             };
             proxmox.validate().map_err(|e| e.to_string())?;
             apply_login(group, input)?;
@@ -214,6 +286,10 @@ pub(crate) fn get_folder(cm: &ConfigManager, group_id: &str) -> Result<FolderDto
         jump_host_id: group.ssh_jump_host_id.map(|id| id.to_string()),
         ssh_through_host: source.is_none_or(|s| s.ssh_through_host),
         serial_fallback: source.is_none_or(|s| s.serial_fallback),
+        session: source.map(|s| {
+            let blank = blank_guest_session();
+            Box::new(connection_to_detail(s.session.as_deref().unwrap_or(&blank)))
+        }),
         script: folder.script.clone(),
         working_directory: folder
             .working_directory

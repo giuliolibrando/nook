@@ -1935,6 +1935,7 @@
     "Theme, sidebar layout, startup behavior, workspaces, and AI assistants": "テーマ、サイドバーのレイアウト、起動時の動作、ワークスペース、AI アシスタント",
     "Theme, terminal behavior, shortcuts, highlight rules, and monitoring": "テーマ、ターミナルの動作、ショートカット、ハイライトルール、監視",
     "These are already {where}. Files are replaced; folders keep what else they hold.": "これらは{where}にすでにあります。ファイルは置き換えられ、フォルダー内のほかのものは残ります。",
+    "These settings are for every VM and container of the folder, and reach them at its next refresh.": "これらの設定はフォルダー内のすべての VM とコンテナーに適用され、次回の更新時に反映されます。",
     "these {count} items": "これら {count} 個の項目",
     "They see this terminal live in their browser, and can type into it only if you let them. The link works until you stop or the session ends.": "相手はブラウザーでこのターミナルをリアルタイムに見られます。入力できるのは許可した場合だけです。リンクは停止するかセッションが終わるまで有効です。",
     "This action cannot be undone.": "この操作は取り消せません。",

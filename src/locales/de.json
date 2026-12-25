@@ -1961,6 +1961,7 @@
     "Theme, sidebar layout, startup behavior, workspaces, and AI assistants": "Farbschema, Seitenleiste, Startverhalten, Arbeitsbereiche und KI-Assistenten",
     "Theme, terminal behavior, shortcuts, highlight rules, and monitoring": "Farbschema, Terminalverhalten, Tastenkürzel, Hervorhebungsregeln und Überwachung",
     "These are already {where}. Files are replaced; folders keep what else they hold.": "Diese sind bereits {where}. Dateien werden ersetzt; Ordner behalten, was sie sonst enthalten.",
+    "These settings are for every VM and container of the folder, and reach them at its next refresh.": "Diese Einstellungen gelten für alle VMs und Container des Ordners und erreichen sie bei der nächsten Aktualisierung.",
     "these {count} items": "diese {count} Elemente",
     "They see this terminal live in their browser, and can type into it only if you let them. The link works until you stop or the session ends.": "Sie sehen dieses Terminal live in ihrem Browser und können nur darin tippen, wenn Sie es erlauben. Der Link gilt, bis Sie beenden oder die Sitzung endet.",
     "This action cannot be undone.": "Dies kann nicht rückgängig gemacht werden.",

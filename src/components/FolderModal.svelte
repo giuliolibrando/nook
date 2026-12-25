@@ -2,7 +2,12 @@
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { FolderDto } from "../lib/types";
+  import ConnAdvancedSection from "./connection/ConnAdvancedSection.svelte";
+  import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
+  import ConnLoggingSection from "./connection/ConnLoggingSection.svelte";
+  import ConnVariablesSection from "./connection/ConnVariablesSection.svelte";
   import IconField from "./connection/IconField.svelte";
+  import { emptyRows, withPendingRows } from "./connection/pendingRows";
   import ProxmoxSection from "./connection/ProxmoxSection.svelte";
   import ScriptSection from "./connection/ScriptSection.svelte";
   import WizardShell, { type TestResult } from "./connection/WizardShell.svelte";
@@ -29,6 +34,7 @@
   let hadPassword = $state(false);
   let section = $state("basic");
   let iconPickerOpen = $state(false);
+  let pending = $state(emptyRows());
   let testing = $state(false);
   let testResult = $state<TestResult | null>(null);
   let busy = $state(false);
@@ -42,6 +48,7 @@
     hadPassword = Boolean(form?.id) && form?.auth === "password";
     section = "basic";
     iconPickerOpen = false;
+    pending = emptyRows();
     testing = false;
     testResult = null;
     busy = false;
@@ -50,6 +57,19 @@
   });
 
   const texts = $derived(TEXTS[folder?.kind ?? "proxmox"]);
+  const sections = $derived([
+    { id: "basic", label: tr("Basic") },
+    texts.second,
+    // They are for the sessions in the VMs and containers. A script says them by itself.
+    ...(folder?.session
+      ? [
+          { id: "variables", label: tr("Variables & Data") },
+          { id: "logging", label: tr("Logging") },
+          { id: "automation", label: tr("Automation") },
+          { id: "advanced", label: tr("Advanced") },
+        ]
+      : []),
+  ]);
   const sourceMissing = $derived(
     folder?.kind === "script" ? !folder.script.trim() : !folder?.host.trim(),
   );
@@ -90,6 +110,14 @@
   async function submit(e: Event): Promise<void> {
     e.preventDefault();
     if (!folder?.name.trim() || sourceMissing || busy) return;
+    if (folder.session) {
+      const added = withPendingRows(folder.session, pending);
+      if (typeof added === "string") {
+        store.showToast(tr("{missing}, or clear it, before saving", { missing: added }), "error");
+        return;
+      }
+      [folder.session, pending] = added;
+    }
     busy = true;
     const input = { ...$state.snapshot(folder), name: folder.name.trim() };
     const form = folder;
@@ -120,7 +148,7 @@
   <WizardShell
     title={folder.id ? tr("Edit {label}", { label: texts.label }) : tr("New {label}", { label: texts.label })}
     subtitle={texts.subtitle}
-    sections={[{ id: "basic", label: tr("Basic") }, texts.second]}
+    {sections}
     bind:active={section}
     testLabel={folder.kind === "script" ? tr("Test Script") : tr("Test Connection")}
     {testing}
@@ -188,6 +216,21 @@
           />
         </div>
       </div>
+    {:else if folder.session && section !== "protocol"}
+      <div class="cm-sec-head">
+        <p>
+          {tr("These settings are for every VM and container of the folder, and reach them at its next refresh.")}
+        </p>
+      </div>
+      {#if section === "variables"}
+        <ConnVariablesSection bind:draft={folder.session} bind:pending />
+      {:else if section === "logging"}
+        <ConnLoggingSection bind:draft={folder.session} />
+      {:else if section === "automation"}
+        <ConnAutomationSection bind:draft={folder.session} />
+      {:else}
+        <ConnAdvancedSection bind:draft={folder.session} bind:pending={pending.rule} />
+      {/if}
     {:else if folder.kind === "proxmox"}
       <ProxmoxSection part="options" bind:folder bind:password keepsPassword={hadPassword} />
     {:else}

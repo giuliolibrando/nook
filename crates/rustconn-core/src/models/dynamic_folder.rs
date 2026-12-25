@@ -56,6 +56,14 @@ pub struct DynamicFolderConfig {
     /// as the user edited them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub standalone_connections: Vec<uuid::Uuid>,
+
+    /// The variables the last refresh gave to the connections from the folder's session
+    /// settings.
+    ///
+    /// They tell a variable since removed from those settings apart from one the user gave to
+    /// a connection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied_variables: Vec<String>,
 }
 
 /// The Proxmox VE host a dynamic folder lists the guests of.
@@ -85,6 +93,11 @@ pub struct ProxmoxSource {
     /// (`qm terminal`). When off, its connection only says how to reach it.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub serial_fallback: bool,
+
+    /// Logging, automation, variables and the like for the sessions of the guests. Only these
+    /// settings of the connection matter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<Box<crate::models::Connection>>,
 }
 
 /// The Kubernetes cluster a dynamic folder lists the pods of, through `kubectl`.
@@ -216,6 +229,7 @@ impl ProxmoxSource {
             username,
             ssh_through_host: true,
             serial_fallback: true,
+            session: None,
         }
     }
 
@@ -240,7 +254,15 @@ impl DynamicFolderConfig {
             proxmox: None,
             kubernetes: None,
             standalone_connections: Vec::new(),
+            applied_variables: Vec::new(),
         }
+    }
+
+    /// The settings for the sessions of the folder's connections, when it has some.
+    pub fn session_mut(&mut self) -> Option<&mut crate::models::Connection> {
+        let guests = self.proxmox.as_mut().and_then(|s| s.session.as_deref_mut());
+        let pods = self.kubernetes.as_mut();
+        guests.or_else(|| pods.and_then(|s| s.session.as_deref_mut()))
     }
 
     /// Default script timeout: 30 seconds

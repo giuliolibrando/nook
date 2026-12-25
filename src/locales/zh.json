@@ -1935,6 +1935,7 @@
     "Theme, sidebar layout, startup behavior, workspaces, and AI assistants": "主题、侧边栏布局、启动行为、工作区和 AI 助手",
     "Theme, terminal behavior, shortcuts, highlight rules, and monitoring": "主题、终端行为、快捷键、高亮规则和监控",
     "These are already {where}. Files are replaced; folders keep what else they hold.": "这些内容{where}已存在。文件会被替换；文件夹会保留其中的其他内容。",
+    "These settings are for every VM and container of the folder, and reach them at its next refresh.": "这些设置适用于该文件夹中的所有虚拟机和容器，并在下次刷新时生效。",
     "these {count} items": "这 {count} 个项目",
     "They see this terminal live in their browser, and can type into it only if you let them. The link works until you stop or the session ends.": "他们可在浏览器中实时查看此终端，只有在您允许时才能输入。链接在您停止共享或会话结束之前有效。",
     "This action cannot be undone.": "此操作无法撤消。",

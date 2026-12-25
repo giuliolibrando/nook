@@ -522,7 +522,7 @@ fn apply_cluster(group: &mut ConnectionGroup, input: &ClusterDto) -> Result<(), 
         environment: non_empty(input.environment.as_deref()),
         retry_interval_secs: input.retry_interval_secs.map(|s| s.max(5)),
         session: Some(Box::new(session_settings(
-            old.session.map(|s| *s),
+            old.session.map_or_else(blank_session, |s| *s),
             &input.session,
         )?)),
     });

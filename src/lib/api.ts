@@ -943,6 +943,7 @@ export function createEmptyFolder(
     jump_host_id: null,
     ssh_through_host: true,
     serial_fallback: true,
+    session: kind === "proxmox" ? createEmptyConnectionDetail("ssh") : null,
     script: "",
     working_directory: null,
   };

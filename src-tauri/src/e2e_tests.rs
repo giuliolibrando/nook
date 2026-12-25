@@ -347,6 +347,7 @@ async fn dynamic_script_folder_executes_and_plans_hosts() {
         proxmox: None,
         kubernetes: None,
         standalone_connections: Vec::new(),
+        applied_variables: Vec::new(),
     };
 
     let result = dynamic_folder::execute(&cfg, &proxmox::SshLogin::default())
@@ -644,6 +645,7 @@ async fn live_docker_proxmox_ve_dynamic_discovery() {
         username: Some("root".to_string()),
         ssh_through_host: true,
         serial_fallback: true,
+        session: None,
     };
     let cfg = DynamicFolderConfig {
         script: String::new(),
@@ -655,6 +657,7 @@ async fn live_docker_proxmox_ve_dynamic_discovery() {
         proxmox: Some(source),
         kubernetes: None,
         standalone_connections: Vec::new(),
+        applied_variables: Vec::new(),
     };
     let login = proxmox::SshLogin {
         identity_file: Some("/tmp/nook_e2e_pve_key".to_string()),

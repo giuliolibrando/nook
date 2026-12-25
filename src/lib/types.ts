@@ -139,6 +139,8 @@ export interface FolderDto {
   ssh_through_host: boolean;
   /** Whether a VM without SSH opens its serial console. */
   serial_fallback: boolean;
+  /** Logging, automation and the like for the sessions in the guests; a script has none. */
+  session: ConnectionDetailDto | null;
   script: string;
   working_directory: string | null;
 }

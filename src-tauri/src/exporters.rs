@@ -107,9 +107,14 @@ fn nearest_password_source(
 }
 
 /// Empties the values the user has marked as secret, and says of which connections.
-fn without_secrets(connections: &mut [Connection]) -> Vec<String> {
+fn without_secrets(connections: &mut [Connection], groups: &mut [ConnectionGroup]) -> Vec<String> {
     let mut issues = Vec::new();
-    for connection in connections {
+    let own = connections.iter_mut().map(|c| (c.name.clone(), c));
+    let in_folders = groups.iter_mut().filter_map(|g| {
+        let session = g.dynamic_folder.as_mut()?.session_mut()?;
+        Some((g.name.clone(), session))
+    });
+    for (name, connection) in own.chain(in_folders) {
         let variables = connection.local_variables.values_mut();
         let variables = variables.filter(|v| v.is_secret).map(|v| &mut v.value);
         let properties = connection.custom_properties.iter_mut();
@@ -123,8 +128,7 @@ fn without_secrets(connections: &mut [Connection]) -> Vec<String> {
         }
         if emptied {
             issues.push(format!(
-                "The secret values of \"{}\" are not in the file",
-                connection.name
+                "The secret values of \"{name}\" are not in the file"
             ));
         }
     }
@@ -215,7 +219,7 @@ pub(crate) async fn export_to(
     path: PathBuf,
 ) -> Result<ExportedDto, String> {
     let (all_connections, all_groups, _) = load_config(cm)?;
-    let (mut connections, groups) = choose(request, all_connections, all_groups.clone());
+    let (mut connections, mut groups) = choose(request, all_connections, all_groups.clone());
     if connections.is_empty() && (request.format != ExportFormat::Native || groups.is_empty()) {
         return Err("There is nothing to export here".to_string());
     }
@@ -226,7 +230,10 @@ pub(crate) async fn export_to(
         let passphrase = passphrase.filter(|p| is_given(Some(p)));
         let (credentials, issues) = match passphrase {
             Some(_) => passwords(vault, cm, &connections, &groups).await?,
-            None => (HashMap::new(), without_secrets(&mut connections)),
+            None => (
+                HashMap::new(),
+                without_secrets(&mut connections, &mut groups),
+            ),
         };
         let file = NativeExport::with_data(
             connections,

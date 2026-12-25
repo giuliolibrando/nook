@@ -569,6 +569,17 @@ fn apply_dynamic_refresh_plan(
     if let Some(source) = &cfg.kubernetes {
         crate::kubernetes::apply_session_settings(&mut plan.connections, source);
     }
+    let mut applied_variables = Vec::new();
+    if let Some(source) = &cfg.proxmox {
+        crate::folder_source::apply_session_settings(
+            &mut plan.connections,
+            source,
+            &cfg.applied_variables,
+        );
+        let session = source.session.iter();
+        applied_variables.extend(session.flat_map(|s| s.local_variables.keys().cloned()));
+        applied_variables.sort();
+    }
     // Shown even without a connection in them.
     let kept_folders: HashSet<Uuid> = result
         .folders
@@ -626,6 +637,7 @@ fn apply_dynamic_refresh_plan(
         df.last_refreshed_at = Some(Utc::now());
         df.last_error = None;
         df.standalone_connections = standalone.ids;
+        df.applied_variables = applied_variables;
     }
 
     (discovered_count, removed_count)

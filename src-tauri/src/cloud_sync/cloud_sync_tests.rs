@@ -736,6 +736,43 @@ async fn secret_values_in_the_configuration_stay_here() {
 }
 
 #[tokio::test]
+async fn secret_values_in_the_session_settings_of_a_folder_stay_here() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let mut session = ssh("session");
+    let variable = rustconn_core::variables::Variable::new_secret("PIN", PASSWORD);
+    session.local_variables.insert("PIN".into(), variable);
+    let mut group = ConnectionGroup::new("Homelab".to_string());
+    let mut source = rustconn_core::models::ProxmoxSource::new("pve", 22, None);
+    source.session = Some(Box::new(session));
+    let mut dynamic = rustconn_core::models::DynamicFolderConfig::new(String::new());
+    dynamic.proxmox = Some(source);
+    dynamic.applied_variables = vec!["PIN".to_string()];
+    group.dynamic_folder = Some(dynamic);
+    a.cm.save_groups(&[group]).expect("save");
+    a.run().await;
+    b.run().await;
+    assert!(!folder.text().contains(PASSWORD));
+
+    // An edit there does not empty the value here.
+    let mut groups = b.cm.load_groups().expect("groups");
+    let dynamic = groups[0].dynamic_folder.as_mut().expect("folder");
+    let session = dynamic.session_mut().expect("session");
+    assert_eq!(session.local_variables["PIN"].value, "");
+    session.session_recording_enabled = true;
+    groups[0].touch();
+    b.cm.save_groups(&groups).expect("save");
+    b.run().await;
+    a.run().await;
+    let mut groups = a.cm.load_groups().expect("groups");
+    let dynamic = groups[0].dynamic_folder.as_mut().expect("folder");
+    assert_eq!(dynamic.applied_variables, ["PIN"]);
+    let session = dynamic.session_mut().expect("session");
+    assert!(session.session_recording_enabled);
+    assert_eq!(session.local_variables["PIN"].value, PASSWORD);
+}
+
+#[tokio::test]
 async fn a_vault_that_syncs_itself_can_be_added_on_the_other_computer() {
     let folder = Folder::new();
     let (a, b) = pair(&folder, &["one"]).await;

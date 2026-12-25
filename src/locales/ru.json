@@ -2013,6 +2013,7 @@
     "Theme, sidebar layout, startup behavior, workspaces, and AI assistants": "Тема, боковая панель, запуск, рабочие пространства и ИИ-ассистенты",
     "Theme, terminal behavior, shortcuts, highlight rules, and monitoring": "Тема, поведение терминала, сочетания клавиш, правила подсветки и мониторинг",
     "These are already {where}. Files are replaced; folders keep what else they hold.": "Они уже есть {where}. Файлы заменяются; остальное содержимое папок сохраняется.",
+    "These settings are for every VM and container of the folder, and reach them at its next refresh.": "Эти настройки действуют для всех ВМ и контейнеров папки и применяются к ним при следующем обновлении.",
     "these {count} items": "эти элементы ({count})",
     "They see this terminal live in their browser, and can type into it only if you let them. The link works until you stop or the session ends.": "Они видят этот терминал в реальном времени в браузере и могут печатать, только если вы разрешите. Ссылка действует, пока вы её не остановите или не закончится сеанс.",
     "This action cannot be undone.": "Это действие нельзя отменить.",

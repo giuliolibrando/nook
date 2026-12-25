@@ -109,6 +109,43 @@ describe("Proxmox VE wizard", () => {
     ]);
   });
 
+  it("keeps the settings for the sessions in its guests", async () => {
+    vi.spyOn(api, "getFolder").mockResolvedValue({
+      ...api.createEmptyFolder("proxmox"),
+      id: "f",
+      name: "Homelab",
+      host: "pve.lan",
+    });
+    const save = vi
+      .spyOn(api, "saveFolder")
+      .mockResolvedValue({ group_id: "f", inventory: inventory() });
+    render(FolderModal);
+    await store.openEditFolderForm("f");
+    await fireEvent.click(await screen.findByText("Variables & Data"));
+    expect(screen.getByText(/every VM and container of the folder/)).toBeTruthy();
+    await fireEvent.click(button("+ Add Variable"));
+    await fireEvent.input(screen.getByPlaceholderText("Value"), { target: { value: "admin" } });
+    await fireEvent.click(button("Save"));
+    expect(save).not.toHaveBeenCalled();
+
+    // A row that was typed and not added is saved too.
+    await fireEvent.input(screen.getByPlaceholderText("variable_name"), {
+      target: { value: "vm_user" },
+    });
+    await fireEvent.click(button("Logging"));
+    await fireEvent.click(screen.getByLabelText("Record Every Session"));
+    await fireEvent.click(button("Automation"));
+    expect(screen.getByText("Connection Hooks")).toBeTruthy();
+    await fireEvent.click(button("Advanced"));
+    expect(screen.getByText("Highlight Rules")).toBeTruthy();
+    await fireEvent.click(button("Save"));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][0].session).toMatchObject({
+      local_variables: [{ name: "vm_user", value: "admin", is_secret: false }],
+      session_recording_enabled: true,
+    });
+  });
+
   it("edits a folder, and stays open when saving fails", async () => {
     vi.spyOn(api, "getFolder").mockResolvedValue({
       ...api.createEmptyFolder("proxmox"),
@@ -149,6 +186,7 @@ describe("Dynamic script wizard", () => {
     expect(await screen.findByText("New Dynamic Script")).toBeTruthy();
     expect(screen.queryByText(/Proxmox/)).toBeNull();
     expect(screen.queryByLabelText("Host")).toBeNull();
+    expect(screen.queryByText("Logging")).toBeNull();
     expect(button("Test Script").disabled).toBe(true);
     await type("Name", "Fleet");
     await type("Command", "./hosts.py");

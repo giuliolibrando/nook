@@ -13,10 +13,13 @@
   } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import type { ClusterDto, ClusterProbeDto, ConnectionDetailDto, GroupLoginDto } from "../lib/types";
-  import ConnAdvancedSection, { EMPTY_RULE, withRule } from "./connection/ConnAdvancedSection.svelte";
+  import ConnAdvancedSection from "./connection/ConnAdvancedSection.svelte";
   import ConnAutomationSection from "./connection/ConnAutomationSection.svelte";
+  import ConnLoggingSection from "./connection/ConnLoggingSection.svelte";
+  import ConnVariablesSection from "./connection/ConnVariablesSection.svelte";
   import ClusterSection from "./connection/ClusterSection.svelte";
   import IconField from "./connection/IconField.svelte";
+  import { emptyRows, withPendingRows } from "./connection/pendingRows";
   import PortForwards from "./connection/PortForwards.svelte";
   import SerialLine from "./connection/SerialLine.svelte";
   import SharedFolders from "./connection/SharedFolders.svelte";
@@ -101,17 +104,6 @@
   let testing = $state(false);
   let testResult = $state<TestResult | null>(null);
 
-  // Inline Variable / Property editors
-  let addingVar = $state(false);
-  let newVarName = $state("");
-  let newVarVal = $state("");
-  let newVarSecret = $state(false);
-
-  let addingProp = $state(false);
-  let newPropName = $state("");
-  let newPropVal = $state("");
-  let newPropType = $state<"text" | "url" | "protected">("text");
-
   // A Kubernetes cluster: a wizard of two steps in the Basic section. The other sections are the
   // settings of the sessions in its pods.
   let cluster = $state<ClusterDto | null>(null);
@@ -130,7 +122,8 @@
           : tr("New Connection"),
   );
 
-  let pendingRule = $state({ ...EMPTY_RULE });
+  /** What is typed in the rows of a section and not added yet. */
+  let pending = $state(emptyRows());
 
   const currentProtoInfo = $derived(
     PROTOCOLS.find((p) => p.id === draft.protocol.toLowerCase()) ?? PROTOCOLS[0],
@@ -508,15 +501,7 @@
     unlockError = null;
     testResult = null;
     showIconPicker = false;
-    addingVar = false;
-    newVarName = "";
-    newVarVal = "";
-    newVarSecret = false;
-    addingProp = false;
-    newPropName = "";
-    newPropVal = "";
-    newPropType = "text";
-    pendingRule = { ...EMPTY_RULE };
+    pending = emptyRows();
     cluster = null;
     step = 1;
     clusterPassword = "";
@@ -719,67 +704,11 @@
     draft.ssh_proxy_command = tmp;
   }
 
-  function addLocalVar(): void {
-    if (!newVarName.trim()) return;
-    draft = {
-      ...draft,
-      local_variables: [
-        ...draft.local_variables,
-        {
-          name: newVarName.trim(),
-          value: newVarVal,
-          is_secret: newVarSecret,
-          description: null,
-        },
-      ],
-    };
-    newVarName = "";
-    newVarVal = "";
-    newVarSecret = false;
-    addingVar = false;
-  }
-
-  function addCustomProp(): void {
-    if (!newPropName.trim()) return;
-    draft = {
-      ...draft,
-      custom_properties: [
-        ...draft.custom_properties,
-        {
-          name: newPropName.trim(),
-          value: newPropVal,
-          property_type: newPropType,
-        },
-      ],
-    };
-    newPropName = "";
-    newPropVal = "";
-    newPropType = "text";
-    addingProp = false;
-  }
-
-  function onEnterIn(add: () => void): (e: KeyboardEvent) => void {
-    return (e) => {
-      if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
-      e.preventDefault();
-      add();
-    };
-  }
-
   /** Adds the rows that were typed but not added; returns what one of them still needs. */
   function addPendingRows(): string | null {
-    if (addingVar && !newVarName.trim() && newVarVal) return tr("Give the new variable a name");
-    if (addingProp && !newPropName.trim() && newPropVal) return tr("Give the new property a name");
-    const hasName = Boolean(pendingRule.name.trim());
-    if (hasName !== Boolean(pendingRule.pattern.trim())) {
-      return hasName ? tr("Give the new highlight rule a pattern") : tr("Give the new highlight rule a name");
-    }
-    if (addingVar) addLocalVar();
-    if (addingProp) addCustomProp();
-    if (hasName) {
-      draft = withRule(draft, pendingRule);
-      pendingRule = { ...EMPTY_RULE };
-    }
+    const added = withPendingRows(draft, pending);
+    if (typeof added === "string") return added;
+    [draft, pending] = added;
     return null;
   }
 
@@ -1737,215 +1666,13 @@
           </div>
         {/if}
       {:else if activeSection === "variables"}
-        <div class="cm-sec-head">
-          <h4>{tr("Variables & Data")}</h4>
-          <p>{tr("Local variables and custom metadata for this connection")}</p>
-        </div>
-
-        <div class="cm-card">
-          <div class="cm-card-title">{tr("Local Variables")}</div>
-          <p class="cm-card-sub">{tr("Use ${value} syntax in connection fields", { value: "{variable_name}" })}</p>
-
-          {#if draft.local_variables.length === 0}
-            <div class="cm-empty-well">{tr("No variables defined")}</div>
-          {:else}
-            {#each draft.local_variables as v, idx (v.name + idx)}
-              <div class="cm-row">
-                <div class="cm-meta">
-                  <strong class="mono">${"{" + v.name + "}"}</strong>
-                  <span>{v.is_secret ? `•••••••• (${tr("secret")})` : v.value}</span>
-                </div>
-                <button
-                  type="button"
-                  class="cm-icon-x"
-                  onclick={() =>
-                    (draft = {
-                      ...draft,
-                      local_variables: draft.local_variables.filter((_, i) => i !== idx),
-                    })}
-                >
-                  ×
-                </button>
-              </div>
-            {/each}
-          {/if}
-
-          {#if addingVar}
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="inline-editor" onkeydown={onEnterIn(addLocalVar)}>
-              <input type="text" class="cm-input" placeholder="variable_name" bind:value={newVarName} />
-              <input
-                type={newVarSecret ? "password" : "text"}
-                class="cm-input flex-1"
-                placeholder={tr("Value")}
-                bind:value={newVarVal}
-              />
-              <label class="secret-lbl">
-                <input type="checkbox" bind:checked={newVarSecret} />
-                {tr("Secret")}
-              </label>
-              <button type="button" class="cm-btn-blue" onclick={addLocalVar}>{tr("Add")}</button>
-            </div>
-          {/if}
-
-          <div class="card-foot-bar">
-            <button type="button" class="cm-btn-sec" onclick={() => (addingVar = !addingVar)}>
-              {tr("+ Add Variable")}
-            </button>
-          </div>
-        </div>
-
-        <div class="cm-card">
-          <div class="cm-card-title">{tr("Custom Properties")}</div>
-          <p class="cm-card-sub">{tr("Text, URL (clickable), or Protected (masked) metadata")}</p>
-
-          {#if draft.custom_properties.length === 0}
-            <div class="cm-empty-well">{tr("No custom properties defined")}</div>
-          {:else}
-            {#each draft.custom_properties as p, idx (p.name + idx)}
-              <div class="cm-row">
-                <div class="cm-meta">
-                  <strong>{p.name} <span class="prop-badge">{p.property_type}</span></strong>
-                  <span>{p.property_type === "protected" ? "••••••••" : p.value}</span>
-                </div>
-                <button
-                  type="button"
-                  class="cm-icon-x"
-                  onclick={() =>
-                    (draft = {
-                      ...draft,
-                      custom_properties: draft.custom_properties.filter((_, i) => i !== idx),
-                    })}
-                >
-                  ×
-                </button>
-              </div>
-            {/each}
-          {/if}
-
-          {#if addingProp}
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="inline-editor" onkeydown={onEnterIn(addCustomProp)}>
-              <input type="text" class="cm-input" placeholder={tr("Property name")} bind:value={newPropName} />
-              <select class="cm-select sm-sel" bind:value={newPropType}>
-                <option value="text">{tr("Text")}</option>
-                <option value="url">URL</option>
-                <option value="protected">{tr("Protected")}</option>
-              </select>
-              <input
-                type={newPropType === "protected" ? "password" : "text"}
-                class="cm-input flex-1"
-                placeholder={tr("Value")}
-                bind:value={newPropVal}
-              />
-              <button type="button" class="cm-btn-blue" onclick={addCustomProp}>{tr("Add")}</button>
-            </div>
-          {/if}
-
-          <div class="card-foot-bar">
-            <button type="button" class="cm-btn-sec" onclick={() => (addingProp = !addingProp)}>
-              {tr("+ Add Property")}
-            </button>
-          </div>
-        </div>
+        <ConnVariablesSection bind:draft bind:pending />
       {:else if activeSection === "logging"}
-        <div class="cm-sec-head">
-          <h4>{tr("Session Logging")}</h4>
-          <p>{tr("Record terminal output and activity events to files")}</p>
-        </div>
-
-        <div class="cm-card">
-          <div class="cm-card-title">{tr("General")}</div>
-          <div class="cm-row">
-            <div class="cm-meta">
-              <strong>{tr("Enable Logging")}</strong>
-              <span>{tr("Record session output to log files")}</span>
-              <ManagedNote when={store.isManaged("logging_enabled")} />
-            </div>
-            <ToggleSwitch bind:checked={draft.log_enabled} disabled={store.isManaged("logging_enabled")} ariaLabel={tr("Enable Logging")} />
-          </div>
-          <div class="cm-row">
-            <div class="cm-meta">
-              <strong>{tr("Record Every Session")}</strong>
-              <span>{tr("Keeps the whole session, to replay it or export its commands and their output. What you type without seeing it, such as passwords, is left out.")}</span>
-              <ManagedNote when={!store.settings.policy.recording} />
-            </div>
-            <ToggleSwitch bind:checked={draft.session_recording_enabled} disabled={!store.settings.policy.recording} ariaLabel={tr("Record Every Session")} />
-          </div>
-        </div>
-
-        <div class="cm-card">
-          <div class="cm-card-title">{tr("Log Settings")}</div>
-
-          <div class="cm-row">
-            <div class="cm-meta">
-              <strong>{tr("Log Path")}</strong>
-              <span>{tr("A relative path is kept in the log directory from Settings")}</span>
-            </div>
-            <input type="text" class="cm-input lg" bind:value={draft.log_path_template} />
-          </div>
-
-          <div class="cm-row">
-            <div class="cm-meta">
-              <strong>{tr("Timestamp Format")}</strong>
-              <span>{tr("Format for timestamps in log entries")}</span>
-            </div>
-            <select class="cm-select" bind:value={draft.log_timestamp_format}>
-              <option value="%Y-%m-%d %H:%M:%S">%Y-%m-%d %H:%M:%S</option>
-              <option value="%Y-%m-%dT%H:%M:%SZ">{tr("ISO 8601 (%Y-%m-%dT%H:%M:%SZ)")}</option>
-              <option value="%H:%M:%S">%H:%M:%S</option>
-            </select>
-          </div>
-
-          <div class="cm-row">
-            <div class="cm-meta">
-              <strong>{tr("Max Size (MB)")}</strong>
-              <span>{tr("A longer session continues in another file (0 = no limit)")}</span>
-            </div>
-            <NumberStepper bind:value={draft.log_max_size_mb} min={0} max={1000} />
-          </div>
-
-          <div class="cm-row">
-            <div class="cm-meta">
-              <strong>{tr("Retention (days)")}</strong>
-              <span>{tr("Days to keep old log files (0 = keep forever)")}</span>
-            </div>
-            <NumberStepper bind:value={draft.log_retention_days} min={0} max={3650} />
-          </div>
-
-          <div class="cm-row">
-            <div class="cm-meta">
-              <strong>{tr("Max Files")}</strong>
-              <span>{tr("Newest log files to keep per connection (0 = keep all)")}</span>
-            </div>
-            <NumberStepper bind:value={draft.log_max_files} min={0} max={500} />
-          </div>
-        </div>
-
-        <div class="cm-card">
-          <div class="cm-card-title">{tr("Content Options")}</div>
-          <p class="cm-card-sub">{tr("What to include in log files")}</p>
-
-          <div class="cm-row">
-            <div class="cm-meta">
-              <strong>{tr("Log Output")}</strong>
-              <span>{tr("When off, this connection writes no log")}</span>
-            </div>
-            <ToggleSwitch bind:checked={draft.log_output} ariaLabel={tr("Log Output")} />
-          </div>
-
-          <div class="cm-row">
-            <div class="cm-meta">
-              <strong>{tr("Add Timestamps")}</strong>
-              <span>{tr("Prepend timestamp to each log line")}</span>
-            </div>
-            <ToggleSwitch bind:checked={draft.log_timestamps} ariaLabel={tr("Add Timestamps")} />
-          </div>
-        </div>
+        <ConnLoggingSection bind:draft />
       {:else if activeSection === "automation"}
         <ConnAutomationSection bind:draft />
       {:else}
-        <ConnAdvancedSection bind:draft bind:pending={pendingRule} />
+        <ConnAdvancedSection bind:draft bind:pending={pending.rule} />
       {/if}
 
     {#snippet actions()}
@@ -2163,51 +1890,9 @@
     font-size: 16px;
   }
 
-  .card-foot-bar {
-    display: flex;
-    justify-content: flex-end;
-    padding: 4px 16px 12px;
-  }
-
-  .inline-editor {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 16px;
-    border-top: 1px solid var(--border-subtle);
-    background: var(--bg-app);
-  }
-
   .flex-1 {
     flex: 1;
     width: auto !important;
-  }
-
-  .sm-sel {
-    min-width: 105px !important;
-  }
-
-  .secret-lbl {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 12px;
-    color: var(--text-secondary);
-    white-space: nowrap;
-  }
-
-  .mono {
-    font-family: var(--font-mono);
-  }
-
-  .prop-badge {
-    display: inline-block !important;
-    margin-left: 6px;
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: var(--bg-elevated);
-    font-size: 10px !important;
-    text-transform: uppercase;
   }
 
   .save-btn {

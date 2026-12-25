@@ -1562,13 +1562,12 @@ pub(crate) fn blank_session() -> Connection {
     Connection::new("session".to_string(), String::new(), 0, config)
 }
 
-/// The settings for the sessions of a cluster: `old`, with what the form says about variables,
+/// The settings for the sessions of a folder: `old`, with what the form says about variables,
 /// logging, automation and the advanced options.
 pub(crate) fn session_settings(
-    old: Option<Connection>,
+    mut session: Connection,
     input: &ConnectionDetailDto,
 ) -> Result<Connection, String> {
-    let mut session = old.unwrap_or_else(blank_session);
     session.tags.clone_from(&input.tags);
     apply_automation_and_advanced(&mut session, input)?;
     Ok(session)

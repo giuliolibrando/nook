@@ -401,6 +401,44 @@ fn fill_secrets(incoming: &mut Value, own: &Value, is_secret: impl Fn(&Value) ->
     }
 }
 
+/// What a dynamic folder keeps for this computer only.
+const FOLDER_LOCAL: &[&str] = &["last_refreshed_at", "last_error", "applied_variables"];
+
+/// The settings that a dynamic folder has for the sessions of its connections.
+fn sessions_in(folder: &mut Fields) -> impl Iterator<Item = &mut Value> {
+    folder
+        .iter_mut()
+        .filter(|(name, _)| matches!(name.as_str(), "kubernetes" | "proxmox"))
+        .filter_map(|(_, source)| source.get_mut("session"))
+        .filter(|session| session.is_object())
+}
+
+/// Puts what this computer keeps of a dynamic folder back into `incoming`.
+fn fill_folder(incoming: &mut Value, own: &Value) {
+    let (Value::Object(incoming), Value::Object(mut own)) = (incoming, own.clone()) else {
+        return;
+    };
+    for name in FOLDER_LOCAL {
+        if let Some(value) = own.get(*name) {
+            incoming.insert((*name).to_string(), value.clone());
+        }
+    }
+    for (session, own) in sessions_in(incoming).zip(sessions_in(&mut own)) {
+        if let Some(variables) = session.get_mut("local_variables") {
+            fill_secrets(variables, &own["local_variables"], is_secret_variable);
+        }
+        if let Some(properties) = session.get_mut("custom_properties") {
+            fill_secrets(properties, &own["custom_properties"], is_secret_property);
+        }
+        // It is always there, unless the other computer kept it for a password in it.
+        if session.get("automation").is_none()
+            && let Some(automation) = own.get("automation")
+        {
+            session["automation"] = automation.clone();
+        }
+    }
+}
+
 /// Turns what this computer keeps in a connection or a group into what is sent.
 fn prepare(fields: &mut Fields, secrets: &SecretSettings) -> BTreeSet<String> {
     let mut kept = BTreeSet::new();
@@ -438,7 +476,20 @@ fn prepare(fields: &mut Fields, secrets: &SecretSettings) -> BTreeSet<String> {
         protocol.retain(|name, _| !PROTOCOL_LOCAL.contains(&name.as_str()));
     }
     if let Some(Value::Object(folder)) = fields.get_mut("dynamic_folder") {
-        folder.retain(|name, _| !matches!(name.as_str(), "last_refreshed_at" | "last_error"));
+        folder.retain(|name, _| !FOLDER_LOCAL.contains(&name.as_str()));
+        for session in sessions_in(folder) {
+            if let Some(variables) = session.get_mut("local_variables") {
+                empty_secrets(variables, is_secret_variable);
+            }
+            if let Some(properties) = session.get_mut("custom_properties") {
+                empty_secrets(properties, is_secret_property);
+            }
+            if replies_with_a_password(session.pointer("/automation/expect_rules"))
+                && let Value::Object(session) = session
+            {
+                session.remove("automation");
+            }
+        }
     }
     let mut all = Value::Object(std::mem::take(fields));
     change_paths(&mut all, &shorten_home);
@@ -649,10 +700,26 @@ pub(crate) fn commands_of<T: Serialize>(item: &T) -> Vec<AutomaticCommand> {
     automatic_commands(&fields_of(item, &[]))
 }
 
+/// The variables of a session as `name=value`, without the secret values.
+fn plain_variables(session: &Value) -> Vec<String> {
+    let variables = session["local_variables"].as_object();
+    let text = |variable: &Value| {
+        let name = variable["name"].as_str().unwrap_or_default();
+        let value = variable["value"].as_str();
+        let value = value.filter(|_| !is_secret_variable(variable));
+        format!("{name}={}", value.unwrap_or("•••"))
+    };
+    variables
+        .into_iter()
+        .flat_map(|v| v.values())
+        .map(text)
+        .collect()
+}
+
 /// What the entity runs without being asked.
 fn automatic_commands(fields: &Fields) -> Vec<AutomaticCommand> {
     let mut found = Vec::new();
-    let mut in_pods = Vec::new();
+    let mut in_sessions = Vec::new();
     let mut add = |when: &str, command: Option<&Value>| {
         let command = match command {
             None | Some(Value::Null) => return,
@@ -691,19 +758,16 @@ fn automatic_commands(fields: &Fields) -> Vec<AutomaticCommand> {
         }
         let session = kubernetes.and_then(|k| k.get("session"));
         // `kubectl` runs with them, and one like `PATH` decides which programs it finds.
-        let variables = session.and_then(|s| s["local_variables"].as_object());
-        for variable in variables.into_iter().flat_map(|v| v.values()) {
-            let name = variable["name"].as_str().unwrap_or_default();
-            let is_secret = variable["is_secret"] == json!(true);
-            let value = variable["value"].as_str().filter(|_| !is_secret);
-            add(
-                "folder",
-                Some(&json!(format!("{name}={}", value.unwrap_or("•••")))),
-            );
+        for variable in session.map(plain_variables).unwrap_or_default() {
+            add("folder", Some(&json!(variable)));
         }
-        if let Some(Value::Object(session)) = session {
-            in_pods = automatic_commands(session);
-        }
+        let guests = folder.pointer("/proxmox/session");
+        let sessions = [session, guests].into_iter().flatten();
+        in_sessions.extend(
+            sessions
+                .filter_map(Value::as_object)
+                .flat_map(automatic_commands),
+        );
     }
     if let Some(protocol) = fields.get("protocol_config") {
         add("connect", protocol.get("proxy_command"));
@@ -751,7 +815,7 @@ fn automatic_commands(fields: &Fields) -> Vec<AutomaticCommand> {
     }
     add("login", fields.get("key_sequence"));
     add("login", fields.get("postpend"));
-    found.extend(in_pods);
+    found.extend(in_sessions);
     found
 }
 
@@ -829,6 +893,7 @@ fn build<T: DeserializeOwned>(
             match name.as_str() {
                 "local_variables" => fill_secrets(&mut value, old, is_secret_variable),
                 "custom_properties" => fill_secrets(&mut value, old, is_secret_property),
+                "dynamic_folder" => fill_folder(&mut value, old),
                 "protocol_config" if old["type"] == value["type"] => {
                     for name in PROTOCOL_LOCAL {
                         if let Some(own) = old.get(name) {
