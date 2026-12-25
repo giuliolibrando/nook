@@ -45,9 +45,13 @@
         <button type="button" class="btn danger" disabled={busy} onclick={() => void run(deleteScreenshot, tr("Screenshot deleted"))}>
           {tr("Delete")}
         </button>
-        <button type="button" class="btn primary" disabled={busy} onclick={() => void run(copyScreenshot, tr("Screenshot copied"))}>
-          {tr("Copy to Clipboard")}
-        </button>
+        <div class="keep">
+          <button type="button" class="btn" disabled={busy} onclick={() => void run(copyScreenshot, tr("Screenshot copied"))}>
+            {tr("Copy to Clipboard")}
+          </button>
+          <!-- The file is there already: this only closes. -->
+          <button type="button" class="btn primary" disabled={busy} onclick={close}>{tr("Save")}</button>
+        </div>
       </footer>
     </div>
   </div>
@@ -85,6 +89,11 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
+  }
+
+  .keep {
+    display: flex;
     gap: 8px;
   }
 

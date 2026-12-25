@@ -1132,7 +1132,7 @@
         onclick={() => void takeScreenshot()}
       >
         <i class="fa-solid fa-camera tctx-ico" aria-hidden="true"></i>
-        <span>{tr("Make Screenshot")}</span>
+        <span>{tr("Take Screenshot")}</span>
       </button>
 
       <div class="tctx-sep"></div>

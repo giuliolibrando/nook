@@ -174,4 +174,13 @@ describe("The preview of a screenshot", () => {
     await vi.waitFor(() => expect(store.screenshotPreview).toBeNull());
     expect(remove).toHaveBeenCalledWith("/tmp/a.png");
   });
+
+  it("keeps the picture and closes with Save", async () => {
+    const remove = vi.spyOn(api, "deleteScreenshot").mockResolvedValue();
+    store.screenshotPreview = { path: "/tmp/a.png", dataUrl: "data:image/png;base64,AA==" };
+    render(ScreenshotPreviewModal);
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(store.screenshotPreview).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+  });
 });
