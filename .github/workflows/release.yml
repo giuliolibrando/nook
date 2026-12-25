@@ -42,9 +42,11 @@ jobs:
               target/release/bundle/dmg/*.dmg
           - name: Linux-x86_64
             os: ubuntu-latest
-            bundles: "deb,appimage"
+            bundles: "deb,rpm,appimage"
             artifact_paths: |
               target/release/bundle/deb/*.deb
+              target/release/bundle/rpm/*.rpm
+              target/release/bundle/arch/*.pkg.tar.zst
               target/release/bundle/appimage/*.AppImage
           - name: Windows-x86_64
             os: windows-latest
@@ -96,6 +98,15 @@ jobs:
       - name: Build Tauri release bundle (${{ matrix.bundles }})
         run: npm run tauri build -- --bundles ${{ matrix.bundles }}
 
+      - name: Make the Arch package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends fakeroot libarchive-tools makepkg zstd
+          # From the cache there may be packages of earlier versions.
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          packaging/linux/arch-package.sh \
+            "target/release/bundle/deb/Nook_${version}_amd64.deb" target/release/bundle/arch
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -129,7 +140,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          mapfile -t ASSETS < <(find release-artifacts -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' \) | sort)
+          mapfile -t ASSETS < <(find release-artifacts -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' \) | sort)
           if [ "${#ASSETS[@]}" -eq 0 ]; then
             echo "No release assets found" >&2
             exit 1
@@ -141,7 +152,7 @@ jobs:
 
           ### Included Bundles
           - **macOS (Apple Silicon):** \`.dmg\` installer (unsigned — run \`xattr -cr /Applications/Nook.app\` after copying to Applications if Gatekeeper prompts)
-          - **Linux (x86_64):** \`.deb\` package and portable \`.AppImage\`
+          - **Linux (x86_64):** \`.deb\`, \`.rpm\` and Arch (\`.pkg.tar.zst\`) packages, and portable \`.AppImage\`
           - **Windows (x86_64):** \`.msi\` and NSIS \`.exe\` installers
           EOF
           )
@@ -158,3 +169,18 @@ jobs:
               --notes "$NOTES" \
               "${FLAGS[@]}"
           fi
+
+  linux-repositories:
+    name: Linux repositories
+    # Not for a pre-release: those who add a repository want the stable versions.
+    if: vars.LINUX_REPOSITORIES == 'true' && !contains(github.ref_name, '-')
+    needs: publish-release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/linux-repositories.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      LINUX_REPOSITORY_KEY: ${{ secrets.LINUX_REPOSITORY_KEY }}

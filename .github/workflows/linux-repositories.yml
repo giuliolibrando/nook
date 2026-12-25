@@ -1,0 +1,83 @@
+name: Linux repositories
+
+# Puts the Linux packages of a release in the apt, dnf and pacman repositories on GitHub Pages.
+# How to set it up is in packaging/linux/README.md.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      LINUX_REPOSITORY_KEY:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release to publish (e.g. v0.7.0)"
+        required: true
+
+# Actions are pinned to a commit: a tag can be moved to other code.
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-repositories
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the repositories
+    if: vars.LINUX_REPOSITORIES == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            apt-utils createrepo-c gnupg libarchive-tools pacman-package-manager rpm
+
+      - name: Download the packages of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release download "$TAG" --dir packages \
+            --pattern '*.deb' --pattern '*.rpm' --pattern '*.pkg.tar.zst'
+
+      - name: Build and sign the repositories
+        env:
+          KEY: ${{ secrets.LINUX_REPOSITORY_KEY }}
+          URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: |
+          printf '%s' "$KEY" | gpg --batch --import
+          packaging/linux/build-repositories.sh packages site "$URL"
+          tar --dereference --hard-dereference -cf artifact.tar -C site .
+
+      - name: Upload the site
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: github-pages
+          path: artifact.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    name: Publish on GitHub Pages
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

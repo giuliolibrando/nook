@@ -34,6 +34,15 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "homepage": "https://github.com/giuliolibrando/nook",
+    "license": "GPL-3.0-or-later",
+    "category": "Utility",
+    "shortDescription": "Remote connection manager",
+    "longDescription": "Remote connection manager for SSH, RDP, VNC, SPICE, Kubernetes and more.",
+    "linux": {
+      "deb": { "section": "net", "depends": ["openssh-client"] },
+      "rpm": { "depends": ["openssh-clients"] }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

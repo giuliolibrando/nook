@@ -2,6 +2,7 @@
 name = "nook-app"
 description = "Nook — Cross-platform remote connection manager (Tauri 2 UI on rustconn-core)"
 version = "0.6.1"
+authors = ["Giulio Librando"]
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
