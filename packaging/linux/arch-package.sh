@@ -13,7 +13,8 @@ version=${version//-/}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed "s/@VERSION@/$version/" "$here/PKGBUILD" >"$work/PKGBUILD"
+sum=$(sha256sum "$deb" | cut -d ' ' -f 1)
+sed "s/@VERSION@/$version/; s/@SOURCE@/nook.deb/; s/@SHA256@/$sum/" "$here/PKGBUILD" >"$work/PKGBUILD"
 cp "$deb" "$work/nook.deb"
 cd "$work"
 # The dependencies are packages of Arch, which this system may not have.

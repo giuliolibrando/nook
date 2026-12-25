@@ -1,16 +1,8 @@
 name: Linux repositories
 
 # Puts the Linux packages of a release in the apt, dnf and pacman repositories on GitHub Pages.
-# How to set it up is in packaging/linux/README.md.
+# Each stable release starts it. How to set it up is in packaging/linux/README.md.
 on:
-  workflow_call:
-    inputs:
-      tag:
-        type: string
-        required: true
-    secrets:
-      LINUX_REPOSITORY_KEY:
-        required: false
   workflow_dispatch:
     inputs:
       tag:

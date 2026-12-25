@@ -1,0 +1,7 @@
+#!/bin/sh
+# Takes the repository away with the package, which holds its key. After an update $1 is 1.
+if [ "$1" = 0 ]; then
+  rm -f /etc/yum.repos.d/nook.repo
+  rm -rf /var/lib/nook
+fi
+exit 0

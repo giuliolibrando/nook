@@ -1,0 +1,10 @@
+#!/bin/sh
+# Takes the repository away with the package, which holds its key.
+set -e
+
+case "$1" in
+  remove | purge)
+    rm -f /etc/apt/sources.list.d/nook.sources
+    rm -rf /var/lib/nook
+    ;;
+esac

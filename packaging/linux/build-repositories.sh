@@ -14,6 +14,12 @@ if [ -z "$key" ]; then
   echo "There is no key to sign with" >&2
   exit 1
 fi
+# The packages carry the key too, and would refuse a repository signed with another one.
+known=$(gpg --batch --show-keys --with-colons "$(dirname "$0")/nook.asc" | awk -F: '$1 == "fpr" { print $10; exit }')
+if [ "$key" != "$known" ]; then
+  echo "The key is not the one of packaging/linux/nook.asc" >&2
+  exit 1
+fi
 sign() { gpg --batch --yes --local-user "$key" "$@"; }
 
 gpg --batch --armor --export "$key" >"$out/nook.asc"

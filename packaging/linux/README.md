@@ -12,16 +12,55 @@ once it is set up:
    ```bash
    gpg --batch --passphrase "" --quick-generate-key "Nook packages" rsa4096 sign never
    gpg --armor --export-secret-keys "Nook packages" > nook-packages-secret.asc
+   gpg --armor --export "Nook packages" > packaging/linux/nook.asc
    ```
 
-3. Save the contents of that file as the repository secret `LINUX_REPOSITORY_KEY`.
+3. Save the contents of `nook-packages-secret.asc` as the repository secret `LINUX_REPOSITORY_KEY`, and move
+   the file out of the repository. Commit `packaging/linux/nook.asc`, the public key: the packages carry it.
 4. Set the repository variable `LINUX_REPOSITORIES` to `true`.
 
 Each release fills the repositories by itself, except for pre-releases. To fill them from a release
 that is already there, run the workflow by hand with its tag. Releases before the first one with an `.rpm`
 cannot be used.
 
-## Adding a repository
+## Packages that add the repository
+
+Once the repositories are on, the `.deb` and the `.rpm` of a stable release add them to the system when they are
+installed, with their key. A user downloads Nook once, and then has the new versions with `apt upgrade` or
+`dnf upgrade`:
+
+```bash
+sudo apt install ./Nook_*_amd64.deb
+sudo dnf install ./Nook-*.x86_64.rpm
+```
+
+The package does it only once: a repository that the user removed or turned off stays so. It goes away with the
+package. To keep it out from the start, before installing:
+
+```bash
+echo NOOK_ADD_REPOSITORY=no | sudo tee -a /etc/default/nook
+```
+
+The scripts are in `repository/`. Packages built in another way do not have them.
+
+## Arch User Repository
+
+`aur.yml` publishes each stable release as `nook-remote-bin` (`nook-bin` is another program there), so that
+`yay -S nook-remote-bin` installs it. To set it up:
+
+1. Make an account on <https://aur.archlinux.org>, and a key only for this:
+
+   ```bash
+   ssh-keygen -t ed25519 -N "" -C "Nook on the AUR" -f nook-aur
+   ```
+
+2. Put the contents of `nook-aur.pub` in **My Account → SSH Public Key**.
+3. Save the contents of `nook-aur` as the repository secret `AUR_SSH_KEY`, and delete both files.
+4. Set the repository variable `AUR` to `true`.
+
+The first release after that makes the package. To publish one that is already there, run the workflow by hand.
+
+## Adding a repository by hand
 
 These work once the repositories are published. Then add them to the installation section of the main README.
 
@@ -47,5 +86,5 @@ curl -fsSLO https://giuliolibrando.github.io/nook/nook.asc
 sudo pacman-key --add nook.asc
 sudo pacman-key --lsign-key "$(gpg --show-keys --with-colons nook.asc | awk -F: '$1 == "fpr" { print $10; exit }')"
 printf '\n[nook]\nServer = https://giuliolibrando.github.io/nook/arch/$arch\n' | sudo tee -a /etc/pacman.conf
-sudo pacman -Sy nook-bin
+sudo pacman -Sy nook-remote-bin
 ```

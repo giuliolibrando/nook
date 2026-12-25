@@ -1,0 +1,16 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "files": { "/usr/share/keyrings/nook.asc": "../packaging/linux/nook.asc" },
+        "postInstallScript": "../packaging/linux/repository/deb-postinst",
+        "postRemoveScript": "../packaging/linux/repository/deb-postrm"
+      },
+      "rpm": {
+        "files": { "/etc/pki/rpm-gpg/RPM-GPG-KEY-nook": "../packaging/linux/nook.asc" },
+        "postInstallScript": "../packaging/linux/repository/rpm-post",
+        "postRemoveScript": "../packaging/linux/repository/rpm-postun"
+      }
+    }
+  }
+}

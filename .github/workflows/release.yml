@@ -96,7 +96,17 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build Tauri release bundle (${{ matrix.bundles }})
-        run: npm run tauri build -- --bundles ${{ matrix.bundles }}
+        shell: bash
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          # The packages add the repositories to the system: only once these are there.
+          ADD_REPOSITORY: ${{ runner.os == 'Linux' && vars.LINUX_REPOSITORIES == 'true' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+        run: |
+          CONFIG=()
+          if [ "$ADD_REPOSITORY" = true ]; then
+            CONFIG=(--config packaging/linux/repository/tauri.conf.json)
+          fi
+          npm run tauri build -- --bundles "$BUNDLES" ${CONFIG[@]+"${CONFIG[@]}"}
 
       - name: Make the Arch package
         if: runner.os == 'Linux'
@@ -181,12 +191,23 @@ jobs:
     # Not for a pre-release: those who add a repository want the stable versions.
     if: vars.LINUX_REPOSITORIES == 'true' && !contains(github.ref_name, '-')
     needs: publish-release
+    # Starts it from main: GitHub Pages takes nothing from a tag.
     permissions:
-      contents: read
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/linux-repositories.yml
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh workflow run linux-repositories.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+
+  aur:
+    name: AUR
+    if: vars.AUR == 'true' && !contains(github.ref_name, '-')
+    needs: publish-release
+    uses: ./.github/workflows/aur.yml
     with:
       tag: ${{ github.ref_name }}
     secrets:
-      LINUX_REPOSITORY_KEY: ${{ secrets.LINUX_REPOSITORY_KEY }}
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}

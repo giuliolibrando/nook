@@ -1,0 +1,30 @@
+#!/bin/sh
+# Adds the repository of Nook, so that dnf updates it. Only once: a repository that was
+# removed or turned off does not come back. NOOK_ADD_REPOSITORY=no in /etc/default/nook
+# keeps it out from the start.
+list=/etc/yum.repos.d/nook.repo
+added=/var/lib/nook/repository-added
+
+if [ -d /etc/yum.repos.d ] && [ ! -e "$added" ]; then
+  if [ -r /etc/default/nook ]; then
+    . /etc/default/nook
+  fi
+  if [ "${NOOK_ADD_REPOSITORY:-yes}" != no ]; then
+    if [ ! -e "$list" ]; then
+      cat >"$list" <<EOF
+# Added by the package of Nook. To turn it off: enabled=0
+[nook]
+name=Nook
+baseurl=https://giuliolibrando.github.io/nook/rpm
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-nook
+EOF
+      chmod 644 "$list"
+    fi
+    mkdir -p /var/lib/nook
+    : >"$added"
+  fi
+fi
+exit 0

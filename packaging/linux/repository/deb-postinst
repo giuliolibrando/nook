@@ -1,0 +1,30 @@
+#!/bin/sh
+# Adds the repository of Nook, so that apt updates it. Only once: a repository that was
+# removed or turned off does not come back. NOOK_ADD_REPOSITORY=no in /etc/default/nook
+# keeps it out from the start.
+set -e
+
+list=/etc/apt/sources.list.d/nook.sources
+added=/var/lib/nook/repository-added
+
+if [ "$1" = configure ] && [ ! -e "$added" ]; then
+  if [ -r /etc/default/nook ]; then
+    . /etc/default/nook
+  fi
+  if [ "${NOOK_ADD_REPOSITORY:-yes}" != no ]; then
+    if [ ! -e "$list" ]; then
+      cat >"$list" <<EOF
+# Added by the package of Nook. To turn it off: Enabled: no
+Types: deb
+URIs: https://giuliolibrando.github.io/nook/apt
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /usr/share/keyrings/nook.asc
+EOF
+      chmod 644 "$list"
+    fi
+    mkdir -p /var/lib/nook
+    : >"$added"
+  fi
+fi

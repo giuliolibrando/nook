@@ -1,5 +1,7 @@
-# The Arch package holds the files of the .deb. `arch-package.sh` fills in the version.
-pkgname=nook-bin
+# Maintainer: Giulio Librando
+# Holds the files of the .deb. The scripts next to it fill in the parts between @.
+# On the AUR "nook-bin" is another program, which has the same command.
+pkgname=nook-remote-bin
 pkgver=@VERSION@
 pkgrel=1
 pkgdesc="Remote connection manager for SSH, RDP, VNC, SPICE, Kubernetes and more"
@@ -7,12 +9,13 @@ arch=(x86_64)
 url="https://github.com/giuliolibrando/nook"
 license=(GPL-3.0-or-later)
 depends=(webkit2gtk-4.1 gtk3 openssh)
-provides=(nook)
 conflicts=(nook)
 options=(!strip !debug)
-source=(nook.deb)
-sha256sums=(SKIP)
+source=("@SOURCE@")
+sha256sums=(@SHA256@)
 
 package() {
   bsdtar -xf data.tar.* -C "$pkgdir"
+  # The key of the apt repository.
+  rm -rf "$pkgdir/usr/share/keyrings"
 }
