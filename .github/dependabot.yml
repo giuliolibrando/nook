@@ -7,6 +7,9 @@ updates:
       interval: monthly
     open-pull-requests-limit: 3
     groups:
+      # Its crates work only with each other's matching versions.
+      ironrdp:
+        patterns: ["ironrdp-*"]
       crates:
         update-types: [minor, patch]
 
@@ -16,6 +19,11 @@ updates:
       interval: monthly
     open-pull-requests-limit: 3
     groups:
+      # These too go together.
+      vite:
+        patterns: ["vite", "@sveltejs/vite-plugin-svelte"]
+      xterm:
+        patterns: ["@xterm/*"]
       packages:
         update-types: [minor, patch]
 
