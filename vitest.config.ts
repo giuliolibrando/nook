@@ -9,5 +9,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: false,
+    // `e2e` is for the app as built: `npm run test:app`.
+    include: ["src/**/*.test.ts"],
   },
 });
