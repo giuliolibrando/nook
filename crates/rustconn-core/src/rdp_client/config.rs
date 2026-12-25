@@ -85,6 +85,16 @@ pub struct RdpClientConfig {
     /// Ignore certificate errors (insecure, for testing)
     pub ignore_certificate: bool,
 
+    /// Do not trust the certificate of a server seen for the first time, but
+    /// report it for the user to accept.
+    #[serde(default)]
+    pub ask_about_new_certificate: bool,
+
+    /// The certificate the user has just accepted, by its SHA-256 fingerprint.
+    /// It is recorded when the server presents it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_fingerprint: Option<String>,
+
     /// Enable NLA (Network Level Authentication)
     pub nla_enabled: bool,
 
@@ -270,6 +280,8 @@ impl Default for RdpClientConfig {
             audio_enabled: false,
             timeout_secs: 30,
             ignore_certificate: false,
+            ask_about_new_certificate: false,
+            accepted_fingerprint: None,
             nla_enabled: true,
             security_protocol: RdpSecurityProtocol::default(),
             shared_folders: Vec::new(),
@@ -555,6 +567,8 @@ impl PartialEq for RdpClientConfig {
             && self.audio_enabled == other.audio_enabled
             && self.timeout_secs == other.timeout_secs
             && self.ignore_certificate == other.ignore_certificate
+            && self.ask_about_new_certificate == other.ask_about_new_certificate
+            && self.accepted_fingerprint == other.accepted_fingerprint
             && self.nla_enabled == other.nla_enabled
             && self.security_protocol == other.security_protocol
             && self.shared_folders == other.shared_folders

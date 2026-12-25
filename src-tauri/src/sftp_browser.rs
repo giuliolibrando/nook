@@ -494,6 +494,105 @@ pub(crate) fn new_preview_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Refuses a file that the system would run instead of showing it.
+fn refuse_program(name: &str) -> Result<(), String> {
+    const PROGRAMS: &[&str] = if cfg!(windows) {
+        &[
+            "appinstaller",
+            "application",
+            "appx",
+            "bat",
+            "chm",
+            "cmd",
+            "com",
+            "cpl",
+            "exe",
+            "hta",
+            "jar",
+            "js",
+            "jse",
+            "lnk",
+            "msc",
+            "msi",
+            "msix",
+            "msp",
+            "pif",
+            "ps1",
+            "reg",
+            "scf",
+            "scr",
+            "url",
+            "vb",
+            "vbe",
+            "vbs",
+            "wsf",
+            "wsh",
+        ]
+    } else if cfg!(target_os = "macos") {
+        &[
+            "app",
+            "command",
+            "dmg",
+            "fileloc",
+            "inetloc",
+            "jar",
+            "mobileconfig",
+            "mpkg",
+            "pkg",
+            "terminal",
+            "tool",
+            "workflow",
+        ]
+    } else {
+        &["appimage", "deb", "desktop", "jar", "rpm", "run"]
+    };
+    // Windows leaves out dots and spaces at the end.
+    let name = name.trim_end_matches(['.', ' ']);
+    let is_program = name
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| PROGRAMS.iter().any(|p| p.eq_ignore_ascii_case(ext)));
+    if is_program {
+        return Err(format!(
+            "\"{name}\" can run commands on this computer, so it is not opened from here. Download it if you trust it"
+        ));
+    }
+    Ok(())
+}
+
+/// Tells the system that a file comes from elsewhere, and makes sure that it is not a program.
+fn mark_as_downloaded(path: &std::path::Path) -> Result<(), String> {
+    let failed = |e: String| format!("The file was not opened: {e}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| failed(e.to_string()))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let now = chrono::Utc::now().timestamp();
+        let mark = format!("0081;{now:x};Nook;{}", Uuid::new_v4());
+        let done = std::process::Command::new("/usr/bin/xattr")
+            .args(["-w", "com.apple.quarantine", &mark])
+            .arg(path)
+            .output()
+            .map_err(|e| failed(e.to_string()))?;
+        if !done.status.success() {
+            return Err(failed(
+                String::from_utf8_lossy(&done.stderr).trim().to_string(),
+            ));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut zone = path.as_os_str().to_owned();
+        zone.push(":Zone.Identifier");
+        std::fs::write(zone, "[ZoneTransfer]\r\nZoneId=3\r\n")
+            .map_err(|e| failed(e.to_string()))?;
+    }
+    Ok(())
+}
+
 /// Downloads a remote file to a temporary preview directory and opens it with the OS default app.
 pub(crate) async fn open_remote_file(
     session: &SftpSession,
@@ -506,6 +605,7 @@ pub(crate) async fn open_remote_file(
         .find(|s| !s.is_empty())
         .ok_or_else(|| "Invalid remote file path".to_string())?;
     check_local_name(file_name, cfg!(windows))?;
+    refuse_program(file_name)?;
     let preview_dir = new_preview_dir()?;
     let dest = preview_dir.join(file_name);
     let batch = format!(
@@ -514,6 +614,7 @@ pub(crate) async fn open_remote_file(
         quote_sftp_arg(&dest.display().to_string())?
     );
     session.run_batch(vault, &batch).await?;
+    mark_as_downloaded(&dest)?;
     open_in_os(dest.as_os_str())?;
     Ok(dest.display().to_string())
 }
@@ -1191,5 +1292,43 @@ lrwxrwxrwx 1 ops ops 1 Dec 24 01:00 link  -> x\n";
         assert!(unknown.exists());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_remote_file_is_opened_but_never_run() {
+        let program = if cfg!(windows) {
+            "Invoice.EXE"
+        } else if cfg!(target_os = "macos") {
+            "Invoice.Command"
+        } else {
+            "Invoice.Desktop"
+        };
+        assert!(super::refuse_program(program).is_err());
+        assert!(super::refuse_program(&format!("{program}. ")).is_err());
+        for shown in ["notes.txt", "report.pdf", "Makefile", "command"] {
+            assert!(super::refuse_program(shown).is_ok(), "{shown}");
+        }
+
+        let file = std::env::temp_dir().join(format!("nook-mark-{}", Uuid::new_v4()));
+        std::fs::write(&file, "text").expect("write");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        }
+        super::mark_as_downloaded(&file).expect("mark");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).expect("file").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut xattr = std::process::Command::new("/usr/bin/xattr");
+            let marks = xattr.arg(&file).output().expect("xattr").stdout;
+            assert!(String::from_utf8_lossy(&marks).contains("com.apple.quarantine"));
+        }
+        std::fs::remove_file(&file).expect("remove");
     }
 }

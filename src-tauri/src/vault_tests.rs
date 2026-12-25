@@ -761,6 +761,7 @@ async fn an_encrypted_export_carries_the_passwords() {
             "rustconn_native".to_string(),
             Some(file.display().to_string()),
             passphrase,
+            Vec::new(),
         )
     };
     let refused = import(None).await.expect_err("no passphrase");
@@ -906,9 +907,16 @@ async fn an_exported_subgroup_keeps_its_login_and_a_plain_file_has_no_secrets() 
     let new = Fixture::keyring(&[], &[]);
     let file = Some(sealed.display().to_string());
     let source = "rustconn_native".to_string();
-    import_source(&new.vault, new.cm.clone(), source, file, secret())
-        .await
-        .expect("import");
+    import_source(
+        &new.vault,
+        new.cm.clone(),
+        source,
+        file,
+        secret(),
+        Vec::new(),
+    )
+    .await
+    .expect("import");
     let connections = new.cm.load_connections().expect("connections");
     assert_eq!(
         connections[0].local_variables["TOKEN"].value,

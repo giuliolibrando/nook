@@ -30,6 +30,7 @@ import type {
   HistoryDto,
   HostOnlineCheckDto,
   ImportAppliedDto,
+  ImportedCommands,
   ImportPreviewDto,
   ImportSourceDto,
   InventorySnapshot,
@@ -1395,8 +1396,9 @@ export async function runImportSource(
   sourceId: string,
   filePath: string | null = null,
   passphrase: string | null = null,
+  allowed: ImportedCommands[] = [],
 ): Promise<ImportAppliedDto> {
-  return invoke<ImportAppliedDto>("run_import_source_cmd", { sourceId, filePath, passphrase });
+  return invoke<ImportAppliedDto>("run_import_source_cmd", { sourceId, filePath, passphrase, allowed });
 }
 
 /** Asks where to save and exports there; `null` when the user cancelled. */

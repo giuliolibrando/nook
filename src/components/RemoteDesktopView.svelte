@@ -53,7 +53,7 @@
     host: string;
     port: number;
     newFingerprint: string;
-    oldFingerprint: string;
+    oldFingerprint: string | null;
   } | null>(null);
 
   // Auth form fields (initialized from tab.desktopConfig on mount)
@@ -243,7 +243,7 @@
         .catch(() => {})
         .finally(() => {
           // Unless the user disconnected meanwhile.
-          if (mine === attempt) void connect(undefined, false, { width, height });
+          if (mine === attempt) void connect(null, false, { width, height });
         });
     }, 350);
   }
@@ -323,7 +323,9 @@
           newFingerprint: ev.new_fingerprint,
           oldFingerprint: ev.old_fingerprint,
         };
-        errorMessage = tr("TLS certificate changed for {host}:{port}", { host: ev.host, port: ev.port });
+        errorMessage = ev.old_fingerprint
+          ? tr("TLS certificate changed for {host}:{port}", { host: ev.host, port: ev.port })
+          : tr("The certificate of {host}:{port} is not accepted yet", { host: ev.host, port: ev.port });
         break;
       }
       case "audio_volume": {
@@ -375,14 +377,11 @@
   let destroyed = false;
 
   async function connect(
-    overrideIgnoreCert?: boolean,
+    acceptedFingerprint: string | null = null,
     useVault = false,
     explicitSize?: { width: number; height: number },
   ): Promise<void> {
     if (!cfg || destroyed || phase === "connecting") return;
-    if (overrideIgnoreCert !== undefined) {
-      ignoreCertificate = overrideIgnoreCert;
-    }
 
     attempt += 1;
     const mine = attempt;
@@ -415,6 +414,7 @@
           width,
           height,
           ignore_certificate: ignoreCertificate,
+          accepted_fingerprint: acceptedFingerprint,
           nla_enabled: nlaEnabled,
           view_only: viewOnly,
           use_vault_credentials: shouldUseVault,
@@ -734,7 +734,7 @@
           if (!username && info.username) username = info.username;
           if (!domain && info.domain) domain = info.domain;
           if (info.has_password && phase === "auth") {
-            void connect(undefined, true);
+            void connect(null, true);
             return;
           }
           focusAuthInput();
@@ -747,7 +747,7 @@
       if (quickPw) {
         password = quickPw;
         if (protocol === "vnc" || username.trim().length > 0) {
-          void connect(undefined, false);
+          void connect(null, false);
           return;
         }
       }
@@ -988,22 +988,27 @@
 
           {#if certMismatch}
             <div class="cert-alert">
-              <strong>{tr("TLS Certificate Changed (TOFU)")}</strong>
-              <p>{tr("The server certificate fingerprint differs from the previously trusted key.")}</p>
+              {#if certMismatch.oldFingerprint}
+                <strong>{tr("TLS Certificate Changed")}</strong>
+                <p>{tr("The server has another certificate than the one you accepted. Somebody may be in between: accept it only if you know why it changed.")}</p>
+                <div class="fp-row">
+                  <span>{tr("Previous:")}</span>
+                  <code>{certMismatch.oldFingerprint}</code>
+                </div>
+              {:else}
+                <strong>{tr("First Connection to {host}", { host: certMismatch.host })}</strong>
+                <p>{tr("Nook does not know this server yet. Compare the SHA-256 fingerprint of its certificate with the real one, if you can, before your password is sent.")}</p>
+              {/if}
               <div class="fp-row">
-                <span>{tr("Previous:")}</span>
-                <code>{certMismatch.oldFingerprint}</code>
-              </div>
-              <div class="fp-row">
-                <span>{tr("New:")}</span>
+                <span>{certMismatch.oldFingerprint ? tr("New:") : tr("Fingerprint:")}</span>
                 <code>{certMismatch.newFingerprint}</code>
               </div>
               <button
                 type="button"
                 class="btn warn-btn"
-                onclick={() => void connect(true)}
+                onclick={() => void connect(certMismatch?.newFingerprint)}
               >
-                {tr("Trust & Reconnect (Ignore Cert)")}
+                {tr("Accept and Connect")}
               </button>
             </div>
           {:else if errorMessage}

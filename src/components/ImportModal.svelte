@@ -2,7 +2,8 @@
   import { tr, trBackend } from "../lib/i18n.svelte";
   import { listImportSources, pickImportFile } from "../lib/api";
   import { store } from "../lib/stores.svelte";
-  import type { ImportAppliedDto, ImportSourceDto } from "../lib/types";
+  import { whenText } from "../lib/automaticCommands";
+  import type { ImportAppliedDto, ImportedCommands, ImportSourceDto } from "../lib/types";
 
   let sources = $state<ImportSourceDto[]>([]);
   let loading = $state(false);
@@ -16,6 +17,8 @@
   /** The encrypted file that waits for its passphrase. */
   let locked = $state<string | null>(null);
   let passphrase = $state("");
+  /** The file whose commands wait for the user to allow them. */
+  let asked = $state<{ path: string | null; commands: ImportedCommands[] } | null>(null);
   let report = $state<ImportAppliedDto | null>(null);
 
   const reportCounts = $derived<[string, number][]>(
@@ -53,6 +56,7 @@
     manualPath = "";
     report = null;
     locked = null;
+    asked = null;
     passphrase = "";
     loading = true;
     void listImportSources()
@@ -87,7 +91,9 @@
     try {
       let chosenPath: string | null = null;
       if (src.requires_file) {
-        if (locked) {
+        if (asked) {
+          chosenPath = asked.path;
+        } else if (locked) {
           chosenPath = locked;
         } else if (manualPathOpen && manualPath.trim()) {
           chosenPath = manualPath.trim();
@@ -100,11 +106,14 @@
         }
       }
 
-      const done = await store.runConnectionImport(src.id, src.name, chosenPath, locked ? passphrase : null);
+      const done = await store.runConnectionImport(src.id, src.name, chosenPath, locked ? passphrase : null, asked?.commands);
       if (done === "needs_passphrase") {
         locked = chosenPath;
+      } else if (done && done.waiting.length > 0) {
+        asked = { path: chosenPath, commands: done.waiting };
       } else if (done && (done.passwords_not_imported > 0 || done.issues.length > 0)) {
         report = done;
+        asked = null;
       } else if (done) {
         close();
       }
@@ -122,7 +131,7 @@
       close();
       return;
     }
-    if (report || locked || filteredSources.length === 0) return;
+    if (report || locked || asked || filteredSources.length === 0) return;
     // Enter on a button presses that button, unless it is a source to import from.
     if (e.key === "Enter" && e.target instanceof HTMLButtonElement && !e.target.dataset.source) return;
 
@@ -158,11 +167,13 @@
     <div class="imp-modal" onclick={(e) => e.stopPropagation()}>
       <header class="imp-header">
         <div>
-          <h2>{report ? tr("Import Result") : tr("Import Connections")}</h2>
+          <h2>{report ? tr("Import Result") : asked ? tr("Allow These Commands?") : tr("Import Connections")}</h2>
           <p>
             {report
               ? tr("Some of the data in the source was not imported or needs attention")
-              : tr("Choose the source from which to import connections")}
+              : asked
+                ? tr("Nothing has been imported yet")
+                : tr("Choose the source from which to import connections")}
           </p>
         </div>
         <button type="button" class="imp-x" aria-label={tr("Close")} onclick={close}>×</button>
@@ -196,6 +207,32 @@
           <div class="foot-left"></div>
           <div class="foot-right">
             <button type="button" class="btn-import" onclick={close}>{tr("Done")}</button>
+          </div>
+        </footer>
+      {:else if asked}
+        <div class="imp-body">
+          <p class="report-note" role="alert">
+            {tr("This file has connections or folders that run commands by themselves. Import it only if you know who made it and what these do.")}
+          </p>
+          <ul class="report-issues">
+            {#each asked.commands as item, index (index)}
+              <li>
+                <strong>{item.name}</strong>
+                {#each item.commands as command}
+                  <span>{whenText(command.when)}</span>
+                  <pre>{command.command}</pre>
+                {/each}
+              </li>
+            {/each}
+          </ul>
+        </div>
+        <footer class="imp-footer">
+          <div class="foot-left"></div>
+          <div class="foot-right">
+            <button type="button" class="btn-cancel" onclick={close}>{tr("Cancel")}</button>
+            <button type="button" class="btn-import" disabled={busy} onclick={() => void executeSelected()}>
+              {busy ? tr("Importing…") : tr("Allow and Import")}
+            </button>
           </div>
         </footer>
       {:else if locked}
@@ -744,5 +781,22 @@
   .btn-import:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+
+  .report-issues li > span {
+    display: block;
+    margin-top: 4px;
+  }
+
+  .report-issues pre {
+    margin: 4px 0;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--bg-app);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 </style>

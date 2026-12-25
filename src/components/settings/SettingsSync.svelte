@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { pickDirectory } from "../../lib/api";
-  import { type AutomaticCommand, cloudSync, type FolderPreview } from "../../lib/cloudSync.svelte";
+  import { whenText } from "../../lib/automaticCommands";
+  import { cloudSync, type FolderPreview } from "../../lib/cloudSync.svelte";
   import { dialogs } from "../../lib/dialogs.svelte";
   import { formatLocale, tr, trBackend, trn } from "../../lib/i18n.svelte";
   import { store } from "../../lib/stores.svelte";
@@ -38,27 +39,6 @@
   function names(list: string[]): string {
     const shown = list.slice(0, 8).map((n) => (n === "*preferences*" ? tr("Preferences") : n)).join(", ");
     return list.length > 8 ? tr("{names} and {count} more", { names: shown, count: list.length - 8 }) : shown;
-  }
-
-  function whenText(when: AutomaticCommand["when"]): string {
-    switch (when) {
-      case "before_connect":
-        return tr("On this computer, before connecting");
-      case "after_disconnect":
-        return tr("On this computer, after disconnecting");
-      case "password":
-        return tr("On this computer, to get the password");
-      case "folder":
-        return tr("On this computer, to fill the folder");
-      case "connect":
-        return tr("On this computer, as part of the connection");
-      case "share":
-        return tr("Parts of this computer opened to the server");
-      case "login":
-        return tr("On the server, after login");
-      case "reply":
-        return tr("Typed as an automatic reply");
-    }
   }
 
   async function chooseFolder(): Promise<void> {

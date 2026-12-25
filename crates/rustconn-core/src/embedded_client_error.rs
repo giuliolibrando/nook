@@ -81,8 +81,8 @@ pub enum EmbeddedClientError {
     /// Carried structured (not a formatted string) so the GUI can present the
     /// old and new fingerprints and let the user accept the change.
     #[error(
-        "Server certificate for {host}:{port} has changed \
-         (stored {old_fingerprint}, presented {new_fingerprint})"
+        "Server certificate for {host}:{port} is not the accepted one \
+         (stored {}, presented {new_fingerprint})", old_fingerprint.as_deref().unwrap_or("none")
     )]
     CertificateChanged {
         /// Target hostname the connection was made to.
@@ -91,8 +91,9 @@ pub enum EmbeddedClientError {
         port: u16,
         /// SHA-256 fingerprint the server presented this time.
         new_fingerprint: String,
-        /// SHA-256 fingerprint recorded on a previous connection.
-        old_fingerprint: String,
+        /// SHA-256 fingerprint recorded on a previous connection. `None` when there is none and
+        /// the configuration asks before it trusts a new server.
+        old_fingerprint: Option<String>,
     },
 
     // === SPICE-specific ===

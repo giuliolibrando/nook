@@ -216,8 +216,16 @@ impl SessionLog {
 
     fn open_part(config: &PtyLogConfig, part: u32) -> Option<(BufWriter<File>, u64)> {
         let path = log_part_path(&config.path, part);
-        match OpenOptions::new().create(true).append(true).open(&path) {
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        // It holds all that the terminal shows, and its folder may be open to others.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&path) {
             Ok(file) => {
+                // Also one that an earlier version has left.
+                #[cfg(unix)]
+                let _ = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
                 let mut writer = BufWriter::new(file);
                 let stamp = Local::now().format(LOG_TIMESTAMP);
                 // Each part starts like a log of its own, by which Nook recognises it.
@@ -1885,6 +1893,32 @@ mod log_retention_tests {
         LOG_HEADER_PREFIX, OwnLogFiles, PtyLogConfig, SessionLog, log_timestamp, prune_expired_logs,
     };
     use std::time::{Duration, SystemTime};
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_user_can_read_a_log() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("nook-logs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let old = dir.join("old.log");
+        std::fs::write(&old, "").expect("old");
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644)).expect("mode");
+        for path in [old, dir.join("new.log")] {
+            let config = PtyLogConfig {
+                path: path.clone(),
+                timestamps: false,
+                timestamp_format: String::new(),
+                strip_ansi: true,
+                retention_days: 0,
+                max_bytes: 0,
+                own_files: None,
+            };
+            drop(SessionLog::open(&config).expect("open"));
+            let mode = std::fs::metadata(&path).expect("log").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(&dir).expect("remove");
+    }
 
     #[test]
     fn a_log_goes_on_in_another_file_and_only_the_newest_are_kept() {

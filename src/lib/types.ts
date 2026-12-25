@@ -1,3 +1,4 @@
+import type { AutomaticCommand } from "./cloudSync.svelte";
 export interface GroupDto {
   id: string;
   name: string;
@@ -673,7 +674,15 @@ export interface ImportAppliedDto {
   error_count: number;
   /** One line for each thing that was left out or needs attention. */
   issues: string[];
+  /** What runs commands by itself. Unless empty, nothing was imported: the user has to allow them. */
+  waiting: ImportedCommands[];
   inventory: InventorySnapshot;
+}
+
+/** A connection or a folder of an import, with the commands that it runs by itself. */
+export interface ImportedCommands {
+  name: string;
+  commands: AutomaticCommand[];
 }
 
 export interface ImportSourceDto {
@@ -928,6 +937,8 @@ export interface DesktopStartInput {
   width: number;
   height: number;
   ignore_certificate: boolean;
+  /** The certificate that the user has accepted, by its fingerprint. */
+  accepted_fingerprint?: string | null;
   nla_enabled: boolean;
   view_only: boolean;
   use_vault_credentials?: boolean;
@@ -1079,7 +1090,8 @@ export type DesktopEvent =
       host: string;
       port: number;
       new_fingerprint: string;
-      old_fingerprint: string;
+      /** `null` when no certificate of this server was accepted before. */
+      old_fingerprint: string | null;
     }
   | { type: "error"; message: string }
   | { type: "disconnected"; reason: string | null }

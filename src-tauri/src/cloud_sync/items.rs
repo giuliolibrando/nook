@@ -643,9 +643,15 @@ fn is_risky_ssh_option(name: &str) -> bool {
     .any(|part| name.contains(part))
 }
 
+/// What a connection or a folder runs without being asked.
+pub(crate) fn commands_of<T: Serialize>(item: &T) -> Vec<AutomaticCommand> {
+    automatic_commands(&fields_of(item, &[]))
+}
+
 /// What the entity runs without being asked.
 fn automatic_commands(fields: &Fields) -> Vec<AutomaticCommand> {
     let mut found = Vec::new();
+    let mut in_pods = Vec::new();
     let mut add = |when: &str, command: Option<&Value>| {
         let command = match command {
             None | Some(Value::Null) => return,
@@ -681,6 +687,21 @@ fn automatic_commands(fields: &Fields) -> Vec<AutomaticCommand> {
         // A kubeconfig may name a program that gives the login.
         for name in ["kubectl", "kubeconfig", "environment"] {
             add("folder", kubernetes.and_then(|k| k.get(name)));
+        }
+        let session = kubernetes.and_then(|k| k.get("session"));
+        // `kubectl` runs with them, and one like `PATH` decides which programs it finds.
+        let variables = session.and_then(|s| s["local_variables"].as_object());
+        for variable in variables.into_iter().flat_map(|v| v.values()) {
+            let name = variable["name"].as_str().unwrap_or_default();
+            let is_secret = variable["is_secret"] == json!(true);
+            let value = variable["value"].as_str().filter(|_| !is_secret);
+            add(
+                "folder",
+                Some(&json!(format!("{name}={}", value.unwrap_or("•••")))),
+            );
+        }
+        if let Some(Value::Object(session)) = session {
+            in_pods = automatic_commands(session);
         }
     }
     if let Some(protocol) = fields.get("protocol_config") {
@@ -729,6 +750,7 @@ fn automatic_commands(fields: &Fields) -> Vec<AutomaticCommand> {
     }
     add("login", fields.get("key_sequence"));
     add("login", fields.get("postpend"));
+    found.extend(in_pods);
     found
 }
 

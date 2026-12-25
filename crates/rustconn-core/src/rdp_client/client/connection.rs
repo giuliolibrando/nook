@@ -120,6 +120,10 @@ fn kerberos_connector_config(
 /// stop: the previous behaviour accepted every certificate unconditionally, so
 /// failing open here is no weaker than that while the common path still gets the
 /// TOFU guarantee.
+///
+/// With `ask_about_new_certificate` set none of this is accepted silently: a server
+/// seen for the first time is reported for the user to accept, and so is any
+/// server while the store cannot be read.
 fn verify_server_certificate(
     config: &RdpClientConfig,
     cert: &x509_cert::Certificate,
@@ -144,15 +148,44 @@ fn verify_server_certificate(
                 host = %config.host,
                 port = config.port,
                 error = %e,
-                "Could not re-encode the server certificate for the TOFU check — accepting"
+                "Could not re-encode the server certificate for the TOFU check"
             );
+            if config.ask_about_new_certificate {
+                return Err(RdpClientError::ConnectionFailed(format!(
+                    "The server certificate could not be read: {e}"
+                )));
+            }
             return Ok(());
         }
     };
 
     let fingerprint = crate::rdp_client::tofu::fingerprint_certificate(&der);
 
-    match crate::rdp_client::tofu::verify_or_store(&config.host, config.port, &fingerprint) {
+    let unknown = |old_fingerprint| RdpClientError::CertificateChanged {
+        host: config.host.clone(),
+        port: config.port,
+        new_fingerprint: fingerprint.clone(),
+        old_fingerprint,
+    };
+
+    if config.accepted_fingerprint.as_ref() == Some(&fingerprint) {
+        if let Err(e) =
+            crate::rdp_client::tofu::store_fingerprint(&config.host, config.port, &fingerprint)
+        {
+            tracing::warn!(protocol = "rdp", error = %e, "Could not record the accepted certificate");
+        }
+        return Ok(());
+    }
+
+    let verdict = if config.ask_about_new_certificate {
+        crate::rdp_client::tofu::verify(&config.host, config.port, &fingerprint)
+    } else {
+        crate::rdp_client::tofu::verify_or_store(&config.host, config.port, &fingerprint)
+    };
+    match verdict {
+        Ok(crate::rdp_client::tofu::TofuVerdict::FirstUse) if config.ask_about_new_certificate => {
+            Err(unknown(None))
+        }
         Ok(crate::rdp_client::tofu::TofuVerdict::FirstUse) => {
             tracing::info!(
                 protocol = "rdp",
@@ -181,12 +214,11 @@ fn verify_server_certificate(
                 old_fingerprint = %stored,
                 "Server certificate has changed since the last connection"
             );
-            Err(RdpClientError::CertificateChanged {
-                host: config.host.clone(),
-                port: config.port,
-                new_fingerprint: fingerprint,
-                old_fingerprint: stored,
-            })
+            Err(unknown(Some(stored)))
+        }
+        Err(e) if config.ask_about_new_certificate => {
+            tracing::warn!(protocol = "rdp", error = %e, "TOFU certificate store unavailable");
+            Err(unknown(None))
         }
         Err(e) => {
             tracing::warn!(
@@ -1768,6 +1800,30 @@ NsS9uA==
         let (_, redirect) = follow_redirection(&RdpClientConfig::new("host"), pdu);
         assert!(redirect.rdstls_guid.is_none());
         assert!(redirect.password_cookie.is_some());
+    }
+
+    #[test]
+    fn a_new_server_waits_for_the_user_when_asked_to() {
+        let mut config = RdpClientConfig::new(format!("{}.invalid", uuid::Uuid::new_v4()));
+        config.ask_about_new_certificate = true;
+        // Twice: what was not accepted has not been recorded.
+        for _ in 0..2 {
+            let asked = verify_server_certificate(&config, &certificate(TARGET_CERTIFICATE));
+            assert!(
+                matches!(
+                    &asked,
+                    Err(RdpClientError::CertificateChanged {
+                        old_fingerprint: None,
+                        ..
+                    })
+                ),
+                "{asked:?}"
+            );
+        }
+
+        // Accepting one certificate does not accept another.
+        config.accepted_fingerprint = Some("SHA256:other".to_string());
+        assert!(verify_server_certificate(&config, &certificate(TARGET_CERTIFICATE)).is_err());
     }
 
     #[test]

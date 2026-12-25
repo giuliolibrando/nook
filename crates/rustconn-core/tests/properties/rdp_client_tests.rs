@@ -128,6 +128,8 @@ fn arb_rdp_client_config() -> impl Strategy<Value = RdpClientConfig> {
                     audio_enabled,
                     timeout_secs,
                     ignore_certificate,
+                    ask_about_new_certificate: false,
+                    accepted_fingerprint: None,
                     nla_enabled,
                     security_protocol,
                     shared_folders: Vec::new(),

@@ -63,6 +63,7 @@ vi.mock("../lib/api", async (importOriginal) => {
       warning_count: 0,
       error_count: 0,
       issues: [],
+      waiting: [],
       inventory: {
         config_dir: "/tmp",
         platform: "macos",
@@ -350,6 +351,7 @@ describe("Svelte 5 Component UI Tests", () => {
       warning_count: 0,
       error_count: 0,
       issues: ["Skipped line 4: Invalid syntax"],
+      waiting: [],
       inventory: { config_dir: "/tmp", platform: "macos", groups: [], connections: [], warnings: [] },
     });
     store.importModalOpen = true;
@@ -361,6 +363,23 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(screen.getByText("Passwords not imported").nextElementSibling?.textContent).toBe("2");
     await fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(store.importModalOpen).toBe(false);
+  });
+
+  it("ImportModal shows the commands of a file before it imports them", async () => {
+    const waiting = [{ name: "web", commands: [{ when: "before_connect" as const, command: "touch x" }] }];
+    const inventory = { config_dir: "/tmp", platform: "macos", groups: [], connections: [], warnings: [] };
+    const nothing = { imported_count: 0, skipped_duplicates: 0, passwords_not_imported: 0, skipped_entries: 0, warning_count: 0, error_count: 0, issues: [], inventory };
+    vi.mocked(runImportSource).mockResolvedValueOnce({ ...nothing, waiting });
+    store.importModalOpen = true;
+    render(ImportModal);
+    await fireEvent.click(await screen.findByText("CSV"));
+    await fireEvent.click(screen.getByRole("button", { name: /Import File/ }));
+
+    expect(await screen.findByText("touch x")).toBeTruthy();
+    expect(store.importModalOpen).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Allow and Import" }));
+    await vi.waitFor(() => expect(store.importModalOpen).toBe(false));
+    expect(runImportSource).toHaveBeenLastCalledWith("csv_file", "/tmp/hosts.csv", null, waiting);
   });
 
   it("GroupModal creates and edits plain groups only", async () => {

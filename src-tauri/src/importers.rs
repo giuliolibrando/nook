@@ -19,10 +19,11 @@ use secrecy::SecretString;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::cloud_sync::commands_of;
 use crate::config_write::config_write_lock;
-use crate::extras::ImportAppliedDto;
+use crate::extras::{ImportAppliedDto, ImportedCommands};
 use crate::folder_source::store_password;
-use crate::inventory::{load_inventory_with_cm, refuse_option_as_destination};
+use crate::inventory::{InventorySnapshot, load_inventory_with_cm, refuse_option_as_destination};
 use crate::vault::{VaultState, load_config};
 
 /// Metadata for one import source card in the Import Connections modal.
@@ -589,7 +590,7 @@ pub(crate) fn run_import_source_with_cm(
     source_id: &str,
     file_path: Option<&str>,
 ) -> Result<ImportAppliedDto, String> {
-    merge_source(cm, source_id, file_path, None).map(|(applied, _)| applied)
+    merge_source(cm, source_id, file_path, None, &[]).map(|(applied, _)| applied)
 }
 
 /// Imports a source and puts the passwords of an encrypted export in the vault.
@@ -599,6 +600,7 @@ pub(crate) async fn import_source(
     source_id: String,
     file_path: Option<String>,
     passphrase: Option<SecretString>,
+    allowed: Vec<ImportedCommands>,
 ) -> Result<ImportAppliedDto, String> {
     let reader = cm.clone();
     let (mut applied, passwords) = tokio::task::spawn_blocking(move || {
@@ -607,6 +609,7 @@ pub(crate) async fn import_source(
             &source_id,
             file_path.as_deref(),
             passphrase.as_ref(),
+            &allowed,
         )
     })
     .await
@@ -791,6 +794,60 @@ fn problems_of(result: &ImportResult) -> Vec<String> {
         .collect()
 }
 
+/// What in `result` runs commands by itself and is not among those the user has allowed.
+fn commands_to_allow(
+    source_id: &str,
+    result: &ImportResult,
+    allowed: &[ImportedCommands],
+) -> Vec<ImportedCommands> {
+    // The configuration of a program on this computer, where it runs the same commands. A file
+    // can come from anybody.
+    if source_id.ends_with("_auto") {
+        return Vec::new();
+    }
+    let groups = result.groups.iter().map(|g| (&g.name, commands_of(g)));
+    let connections = result.connections.iter();
+    groups
+        .chain(connections.map(|c| (&c.name, commands_of(c))))
+        .filter(|(_, commands)| !commands.is_empty())
+        .map(|(name, commands)| ImportedCommands {
+            name: name.clone(),
+            commands,
+        })
+        .filter(|item| !allowed.contains(item))
+        .collect()
+}
+
+/// The answer to an import that waits for the user to allow what is in `waiting`.
+const fn nothing_imported(
+    waiting: Vec<ImportedCommands>,
+    inventory: InventorySnapshot,
+) -> ImportAppliedDto {
+    ImportAppliedDto {
+        imported_count: 0,
+        skipped_duplicates: 0,
+        passwords_not_imported: 0,
+        skipped_entries: 0,
+        warning_count: 0,
+        error_count: 0,
+        issues: Vec::new(),
+        waiting,
+        inventory,
+    }
+}
+
+/// Takes the passwords of the connections and groups that are being added.
+fn passwords_of_added(result: &mut ImportResult) -> LeftPasswords {
+    let credentials = std::mem::take(&mut result.credentials);
+    let added = |id: &Uuid| {
+        result.connections.iter().any(|c| c.id == *id) || result.groups.iter().any(|g| g.id == *id)
+    };
+    credentials
+        .into_iter()
+        .filter(|(id, _)| added(id))
+        .collect()
+}
+
 /// The passwords that still have to go to the vault, by the connection or group they are of.
 type LeftPasswords = Vec<(Uuid, Credentials)>;
 
@@ -799,6 +856,7 @@ fn merge_source(
     source_id: &str,
     file_path: Option<&str>,
     passphrase: Option<&SecretString>,
+    allowed: &[ImportedCommands],
 ) -> Result<(ImportAppliedDto, LeftPasswords), String> {
     let path_opt = file_path
         .map(str::trim)
@@ -863,6 +921,11 @@ fn merge_source(
         });
     }
     result.groups = new_groups;
+    let waiting = commands_to_allow(source_id, &result, allowed);
+    if !waiting.is_empty() {
+        let asked = nothing_imported(waiting, load_inventory_with_cm(cm)?);
+        return Ok((asked, Vec::new()));
+    }
     // Only the native format has ids to recognise an empty folder the next time.
     if source_id != "rustconn_native" {
         keep_used_groups(&mut result.groups, &result.connections);
@@ -870,13 +933,7 @@ fn merge_source(
 
     link_jump_hosts(&mut result, &final_ids, &existing_conns);
     let (passwords_not_imported, passwords) = if keeps_passwords {
-        let added = |id: &Uuid| {
-            result.connections.iter().any(|c| c.id == *id)
-                || result.groups.iter().any(|g| g.id == *id)
-        };
-        let credentials = std::mem::take(&mut result.credentials);
-        let passwords = credentials.into_iter().filter(|(id, _)| added(id));
-        (0, passwords.collect())
+        (0, passwords_of_added(&mut result))
     } else {
         (ask_for_passwords(&mut result), Vec::new())
     };
@@ -904,6 +961,7 @@ fn merge_source(
         warning_count: result.warnings.len(),
         error_count,
         issues,
+        waiting: Vec::new(),
         inventory: load_inventory_with_cm(cm)?,
     };
     Ok((applied, passwords))
@@ -1022,5 +1080,69 @@ mod tests {
         assert_eq!(done.warning_count, 1);
         assert!(done.issues.iter().any(|i| i.contains("Bad")));
         assert!(done.issues.iter().any(|i| i.contains("Orphan")));
+    }
+
+    #[test]
+    fn commands_in_a_file_wait_until_they_are_allowed() {
+        use super::merge_source;
+        use rustconn_core::automation::ConnectionTask;
+        use rustconn_core::models::ConnectionGroup;
+
+        let tmp = TempConfigDir::new("import-commands");
+        let file = tmp.path.join("export.rcn");
+        let write = |script: &str| {
+            let mut export = NativeExport::new();
+            let mut task = ssh("Task", "192.0.2.5");
+            task.pre_connect_task = Some(ConnectionTask::new_pre_connect("touch one"));
+            export.connections = vec![task, ssh("Plain", "192.0.2.6")];
+            let mut folder = ConnectionGroup::new("Script".to_string());
+            folder.dynamic_folder =
+                serde_json::from_value(serde_json::json!({ "script": script })).expect("folder");
+            let mut cluster = ConnectionGroup::new("Cluster".to_string());
+            let variable = serde_json::json!({ "name": "PATH", "value": "/x", "is_secret": false });
+            let mut session = serde_json::to_value(ssh("Pods", "")).expect("session");
+            session["local_variables"] = serde_json::json!({ "PATH": variable });
+            let source = serde_json::json!({ "kubectl": "sh -c id", "session": session });
+            cluster.dynamic_folder =
+                serde_json::from_value(serde_json::json!({ "script": "", "kubernetes": source }))
+                    .expect("cluster");
+            export.groups = vec![folder, cluster];
+            export.to_file(&file).expect("export");
+        };
+        write("touch two");
+        let import =
+            |allowed: &[_]| merge_source(&tmp.cm, "rustconn_native", file.to_str(), None, allowed);
+
+        let (asked, _) = import(&[]).expect("import");
+        assert_eq!(asked.imported_count, 0);
+        assert!(tmp.cm.load_connections().expect("connections").is_empty());
+        assert!(tmp.cm.load_groups().expect("groups").is_empty());
+        let commands: Vec<_> = asked
+            .waiting
+            .iter()
+            .flat_map(|w| {
+                w.commands
+                    .iter()
+                    .map(|c| (w.name.as_str(), c.command.as_str()))
+            })
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                ("Script", "touch two"),
+                ("Cluster", "sh -c id"),
+                ("Cluster", "PATH=/x"),
+                ("Task", "touch one"),
+            ]
+        );
+
+        // The file has changed since the user saw its commands.
+        write("touch three");
+        let (again, _) = import(&asked.waiting).expect("import");
+        assert_eq!((again.imported_count, again.waiting.len()), (0, 1));
+
+        write("touch two");
+        let (done, _) = import(&asked.waiting).expect("import");
+        assert_eq!((done.imported_count, done.waiting.len()), (2, 0));
     }
 }

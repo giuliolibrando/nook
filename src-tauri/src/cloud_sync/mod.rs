@@ -5,6 +5,7 @@
 
 pub(crate) mod commands;
 mod items;
+pub(crate) use items::{AutomaticCommand, commands_of};
 mod passwords;
 mod state;
 

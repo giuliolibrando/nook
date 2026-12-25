@@ -53,6 +53,9 @@ pub(crate) struct DesktopStartInput {
     pub(crate) height: u16,
     #[serde(default)]
     pub(crate) ignore_certificate: bool,
+    /// The certificate that the user has accepted, by its fingerprint.
+    #[serde(default)]
+    pub(crate) accepted_fingerprint: Option<String>,
     #[serde(default = "default_true")]
     pub(crate) nla_enabled: bool,
     #[serde(default)]
@@ -107,7 +110,8 @@ pub(crate) enum DesktopEvent {
         host: String,
         port: u16,
         new_fingerprint: String,
-        old_fingerprint: String,
+        /// `None` when no certificate of this server was accepted before.
+        old_fingerprint: Option<String>,
     },
     Error {
         message: String,
@@ -795,6 +799,8 @@ async fn build_rdp_config(
     };
 
     cfg.ignore_certificate = input.ignore_certificate;
+    cfg.ask_about_new_certificate = true;
+    cfg.accepted_fingerprint = input.accepted_fingerprint;
     cfg.nla_enabled = input.nla_enabled;
 
     cfg.validate()
@@ -1014,7 +1020,11 @@ fn pump_rdp_events(
                     new_fingerprint,
                     old_fingerprint,
                 } => {
-                    last_error = Some(format!("TLS certificate changed for {host}:{port}"));
+                    last_error = Some(if old_fingerprint.is_some() {
+                        format!("TLS certificate changed for {host}:{port}")
+                    } else {
+                        format!("The certificate of {host}:{port} is not accepted yet")
+                    });
                     let _ = on_event.send(DesktopEvent::CertificateChanged {
                         host,
                         port,

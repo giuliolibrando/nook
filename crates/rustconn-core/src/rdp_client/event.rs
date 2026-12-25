@@ -609,8 +609,8 @@ pub enum RdpClientEvent {
         port: u16,
         /// SHA-256 fingerprint the server presented this time.
         new_fingerprint: String,
-        /// SHA-256 fingerprint recorded on a previous connection.
-        old_fingerprint: String,
+        /// SHA-256 fingerprint recorded on a previous connection, if there is one.
+        old_fingerprint: Option<String>,
     },
 
     /// Server sent a warning/info message

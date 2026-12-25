@@ -105,6 +105,7 @@ import type {
   GroupTreeNode,
   HistoryDto,
   ImportAppliedDto,
+  ImportedCommands,
   InventorySnapshot,
   KeybindingGroupDto,
   VaultWarning,
@@ -1770,9 +1771,11 @@ class NookStore {
     sourceName: string,
     filePath: string | null = null,
     passphrase: string | null = null,
+    allowed: ImportedCommands[] = [],
   ): Promise<ImportAppliedDto | "needs_passphrase" | null> {
     try {
-      const res = await runImportSource(sourceId, filePath, passphrase);
+      const res = await runImportSource(sourceId, filePath, passphrase, allowed);
+      if (res.waiting.length > 0) return res;
       this.applyInventory(res.inventory);
       const dupText =
         res.skipped_duplicates > 0 ? tr(" ({skipped_duplicates} duplicates skipped)", { skipped_duplicates: res.skipped_duplicates }) : "";

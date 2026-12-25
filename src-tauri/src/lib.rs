@@ -2284,10 +2284,11 @@ async fn run_import_source_cmd(
     source_id: String,
     file_path: Option<String>,
     passphrase: Option<SecretString>,
+    allowed: Vec<extras::ImportedCommands>,
 ) -> Result<ImportAppliedDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     Box::pin(importers::import_source(
-        &vault, cm, source_id, file_path, passphrase,
+        &vault, cm, source_id, file_path, passphrase, allowed,
     ))
     .await
 }

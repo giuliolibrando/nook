@@ -16,6 +16,7 @@ use rustconn_core::models::{HighlightRule, Snippet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::cloud_sync::AutomaticCommand;
 use crate::config_write::config_write_lock;
 use crate::inventory::InventorySnapshot;
 
@@ -373,7 +374,17 @@ pub(crate) struct ImportAppliedDto {
     pub(crate) error_count: usize,
     /// One line for each thing that was left out or needs attention.
     pub(crate) issues: Vec<String>,
+    /// What would run commands by itself. Unless empty, nothing was imported: the user has to
+    /// allow them first.
+    pub(crate) waiting: Vec<ImportedCommands>,
     pub(crate) inventory: InventorySnapshot,
+}
+
+/// A connection or a folder in a source, with the commands that it runs by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ImportedCommands {
+    pub(crate) name: String,
+    pub(crate) commands: Vec<AutomaticCommand>,
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {

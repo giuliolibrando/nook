@@ -111,6 +111,23 @@ pub fn verify_or_store(host: &str, port: u16, fingerprint: &str) -> Result<TofuV
     }
 }
 
+/// Checks a certificate fingerprint against the store without recording it.
+///
+/// Like [`verify_or_store`], for a caller that asks the user before it trusts
+/// a new server. On [`TofuVerdict::FirstUse`] nothing has been written.
+///
+/// # Errors
+///
+/// Returns [`TofuError::NoConfigDir`] if the store location cannot be resolved,
+/// or [`TofuError::Io`] if the store cannot be read.
+pub fn verify(host: &str, port: u16, fingerprint: &str) -> Result<TofuVerdict, TofuError> {
+    Ok(match read_fingerprint(&store_path()?, host, port)? {
+        Some(stored) if stored == fingerprint => TofuVerdict::Match,
+        Some(stored) => TofuVerdict::Changed { stored },
+        None => TofuVerdict::FirstUse,
+    })
+}
+
 /// Stores (or replaces) the fingerprint for a host.
 ///
 /// Called when the user has explicitly accepted a new certificate after a
