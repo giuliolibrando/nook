@@ -84,8 +84,11 @@
               <span class="can-type">
                 {tr("Can type")}
                 <ToggleSwitch
-                  checked={viewer.can_type}
-                  onchange={(on) => void sessionShares.setAccess(share, viewer, on ? "type" : "watch")}
+                  bind:checked={
+                    // What Nook allows, not what was clicked.
+                    () => viewer.can_type,
+                    (on) => void sessionShares.setAccess(share, viewer, on ? "type" : "watch")
+                  }
                   ariaLabel={tr("{name} can type", { name: viewer.name || tr("Somebody") })}
                 />
               </span>

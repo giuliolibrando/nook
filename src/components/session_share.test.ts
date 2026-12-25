@@ -72,8 +72,12 @@ describe("Sharing a terminal with a person", () => {
     expect(access).toHaveBeenLastCalledWith("s-1", 7, "type");
     sessionShares.take({ ...share, viewers: [{ ...viewer, allowed: true, can_type: true }] });
     expect(await screen.findByText(/as if you had typed it/)).toBeTruthy();
+    const canType = () => screen.getByLabelText("Zoë can type").getAttribute("aria-checked");
+    expect(canType()).toBe("true");
     await fireEvent.click(screen.getByLabelText("Zoë can type"));
     expect(access).toHaveBeenLastCalledWith("s-1", 7, "watch");
+    // It shows what is allowed, also while the change is not made yet.
+    expect(canType()).toBe("true");
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(access).toHaveBeenLastCalledWith("s-1", 7, "none");
 
