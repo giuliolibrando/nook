@@ -56,7 +56,7 @@
 - **Recording:** record a terminal from its tab menu, or every session of a connection. Nook lists the commands with their output, time and folder, and in bash and zsh also their exit code. Save the whole session as `.cast` for asciinema, or its commands as Markdown, JSON Lines or plain text. What you type without seeing it, such as a password, is not recorded.
 - **Share with a person:** give a link to a terminal, and others watch it live in their browser. Nobody sees anything until you let them in. You choose who may also type, and can take that back or remove them at any time. The connection is encrypted unless you turn that off.
 - **Logs:** keep a text log of the sessions of a connection.
-- **Languages:** English and Italian, following the system or chosen in **Settings → General & Appearance**.
+- **Languages:** English, Chinese (Simplified), French, German, Italian, Japanese, Russian and Spanish, following the system or chosen in **Settings → General & Appearance**.
 - **Keyboard:** a command palette (`Cmd/Ctrl+P`) and shortcuts you can change.
 
 ### Security
@@ -73,7 +73,7 @@ Share a terminal, or all the terminals of a workspace, with an AI assistant over
 - Nook asks before an assistant types into a terminal: allow once, allow all, or deny.
 - One switch in **Settings → General & Appearance** turns the whole feature off.
 
-The assistant connects through Nook itself, started as `nook mcp`: there is nothing else to install. **Settings → General & Appearance → AI Assistants** shows the exact command for Claude Code, and the configuration for other assistants. It works on macOS, Linux and Windows.
+The assistant connects through Nook itself, started as `nook mcp`: there is nothing else to install. **Settings → General & Appearance → Sharing** shows the exact command for Claude Code, and the configuration for other assistants. It works on macOS, Linux and Windows.
 
 ## Screenshots
 
@@ -99,7 +99,11 @@ Download the latest build from [GitHub Releases](https://github.com/giuliolibran
 
 - **macOS (Apple Silicon):** Open the `.dmg` and drag Nook to `/Applications`.  
   *(Unsigned build: if Gatekeeper blocks it, run `xattr -cr /Applications/Nook.app`.)*
-- **Linux (`x86_64`):** Install the `.deb` (`sudo apt install ./Nook_*_amd64.deb`) or run the `.AppImage`.
+- **Linux (`x86_64`):**
+  - Debian and Ubuntu: `sudo apt install ./Nook_*_amd64.deb`
+  - Fedora: `sudo dnf install ./Nook-*.x86_64.rpm`
+  - Arch: `sudo pacman -U ./nook-*-x86_64.pkg.tar.zst`
+  - Any other: run the `.AppImage`.
 - **Windows (`x86_64`):** Run the `.msi` installer or `.exe` setup.
 
 ## Development
@@ -117,7 +121,7 @@ For production builds: `npm run tauri build` (bundles are written to `target/rel
 
 ### Translations
 
-The interface is written in English in the sources, and `src/locales/<language>.json` holds its translations. To add a language, copy `it.json`, name it after the language (`fr.json`), and translate the values: Nook finds the file by itself. `npm test` lists the texts that are missing or no longer used.
+The interface is written in English in the sources, and `src/locales/<language>.json` holds its translations. To add a language, copy `it.json`, name it after the language (`pl.json`), and translate the values: Nook finds the file by itself. `npm test` lists the texts that are missing or no longer used.
 
 ## Credits & License
 

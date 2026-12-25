@@ -82,7 +82,10 @@ export function setLanguage(setting: string): void {
   } catch {
     // Without storage the language is known once the settings are loaded.
   }
-  if (typeof document !== "undefined") document.documentElement.lang = locale;
+  if (typeof document !== "undefined") {
+    // The same characters are drawn in another way in Japanese: say which ones these are.
+    document.documentElement.lang = locale === "zh" ? "zh-Hans" : locale;
+  }
 }
 
 /** The texts of the native menu of macOS (`app_menu.rs`). */

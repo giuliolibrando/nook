@@ -144,7 +144,16 @@ describe("language", () => {
     expect(resolveLanguage("system", ["xx-YY"])).toBe("en");
     expect(resolveLanguage("en", ["it-IT"])).toBe("en");
     expect(resolveLanguage("it_IT.UTF-8".split(".")[0], [])).toBe("it");
-    expect(LANGUAGES.map((l) => l.id)).toContain("it");
+    expect(LANGUAGES.map((l) => l.id)).toEqual(expect.arrayContaining(["de", "es", "fr", "it", "ja", "ru", "zh"]));
+    expect(resolveLanguage("system", ["zh-Hans-CN"])).toBe("zh");
+  });
+
+  it("counts as the language does", () => {
+    setLanguage("ru");
+    expect([1, 3, 5, 21].map((n) => trn(n, "{n} host", "{n} hosts"))).toEqual(["1 хост", "3 хоста", "5 хостов", "21 хост"]);
+    setLanguage("zh");
+    expect([1, 5].map((n) => trn(n, "{n} host", "{n} hosts"))).toEqual(["1 台主机", "5 台主机"]);
+    expect(document.documentElement.lang).toBe("zh-Hans");
   });
 
   it("fills in the values, the count and the styled parts", () => {

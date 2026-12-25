@@ -195,7 +195,7 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 8px 4px;
+    padding: 8px 2px;
     flex-shrink: 0;
   }
 
@@ -207,7 +207,7 @@
 
   .rail-item {
     width: 100%;
-    padding: 7px 2px;
+    padding: 7px 1px;
     border-radius: 8px;
     display: flex;
     flex-direction: column;
