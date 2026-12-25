@@ -6,6 +6,8 @@
 /node_modules/
 /dist/
 /.svelte-kit/
+# Written by each build
+/src-tauri/gen/schemas/
 
 # Local design assets
 /design/
