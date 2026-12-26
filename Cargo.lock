@@ -2666,7 +2666,7 @@ dependencies = [
  "bytes",
  "ironrdp-connector",
  "ironrdp-core",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "tracing",
  "web-time",
 ]
@@ -2685,7 +2685,7 @@ checksum = "f7a3fa4ece68f64d5cfcd659c1038351133f5cf5f06176aa1225d8db1d2c0748"
 dependencies = [
  "bitflags 2.13.2",
  "ironrdp-core",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "ironrdp-svc",
  "tracing",
 ]
@@ -2698,7 +2698,7 @@ checksum = "74af53af25ba0ee0ae31e3e92eaafdd0884d8b89496f0e2cbd8c4526e8fca9aa"
 dependencies = [
  "ironrdp-core",
  "ironrdp-error",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "ironrdp-svc",
  "picky",
  "picky-asn1-der",
@@ -2729,7 +2729,7 @@ checksum = "3f8a64e2260754509baf37a45c952839283ee1c0aa49250a31b28fb535a43f12"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "ironrdp-svc",
  "tracing",
 ]
@@ -2742,7 +2742,7 @@ checksum = "a0c236f21515b251da173bcf67bd57a0d66c22883fb083ac5c58c36e0ecce559"
 dependencies = [
  "ironrdp-bulk",
  "ironrdp-core",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "ironrdp-svc",
  "tracing",
 ]
@@ -2755,7 +2755,7 @@ checksum = "f8547c5dc41c32c5fe6abda0d97f97b02bccc0c306b12c9e166016023feec016"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "tracing",
 ]
 
@@ -2770,7 +2770,7 @@ dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
  "ironrdp-graphics",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "openh264",
  "tracing",
  "yuv",
@@ -2793,7 +2793,7 @@ dependencies = [
  "bitvec",
  "byteorder",
  "ironrdp-core",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "num-derive",
  "num-traits",
  "wide 0.7.33",
@@ -2807,7 +2807,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4d1d7a821b8fac70d5fc6b60ec509fa59cca9110fbdf22e4804ccf968441c4d"
 dependencies = [
  "bitvec",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "smallvec",
 ]
 
@@ -2862,6 +2862,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironrdp-pdu"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87b21a7b266a4a3cdba7c825cab6ee15376fc4c87d58bd15b2005d97c32ac7c3"
+dependencies = [
+ "bit_field",
+ "bitflags 2.13.2",
+ "byteorder",
+ "der-parser",
+ "hmac 0.12.1",
+ "ironrdp-core",
+ "ironrdp-error",
+ "ironrdp-str",
+ "md-5 0.10.6",
+ "num-bigint",
+ "num-derive",
+ "num-integer",
+ "num-traits",
+ "pkcs1 0.8.0",
+ "sha1 0.11.0",
+ "tap",
+ "x509-cert",
+ "zeroize",
+]
+
+[[package]]
 name = "ironrdp-rdpdr"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2871,7 +2897,7 @@ dependencies = [
  "getrandom 0.3.4",
  "ironrdp-core",
  "ironrdp-error",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "ironrdp-svc",
  "tracing",
 ]
@@ -2884,7 +2910,7 @@ checksum = "6ff6eb50a7d3566594d6816d81ce68efe8fa20dd7a5039023472827fe6f7e60d"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "ironrdp-rdpsnd",
  "ironrdp-svc",
  "tracing",
@@ -2899,7 +2925,7 @@ dependencies = [
  "bitflags 2.13.2",
  "ironrdp-core",
  "ironrdp-dvc",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "ironrdp-svc",
  "tracing",
 ]
@@ -2913,7 +2939,7 @@ dependencies = [
  "bitflags 2.13.2",
  "ironrdp-core",
  "ironrdp-dvc",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "ironrdp-svc",
  "sha1 0.11.0",
  "tracing",
@@ -2932,10 +2958,20 @@ dependencies = [
  "ironrdp-egfx",
  "ironrdp-error",
  "ironrdp-graphics",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
  "ironrdp-rdpei",
  "ironrdp-svc",
  "tracing",
+]
+
+[[package]]
+name = "ironrdp-str"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca54fd822a6ce0d6a8d2688c733776633a2d82fd8e040e5ab74ebb92f4d475da"
+dependencies = [
+ "bytemuck",
+ "ironrdp-core",
 ]
 
 [[package]]
@@ -2946,7 +2982,7 @@ checksum = "0879d8871543eba79f536754669a3f2041443def2ef52af15ff15c326b13515a"
 dependencies = [
  "bitflags 2.13.2",
  "ironrdp-core",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.11.1",
 ]
 
 [[package]]
@@ -5104,7 +5140,7 @@ dependencies = [
  "ironrdp-graphics",
  "ironrdp-input",
  "ironrdp-mstsgu",
- "ironrdp-pdu",
+ "ironrdp-pdu 0.12.0",
  "ironrdp-rdpdr",
  "ironrdp-rdpeai",
  "ironrdp-rdpsnd",
