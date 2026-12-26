@@ -286,7 +286,10 @@ mod tests {
         };
         assert_eq!(
             saved("gcp_iap", "vm", gcp).expect("gcp").join(" "),
-            "gcloud compute ssh ada@vm --zone europe-west8-a --tunnel-through-iap"
+            format!(
+                "{} compute ssh ada@vm --zone europe-west8-a --tunnel-through-iap",
+                program("gcloud")
+            )
         );
         let azure = CloudDto {
             resource_group: "rg".into(),
@@ -299,8 +302,11 @@ mod tests {
             saved("azure_bastion", "/subscriptions/x", azure)
                 .expect("azure")
                 .join(" "),
-            "az network bastion ssh --name b --resource-group rg --target-resource-id \
-             /subscriptions/x --auth-type ssh-key --username ada --ssh-key /k"
+            format!(
+                "{} network bastion ssh --name b --resource-group rg --target-resource-id \
+                 /subscriptions/x --auth-type ssh-key --username ada --ssh-key /k",
+                program("az")
+            )
         );
     }
 

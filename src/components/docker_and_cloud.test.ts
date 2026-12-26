@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../lib/api";
 import { addressOf, protocolLabel } from "../lib/protocol";
 import { store } from "../lib/stores.svelte";
-import type { InventorySnapshot } from "../lib/types";
+import type { ConnectionDto, InventorySnapshot } from "../lib/types";
+import ConnectionContextMenu from "./ConnectionContextMenu.svelte";
 import ConnectionModal from "./ConnectionModal.svelte";
 import FolderModal from "./FolderModal.svelte";
 import NewConnectionPickerModal from "./NewConnectionPickerModal.svelte";
@@ -29,6 +30,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   store.folderForm = null;
+  store.contextMenu = null;
   store.newConnectionPickerOpen = false;
   store.resolveVaultUnlockPrompt(false);
   store.tabs = [];
@@ -98,4 +100,28 @@ it("opens the sign-in of Bitwarden from the question for its password", async ()
   expect(resolve).toHaveBeenCalledWith(false);
   await waitFor(() => expect(spawn).toHaveBeenCalled());
   expect(spawn.mock.calls[0][0]).toBe("p1");
+});
+
+it.each([
+  ["aws_ssm", "i-0abc", 0, false],
+  ["ssh", "host.lan", 22, true],
+])("offers in the menu what a connection over %s can do", async (protocol, host, port, online) => {
+  const conn = { id: "c", name: "Box", protocol, host, port } as ConnectionDto;
+  store.connections = [conn];
+  render(ConnectionContextMenu);
+  store.openConnectionMenu(conn, 10, 10);
+  await screen.findByText("Connect");
+  expect(screen.queryByText("Check if Online") !== null).toBe(online);
+  await fireEvent.click(screen.getByText("Copy").closest("button")!);
+  await screen.findByText("Copy Host / IP");
+  expect(screen.queryByText("Copy Host:Port") !== null).toBe(online);
+  screen.getByText("Add to Favorites");
+
+  const session = { id: "t", title: "Box", kind: "terminal", connectionId: "c", status: "connected" };
+  store.tabs = [session as unknown as (typeof store.tabs)[number]];
+  store.activeTabId = "t";
+  store.contextMenu = null;
+  store.openConnectionMenu(conn, 10, 10);
+  await waitFor(() => expect(screen.queryByText("Connect")).toBeNull());
+  screen.getByText("Add to Favorites");
 });

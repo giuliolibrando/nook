@@ -173,7 +173,6 @@
   >
     <!-- 1. Quick Actions -->
     {#if !activeTab}
-      {#if !isCloudProtocol(conn.protocol)}
       <button
         type="button"
         class="ctx-item"
@@ -218,21 +217,22 @@
     </button>
 
     {#if !activeTab}
-      <button
-        type="button"
-        class="ctx-item"
-        onmouseenter={() => openSub(null)}
-        onclick={() => {
-          const target = conn;
-          close();
-          void store.checkOnline(target);
-        }}
-      >
-        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-          <path d="M1.8 8.5h2.7l1.6-4.1 2.4 7.2 1.8-4.1h3.9" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-        <span class="lbl">{tr("Check if Online")}</span>
-      </button>
+      {#if !isCloudProtocol(conn.protocol)}
+        <button
+          type="button"
+          class="ctx-item"
+          onmouseenter={() => openSub(null)}
+          onclick={() => {
+            const target = conn;
+            close();
+            void store.checkOnline(target);
+          }}
+        >
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+            <path d="M1.8 8.5h2.7l1.6-4.1 2.4 7.2 1.8-4.1h3.9" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="lbl">{tr("Check if Online")}</span>
+        </button>
       {/if}
       {#if conn.can_wake}
         <button
@@ -423,18 +423,18 @@
           </button>
 
           {#if !isCloudProtocol(conn.protocol)}
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const hp = `${conn.host}:${conn.port}`;
-              close();
-              void store.copyText(tr("host:port"), hp);
-            }}
-          >
-            <span class="lbl">{tr("Copy Host:Port")}</span>
-            <span class="val-hint">:{conn.port}</span>
-          </button>
+            <button
+              type="button"
+              class="ctx-item"
+              onclick={() => {
+                const hp = `${conn.host}:${conn.port}`;
+                close();
+                void store.copyText(tr("host:port"), hp);
+              }}
+            >
+              <span class="lbl">{tr("Copy Host:Port")}</span>
+              <span class="val-hint">:{conn.port}</span>
+            </button>
           {/if}
 
           {#if conn.username}
