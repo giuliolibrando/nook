@@ -15,6 +15,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - A new SSH connection without a name takes the one of its host.
 
 ### Changed
+- **Help** opens a menu with the guide, the keyboard shortcuts, what is new and where to report a problem.
 - The sharing of a session is the same in the menu of its tab and of its connection, and says when it is with the AI assistant.
 - The grey text is easier to read in every theme.
 - The arrows, Home and End move in the list of connections; left and right close and open a folder.

@@ -1,3 +1,4 @@
+import type { SectionId } from "./settingsSearch";
 import {
   DEFAULT_SETTINGS,
   acceptSshHostKey,
@@ -3626,7 +3627,11 @@ class NookStore {
     }
   }
 
-  openSettingsTab(): void {
+  /** The section that the settings show when they open. */
+  settingsSection = $state<SectionId | null>(null);
+
+  openSettingsTab(section: SectionId | null = null): void {
+    this.settingsSection = section;
     void this.loadSettings();
     this.settingsOpen = true;
   }

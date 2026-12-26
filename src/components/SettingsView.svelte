@@ -45,7 +45,7 @@
     { value: "light_dark", get label() { return tr("Slate Dark"); } },
   ] as const;
 
-  let activeSection = $state<SectionId>("general");
+  let activeSection = $state<SectionId>(store.settingsSection ?? "general");
   let searchQuery = $state("");
   let draft = $state<SettingsDto>({ ...store.settings });
   let terminalThemes = $state<string[]>(["Follow System", "Dark", "Light"]);

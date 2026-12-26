@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepInside } from "../lib/keepInside";
   import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { RailSection } from "../lib/types";
@@ -35,6 +36,16 @@
     return () => clearTimeout(timer);
   });
 
+  const REPOSITORY = "https://github.com/giuliolibrando/nook";
+  let helpOpen = $state(false);
+  const HELP: { label: () => string; run: () => void }[] = [
+    { label: () => tr("Guide"), run: () => void store.openReleaseUrl(`${REPOSITORY}/wiki`) },
+    { label: () => tr("Keyboard Shortcuts"), run: () => store.openSettingsTab("shortcuts") },
+    { label: () => tr("What's New"), run: () => void store.openReleaseUrl(`${REPOSITORY}/releases`) },
+    { label: () => tr("Report a Problem"), run: () => void store.openReleaseUrl(`${REPOSITORY}/issues/new/choose`) },
+    { label: () => tr("Welcome Page"), run: () => store.openWelcomeTab() },
+  ];
+
   function handleRailClick(section: RailSection): void {
     if (
       section === "connections" ||
@@ -62,12 +73,18 @@
     }
 
     if (section === "help") {
-      store.openWelcomeTab();
+      helpOpen = !helpOpen;
     }
   }
 
   const settingsActive = $derived(store.settingsOpen);
 </script>
+
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === "Escape") helpOpen = false;
+  }}
+/>
 
 <nav class="rail" aria-label={tr("Primary Navigation")}>
   <div class="rail-group">
@@ -172,18 +189,38 @@
       <span>{tr("Settings")}</span>
     </button>
 
-    <button
-      class="rail-item"
-      onclick={() => handleRailClick("help")}
-      title={tr("Welcome & Help")}
-    >
-      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="10" cy="10" r="7" />
-        <path d="M8.2 7.8a2 2 0 0 1 3.7 1c0 1.3-1.9 1.6-1.9 2.9" />
-        <circle cx="10" cy="14.2" r="0.6" fill="currentColor" stroke="none" />
-      </svg>
-      <span>{tr("Help")}</span>
-    </button>
+    <div class="help-anchor">
+      <button
+        class="rail-item"
+        onclick={() => handleRailClick("help")}
+        title={tr("Welcome & Help")}
+      >
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="10" cy="10" r="7" />
+          <path d="M8.2 7.8a2 2 0 0 1 3.7 1c0 1.3-1.9 1.6-1.9 2.9" />
+          <circle cx="10" cy="14.2" r="0.6" fill="currentColor" stroke="none" />
+        </svg>
+        <span>{tr("Help")}</span>
+      </button>
+      {#if helpOpen}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div class="help-backdrop" role="presentation" onclick={() => (helpOpen = false)}></div>
+        <div class="help-menu" role="menu" aria-label={tr("Help")} {@attach keepInside}>
+          {#each HELP as entry (entry.label)}
+            <button
+              type="button"
+              role="menuitem"
+              onclick={() => {
+                helpOpen = false;
+                entry.run();
+              }}
+            >
+              {entry.label()}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
   </div>
 </nav>
 
@@ -251,6 +288,47 @@
     background: var(--bg-surface);
     box-shadow: 0 0 0 1px var(--border-strong), 0 1px 3px rgba(0, 0, 0, 0.14);
     color: var(--accent-blue);
+  }
+
+  .help-anchor {
+    position: relative;
+  }
+
+  .help-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 140;
+  }
+
+  .help-menu {
+    position: absolute;
+    bottom: 0;
+    left: calc(100% + 6px);
+    z-index: 150;
+    min-width: 190px;
+    padding: 5px;
+    border-radius: 10px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .help-menu button {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .help-menu button:hover,
+  .help-menu button:focus-visible {
+    background: var(--bg-active-row);
   }
 
   .rail-item.flashing {
