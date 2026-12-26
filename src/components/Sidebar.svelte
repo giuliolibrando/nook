@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tr, trn } from "../lib/i18n.svelte";
   import { untrack } from "svelte";
+  import { openOnEnter } from "../lib/openOnEnter";
+  import { addressOf } from "../lib/protocol";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
   import SnippetsPanel from "./SnippetsPanel.svelte";
@@ -133,6 +135,10 @@
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   }
+
+  const sortLabel = $derived(
+    store.sortMode === "order" ? tr("saved order") : store.sortMode === "name-asc" ? tr("name, A–Z") : tr("name, Z–A"),
+  );
 </script>
 
 <svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
@@ -188,7 +194,7 @@
 
         <button
           class={["tool-btn", store.sortMode !== "order" && "active"]}
-          title={tr("Sort connections ({sortMode})", { sortMode: store.sortMode })}
+          title={tr("Sort connections ({sortMode})", { sortMode: sortLabel })}
           aria-label={tr("Sort connections")}
           onclick={() => store.cycleSortMode()}
         >
@@ -403,12 +409,13 @@
               }}
               onclick={(e) => store.selectConnection(conn.id, e)}
               ondblclick={() => void store.openConnection(conn)}
+              onkeydown={(e) => openOnEnter(e, conn)}
               oncontextmenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 store.openConnectionMenu(conn, e.clientX, e.clientY);
               }}
-              title={`${conn.name} (${conn.host}:${conn.port}) — ${tr("Double-click to connect · Right-click for options · Drag to move")}`}
+              title={`${conn.name} (${addressOf(conn)}) — ${tr("Double-click to connect · Right-click for options · Drag to move")}`}
             >
               <span class="row-icon">
                 <ConnectionIcon {conn} />

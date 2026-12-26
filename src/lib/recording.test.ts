@@ -35,6 +35,25 @@ describe("the commands of a recording", () => {
     expect(recording.commands[0].duration).toBeCloseTo(0.1);
   });
 
+  it("include the first, whose prompt was on the screen before", async () => {
+    const recording = await readRecording(
+      cast(
+        [1, "i", ""],
+        [1, "o", "echo one"],
+        [1.5, "i", "\r"],
+        [1.6, "o", "\r\none\r\nme@web:~$ "],
+        [3, "i", ""],
+        [3, "o", "pwd"],
+        [4, "i", "\r"],
+        [4, "o", "\r\n/home/me\r\nme@web:~$ "],
+      ),
+    );
+    expect(recording.commands.map((c) => [c.command, c.output])).toEqual([
+      ["echo one", "one"],
+      ["pwd", "/home/me"],
+    ]);
+  });
+
   it("are not answers to a question, nor what is typed in a full-screen program", async () => {
     const recording = await readRecording(
       cast(

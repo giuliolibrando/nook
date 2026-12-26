@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepInside } from "../lib/keepInside";
   import { tr } from "../lib/i18n.svelte";
   import { sessionShares } from "../lib/sessionShares.svelte";
   import { store } from "../lib/stores.svelte";
@@ -201,6 +202,7 @@
 
       {#if activeSubmenu === "split"}
         <div
+          {@attach keepInside}
           class={["ctx-submenu", position.flipLeft && "flip-left"]}
           onmouseenter={() => openSub("split")}
           onmouseleave={scheduleClearSub}
@@ -314,6 +316,7 @@
 
       {#if activeSubmenu === "activity" && isTerminal}
         <div
+          {@attach keepInside}
           class={["ctx-submenu", position.flipLeft && "flip-left"]}
           onmouseenter={() => openSub("activity")}
           onmouseleave={scheduleClearSub}
@@ -367,6 +370,7 @@
 
         {#if activeSubmenu === "share" && (isTerminal || isWorkspace)}
           <div
+            {@attach keepInside}
             class={["ctx-submenu wide-sub", position.flipLeft && "flip-left"]}
             onmouseenter={() => openSub("share")}
             onmouseleave={scheduleClearSub}
@@ -513,6 +517,7 @@
 
       {#if activeSubmenu === "duplicate"}
         <div
+          {@attach keepInside}
           class={["ctx-submenu", position.flipLeft && "flip-left"]}
           onmouseenter={() => openSub("duplicate")}
           onmouseleave={scheduleClearSub}
@@ -568,6 +573,7 @@
 
       {#if activeSubmenu === "tools"}
         <div
+          {@attach keepInside}
           class={["ctx-submenu", position.flipLeft && "flip-left"]}
           onmouseenter={() => openSub("tools")}
           onmouseleave={scheduleClearSub}
@@ -634,6 +640,7 @@
 
       {#if activeSubmenu === "session" && isTerminal}
         <div
+          {@attach keepInside}
           class={["ctx-submenu", position.flipLeft && "flip-left"]}
           onmouseenter={() => openSub("session")}
           onmouseleave={scheduleClearSub}
@@ -727,6 +734,7 @@
 
       {#if activeSubmenu === "copy"}
         <div
+          {@attach keepInside}
           class={["ctx-submenu", position.flipLeft && "flip-left"]}
           onmouseenter={() => openSub("copy")}
           onmouseleave={scheduleClearSub}

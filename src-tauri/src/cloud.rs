@@ -363,6 +363,25 @@ mod tests {
     }
 
     #[test]
+    fn a_range_of_copies_opens_each_machine() {
+        use crate::inventory::duplicate_connection_range_with_cm;
+        let tmp = TempConfigDir::new("cloud-range");
+        let config = ProtocolConfig::ZeroTrust(new_config("aws_ssm", "i-0").expect("aws"));
+        let conn = Connection::new("C".into(), "i-0".into(), 0, config);
+        tmp.cm
+            .save_connections(std::slice::from_ref(&conn))
+            .expect("save");
+        let id = conn.id.to_string();
+        duplicate_connection_range_with_cm(&tmp.cm, &id, "n-{n}", "i-{n}", 1, 2).expect("copies");
+        for copy in tmp.cm.load_connections().expect("load").iter().skip(1) {
+            let line = command(copy, None).expect("command").join(" ");
+            assert!(line.contains(&format!("--target {}", copy.host)), "{line}");
+        }
+        let odd = duplicate_connection_range_with_cm(&tmp.cm, &id, "n-{n}", "i&{n}", 1, 2);
+        assert!(odd.is_err());
+    }
+
+    #[test]
     fn an_expired_sign_in_can_be_done_again() {
         let mut config = new_config("aws_ssm", "i-0abc").expect("aws");
         let cloud = CloudDto {

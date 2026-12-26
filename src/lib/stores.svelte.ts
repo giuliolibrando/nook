@@ -1989,7 +1989,9 @@ class NookStore {
         title: tr("Delete group \"{name}\"?", { name: group.name }),
         message: group.cluster
           ? tr("Its namespaces and pods leave the sidebar. Nothing changes in the cluster.")
-          : tr("Connections inside will be moved to the parent group."),
+          : group.is_dynamic
+            ? tr("The connections that it lists leave the sidebar. Nothing changes on the server.")
+            : tr("Connections inside will be moved to the parent group."),
         confirmLabel: tr("Delete"),
         danger: true,
       });
@@ -2123,7 +2125,7 @@ class NookStore {
 
   async duplicateConnectionById(conn: ConnectionDto): Promise<void> {
     try {
-      const snap = await duplicateConnection(conn.id);
+      const snap = await duplicateConnection(conn.id, tr("{name} (Copy)", { name: conn.name }));
       this.applyInventory(snap);
       this.showToast(tr("Duplicated \"{name}\"", { name: conn.name }));
     } catch (err) {

@@ -682,6 +682,10 @@ pub fn resolve_bw_cmd() -> String {
 
     // Default bare command (relies on PATH)
     candidates.push("bw".to_string());
+    // npm installs a script, which Windows finds only by its whole name.
+    if cfg!(windows) {
+        candidates.push("bw.cmd".to_string());
+    }
 
     if !crate::is_sandboxed()
         && let Some(managed) = managed

@@ -456,7 +456,7 @@ fn connection_org_move_reorder_rename_favorite_duplicate_and_range() {
     );
 
     // Duplicate single
-    let dup = duplicate_connection_with_cm(&tmp.cm, &c1).expect("dup");
+    let dup = duplicate_connection_with_cm(&tmp.cm, &c1, None).expect("dup");
     assert!(
         dup.connections
             .iter()
@@ -1553,7 +1553,7 @@ fn corrupted_config_files_are_never_overwritten() {
     let fake_id = Uuid::new_v4().to_string();
     assert!(toggle_connection_favorite_with_cm(&tmp.cm, &fake_id).is_err());
     assert!(rename_connection_with_cm(&tmp.cm, &fake_id, "NewName").is_err());
-    assert!(duplicate_connection_with_cm(&tmp.cm, &fake_id).is_err());
+    assert!(duplicate_connection_with_cm(&tmp.cm, &fake_id, None).is_err());
 
     let csv_file = tmp.path.join("import.csv");
     fs::write(&csv_file, "name,host,port,protocol\nImp,10.0.0.9,22,ssh\n").expect("write csv");

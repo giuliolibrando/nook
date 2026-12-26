@@ -1932,8 +1932,11 @@ async fn rename_connection_cmd(
 
 /// Duplicates a saved connection.
 #[tauri::command]
-fn duplicate_connection_cmd(connection_id: String) -> Result<InventorySnapshot, String> {
-    duplicate_connection(&connection_id)
+fn duplicate_connection_cmd(
+    connection_id: String,
+    name: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    duplicate_connection(&connection_id, name.as_deref())
 }
 
 /// Duplicates a saved connection across a numeric range.

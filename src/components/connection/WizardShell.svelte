@@ -399,6 +399,7 @@
 
   .cm-modal :global(.cm-select) {
     min-width: 150px;
+    max-width: 320px;
     cursor: pointer;
   }
 

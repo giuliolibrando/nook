@@ -288,6 +288,8 @@ fn is_variable_reference(value: &str) -> bool {
 /// answers for the folder, could otherwise send the saved credentials to a
 /// machine they were not set for by returning a known id with a new host.
 ///
+/// The favorite star, the order and the last use are always kept.
+///
 /// The password itself is in the vault under a key made from the folder path,
 /// the name and the protocol, so it stays found as long as those do.
 pub fn keep_user_credentials(
@@ -302,6 +304,11 @@ pub fn keep_user_credentials(
         let Some(old) = existing.iter().find(|c| c.id == planned.id) else {
             continue;
         };
+        // Whatever it leads to, its place in the lists is the user's.
+        planned.is_pinned = old.is_pinned;
+        planned.pin_order = old.pin_order;
+        planned.sort_order = old.sort_order;
+        planned.last_connected = old.last_connected;
         if old.host != planned.host || old.port != planned.port || old.protocol != planned.protocol
         {
             // A Proxmox VM moves between SSH to its own address and the serial console on its
@@ -1367,9 +1374,13 @@ mod tests {
         let ct = &mut first.connections[1];
         ct.password_source = PasswordSource::Prompt;
         ct.username = Some("admin".into());
+        ct.is_pinned = true;
+        ct.sort_order = 7;
 
         let mut second = plan_dynamic_refresh(base, &entries);
         keep_user_credentials(&mut second, &entries, &first.connections);
+        let ct = &second.connections[1];
+        assert_eq!((ct.is_pinned, ct.sort_order), (true, 7));
 
         let vm = &second.connections[0];
         assert_eq!(

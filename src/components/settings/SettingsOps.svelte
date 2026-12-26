@@ -323,9 +323,10 @@
 <style>
   .archive-btns {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: 8px;
-    flex-shrink: 0;
   }
 
   .restore-input {

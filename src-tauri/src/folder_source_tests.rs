@@ -319,3 +319,34 @@ fn each_copy_has_its_own_name() {
         all.push(copy);
     }
 }
+
+#[test]
+fn a_deleted_folder_takes_its_list_along_but_not_what_the_user_added() {
+    use rustconn_core::models::{Connection, ConnectionGroup, DockerSource, DynamicFolderConfig};
+    let docker = |name: &str| {
+        let mut group = ConnectionGroup::new(name.into());
+        let mut config = DynamicFolderConfig::new(String::new());
+        config.docker = Some(DockerSource::new("h", 22, None));
+        group.dynamic_folder = Some(config);
+        group
+    };
+    let (folder, mut inner) = (docker("Outer"), docker("Inner"));
+    inner.parent_id = Some(folder.id);
+    let of = |name: &str, group: &ConnectionGroup, is_dynamic: bool| {
+        let mut conn = Connection::new_ssh(name.into(), "h".into(), 22);
+        conn.group_id = Some(group.id);
+        conn.is_dynamic = is_dynamic;
+        conn
+    };
+    let mut connections = vec![
+        of("listed", &folder, true),
+        of("mine", &folder, false),
+        of("inner", &inner, true),
+    ];
+    let id = folder.id;
+    let mut groups = vec![folder, inner];
+    crate::inventory::remove_refreshed(id, &mut groups, &mut connections);
+    let names: Vec<_> = connections.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["mine", "inner"]);
+    assert_eq!(groups.len(), 2);
+}

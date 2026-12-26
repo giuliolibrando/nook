@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepInside } from "../lib/keepInside";
   import { tr, trn } from "../lib/i18n.svelte";
   import { isCloudProtocol, isProxyTab } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
@@ -329,6 +330,7 @@
 
       {#if activeSubmenu === "duplicate"}
         <div
+          {@attach keepInside}
           class={["ctx-submenu", position.flipLeft && "flip-left"]}
           onmouseenter={() => openSub("duplicate")}
           onmouseleave={scheduleClearSub}
@@ -405,6 +407,7 @@
 
       {#if activeSubmenu === "copy"}
         <div
+          {@attach keepInside}
           class={["ctx-submenu", position.flipLeft && "flip-left"]}
           onmouseenter={() => openSub("copy")}
           onmouseleave={scheduleClearSub}
@@ -541,6 +544,7 @@
 
         {#if activeSubmenu === "activity"}
           <div
+            {@attach keepInside}
             class={["ctx-submenu", position.flipLeft && "flip-left"]}
             onmouseenter={() => openSub("activity")}
             onmouseleave={scheduleClearSub}
@@ -599,6 +603,7 @@
 
           {#if activeSubmenu === "share"}
             <div
+              {@attach keepInside}
               class={["ctx-submenu tools-sub", position.flipLeft && "flip-left"]}
               onmouseenter={() => openSub("share")}
               onmouseleave={scheduleClearSub}
@@ -705,6 +710,7 @@
 
       {#if activeSubmenu === "tools"}
         <div
+          {@attach keepInside}
           class={["ctx-submenu tools-sub", position.flipLeft && "flip-left"]}
           onmouseenter={() => openSub("tools")}
           onmouseleave={scheduleClearSub}

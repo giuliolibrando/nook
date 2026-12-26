@@ -164,6 +164,13 @@
       if (!editor.saving) void onSaveEditor(editor);
     }
   }
+
+  function deleteQuestion({ side, entries }: Extract<SftpPromptState, { kind: "delete" }>): ReturnType<typeof rich> {
+    const what = entries.length > 1 ? tr("these {count} items", { count: entries.length }) : entries[0].name;
+    return side === "local"
+      ? rich("Permanently delete <1>{what}</1> from the local filesystem?", { what })
+      : rich("Permanently delete <1>{what}</1> from the remote server?", { what });
+  }
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -186,9 +193,7 @@
         </header>
         <div class="modal-body">
           <p class="confirm-text">
-            {#each rich(prompt.side === "local" ? "Permanently delete <1>{what}</1> from the local filesystem?" : "Permanently delete <1>{what}</1> from the remote server?", { what: prompt.entries.length > 1
-                ? tr("these {count} items", { count: prompt.entries.length })
-                : prompt.entries[0].name }) as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
+            {#each deleteQuestion(prompt) as part}{#if part.tag === 1}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}
             {#if prompt.entries.some((e) => e.is_dir)}
               {tr("Folders are deleted with everything inside them.")}
             {/if}

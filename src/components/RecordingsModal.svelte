@@ -138,7 +138,7 @@
                 <span>{new Date(recording.started_at * 1000).toLocaleString()} · {formatSize(recording.size_bytes)}</span>
               </button>
             {:else}
-              <p class="muted">{tr("No recordings. Start one from the menu of a terminal tab, under Session.")}</p>
+              <p class="muted">{tr("No recordings. Start one from the menu of a terminal tab, under Session & Output.")}</p>
             {/each}
           </div>
         </aside>

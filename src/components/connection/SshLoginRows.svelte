@@ -79,7 +79,7 @@
       class="cm-input cred"
       aria-label={tr("SSH password")}
       autocomplete="off"
-      placeholder={keepsPassword ? "unchanged" : "password"}
+      placeholder={keepsPassword ? tr("unchanged") : tr("Password")}
       bind:value={password}
     />
   {/if}

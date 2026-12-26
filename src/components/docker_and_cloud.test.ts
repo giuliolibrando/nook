@@ -2,8 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../lib/api";
 import { addressOf, protocolLabel } from "../lib/protocol";
+import { groupChoices } from "../lib/groupPaths";
+import { setLanguage, trBackend } from "../lib/i18n.svelte";
+import { keepInside } from "../lib/keepInside";
 import { store } from "../lib/stores.svelte";
-import type { ConnectionDto, InventorySnapshot } from "../lib/types";
+import type { ConnectionDto, GroupDto, InventorySnapshot } from "../lib/types";
 import ConnectionContextMenu from "./ConnectionContextMenu.svelte";
 import ConnectionModal from "./ConnectionModal.svelte";
 import FolderModal from "./FolderModal.svelte";
@@ -124,4 +127,28 @@ it.each([
   store.openConnectionMenu(conn, 10, 10);
   await waitFor(() => expect(screen.queryByText("Connect")).toBeNull());
   screen.getByText("Add to Favorites");
+});
+
+it("tells apart groups with the same name, and leaves out those inside the group", () => {
+  const group = (id: string, name: string, parent_id: string | null) => ({ id, name, parent_id }) as GroupDto;
+  const groups = [group("a", "Work", null), group("b", "Lab", "a"), group("c", "Lab", null), group("d", "Deep", "b")];
+  expect(groupChoices(groups)).toEqual([["c", "Lab"], ["a", "Work"], ["b", "Work/Lab"], ["d", "Work/Lab/Deep"]]);
+  expect(groupChoices(groups, "a")).toEqual([["c", "Lab"]]);
+});
+
+it("moves a submenu up when it does not fit below", () => {
+  const node = document.createElement("div");
+  const top = window.innerHeight - 100;
+  node.getBoundingClientRect = () => ({ top, bottom: top + 150 }) as DOMRect;
+  keepInside(node);
+  expect(node.style.marginTop).toBe("-58px");
+});
+
+it("translates why a folder could not be read, also when ssh says more", () => {
+  setLanguage("it");
+  expect(trBackend("dock.lan refused the login. Set a key or a stored password on this folder, and log in as root or as a user that may use sudo (ada@dock.lan: Permission denied (publickey,password).)")).toBe(
+    "dock.lan ha rifiutato l'accesso. Imposta una chiave o una password salvata su questa cartella e accedi come root o come utente che può usare sudo (ada@dock.lan: Permission denied (publickey,password).)",
+  );
+  expect(trBackend('The field "Zone" has characters that are not allowed')).toBe('Il campo "Zona" contiene caratteri non ammessi');
+  setLanguage("en");
 });

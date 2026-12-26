@@ -1170,8 +1170,8 @@ export async function renameConnection(
   });
 }
 
-export async function duplicateConnection(connectionId: string): Promise<InventorySnapshot> {
-  return invoke<InventorySnapshot>("duplicate_connection_cmd", { connectionId });
+export async function duplicateConnection(connectionId: string, name: string): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("duplicate_connection_cmd", { connectionId, name });
 }
 
 export async function duplicateConnectionRange(

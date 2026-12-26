@@ -622,7 +622,7 @@ fn join_extended_path(
     } else {
         let listed = |dir: &Path| {
             current_path
-                .split(':')
+                .split(crate::which::PATH_SEPARATOR)
                 .chain(extras.iter().copied())
                 .chain(managed.iter().copied())
                 .any(|entry| Path::new(entry) == dir)
@@ -638,7 +638,7 @@ fn join_extended_path(
         parts.extend(managed);
     }
     parts.retain(|part| !part.is_empty());
-    parts.join(":")
+    parts.join(&crate::which::PATH_SEPARATOR.to_string())
 }
 
 /// Whether this process may install a managed component.

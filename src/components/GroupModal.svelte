@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { groupChoices } from "../lib/groupPaths";
   import { tr } from "../lib/i18n.svelte";
   import { resolveFaClass } from "../lib/iconCatalog";
   import { store } from "../lib/stores.svelte";
@@ -53,14 +54,7 @@
   });
 
   /** The groups that this one can go in: not itself, nor one inside it. */
-  const parentCandidates = $derived.by(() => {
-    const own = new Set<string | null>(store.editingGroup ? [store.editingGroup.id] : []);
-    for (let before = -1; before !== own.size; ) {
-      before = own.size;
-      for (const g of store.groups) if (own.has(g.parent_id)) own.add(g.id);
-    }
-    return store.groups.filter((g) => !own.has(g.id));
-  });
+  const parentCandidates = $derived(groupChoices(store.groups, store.editingGroup?.id));
 
   const guard = new FormGuard(() => [name, icon, parentId, description, login, password]);
   let formId = 0;
@@ -216,8 +210,8 @@
         <span>{tr("Parent group")}</span>
         <select bind:value={parentId}>
           <option value="">{tr("None (top-level)")}</option>
-          {#each parentCandidates as g (g.id)}
-            <option value={g.id}>{g.name}</option>
+          {#each parentCandidates as [id, path] (id)}
+            <option value={id}>{path}</option>
           {/each}
         </select>
       </label>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { groupChoices } from "../lib/groupPaths";
   import { rich, tr, trn } from "../lib/i18n.svelte";
   import { getSshAgentInfo, readConnectionSessionLogs } from "../lib/api";
   import { store } from "../lib/stores.svelte";
@@ -290,8 +291,8 @@
             <span>{tr("Destination group")}</span>
             <select bind:value={targetGroupId}>
               <option value="">{tr("(Root — Ungrouped)")}</option>
-              {#each store.groups as g (g.id)}
-                <option value={g.id}>{g.name}</option>
+              {#each groupChoices(store.groups) as [id, path] (id)}
+                <option value={id}>{path}</option>
               {/each}
             </select>
           </label>

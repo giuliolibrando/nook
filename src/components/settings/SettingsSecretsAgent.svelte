@@ -304,7 +304,7 @@
     <div class="s-row">
       <div class="s-meta">
         <strong>{tr("Bitwarden server URL")}</strong>
-        <span>{tr("Leave empty for bitwarden.com or enter your self-hosted URL")}</span>
+        <span>{tr("Leave empty for the server that bw uses already, or enter another URL")}</span>
       </div>
       <input
         type="text"
@@ -394,7 +394,7 @@
       <strong>{tr("Backends & Profiles")}</strong>
       <span>
         {store.vaultStatus
-          ? tr("{count} configured · {detected} system managers detected", { count: store.vaultStatus.backend_profiles.length, detected: installedManagers.length })
+          ? tr("Configured: {count} · Found in the system: {detected}", { count: store.vaultStatus.backend_profiles.length, detected: installedManagers.length })
           : tr("Configure multiple vaults (Bitwarden, Vaultwarden, KeePass…)")}
       </span>
     </div>

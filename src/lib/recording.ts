@@ -204,7 +204,10 @@ export async function readRecording(text: string): Promise<ReadRecording> {
           await screen.settled();
           const { prompt, at: sentAt, outputBefore, rawBefore } = typed!;
           const line = screen.line();
-          const isCommand = PROMPT.test(prompt) && line.startsWith(prompt.trimEnd()) && !screen.isFullScreen;
+          // The prompt of the first command was on the screen before the recording began.
+          const isFirst = !prompt && outputBefore === 0;
+          const isCommand =
+            (isFirst || (PROMPT.test(prompt) && line.startsWith(prompt.trimEnd()))) && !screen.isFullScreen;
           const command = isCommand ? typedText(line, prompt, cols) : "";
           typed = null;
           if (isCommand) {

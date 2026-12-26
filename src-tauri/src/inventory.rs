@@ -675,6 +675,30 @@ pub(crate) fn edit_group<'a>(
     Ok(group)
 }
 
+/// Removes what the refreshes of a dynamic folder have put in it, which means nothing without the
+/// folder. What a dynamic folder inside it has stays.
+pub(crate) fn remove_refreshed(
+    folder: Uuid,
+    groups: &mut Vec<ConnectionGroup>,
+    connections: &mut Vec<Connection>,
+) {
+    use rustconn_core::dynamic_folder::{descendant_group_ids, empty_dynamic_subgroup_ids};
+    let is_folder = |g: &&ConnectionGroup| g.dynamic_folder.is_some();
+    if !groups.iter().filter(is_folder).any(|g| g.id == folder) {
+        return;
+    }
+    let mut own = descendant_group_ids(folder, groups);
+    for inner in groups.iter().filter(is_folder).filter(|g| g.id != folder) {
+        if own.contains(&inner.id) {
+            let others = descendant_group_ids(inner.id, groups);
+            own.retain(|id| !others.contains(id));
+        }
+    }
+    connections.retain(|c| !(c.is_dynamic && c.group_id.is_some_and(|g| own.contains(&g))));
+    let empty = empty_dynamic_subgroup_ids(folder, groups, connections);
+    groups.retain(|g| !empty.contains(&g.id));
+}
+
 /// Deletes a group while promoting any direct child groups and connections to its parent.
 pub(crate) fn delete_group_with_cm(
     cm: &ConfigManager,
@@ -695,20 +719,7 @@ pub(crate) fn delete_group_with_cm(
         .ok_or_else(|| format!("Group not found: {group_id}"))?
         .parent_id;
 
-    // The pods and namespaces of a cluster mean nothing without it.
-    if groups
-        .iter()
-        .any(|g| g.id == target_id && crate::kubernetes::source_of(g).is_some())
-    {
-        let subtree = rustconn_core::dynamic_folder::descendant_group_ids(target_id, &groups);
-        connections.retain(|c| !(c.is_dynamic && c.group_id.is_some_and(|g| subtree.contains(&g))));
-        let empty = rustconn_core::dynamic_folder::empty_dynamic_subgroup_ids(
-            target_id,
-            &groups,
-            &connections,
-        );
-        groups.retain(|g| !empty.contains(&g.id));
-    }
+    remove_refreshed(target_id, &mut groups, &mut connections);
 
     groups.retain(|g| g.id != target_id);
     for g in &mut groups {
@@ -874,15 +885,19 @@ pub(crate) fn rename_connection_with_cm(
     load_inventory_with_cm(cm)
 }
 
-/// Duplicates a saved connection with a fresh UUID and `" (Copy)"` suffix.
-pub(crate) fn duplicate_connection(connection_id: &str) -> Result<InventorySnapshot, String> {
+/// Duplicates a saved connection with a fresh UUID, as `name` or with a `" (Copy)"` suffix.
+pub(crate) fn duplicate_connection(
+    connection_id: &str,
+    name: Option<&str>,
+) -> Result<InventorySnapshot, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    duplicate_connection_with_cm(&cm, connection_id)
+    duplicate_connection_with_cm(&cm, connection_id, name)
 }
 
 pub(crate) fn duplicate_connection_with_cm(
     cm: &ConfigManager,
     connection_id: &str,
+    name: Option<&str>,
 ) -> Result<InventorySnapshot, String> {
     let target_id =
         Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
@@ -896,7 +911,16 @@ pub(crate) fn duplicate_connection_with_cm(
         .cloned()
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
-    let copy = copy_of_connection(&source, &connections);
+    let mut copy = copy_of_connection(&source, &connections);
+    // In the language of the interface.
+    if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+        copy.name = name.to_string();
+        let mut number = 2;
+        while connections.iter().any(|c| c.name == copy.name) {
+            copy.name = format!("{name} {number}");
+            number += 1;
+        }
+    }
     connections.push(copy);
 
     cm.save_connections(&connections)
@@ -977,12 +1001,16 @@ pub(crate) fn duplicate_connection_range_with_cm(
         } else {
             format!("{name_tpl}-{num}")
         };
-        clone.host = if host_tpl.contains(range_token) {
+        let host = if host_tpl.contains(range_token) {
             host_tpl.replace(range_token, &num)
         } else {
             host_tpl.to_string()
         };
-        refuse_option_as_destination(&clone.host, None)?;
+        refuse_option_as_destination(&host, None)?;
+        // Also the machine or the device that is opened, which some protocols keep apart.
+        crate::conn_detail::apply_host(&mut clone, &host)?;
+        clone.host = host;
+        crate::cloud::check(&clone)?;
         clone.is_dynamic = false;
         clone.created_at = now;
         clone.updated_at = now;

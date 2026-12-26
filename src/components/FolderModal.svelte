@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { groupChoices } from "../lib/groupPaths";
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { FolderDto } from "../lib/types";
@@ -87,7 +88,7 @@
   const sourceMissing = $derived(
     folder?.kind === "script" ? !folder.script.trim() : !folder?.host.trim(),
   );
-  const parents = $derived(store.groups.filter((g) => g.id !== folder?.id));
+  const parents = $derived(groupChoices(store.groups, folder?.id));
 
   function typedPassword(form: FolderDto): string | null {
     return (form.kind !== "script" && form.auth === "password" && password) || null;
@@ -214,8 +215,8 @@
             }}
           >
             <option value="">{tr("(Root)")}</option>
-            {#each parents as g (g.id)}
-              <option value={g.id}>{g.name}</option>
+            {#each parents as [id, path] (id)}
+              <option value={id}>{path}</option>
             {/each}
           </select>
         </div>

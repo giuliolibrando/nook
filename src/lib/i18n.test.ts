@@ -32,7 +32,7 @@ const backend = import.meta.glob<string>(
 
 /** The parts of the engine whose errors reach the user as they are. */
 const engine = import.meta.glob<string>(
-  "../../crates/rustconn-core/src/{host_check,dynamic_folder,docker,proxmox,models/dynamic_folder}.rs",
+  "../../crates/rustconn-core/src/{host_check,dynamic_folder,docker,proxmox,models/dynamic_folder,models/history,import/csv_import}.rs",
   { eager: true, query: "?raw", import: "default" },
 );
 

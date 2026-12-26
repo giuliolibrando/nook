@@ -39,6 +39,9 @@ use std::time::Duration;
 /// well past any working host and short enough not to read as a freeze.
 const HOST_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// What stands between the directories of `PATH`.
+pub(crate) const PATH_SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
+
 /// Returns whether `path` is a file the current user may execute.
 fn is_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
@@ -135,7 +138,7 @@ fn find_in_path_with(
     managed_dirs: Vec<PathBuf>,
 ) -> Option<PathBuf> {
     let path_dirs = path
-        .split(':')
+        .split(PATH_SEPARATOR)
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .filter(|dir| !managed_dirs.contains(dir));

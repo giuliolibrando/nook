@@ -1300,6 +1300,9 @@
           </div>
         {/if}
 
+        {/if}
+
+        {#if !cluster}
         <div class="cm-card">
           <div class="cm-card-title">{tr("Organization")}</div>
 

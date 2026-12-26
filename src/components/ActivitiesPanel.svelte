@@ -352,7 +352,7 @@
                 title={tr("Click to reconnect")}
               >
                 <div class="row-text">
-                  <span class="row-name">{item.connection_name}</span>
+                  <span class="row-name">{trBackend(item.connection_name)}</span>
                   <span class="row-sub">
                     {protocolLabel(item.protocol)} · {item.username ? `${item.username}@` : ""}{addressOf(item)}
                   </span>

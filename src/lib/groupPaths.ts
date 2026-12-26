@@ -16,3 +16,15 @@ export function groupPaths(groups: GroupDto[]): Map<string, string> {
   for (const g of groups) resolve(g.id);
   return paths;
 }
+
+/** The groups as choices for a menu, by path, without `own` and those inside it. */
+export function groupChoices(groups: GroupDto[], own?: string | null): [id: string, path: string][] {
+  const left = new Set<string | null>(own ? [own] : []);
+  for (let before = -1; before !== left.size; ) {
+    before = left.size;
+    for (const g of groups) if (left.has(g.parent_id)) left.add(g.id);
+  }
+  return [...groupPaths(groups)]
+    .filter(([id]) => !left.has(id))
+    .sort((a, b) => a[1].localeCompare(b[1]));
+}

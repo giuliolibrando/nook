@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tr, trn } from "../lib/i18n.svelte";
+  import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { onMount } from "svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
   import { protocolLabel } from "../lib/protocol";
@@ -56,7 +56,7 @@
           : protoLabel;
       out.push({
         key,
-        name: conn?.name || h.connection_name || hostLabel || protoLabel,
+        name: conn?.name || trBackend(h.connection_name) || hostLabel || protoLabel,
         subtitle,
         timeLabel: formatRelativeTime(h.started_at),
         conn,
@@ -279,6 +279,7 @@
   }
 
   .welcome-inner {
+    container-type: inline-size;
     max-width: 820px;
     margin: 0 auto;
     display: flex;
@@ -418,7 +419,7 @@
     align-items: start;
   }
 
-  @media (max-width: 720px) {
+  @container (max-width: 640px) {
     .cards-grid {
       grid-template-columns: 1fr;
     }

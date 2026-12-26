@@ -25,6 +25,13 @@ What users notice in each version. The complete notes are on the [releases page]
 - Releases come with checksums and with a proof of where they were built.
 
 ### Fixed
+- Duplicate as Range opens the machine of each copy, also for cloud connections.
+- Deleting a Docker, Proxmox VE or script folder also removes the connections that it lists.
+- Favorites and the order inside these folders stay after a refresh, and their errors are translated.
+- On Windows, Nook finds command line tools also when there are programs in the folder of the user.
+- Submenus stay inside the window, and menus of groups show the whole path.
+- Enter opens the connection selected in the sidebar.
+- The first command after the start of a recording is in its list.
 - The terminals of the SSH tools are logged like the others.
 - Tab stays inside an open dialog, and Escape asks before it discards changes.
 - Long translations are no longer cut.

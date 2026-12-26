@@ -200,7 +200,7 @@
 
   <div class="ws-footer">
     <span class="ws-count">
-      {store.workspaces.length} {store.workspaces.length === 1 ? "workspace" : "workspaces"}
+      {trn(store.workspaces.length, "{n} workspace", "{n} workspaces")}
     </span>
   </div>
 </div>

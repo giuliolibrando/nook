@@ -57,6 +57,11 @@
   }
 
   const typing = (tab: AppTab): boolean => sessionShares.of(tab)?.viewers.some((v) => v.can_type) ?? false;
+
+  /** What a tab runs, unless it is a script of Nook, such as the one that opens a container. */
+  function hintOf(tab: AppTab): string {
+    return tab.commandPreview && tab.commandPreview.length <= 300 ? tab.commandPreview : tab.title;
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -114,9 +119,7 @@
         role="tab"
         tabindex="0"
         aria-selected={store.activeTabId === tab.id}
-        title={tab.tabGroup
-          ? `[${tab.tabGroup.name}] ${tab.commandPreview ?? tab.title}`
-          : (tab.commandPreview ?? tab.title)}
+        title={tab.tabGroup ? `[${tab.tabGroup.name}] ${hintOf(tab)}` : hintOf(tab)}
         onclick={() => store.selectTab(tab.id)}
         onauxclick={(e) => handleTabMiddleClick(e, tab.id)}
         oncontextmenu={(e) => {

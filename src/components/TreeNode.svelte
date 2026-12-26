@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr, trBackend } from "../lib/i18n.svelte";
+  import { openOnEnter } from "../lib/openOnEnter";
   import { addressOf, protocolLabel } from "../lib/protocol";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
@@ -250,6 +251,7 @@
         ondrop={(e) => handleConnDrop(e, conn)}
         onclick={(e) => store.selectConnection(conn.id, e)}
         ondblclick={() => void store.openConnection(conn)}
+        onkeydown={(e) => openOnEnter(e, conn)}
         oncontextmenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
