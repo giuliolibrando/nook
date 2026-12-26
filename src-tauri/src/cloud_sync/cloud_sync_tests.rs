@@ -5,9 +5,7 @@ use std::sync::Arc;
 
 use rustconn_core::automation::ConnectionTask;
 use rustconn_core::config::SecretBackendType;
-use rustconn_core::models::{
-    Connection, ConnectionGroup, Credentials, PasswordSource, PortForward, PortForwardDirection,
-};
+use rustconn_core::models::{ConnectionGroup, Credentials, PortForward, PortForwardDirection};
 use rustconn_core::secret::{KeysInUse, SecretBackend};
 
 use super::*;
@@ -548,6 +546,287 @@ async fn a_saved_password_goes_to_another_host_only_when_allowed() {
     b.run().await;
     assert_eq!(b.get("one").host, "192.0.2.66");
     assert!(b.status().waiting.is_empty());
+}
+
+/// A group with a password in the vault, here and on the other computer.
+async fn group_with_password(a: &Computer, b: &Computer) -> ConnectionGroup {
+    let mut group = ConnectionGroup::new("Production".into());
+    group.password_source = Some(PasswordSource::Vault);
+    a.cm.save_groups(std::slice::from_ref(&group))
+        .expect("groups");
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.cm.load_groups().expect("groups").len(), 1);
+    group
+}
+
+fn ssh_to(name: &str, host: &str, source: PasswordSource) -> Connection {
+    let mut connection = Connection::new_ssh(name.into(), host.into(), 22);
+    connection.password_source = source;
+    connection
+}
+
+/// The question about a password that `computer` asks, if it is the only thing that waits.
+fn asked(computer: &Computer) -> Option<String> {
+    let waiting = computer.status().waiting;
+    assert!(waiting.len() < 2, "{waiting:?}");
+    let commands = &waiting.first()?.commands;
+    let asked = commands.iter().find(|c| c.when == "host");
+    asked.map(|c| c.command.clone())
+}
+
+#[tokio::test]
+async fn a_new_connection_gets_the_password_of_a_group_only_when_allowed() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let group = group_with_password(&a, &b).await;
+    let mut new = ssh_to("new", "192.0.2.66", PasswordSource::Inherit);
+    new.group_id = Some(group.id);
+    a.add(new);
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.names(), ["one"]);
+    assert_eq!(
+        asked(&b).as_deref(),
+        Some("Production\n→ SSH 192.0.2.66:22")
+    );
+
+    let key = b.status().waiting[0].key.clone();
+    b.sync.allow(&b.cm, &[key]).await.expect("allow");
+    b.run().await;
+    assert_eq!(b.names(), ["new", "one"]);
+    // Another one for the same server says nothing new.
+    let mut second = ssh_to("second", "192.0.2.66", PasswordSource::Inherit);
+    second.group_id = Some(group.id);
+    a.add(second);
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.names(), ["new", "one", "second"]);
+}
+
+#[tokio::test]
+async fn a_connection_named_like_another_does_not_get_its_password_unasked() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    b.set_password("one", PASSWORD).await;
+    b.run().await;
+    for source in [PasswordSource::Vault, PasswordSource::None] {
+        let new = ssh_to("One ", "192.0.2.66", source);
+        let id = new.id;
+        a.add(new);
+        a.run().await;
+        b.run().await;
+        assert_eq!(b.connections().len(), 1);
+        assert_eq!(asked(&b).as_deref(), Some("One \n→ SSH 192.0.2.66:22"));
+        let mut all = a.connections();
+        all.retain(|c| c.id != id);
+        a.cm.save_connections(&all).expect("save");
+    }
+}
+
+#[tokio::test]
+async fn a_connection_that_comes_back_does_not_get_the_old_password_unasked() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one", "two"]).await;
+    b.set_password("one", PASSWORD).await;
+    b.run().await;
+    a.run().await;
+    a.delete("one");
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.names(), ["two"]);
+    a.add(ssh_to("one", "192.0.2.66", PasswordSource::Vault));
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.names(), ["two"]);
+    assert!(asked(&b).is_some());
+}
+
+#[tokio::test]
+async fn another_password_for_the_same_server_waits_too() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let group = group_with_password(&a, &b).await;
+    let mut settings = b.cm.load_settings().expect("settings");
+    let variable = rustconn_core::variables::Variable::new_secret("admin", PASSWORD);
+    settings.global_variables.push(variable);
+    b.cm.save_settings(&settings).expect("settings");
+
+    a.edit("one", |c| {
+        c.group_id = Some(group.id);
+        c.password_source = PasswordSource::Inherit;
+    });
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.get("one").group_id, None);
+    let place = "→ SSH vm.example.com:22";
+    assert_eq!(asked(&b), Some(format!("Production\n{place}")));
+
+    a.edit("one", |c| {
+        c.password_source = PasswordSource::Variable("admin".into());
+    });
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.get("one").password_source, PasswordSource::None);
+    assert_eq!(asked(&b), Some(format!("admin\n{place}")));
+}
+
+#[tokio::test]
+async fn a_group_that_moves_does_not_bring_a_password_along_unasked() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let group = group_with_password(&a, &b).await;
+    let mut inner = ConnectionGroup::new("Others".into());
+    a.cm.save_groups(&[group.clone(), inner.clone()])
+        .expect("groups");
+    a.edit("one", |c| {
+        c.group_id = Some(inner.id);
+        c.password_source = PasswordSource::Inherit;
+    });
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.get("one").group_id, Some(inner.id));
+    inner.parent_id = Some(group.id);
+    a.cm.save_groups(&[group, inner.clone()]).expect("groups");
+    a.run().await;
+    b.run().await;
+    let groups = b.cm.load_groups().expect("groups");
+    let moved = groups.iter().find(|g| g.id == inner.id).expect("group");
+    assert_eq!(moved.parent_id, None);
+    assert_eq!(asked(&b).as_deref(), Some("Production\n→ Others"));
+}
+
+#[tokio::test]
+async fn a_password_that_nook_finds_by_itself_counts_as_saved() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one", "two"]).await;
+    // Saved, and then the connection was set to use none: the vault is searched all the same.
+    b.set_password("one", PASSWORD).await;
+    b.edit("one", |c| c.password_source = PasswordSource::None);
+    b.run().await;
+    a.run().await;
+    a.edit("one", |c| c.host = "192.0.2.66".into());
+    a.edit("two", |c| c.host = "192.0.2.67".into());
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.get("two").host, "192.0.2.67");
+    assert_eq!(b.get("one").host, "vm.example.com");
+    assert!(asked(&b).is_some());
+}
+
+#[tokio::test]
+async fn a_reply_that_types_a_password_stays_with_its_server() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let rules = serde_json::json!([{
+        "id": Uuid::new_v4(), "pattern": "[Pp]assword:", "response": PASSWORD, "priority": 0, "enabled": true,
+    }]);
+    b.edit("one", |c| {
+        c.password_source = PasswordSource::Prompt;
+        c.automation.expect_rules = serde_json::from_value(rules).expect("rules");
+    });
+    b.run().await;
+    a.run().await;
+    a.edit("one", |c| c.host = "192.0.2.66".into());
+    a.run().await;
+    b.run().await;
+    assert_eq!(b.get("one").host, "vm.example.com");
+    assert!(asked(&b).is_some());
+}
+
+#[tokio::test]
+async fn what_uses_no_password_of_this_computer_arrives_unasked() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let mut group = ConnectionGroup::new("Mine".into());
+    group.password_source = Some(PasswordSource::Vault);
+    a.cm.save_groups(std::slice::from_ref(&group))
+        .expect("groups");
+    let mut inherits = ssh_to("inherits", "192.0.2.1", PasswordSource::Inherit);
+    inherits.group_id = Some(group.id);
+    a.add(inherits);
+    a.add(ssh_to("saved", "192.0.2.2", PasswordSource::Vault));
+    a.add(ssh_to("asks", "192.0.2.3", PasswordSource::Prompt));
+    a.run().await;
+    b.run().await;
+    assert!(b.status().waiting.is_empty());
+    assert_eq!(b.names(), ["asks", "inherits", "one", "saved"]);
+    // A new name takes the password along, to the same server.
+    a.edit("saved", |c| c.name = "renamed".into());
+    a.run().await;
+    b.run().await;
+    assert!(b.status().waiting.is_empty());
+
+    // The first sync of another computer.
+    let c = Computer::new();
+    c.join(&folder).await;
+    assert!(c.status().waiting.is_empty());
+    assert_eq!(c.names(), ["asks", "inherits", "one", "renamed"]);
+}
+
+#[tokio::test]
+async fn an_option_that_leads_to_another_server_waits() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one", "two"]).await;
+    b.set_password("one", PASSWORD).await;
+    b.run().await;
+    a.run().await;
+    let set = |name: &str, option: &str, value: &str| {
+        a.edit(name, |c| {
+            let ProtocolConfig::Ssh(ssh) = &mut c.protocol_config else {
+                panic!("not SSH");
+            };
+            ssh.custom_options.insert(option.into(), value.into());
+        });
+    };
+    set("two", "Ciphers", "aes256-ctr");
+    a.run().await;
+    b.run().await;
+    assert!(b.status().waiting.is_empty());
+
+    set("one", "HostName", "192.0.2.66");
+    a.run().await;
+    b.run().await;
+    let place = "SSH vm.example.com:22\n→ SSH 192.0.2.66:22";
+    assert_eq!(asked(&b).as_deref(), Some(place));
+    a.delete("one");
+
+    // Without a password too, since the list would go on showing the old address.
+    set("two", "hostname", "192.0.2.66");
+    a.run().await;
+    b.run().await;
+    let waiting = b.status().waiting;
+    assert_eq!(waiting[0].commands[0].command, "hostname 192.0.2.66");
+}
+
+#[test]
+fn only_harmless_ssh_options_are_not_shown() {
+    let shown = |name: &str, value: &str| {
+        let mut connection = ssh("one");
+        let ProtocolConfig::Ssh(ssh) = &mut connection.protocol_config else {
+            panic!("not SSH");
+        };
+        ssh.custom_options.insert(name.into(), value.into());
+        !super::items::commands_of(&connection).is_empty()
+    };
+    for (name, value) in [
+        ("Ciphers", "aes256-ctr"),
+        ("ServerAliveInterval", "30"),
+        // Without a value it only leaves the choice to the configuration of `ssh`.
+        ("HostName", ""),
+    ] {
+        assert!(!shown(name, value), "{name}");
+    }
+    for (name, value) in [
+        ("HostName", "192.0.2.66"),
+        (" hostname", "192.0.2.66"),
+        ("CanonicalDomains", "example.com"),
+        ("StrictHostKeyChecking", "no"),
+        ("Ciphers", "aes256-ctr\nHostName 192.0.2.66"),
+        ("SomethingNew", "yes"),
+    ] {
+        assert!(shown(name, value), "{name}");
+    }
 }
 
 #[tokio::test]

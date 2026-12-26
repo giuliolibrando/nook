@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Local;
-use rustconn_core::config::{AppSettings, ConfigManager};
+use rustconn_core::config::{AppSettings, BackupContents, ConfigManager};
 use rustconn_core::error::ConfigError;
 use rustconn_core::models::{Connection, ConnectionGroup};
 use rustconn_core::protocol::{
@@ -18,7 +18,7 @@ use rustconn_core::ssh_agent::SshAgentManager;
 use rustconn_core::terminal_themes::TerminalTheme;
 use serde::{Deserialize, Serialize};
 
-use crate::cloud_sync::commands_of;
+use crate::cloud_sync::{AutomaticCommand, commands_of, passwords_moved_by};
 use crate::config_write::config_write_lock;
 use crate::extras::{ImportedCommands, SettingsDto, load_settings_with_cm};
 use crate::{LOG_DATE, session_log_dir, session_log_path};
@@ -491,6 +491,59 @@ pub(crate) fn commands_by_name(
         .collect()
 }
 
+/// What restoring `backup` would let run, or where it would send a saved password, that is not so
+/// on this computer now.
+fn brought_by(cm: &ConfigManager, backup: &BackupContents) -> Vec<ImportedCommands> {
+    // Unreadable files here are a reason to restore, and then nothing is known.
+    let own_groups = cm.load_groups().unwrap_or_default();
+    let own_connections = cm.load_connections().unwrap_or_default();
+    let own_settings = cm.load_settings().unwrap_or_default();
+    // A file that is not in the archive stays.
+    let groups = backup.groups.as_ref().unwrap_or(&own_groups);
+    let connections = backup.connections.as_ref().unwrap_or(&own_connections);
+
+    let one = |name: &str, when: &str, command: &str| ImportedCommands {
+        name: name.to_string(),
+        commands: vec![AutomaticCommand {
+            when: when.to_string(),
+            command: command.to_string(),
+        }],
+    };
+    let mut found = Vec::new();
+    let shell = |settings: &AppSettings| settings.terminal.local_shell_command.trim().to_string();
+    if let Some(shell) = backup
+        .settings
+        .as_ref()
+        .map(shell)
+        .filter(|command| !command.is_empty() && *command != shell(&own_settings))
+    {
+        found.push(one("config.toml", "terminal", &shell));
+    }
+    // They are run by their name, so another content would go unnoticed.
+    let dir = cm.config_dir().join("scripts");
+    for (name, content) in &backup.scripts {
+        if std::fs::read(dir.join(name)).ok().as_ref() != Some(content) {
+            found.push(one(name, "script", &String::from_utf8_lossy(content)));
+        }
+    }
+    let known = commands_by_name(&own_groups, &own_connections);
+    let mut commands = commands_by_name(groups, connections);
+    commands.retain(|item| !known.contains(item));
+    found.append(&mut commands);
+    let passwords = passwords_moved_by(
+        (connections, groups),
+        (&own_connections, &own_groups),
+        &own_settings,
+    );
+    for (name, asked) in passwords {
+        found.push(ImportedCommands {
+            name,
+            commands: vec![asked],
+        });
+    }
+    found
+}
+
 pub(crate) fn restore_settings_archive_with_cm(
     cm: &ConfigManager,
     src_path: &str,
@@ -502,14 +555,9 @@ pub(crate) fn restore_settings_archive_with_cm(
     }
     let _lock = config_write_lock();
     let failed = |e: ConfigError| format!("Nothing was restored: {e}");
-    let (groups, connections) = ConfigManager::read_backup_items(src).map_err(failed)?;
-    // Unreadable files here are a reason to restore, and then nothing is known.
-    let known = commands_by_name(
-        &cm.load_groups().unwrap_or_default(),
-        &cm.load_connections().unwrap_or_default(),
-    );
-    let mut waiting = commands_by_name(&groups, &connections);
-    waiting.retain(|item| !known.contains(item) && !allowed.contains(item));
+    let backup = ConfigManager::read_backup(src).map_err(failed)?;
+    let mut waiting = brought_by(cm, &backup);
+    waiting.retain(|item| !allowed.contains(item));
     if !waiting.is_empty() {
         return Ok(RestoreArchiveResultDto {
             files_count: 0,

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::items::{AutomaticCommand, Changes};
+use super::password_places::Places;
 
 const STATE_FILE: &str = "cloud-sync.json";
 
@@ -43,6 +44,9 @@ pub(super) struct State {
     pub(super) local: BTreeMap<String, Fields>,
     #[serde(default)]
     pub(super) approved: BTreeMap<String, Vec<AutomaticCommand>>,
+    /// Where the passwords saved here have gone, also of what is deleted by now.
+    #[serde(default)]
+    pub(super) places: Places,
     #[serde(default)]
     pub(super) vault: Option<SealedVault>,
     /// The encrypted entries on this computer after the last sync.
@@ -68,6 +72,7 @@ impl State {
             document: Document::default(),
             local: BTreeMap::new(),
             approved: BTreeMap::new(),
+            places: Places::default(),
             vault: None,
             vault_local: Fields::new(),
             last_change: None,

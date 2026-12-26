@@ -6,7 +6,7 @@ import { BackendError, tr, trBackend } from "./i18n.svelte";
 import { store } from "./stores.svelte";
 
 export interface AutomaticCommand {
-  when: "before_connect" | "after_disconnect" | "password" | "folder" | "connect" | "share" | "login" | "reply" | "variables" | "log" | "host" | "script";
+  when: "before_connect" | "after_disconnect" | "password" | "folder" | "connect" | "share" | "login" | "reply" | "variables" | "log" | "host" | "script" | "terminal";
   command: string;
 }
 

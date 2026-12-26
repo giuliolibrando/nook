@@ -91,7 +91,7 @@
       if (res.waiting.length > 0) {
         const allowed = await dialogs.confirm({
           title: tr("Allow These Commands?"),
-          message: tr("Nothing has been restored yet. Connections in this backup run commands that none of yours runs now. Allow them only if the backup is yours."),
+          message: tr("Nothing has been restored yet. This backup has commands or scripts that are not here now, or sends saved passwords to other servers. Allow this only if the backup is yours."),
           detail: commandsText(res.waiting),
           confirmLabel: tr("Allow and Restore"),
           danger: true,

@@ -377,7 +377,7 @@
   <div class="s-card">
     <div class="s-card-title">{tr("Commands")}</div>
     <p class="s-card-desc">
-      {tr("Connections can run commands by themselves. One that arrives with a command you have not seen waits here until you allow it. So does a script with another content, and a connection with a saved password that now leads to another host.")}
+      {tr("Connections can run commands by themselves. One that arrives with a command you have not seen waits here until you allow it. So does a script with another content, and a connection or a folder that would send a saved password to a host it has not gone to before.")}
     </p>
     {#each status.waiting as item (item.key)}
       <div class="s-row">

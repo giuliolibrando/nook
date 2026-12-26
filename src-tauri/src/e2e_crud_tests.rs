@@ -1057,6 +1057,86 @@ fn a_backup_with_unknown_commands_is_restored_only_when_they_are_allowed() {
     assert!(own.waiting.is_empty() && own.files_count > 0);
 }
 
+/// Makes a backup of `source`, and returns what restoring it to `target` asks.
+fn asked_by_a_restore(source: &TempConfigDir, target: &TempConfigDir) -> Vec<(String, String)> {
+    let archive = source.path.join("asked.zip").display().to_string();
+    backup_settings_archive_with_cm(&source.cm, Some(archive.clone())).expect("backup");
+    let asked = restore_settings_archive_with_cm(&target.cm, &archive, &[]).expect("asked");
+    if !asked.waiting.is_empty() {
+        assert_eq!(asked.files_count, 0);
+        let done = restore_settings_archive_with_cm(&target.cm, &archive, &asked.waiting);
+        assert!(done.expect("restored").waiting.is_empty());
+    }
+    let shown = asked.waiting.into_iter().flat_map(|item| {
+        let commands = item.commands.into_iter();
+        commands.map(move |c| (item.name.clone(), format!("{}: {}", c.when, c.command)))
+    });
+    shown.collect()
+}
+
+#[test]
+fn a_restore_shows_the_command_of_the_local_terminal() {
+    let source = TempConfigDir::new("restore-shell-from");
+    let target = TempConfigDir::new("restore-shell-to");
+    let mut settings = source.cm.load_settings().expect("settings");
+    settings.terminal.local_shell_command = "touch marker".into();
+    source.cm.save_settings(&settings).expect("save");
+    let expected = (
+        "config.toml".to_string(),
+        "terminal: touch marker".to_string(),
+    );
+    assert_eq!(asked_by_a_restore(&source, &target), [expected]);
+    // It is the one of this computer now.
+    assert!(asked_by_a_restore(&source, &target).is_empty());
+}
+
+#[test]
+fn a_restore_shows_the_scripts_that_are_not_here() {
+    let source = TempConfigDir::new("restore-scripts-from");
+    let target = TempConfigDir::new("restore-scripts-to");
+    for (config, name, text) in [
+        (&source, "check.sh", "echo other"),
+        (&source, "new.sh", "echo new"),
+        (&source, "same.sh", "echo same"),
+        (&target, "check.sh", "echo mine"),
+        (&target, "same.sh", "echo same"),
+    ] {
+        let dir = config.cm.config_dir().join("scripts");
+        std::fs::create_dir_all(&dir).expect("folder");
+        std::fs::write(dir.join(name), text).expect("script");
+    }
+    let expected = [
+        ("check.sh", "script: echo other"),
+        ("new.sh", "script: echo new"),
+    ];
+    let expected = expected.map(|(name, text)| (name.to_string(), text.to_string()));
+    assert_eq!(asked_by_a_restore(&source, &target), expected);
+}
+
+#[test]
+fn a_restore_shows_where_a_saved_password_would_go() {
+    use rustconn_core::models::PasswordSource;
+    let source = TempConfigDir::new("restore-hosts-from");
+    let target = TempConfigDir::new("restore-hosts-to");
+    let mut web = Connection::new_ssh("web".into(), "192.0.2.10".into(), 22);
+    web.password_source = PasswordSource::Vault;
+    let mut prompts = Connection::new_ssh("prompts".into(), "192.0.2.11".into(), 22);
+    prompts.password_source = PasswordSource::Prompt;
+    target
+        .cm
+        .save_connections(&[web.clone(), prompts.clone()])
+        .expect("save");
+    web.host = "192.0.2.66".into();
+    prompts.host = "192.0.2.67".into();
+    source.cm.save_connections(&[web, prompts]).expect("save");
+    // Where there are no passwords yet, there is nothing to ask.
+    let empty = TempConfigDir::new("restore-hosts-empty");
+    assert!(asked_by_a_restore(&source, &empty).is_empty());
+    let place = "host: SSH 192.0.2.10:22\n→ SSH 192.0.2.66:22";
+    let expected = ("web".to_string(), place.to_string());
+    assert_eq!(asked_by_a_restore(&source, &target), [expected]);
+}
+
 #[test]
 fn mosh_does_not_leave_out_an_inherited_jump_host() {
     let tmp = TempConfigDir::new("mosh-jump");

@@ -6,6 +6,8 @@
 pub(crate) mod commands;
 mod items;
 pub(crate) use items::{AutomaticCommand, commands_of};
+mod password_places;
+pub(crate) use password_places::passwords_moved_by;
 mod passwords;
 mod state;
 
@@ -15,7 +17,8 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use rustconn_core::config::{AppSettings, ConfigManager, SecretBackendProfile, SecretSettings};
-use rustconn_core::models::ProtocolConfig;
+use rustconn_core::models::{Connection, PasswordSource, ProtocolConfig};
+use rustconn_core::secret::{resolve_kdbx_path_override, resolve_secret_backend};
 use rustconn_core::sync::device_sync::{DeviceFile, FolderContents, Stamp, Unreadable};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -25,6 +28,7 @@ use crate::config_write::config_write_lock;
 use crate::vault::{VaultState, backend_type_to_id, parse_backend_type, update_settings};
 use crate::vault_move;
 use items::{Applied, Local, Trust, Waiting, is_machine_vault};
+use password_places::is_another_server;
 use state::{LastChange, State, sync_folder};
 
 /// A cloud program may first have to download the files.
@@ -232,9 +236,13 @@ fn plan(
         state.document.forget_old_deletions(&others, now);
     }
 
+    state
+        .places
+        .note(&local.connections, &local.groups, &local.settings, false);
     let trust = Trust {
         all: state.trust_commands,
         approved: &state.approved,
+        places: &state.places,
     };
     let applied = items::apply(&state.document, &local, state.with_settings, &trust);
     state.remember(items::snapshot(&applied.local, state.with_settings));
@@ -491,9 +499,15 @@ impl CloudSync {
 
         let mut notes = contents.as_ref().map(notes_on).unwrap_or_default();
         let contents = contents.as_ref();
-        let Some(first) = plan(cm, contents, deletions)? else {
+        let Some(mut first) = plan(cm, contents, deletions)? else {
             return Ok(false);
         };
+        if note_found_passwords(vault, cm, &first).await? {
+            let Some(again) = plan(cm, contents, deletions)? else {
+                return Ok(false);
+            };
+            first = again;
+        }
         let done = if passwords_follow(&first) {
             let skip = |settings: &SecretSettings| {
                 !is_machine_vault(settings.preferred_backend)
@@ -793,6 +807,68 @@ impl CloudSync {
         dto.missing_keys = missing_keys(cm);
         dto
     }
+}
+
+/// Notes the passwords in the vault of connections that are set to have none and are about to lead
+/// elsewhere: Nook would find them all the same. Returns whether there are any.
+async fn note_found_passwords(
+    vault: &VaultState,
+    cm: &ConfigManager,
+    plan: &Plan,
+) -> Result<bool, String> {
+    let before = &plan.before;
+    if !before.settings.secrets.enable_fallback || plan.state.trust_commands {
+        return Ok(false);
+    }
+    let after = &plan.applied.local.connections;
+    let leads_elsewhere = |old: &Connection| {
+        let new = after.iter().find(|new| new.id == old.id);
+        new.is_some_and(|new| is_another_server(old, new))
+    };
+    let mut found = Vec::new();
+    for connection in before.connections.iter().filter(|c| {
+        c.password_source == PasswordSource::None
+            && !c.is_dynamic
+            && !plan.state.places.has(c)
+            && leads_elsewhere(c)
+    }) {
+        // One that cannot be looked for now may be found later.
+        if may_have_password(vault, before, connection).await {
+            found.push(connection);
+        }
+    }
+    if found.is_empty() {
+        return Ok(false);
+    }
+    let Some(mut state) = State::load(cm)? else {
+        return Ok(false);
+    };
+    for connection in found {
+        state.places.add_found(connection);
+    }
+    state.save(cm)?;
+    Ok(true)
+}
+
+/// Whether the vault of `connection` has a password for it, or cannot tell.
+async fn may_have_password(vault: &VaultState, local: &Local, connection: &Connection) -> bool {
+    let groups = &local.groups;
+    let opened = vault.open_store(
+        resolve_secret_backend(connection, groups),
+        resolve_kdbx_path_override(connection, groups),
+        &local.settings,
+    );
+    let Ok((store, _)) = opened.await else {
+        return true;
+    };
+    for key in store.keys(connection, groups) {
+        match store.read(&key).await {
+            Ok(None) => {}
+            Ok(Some(found)) if found.password.is_none() => {}
+            Ok(Some(_)) | Err(_) => return true,
+        }
+    }
+    false
 }
 
 /// Whether the plan renames or moves something whose password is stored by name.

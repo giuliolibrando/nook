@@ -28,6 +28,8 @@ export function whenText(when: AutomaticCommand["when"]): string {
       return tr("Where its saved password will be sent");
     case "script":
       return tr("The new content of the script");
+    case "terminal":
+      return tr("On this computer, when a local terminal opens");
     case "reply":
       return tr("Typed as an automatic reply");
   }

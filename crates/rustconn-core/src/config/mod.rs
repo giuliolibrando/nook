@@ -15,8 +15,8 @@ pub use keybindings::{
     default_passthrough_exceptions, is_valid_accelerator, validate_macro_keybind,
 };
 pub use manager::{
-    ConfigManager, RestoredBackup, TrashLists, config_dir_override, rustconn_config_dir,
-    set_config_dir_override,
+    BackupContents, ConfigManager, RestoredBackup, TrashLists, config_dir_override,
+    rustconn_config_dir, set_config_dir_override,
 };
 pub use settings::{
     AppSettings, BackendProfilesFile, ColorScheme, ConnectionSettings, KeyringRevocations,

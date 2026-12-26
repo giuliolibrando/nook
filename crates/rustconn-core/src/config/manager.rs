@@ -3,7 +3,7 @@
 //! This module provides the `ConfigManager` which handles loading and saving
 //! configuration files for connections, groups, snippets, and application settings.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -1998,33 +1998,40 @@ impl ConfigManager {
         Ok(entries)
     }
 
-    /// Reads the groups and connections of a backup archive without restoring anything.
+    /// Reads what a backup archive would change, without restoring anything.
     ///
     /// # Errors
     ///
     /// Returns an error if the archive cannot be read or holds a damaged file.
-    pub fn read_backup_items(src: &Path) -> ConfigResult<(Vec<ConnectionGroup>, Vec<Connection>)> {
-        let entries = Self::read_archive(src)?;
-        let text_of = |file: &str| {
+    pub fn read_backup(src: &Path) -> ConfigResult<BackupContents> {
+        fn parsed<T: serde::de::DeserializeOwned>(
+            entries: &[(String, Vec<u8>)],
+            file: &str,
+        ) -> ConfigResult<Option<T>> {
             let entry = entries.iter().find(|(name, _)| name == file);
-            entry.map(|(_, content)| String::from_utf8_lossy(content))
-        };
-        let damaged = |e: toml::de::Error| ConfigError::Deserialize(e.to_string());
-        let groups = match text_of(GROUPS_FILE) {
-            Some(text) => {
-                let file: GroupsFile = toml::from_str(&text).map_err(damaged)?;
-                file.groups.into_owned()
+            entry
+                .map(|(_, content)| toml::from_str(&String::from_utf8_lossy(content)))
+                .transpose()
+                .map_err(|e| ConfigError::Deserialize(e.to_string()))
+        }
+        let mut entries = Self::read_archive(src)?;
+        // Of two with the same name the last is the one that stays.
+        entries.reverse();
+        let groups = parsed::<GroupsFile>(&entries, GROUPS_FILE)?;
+        let connections = parsed::<ConnectionsFile>(&entries, CONNECTIONS_FILE)?;
+        let settings = parsed::<AppSettings>(&entries, CONFIG_FILE)?;
+        let mut scripts = BTreeMap::new();
+        for (name, content) in entries {
+            if let Some(name) = name.strip_prefix("scripts/") {
+                scripts.entry(name.to_string()).or_insert(content);
             }
-            None => Vec::new(),
-        };
-        let connections = match text_of(CONNECTIONS_FILE) {
-            Some(text) => {
-                let file: ConnectionsFile = toml::from_str(&text).map_err(damaged)?;
-                file.connections.into_owned()
-            }
-            None => Vec::new(),
-        };
-        Ok((groups, connections))
+        }
+        Ok(BackupContents {
+            groups: groups.map(|file| file.groups.into_owned()),
+            connections: connections.map(|file| file.connections.into_owned()),
+            settings,
+            scripts,
+        })
     }
 
     /// Restores configuration files from a ZIP backup archive.
@@ -2116,6 +2123,20 @@ impl ConfigManager {
         super::watch::record_own_write(path, content);
         Ok(())
     }
+}
+
+/// What a backup archive holds that can run something or decides where a password goes. `None` is
+/// for a file that is not in the archive, and stays as it is.
+#[derive(Debug, Clone)]
+pub struct BackupContents {
+    /// The groups.
+    pub groups: Option<Vec<ConnectionGroup>>,
+    /// The connections.
+    pub connections: Option<Vec<Connection>>,
+    /// The settings in `config.toml`.
+    pub settings: Option<AppSettings>,
+    /// The scripts by file name.
+    pub scripts: BTreeMap<String, Vec<u8>>,
 }
 
 /// What [`ConfigManager::restore_from_archive`] did.

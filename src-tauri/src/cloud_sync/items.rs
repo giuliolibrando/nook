@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::password_places::{
+    Giver, Givers, Places, givers, types_a_variable, used_by_connection, used_by_group,
+};
 use crate::extras::{SaveScriptInput, delete_script_with_cm, save_script_with_cm};
 use crate::inventory::refuse_option_as_destination;
 use crate::settings_ext::{load_workspaces_json_with_cm, save_workspaces_json_with_cm};
@@ -286,7 +289,7 @@ fn time_of(stamp: Stamp) -> DateTime<Utc> {
     DateTime::from_timestamp_micros(stamp).unwrap_or_else(Utc::now)
 }
 
-fn fields_of<T: Serialize>(item: &T, left_out: &[&str]) -> Fields {
+pub(super) fn fields_of<T: Serialize>(item: &T, left_out: &[&str]) -> Fields {
     let Ok(Value::Object(mut fields)) = serde_json::to_value(item) else {
         return Fields::new();
     };
@@ -675,29 +678,60 @@ pub(crate) struct AutomaticCommand {
     pub(crate) command: String,
 }
 
-/// Whether an option can make `ssh` run a program or read another file, or give the server or
-/// the network something of this computer.
-fn is_risky_ssh_option(name: &str) -> bool {
-    let name = name.to_lowercase();
-    [
-        "command",
-        "provider",
-        "include",
-        "match",
-        "xauth",
-        "agent",
-        "proxy",
-        "control",
-        "hostkey",
-        "knownhosts",
-        "forward",
-        "tunnel",
-        "gatewayports",
-        "delegatecredentials",
-        "sendenv",
-    ]
-    .iter()
-    .any(|part| name.contains(part))
+/// The options of `ssh` that cannot make it run a program, read another file, go to another server,
+/// trust one it does not know, or give away something of this computer.
+const HARMLESS_SSH_OPTIONS: &[&str] = &[
+    "addressfamily",
+    "batchmode",
+    "casignaturealgorithms",
+    "ciphers",
+    "compression",
+    "connectionattempts",
+    "connecttimeout",
+    "escapechar",
+    "exitonforwardfailure",
+    "fingerprinthash",
+    "gssapiauthentication",
+    "identitiesonly",
+    "ipqos",
+    "kbdinteractiveauthentication",
+    "kexalgorithms",
+    "loglevel",
+    "macs",
+    "numberofpasswordprompts",
+    "passwordauthentication",
+    "preferredauthentications",
+    "pubkeyacceptedalgorithms",
+    "pubkeyacceptedkeytypes",
+    "pubkeyauthentication",
+    "rekeylimit",
+    "requesttty",
+    "serveralivecountmax",
+    "serveraliveinterval",
+    "tcpkeepalive",
+    "visualhostkey",
+];
+
+/// Whether the user has to see an option of `ssh`, which is so for any that is not known here.
+fn is_risky_ssh_option(name: &str, value: &str) -> bool {
+    !HARMLESS_SSH_OPTIONS.contains(&name.to_lowercase().as_str())
+        || value.contains(char::is_control)
+}
+
+/// The value that the options of `ssh` in `protocol` give to `wanted`, however it is written.
+fn ssh_option(protocol: Option<&Value>, wanted: &str) -> Option<String> {
+    let options = protocol?.get("custom_options")?.as_object()?;
+    let values = options.iter().filter_map(|(name, value)| {
+        let line = format!("{name}={}", value.as_str().unwrap_or_default());
+        let (name, value) = line
+            .trim_start()
+            .split_once(|c: char| c == '=' || c.is_whitespace())?;
+        let value = value.trim_matches(|c: char| c == '=' || c == '"' || c.is_whitespace());
+        (name.eq_ignore_ascii_case(wanted) && !value.is_empty()).then(|| value.to_string())
+    });
+    // `ssh` uses the first of several, which here have no order.
+    let values: BTreeSet<String> = values.collect();
+    (!values.is_empty()).then(|| Vec::from_iter(values).join(", "))
 }
 
 /// What a connection or a folder runs without being asked.
@@ -830,9 +864,12 @@ fn listed_commands(fields: &Fields) -> Vec<AutomaticCommand> {
         add("connect", protocol.get("command_template"));
         add("login", protocol.get("startup_command"));
         if let Some(Value::Object(options)) = protocol.get("custom_options") {
-            for (name, value) in options.iter().filter(|(name, _)| is_risky_ssh_option(name)) {
+            for (name, value) in options {
                 let value = value.as_str().unwrap_or_default();
-                add("connect", Some(&json!(format!("{name} {value}"))));
+                // Without a value it is not used.
+                if !value.is_empty() && is_risky_ssh_option(name, value) {
+                    add("connect", Some(&json!(format!("{name} {value}"))));
+                }
             }
         }
     }
@@ -855,8 +892,14 @@ fn listed_commands(fields: &Fields) -> Vec<AutomaticCommand> {
     found
 }
 
-/// Where a connection leads, for the user: its protocol, address and jump host.
-fn destination(fields: &Fields, doc: &Document) -> String {
+/// For [`destination`] and [`folder_servers`] when the jump host needs no name.
+pub(super) const fn no_names(_: &str) -> Option<String> {
+    None
+}
+
+/// Where a connection leads, for the user: its protocol, address and jump host, which `name_of`
+/// finds by its id.
+pub(super) fn destination(fields: &Fields, name_of: &dyn Fn(&str) -> Option<String>) -> String {
     let text = |value: Option<&Value>| match value {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Null) | None => String::new(),
@@ -864,15 +907,18 @@ fn destination(fields: &Fields, doc: &Document) -> String {
     };
     let protocol = fields.get("protocol_config");
     let of_protocol = |name: &str| text(protocol.and_then(|p| p.get(name)));
+    // `ssh` goes where its options say, whatever the address is.
+    let part = |option: &str, own: &str| {
+        ssh_option(protocol, option).unwrap_or_else(|| text(fields.get(own)))
+    };
     let mut shown = format!(
         "{} {}:{}",
         of_protocol("type").to_uppercase(),
-        text(fields.get("host")),
-        text(fields.get("port"))
+        part("hostname", "host"),
+        part("port", "port")
     );
     let jump = of_protocol("jump_host_id");
-    let named = doc.entities.get(&format!("connection/{jump}"));
-    let jump = named.map_or(jump, |e| text(e.get("name")));
+    let jump = name_of(&jump).unwrap_or(jump);
     for jump in [jump, of_protocol("proxy_jump")] {
         if !jump.is_empty() {
             shown.push_str(" via ");
@@ -883,7 +929,7 @@ fn destination(fields: &Fields, doc: &Document) -> String {
 }
 
 /// The servers that a folder logs in to for its list.
-fn folder_servers(fields: &Fields, doc: &Document) -> String {
+pub(super) fn folder_servers(fields: &Fields, name_of: &dyn Fn(&str) -> Option<String>) -> String {
     let folder = fields.get("dynamic_folder");
     let servers = ["proxmox", "docker", "kubernetes"]
         .into_iter()
@@ -896,35 +942,119 @@ fn folder_servers(fields: &Fields, doc: &Document) -> String {
     let mut shown = servers.collect::<Vec<_>>().join(", ");
     let jump = fields.get("ssh_jump_host_id").and_then(Value::as_str);
     if let Some(jump) = jump.filter(|_| !shown.is_empty()) {
-        let named = doc.entities.get(&format!("connection/{jump}"));
-        let name = named.and_then(|e| e.get("name")).and_then(Value::as_str);
         shown.push_str(" via ");
-        shown.push_str(name.unwrap_or(jump));
+        shown.push_str(&name_of(jump).unwrap_or_else(|| jump.to_string()));
     }
     shown
 }
 
-/// The change of where a connection or the list of a folder leads, when a password would go there
-/// without the user typing it.
-fn moved_password(own: &Fields, arriving: &Fields, doc: &Document) -> Option<AutomaticCommand> {
-    let gives_one = |fields: &Fields| {
-        fields
-            .get("password_source")
-            .is_some_and(|s| *s != json!("none") && *s != json!("prompt"))
-    };
-    let is_folder = own.contains_key("dynamic_folder") || arriving.contains_key("dynamic_folder");
-    let place = if is_folder {
-        folder_servers
-    } else {
-        destination
-    };
-    let (from, to) = (place(own, doc), place(arriving, doc));
-    // A folder may have its password from the one around it.
-    let has_password = is_folder && !to.is_empty() || gives_one(own) || gives_one(arriving);
-    (from != to && has_password).then(|| AutomaticCommand {
-        when: "host".to_string(),
-        command: format!("{from}\n→ {to}"),
-    })
+/// Whether the replies of an item type something that this computer does not send: a password
+/// written in them, or the value of a variable. `own` is the item with all its fields.
+fn types_a_secret(own: &Fields, sent: &LocalEntity) -> bool {
+    let is_kept = ["automation", "expect_rules"]
+        .iter()
+        .any(|name| sent.kept.contains(*name));
+    let rules = own.get("automation").and_then(|a| a.get("expect_rules"));
+    is_kept || types_a_variable(rules) || types_a_variable(own.get("expect_rules"))
+}
+
+/// What is asked about the saved passwords that an item of the list would use when it arrives.
+struct PasswordCheck<'a> {
+    places: &'a Places,
+    doc: &'a Document,
+    /// The groups as they were, as they are now, and as `doc` has them.
+    before: Givers,
+    now: Givers,
+    arriving: Givers,
+}
+
+impl<'a> PasswordCheck<'a> {
+    fn new(places: &'a Places, doc: &'a Document, local: &Local, now: &[ConnectionGroup]) -> Self {
+        let id_of = |key: &str| key.trim_start_matches("group/").to_string();
+        Self {
+            places,
+            doc,
+            before: givers(&local.groups),
+            now: givers(now),
+            arriving: entities(doc, "group")
+                .map(|(key, entity)| (id_of(key), Giver::new(&all_fields(entity))))
+                .collect(),
+        }
+    }
+
+    fn name_of(&self, id: &str) -> Option<String> {
+        let entity = self.doc.entities.get(&format!("connection/{id}"))?;
+        Some(entity.get("name")?.as_str()?.to_string())
+    }
+
+    fn connection(
+        &self,
+        id: &str,
+        own: Option<&Fields>,
+        arriving: &Fields,
+        types_secret: bool,
+    ) -> Option<AutomaticCommand> {
+        let used = used_by_connection(id, arriving, &self.now);
+        let own = own.map(|own| (own, used_by_connection(id, own, &self.before)));
+        let own = own.as_ref().map(|(own, used)| (*own, used));
+        let name_of = |id: &str| self.name_of(id);
+        self.places
+            .question(own, (arriving, &used), types_secret, &name_of)
+    }
+
+    /// The groups are not all there yet, so both those of now and those that arrive count.
+    fn group(
+        &self,
+        id: &str,
+        own: Option<&Fields>,
+        arriving: &Fields,
+        types_secret: bool,
+    ) -> Vec<AutomaticCommand> {
+        let changes = own.is_some_and(|own| {
+            ["parent_id", "password_source"]
+                .iter()
+                .any(|field| own.get(*field) != arriving.get(*field))
+        });
+        if !changes && !arriving.contains_key("dynamic_folder") {
+            return Vec::new();
+        }
+        let used = |groups: &Givers| {
+            let mut around = groups.clone();
+            around.insert(id.to_string(), Giver::new(arriving));
+            used_by_group(Some(id), &around)
+        };
+        let before = used_by_group(Some(id), &self.before);
+        let name = arriving.get("name").and_then(Value::as_str);
+        let name_of = |id: &str| self.name_of(id);
+        let mut found: Vec<AutomaticCommand> = Vec::new();
+        for groups in [&self.now, &self.arriving] {
+            let used = used(groups);
+            let of_members = changes
+                .then(|| {
+                    self.places
+                        .question_of_group(name.unwrap_or(id), &before, &used)
+                })
+                .flatten();
+            let of_folder = arriving.contains_key("dynamic_folder").then(|| {
+                let own = own.map(|own| (own, &before));
+                self.places
+                    .question(own, (arriving, &used), types_secret, &name_of)
+            });
+            for asked in of_members.into_iter().chain(of_folder.flatten()) {
+                if !found.contains(&asked) {
+                    found.push(asked);
+                }
+            }
+        }
+        found
+    }
+}
+
+fn all_fields(entity: &Entity) -> Fields {
+    entity
+        .fields()
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
 }
 
 /// An entity that waits until the user has seen what it runs.
@@ -949,10 +1079,11 @@ impl Changes {
     }
 }
 
-/// Which automatic commands are allowed.
+/// Which automatic commands are allowed, and where the saved passwords go already.
 pub(super) struct Trust<'a> {
     pub(super) all: bool,
     pub(super) approved: &'a BTreeMap<String, Vec<AutomaticCommand>>,
+    pub(super) places: &'a Places,
 }
 
 /// What [`apply`] did.
@@ -1103,6 +1234,13 @@ fn apply_list<T: Item>(
 ) {
     let key_of = |item: &T| format!("{}/{}", T::KIND, item.id());
     list.retain(|item| !doc.deleted.contains_key(&key_of(item)));
+    // Those of the groups have been taken out for this, and are as they were.
+    let now = if T::KIND == "connection" {
+        &out.local.groups
+    } else {
+        &local.groups
+    };
+    let check = PasswordCheck::new(trust.places, doc, local, now);
     for (key, entity) in entities(doc, T::KIND) {
         let name = entity.get("name").and_then(Value::as_str);
         let name = name.unwrap_or(key).to_string();
@@ -1112,16 +1250,20 @@ fn apply_list<T: Item>(
         let known = sent.as_ref().map(|s| automatic_commands(&s.data));
         let known = known.unwrap_or_default();
         let approved = trust.approved.get(key);
-        let mut arriving = Fields::from_iter(entity.fields().map(|(k, v)| (k.clone(), v.clone())));
+        let mut arriving = all_fields(entity);
         if let Some(sent) = &sent {
             arriving.retain(|name, _| !sent.kept.contains(name));
         }
         let mut commands = automatic_commands(&arriving);
-        if let Some(sent) = sent
-            .as_ref()
-            .filter(|_| ["connection", "group"].contains(&T::KIND))
-        {
-            commands.extend(moved_password(&sent.data, &arriving, doc));
+        let raw = position.map(|i| fields_of(&list[i], &[]));
+        let own = raw.as_ref().zip(sent.as_ref());
+        let types_secret = own.is_some_and(|(raw, sent)| types_a_secret(raw, sent));
+        let before = sent.as_ref().map(|s| &s.data);
+        let id = key.split_once('/').map_or("", |(_, id)| id);
+        match T::KIND {
+            "connection" => commands.extend(check.connection(id, before, &arriving, types_secret)),
+            "group" => commands.extend(check.group(id, before, &arriving, types_secret)),
+            _ => {}
         }
         let allowed = |c: &AutomaticCommand| {
             known.contains(c) || approved.is_some_and(|list| list.contains(c))
@@ -1135,10 +1277,9 @@ fn apply_list<T: Item>(
             continue;
         }
 
-        let raw = position.map(|i| fields_of(&list[i], &[]));
         let own = raw.zip(sent.as_ref());
         let time = json!(time_of(entity.latest()));
-        let mut fixed = vec![("id", json!(key.split_once('/').map(|(_, id)| id)))];
+        let mut fixed = vec![("id", json!(id))];
         if position.is_none() {
             fixed.push(("updated_at", time));
         }
