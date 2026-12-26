@@ -30,6 +30,8 @@ export function whenText(when: AutomaticCommand["when"]): string {
       return tr("The new content of the script");
     case "terminal":
       return tr("On this computer, when a local terminal opens");
+    case "vault":
+      return tr("The server of this password vault");
     case "reply":
       return tr("Typed as an automatic reply");
   }

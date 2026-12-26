@@ -1445,7 +1445,9 @@ impl SshConfig {
     /// execute an arbitrary command (`ProxyCommand`, `LocalCommand`,
     /// `PermitLocalCommand`, `RemoteCommand`, `Match`) are refused here — the
     /// dedicated ProxyJump/ProxyCommand field is the only supported route for
-    /// that.
+    /// that. So is a name with anything but letters and digits, which no
+    /// directive has: `ssh` splits the text by itself, and would find one of
+    /// those inside.
     ///
     /// An entry with an **empty value** is also dropped, which is what lets a
     /// value from the user's own `~/.ssh/config` stand. A `-o` on the command
@@ -1458,11 +1460,18 @@ impl SshConfig {
     /// emitting it turned a blank field into a connection that refuses to start.
     fn push_custom_options(&self, args: &mut Vec<String>) {
         for (key, value) in &self.custom_options {
+            let key = key.trim();
             let key_lower = key.to_lowercase();
-            if matches!(
-                key_lower.as_str(),
-                "proxycommand" | "localcommand" | "permitlocalcommand" | "remotecommand" | "match"
-            ) {
+            if !key.chars().all(|c| c.is_ascii_alphanumeric())
+                || matches!(
+                    key_lower.as_str(),
+                    "" | "proxycommand"
+                        | "localcommand"
+                        | "permitlocalcommand"
+                        | "remotecommand"
+                        | "match"
+                )
+            {
                 tracing::warn!(
                     option = %key,
                     "Skipping dangerous SSH custom option"
@@ -6093,6 +6102,35 @@ mod keep_alive_default_tests {
         );
         // The other default is untouched — the hatch is per option.
         assert!(args.iter().any(|a| a == "ServerAliveCountMax=3"));
+    }
+
+    #[test]
+    fn a_command_is_left_out_however_its_option_is_written() {
+        for name in [
+            "ProxyCommand",
+            " ProxyCommand",
+            "\tproxycommand ",
+            "ProxyCommand=touch marker #",
+            "ProxyCommand touch",
+            "\"ProxyCommand\"",
+        ] {
+            let config = SshConfig {
+                custom_options: HashMap::from([(name.to_string(), "touch marker".to_string())]),
+                ..SshConfig::default()
+            };
+            for args in [config.build_command_args(), config.login_args()] {
+                assert!(
+                    !args.iter().any(|a| a.contains("marker")),
+                    "{name:?}: {args:?}"
+                );
+            }
+        }
+        // A space typed by mistake does no harm.
+        let config = SshConfig {
+            custom_options: HashMap::from([(" Ciphers ".to_string(), "aes256-ctr".to_string())]),
+            ..SshConfig::default()
+        };
+        assert_eq!(config.login_args(), ["-o", "Ciphers=aes256-ctr"]);
     }
 
     /// `-o Name=` is a syntax error to OpenSSH, so an empty custom option must

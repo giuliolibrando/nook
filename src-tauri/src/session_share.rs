@@ -140,13 +140,27 @@ impl Share {
     /// Types for the viewer with this key, if they may.
     fn type_for(&self, key: &str, text: &str) -> bool {
         let viewers = self.viewers.lock().unwrap_or_else(PoisonError::into_inner);
-        let may = viewers
-            .iter()
-            .any(|v| v.dto.can_type && constant_time_eq(v.key.as_bytes(), key.as_bytes()));
+        let may = !self.over.load(Ordering::Relaxed)
+            && viewers
+                .iter()
+                .any(|v| v.dto.can_type && constant_time_eq(v.key.as_bytes(), key.as_bytes()));
         // Still locked, so that nothing is typed once the user has taken it back.
         let typed = may && (self.input)(text).is_ok();
         drop(viewers);
         typed
+    }
+
+    /// From here on nothing is typed, not even an input that is still on its way.
+    fn refuse_input(&self) {
+        let viewers = self.viewers.lock().unwrap_or_else(PoisonError::into_inner);
+        self.over.store(true, Ordering::Relaxed);
+        drop(viewers);
+    }
+
+    /// Ends the share.
+    fn end(&self) {
+        self.refuse_input();
+        self.feed.close();
     }
 
     fn enter(self: &Arc<Self>, name: String, address: IpAddr) -> Option<Seat> {
@@ -221,7 +235,7 @@ impl Shares {
     /// Ends every share.
     pub(crate) fn stop_all(&self) {
         for share in self.lock().values() {
-            share.feed.close();
+            share.end();
         }
     }
 
@@ -278,7 +292,8 @@ impl Shares {
                 all.remove(&share.session_id);
             }
             drop(all);
-            share.over.store(true, Ordering::Relaxed);
+            // Without closing the feed: the session may be shared again by now.
+            share.refuse_input();
             share.changed();
         });
         Ok(dto)
@@ -641,7 +656,7 @@ pub(crate) async fn stop_session_share_cmd(
     session_id: String,
 ) -> Result<(), String> {
     if let Some(share) = shares.get(&session_id) {
-        share.feed.close();
+        share.end();
     }
     Ok(())
 }
@@ -802,6 +817,42 @@ mod tests {
             let (status, _) = get(shared.at, &ask(&shared.secret)).await;
             assert!(!status.contains("200"), "{status}");
         }
+    }
+
+    #[tokio::test]
+    async fn nothing_is_typed_once_the_user_has_stopped() {
+        let shared = share(None).await;
+        let live = shared.shares.get("id").expect("share");
+        let (_, mut lines) = get(shared.at, &ask(&shared.secret)).await;
+        next(&mut lines).await;
+        live.set_access(1, Access::Type);
+        let key = live.viewers.lock().expect("viewers")[0].key.clone();
+        assert!(live.type_for(&key, "ls"));
+
+        // An input that is on its way when the user stops.
+        let mut stream = TcpStream::connect(shared.at).await.expect("connect");
+        let head = format!("POST /type HTTP/1.1\r\nX-Key: {key}\r\nContent-Length: 4\r\n\r\nrm");
+        stream.write_all(head.as_bytes()).await.expect("write");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        shared.shares.stop_all();
+        assert!(!live.type_for(&key, "now"));
+        live.set_access(1, Access::Type);
+        assert!(!live.type_for(&key, "again"));
+        let _ = stream.write_all(b" x").await;
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer).await;
+        assert!(!answer.contains("204"), "{answer}");
+        assert_eq!(*shared.typed.lock().expect("typed"), "ls");
+    }
+
+    #[tokio::test]
+    async fn a_session_can_be_shared_again_at_once() {
+        let shared = share(None).await;
+        shared.shares.stop_all();
+        let (again, _ended) = ShareFeed::open(Arc::clone(&shared.state), None).expect("open");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(shared.shares.get("id").is_none());
+        assert!(again.join().is_some());
     }
 
     #[tokio::test]

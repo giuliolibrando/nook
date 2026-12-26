@@ -13,13 +13,16 @@ What users notice in each version. The complete notes are on the [releases page]
 - Who asks to watch a shared terminal is shown with the address next to the name.
 
 ### Security
-- The password of a Proxmox VE or Docker folder answers only the `sudo` that Nook starts. Refresh the folders made with an earlier version once.
+- The password of a Proxmox VE or Docker folder answers only the `sudo` that Nook starts. Refresh the folders made with an earlier version once: until then it is not typed, and Nook says so.
 - Importing or syncing a Custom Command asks before it is accepted, like the other commands.
 - Sync asks before a Proxmox VE, Docker or Kubernetes folder goes to another server.
 - Sync asks before a saved password goes to a host it has not gone to before, also when a new connection would take it from a group, a variable or a connection with the same name, and before a script gets another content, also one that comes back after it was deleted. Files with dates in the future, which would win over every later change, are left out.
-- Restoring a backup shows the commands that none of your connections runs yet, and restores nothing until you allow them. So it does with the command of the local terminal, with scripts that are not here, and with saved passwords that would go to another server.
+- Restoring a backup shows the commands that none of your connections runs yet, and restores nothing until you allow them. So it does with the command of the local terminal, with scripts that are not here, with saved passwords that would go to another server, and with another server of a Bitwarden or Passbolt vault.
 - Import, restore and sync show every SSH option of a connection that is not known to be harmless, such as one that leads to another server.
 - After you refuse a request of an AI assistant, it cannot ask about the same terminal for 30 seconds, and its other requests about it are refused too. Requests go away when the terminal is no longer shared.
+- The request of an AI assistant says that **Allow All** is for every program of your user account.
+- When you stop sharing a terminal, nothing that a viewer has sent is typed any more.
+- The fields of all cloud providers are checked before their command runs, and SSH options with an odd name are left out.
 - Mosh no longer leaves out in silence a jump host that it cannot use: it does not connect.
 - On Windows, a task does not run if the value of one of its variables would be taken for a command.
 - The windows of Nook can call only the commands they need.

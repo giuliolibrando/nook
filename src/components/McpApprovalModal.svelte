@@ -132,6 +132,12 @@
         <pre class="cmd-body">{#if active.kind !== "open"}<span class="cmd-prompt">$ </span>{/if}{cleanedDetail}</pre>
       </div>
 
+      {#if active.allow_all_supported}
+        <p id="mcp-allow-all-note" class="mcp-note">
+          {tr("\"{button}\" lets every program of your user account type in this terminal, not only the one that asks, until the terminal is closed or no longer shared.", { button: tr("Allow All") })}
+        </p>
+      {/if}
+
       <div class="mcp-actions">
         <button
           type="button"
@@ -145,7 +151,7 @@
           <button
             type="button"
             class="mcp-btn secondary"
-            title={tr("Allow all input to this terminal until it is closed or no longer shared")}
+            aria-describedby="mcp-allow-all-note"
             disabled={busy}
             onclick={() => void decide("allow_all")}
           >
@@ -276,6 +282,13 @@
   .cmd-prompt {
     color: var(--status-green);
     user-select: none;
+  }
+
+  .mcp-note {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--text-secondary);
   }
 
   .mcp-actions {

@@ -2,21 +2,24 @@
 //! Keybindings, Cloud Sync inspection, Monitoring override reset, and ZIP Backup/Restore.
 
 use crate::web_probe::describe_request_error;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Local;
-use rustconn_core::config::{AppSettings, BackupContents, ConfigManager};
+use rustconn_core::config::{AppSettings, BackupContents, ConfigManager, SecretSettings};
 use rustconn_core::error::ConfigError;
 use rustconn_core::models::{Connection, ConnectionGroup};
 use rustconn_core::protocol::{
     ClientInfo, detect_kubectl, detect_mosh, detect_rdp_client, detect_spice_client,
     detect_ssh_client, detect_telnet_client, detect_vnc_client, detect_waypipe,
 };
+use rustconn_core::proxmox::without_sudo_word;
 use rustconn_core::rdp_client::openh264_download;
 use rustconn_core::ssh_agent::SshAgentManager;
 use rustconn_core::terminal_themes::TerminalTheme;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::cloud_sync::{AutomaticCommand, commands_of, passwords_moved_by};
 use crate::config_write::config_write_lock;
@@ -491,6 +494,30 @@ pub(crate) fn commands_by_name(
         .collect()
 }
 
+/// The name and the server of every vault that has one, by its kind and the id of its profile.
+fn vault_servers(
+    settings: &SecretSettings,
+) -> BTreeMap<(Option<Uuid>, &'static str), (String, String)> {
+    let main = (None, None, settings);
+    let profiles = settings.backend_profiles.iter();
+    let profiles = profiles.map(|p| (Some(p.id), Some(&p.name), &p.settings));
+    let servers = std::iter::once(main)
+        .chain(profiles)
+        .flat_map(|(id, name, vault)| {
+            [
+                ("Bitwarden", &vault.bitwarden_server_url),
+                ("Passbolt", &vault.passbolt_server_url),
+            ]
+            .into_iter()
+            .filter_map(move |(kind, server)| {
+                let server = server.as_deref()?.trim();
+                let name = name.map_or(kind, String::as_str);
+                (!server.is_empty()).then(|| ((id, kind), (name.to_string(), server.to_string())))
+            })
+        });
+    servers.collect()
+}
+
 /// What restoring `backup` would let run, or where it would send a saved password, that is not so
 /// on this computer now.
 fn brought_by(cm: &ConfigManager, backup: &BackupContents) -> Vec<ImportedCommands> {
@@ -519,6 +546,20 @@ fn brought_by(cm: &ConfigManager, backup: &BackupContents) -> Vec<ImportedComman
     {
         found.push(one("config.toml", "terminal", &shell));
     }
+    let own_vaults = vault_servers(&own_settings.secrets);
+    let settings = backup.settings.as_ref();
+    let mut vaults = settings.map_or_else(SecretSettings::default, |s| s.secrets.clone());
+    if let Some(named) = &backup.vaults {
+        vaults.backend_profiles.clone_from(named);
+    }
+    for (vault, (name, server)) in vault_servers(&vaults) {
+        // It gets what unlocks the vault.
+        match own_vaults.get(&vault) {
+            Some((_, own)) if *own == server => {}
+            Some((_, own)) => found.push(one(&name, "vault", &format!("{own}\n→ {server}"))),
+            None => found.push(one(&name, "vault", &server)),
+        }
+    }
     // They are run by their name, so another content would go unnoticed.
     let dir = cm.config_dir().join("scripts");
     for (name, content) in &backup.scripts {
@@ -526,9 +567,18 @@ fn brought_by(cm: &ConfigManager, backup: &BackupContents) -> Vec<ImportedComman
             found.push(one(name, "script", &String::from_utf8_lossy(content)));
         }
     }
+    // The folders make a new word for the prompt of `sudo` at each refresh.
+    let comparable = |item: &ImportedCommands| {
+        let mut item = item.clone();
+        for command in &mut item.commands {
+            command.command = without_sudo_word(&command.command).into_owned();
+        }
+        item
+    };
     let known = commands_by_name(&own_groups, &own_connections);
+    let known: Vec<_> = known.iter().map(comparable).collect();
     let mut commands = commands_by_name(groups, connections);
-    commands.retain(|item| !known.contains(item));
+    commands.retain(|item| !known.contains(&comparable(item)));
     found.append(&mut commands);
     let passwords = passwords_moved_by(
         (connections, groups),

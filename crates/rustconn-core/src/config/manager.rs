@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::merge::{Mergeable, SharedBase, merge_three_way};
-use super::settings::AppSettings;
+use super::settings::{AppSettings, SecretBackendProfile};
 use super::version_skew::{self, Existing, RUNNING_VERSION, is_newer_than_running};
 use crate::cluster::Cluster;
 use crate::error::{ConfigError, ConfigResult};
@@ -2020,6 +2020,7 @@ impl ConfigManager {
         let groups = parsed::<GroupsFile>(&entries, GROUPS_FILE)?;
         let connections = parsed::<ConnectionsFile>(&entries, CONNECTIONS_FILE)?;
         let settings = parsed::<AppSettings>(&entries, CONFIG_FILE)?;
+        let vaults = parsed::<super::settings::BackendProfilesFile>(&entries, PROFILES_FILE)?;
         let mut scripts = BTreeMap::new();
         for (name, content) in entries {
             if let Some(name) = name.strip_prefix("scripts/") {
@@ -2030,6 +2031,7 @@ impl ConfigManager {
             groups: groups.map(|file| file.groups.into_owned()),
             connections: connections.map(|file| file.connections.into_owned()),
             settings,
+            vaults: vaults.map(|file| file.backend_profiles),
             scripts,
         })
     }
@@ -2135,6 +2137,8 @@ pub struct BackupContents {
     pub connections: Option<Vec<Connection>>,
     /// The settings in `config.toml`.
     pub settings: Option<AppSettings>,
+    /// The vaults with a name of their own, which have a file for themselves.
+    pub vaults: Option<Vec<SecretBackendProfile>>,
     /// The scripts by file name.
     pub scripts: BTreeMap<String, Vec<u8>>,
 }

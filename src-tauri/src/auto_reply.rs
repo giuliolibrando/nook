@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use rustconn_core::automation::{ExpectEngine, ExpectRule, builtin_templates};
 use rustconn_core::config::AppSettings;
 use rustconn_core::models::{Connection, ConnectionGroup};
+use rustconn_core::proxmox::is_old_sudo_rule;
 use serde::Serialize;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -50,12 +51,7 @@ impl AutoReplies {
     ) -> Option<Self> {
         let values = values_of(connection, groups, settings, password);
         let mut engine = ExpectEngine::new();
-        for rule in connection
-            .automation
-            .expect_rules
-            .iter()
-            .filter(|r| r.enabled)
-        {
+        for rule in rules_of(connection) {
             let Some(response) = expand(&rule.response, &values) else {
                 tracing::warn!(rule = %rule.id, "An automatic reply uses a value that is not set");
                 continue;
@@ -84,11 +80,17 @@ impl AutoReplies {
 
     /// Whether a rule of the connection types its password.
     pub(crate) fn needs_password(connection: &Connection) -> bool {
-        connection
-            .automation
-            .expect_rules
-            .iter()
-            .any(|r| r.enabled && r.response.contains("${password}"))
+        rules_of(connection).any(|r| r.response.contains("${password}"))
+    }
+
+    /// What the user has to know about a rule that is not used any more.
+    pub(crate) fn warning(connection: &Connection) -> Option<String> {
+        let mut rules = connection.automation.expect_rules.iter();
+        rules.any(|r| r.enabled && is_old_sudo_rule(r)).then(|| {
+            "The password for sudo is not typed: this connection was made by an earlier version. \
+             Refresh its folder and open it again"
+                .to_string()
+        })
     }
 
     /// Reads new output, already without escape sequences.
@@ -145,6 +147,12 @@ impl AutoReplies {
         self.line.clear();
         Some(reply)
     }
+}
+
+/// The rules that are used. An old one for `sudo` would give the password of the host to a guest.
+fn rules_of(connection: &Connection) -> impl Iterator<Item = &ExpectRule> {
+    let rules = connection.automation.expect_rules.iter();
+    rules.filter(|r| r.enabled && !is_old_sudo_rule(r))
 }
 
 /// The names that a reply can use, as `${name}`.
@@ -309,6 +317,33 @@ mod tests {
         assert_eq!(texts(session.feed("login: ")), ["deploy\r"]);
         let env = crate::build_connection_task_env(&conn, &groups);
         assert_eq!(env.get("NOOK_USER").map(String::as_str), Some("deploy"));
+    }
+
+    #[test]
+    fn an_old_rule_for_sudo_does_not_get_the_password() {
+        // As Nook 0.7.0 made it for a container: the container can print this prompt too.
+        let mut old = ExpectRule::new(
+            r"^\[sudo(?:: [\p{L} ]+)?\] (?i:password)\b[^:]*[:\x{FF1A}]\s*$",
+            "${password}\\n",
+        )
+        .with_timeout(20_000);
+        old.priority = 40;
+        old.delay_ms = Some(100);
+        let mut conn = Connection::new_ssh("web".into(), "192.0.2.1".into(), 22);
+        conn.automation.expect_rules = vec![old.clone()];
+        assert!(!AutoReplies::needs_password(&conn));
+        assert!(AutoReplies::warning(&conn).is_some());
+        let mut both = replies(vec![old.clone(), ExpectRule::new("pin", "${pin}")], true);
+        assert!(both.feed("[sudo] password for ada: ").is_empty());
+        assert_eq!(texts(both.feed("\r\npin")), ["12\\n34"]);
+
+        // The one of today, and one that the user made.
+        old.pattern = r"sudo password \[0123456789abcdef0123456789abcdef\]:[^\r\n]*$".into();
+        let line = "sudo password [0123456789abcdef0123456789abcdef]: ";
+        assert_eq!(texts(replies(vec![old], true).feed(line)), ["s3cret\r"]);
+        let own = ExpectRule::new(r"^\[sudo\]", "${password}\n");
+        let mut own = replies(vec![own], true);
+        assert_eq!(texts(own.feed("[sudo] password for ada: ")), ["s3cret\r"]);
     }
 
     #[test]

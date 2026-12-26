@@ -1138,6 +1138,73 @@ fn a_restore_shows_where_a_saved_password_would_go() {
 }
 
 #[test]
+fn a_restore_does_not_ask_about_the_same_container_again() {
+    use rustconn_core::docker::shell_command;
+    use rustconn_core::proxmox::SudoPrompt;
+    let source = TempConfigDir::new("restore-sudo-from");
+    let target = TempConfigDir::new("restore-sudo-to");
+    let mut web = Connection::new_ssh("web".into(), "192.0.2.10".into(), 22);
+    web.is_dynamic = true;
+    let mut save = |to: &TempConfigDir, change: &dyn Fn(String) -> String| {
+        // Each refresh of the folder makes another word.
+        let command = change(shell_command("web", Some(&SudoPrompt::default())));
+        let ProtocolConfig::Ssh(ssh) = &mut web.protocol_config else {
+            panic!("not SSH");
+        };
+        ssh.startup_command = Some(command);
+        to.cm.save_connections(&[web.clone()]).expect("save");
+    };
+    save(&target, &|command| command);
+    save(&source, &|command| command);
+    assert!(asked_by_a_restore(&source, &target).is_empty());
+    save(&source, &|command| command + "; touch marker");
+    let asked = asked_by_a_restore(&source, &target);
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].1.ends_with("; touch marker"), "{asked:?}");
+    // A word that Nook did not make is part of the command.
+    save(&source, &|command| {
+        command.replacen("sudo password [", "sudo password [x", 1)
+    });
+    assert_eq!(asked_by_a_restore(&source, &target).len(), 1);
+}
+
+#[test]
+fn a_restore_shows_another_server_of_a_vault() {
+    use rustconn_core::config::{SecretBackendProfile, SecretBackendType};
+    let source = TempConfigDir::new("restore-vault-from");
+    let target = TempConfigDir::new("restore-vault-to");
+    let mut settings = source.cm.load_settings().expect("settings");
+    let kind = SecretBackendType::Bitwarden;
+    let mut work = SecretBackendProfile::new("Work".into(), kind, &source.path);
+    work.settings.bitwarden_server_url = Some("https://one.example.com".into());
+    settings.secrets.backend_profiles = vec![work];
+    settings.secrets.passbolt_server_url = Some("https://pass.example.com".into());
+    source.cm.save_settings(&settings).expect("save");
+    target.cm.save_settings(&settings).expect("save");
+    assert!(asked_by_a_restore(&source, &target).is_empty());
+
+    let work = &mut settings.secrets.backend_profiles[0].settings;
+    work.bitwarden_server_url = Some("https://two.example.com".into());
+    settings.secrets.passbolt_server_url = Some("https://other.example.com".into());
+    settings.secrets.bitwarden_server_url = Some("https://new.example.com".into());
+    source.cm.save_settings(&settings).expect("save");
+    let expected = [
+        ("Bitwarden", "vault: https://new.example.com"),
+        (
+            "Passbolt",
+            "vault: https://pass.example.com\n→ https://other.example.com",
+        ),
+        (
+            "Work",
+            "vault: https://one.example.com\n→ https://two.example.com",
+        ),
+    ]
+    .map(|(name, shown)| (name.to_string(), shown.to_string()));
+    assert_eq!(asked_by_a_restore(&source, &target), expected);
+    assert!(asked_by_a_restore(&source, &target).is_empty());
+}
+
+#[test]
 fn mosh_does_not_leave_out_an_inherited_jump_host() {
     let tmp = TempConfigDir::new("mosh-jump");
     let jump = Connection::new_ssh("jump".into(), "192.0.2.1".into(), 22);

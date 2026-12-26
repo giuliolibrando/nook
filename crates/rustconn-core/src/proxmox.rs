@@ -33,10 +33,13 @@
 //! of its output ([`parse_discovery_output`]) and the building of the entries
 //! ([`discovery_to_entries`]) run no process and are tested on their own.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use regex::Regex;
 use secrecy::SecretString;
 use serde::Deserialize;
 use thiserror::Error;
@@ -704,6 +707,28 @@ impl SudoPrompt {
     }
 }
 
+/// `command` with the word of its [`SudoPrompt`] taken out, to compare the commands of two
+/// refreshes, which differ only in it.
+#[must_use]
+pub fn without_sudo_word(command: &str) -> Cow<'_, str> {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(sudo -p 'sudo password \[)[0-9a-f]{32}(\]: ')").expect("valid pattern")
+    });
+    WORD.replace_all(command, "$1$2")
+}
+
+/// Whether `rule` is one that Nook made up to version 0.7.0 for the host's `sudo`. It answers the
+/// usual prompt, which the guest can print too.
+#[must_use]
+pub fn is_old_sudo_rule(rule: &ExpectRule) -> bool {
+    rule.response == ELEVATED_RESPONSE_TEMPLATE
+        && rule.priority == SUDO_RULE_PRIORITY
+        && rule.timeout_ms == Some(SUDO_RULE_TIMEOUT_MS)
+        && !rule.pattern.starts_with(r"sudo password \[")
+}
+
+const SUDO_RULE_PRIORITY: i32 = 40;
+
 /// How long the rule that answers the host's `sudo` stays armed: long enough
 /// for a slow login, short enough that it is gone before the guest's own
 /// prompts appear.
@@ -721,7 +746,7 @@ pub(crate) fn sudo_password_rule(sudo: Option<Sudo>, prompt: &SudoPrompt) -> Opt
     (sudo == Some(Sudo::Password)).then(|| {
         let mut rule = ExpectRule::new(prompt.pattern(), ELEVATED_RESPONSE_TEMPLATE)
             .with_timeout(SUDO_RULE_TIMEOUT_MS);
-        rule.priority = 40;
+        rule.priority = SUDO_RULE_PRIORITY;
         rule.delay_ms = Some(100);
         rule
     })

@@ -134,6 +134,7 @@ pub(crate) fn check(conn: &Connection) -> Result<(), String> {
         return Ok(());
     };
     let none = String::new();
+    let key_file;
     let mut fields = match &config.provider_config {
         Provider::AwsSsm(aws) => vec![
             ("Instance", &aws.target, true),
@@ -154,7 +155,55 @@ pub(crate) fn check(conn: &Connection) -> Result<(), String> {
             ("Zone", &gcp.zone, true),
             ("Project", gcp.project.as_ref().unwrap_or(&none), false),
         ],
-        _ => return Ok(()),
+        Provider::AzureSsh(azure) => vec![
+            ("Name", &azure.vm_name, true),
+            ("Resource Group", &azure.resource_group, true),
+        ],
+        Provider::OciBastion(oci) => {
+            key_file = oci.ssh_public_key_file.display().to_string();
+            vec![
+                ("Bastion", &oci.bastion_id, true),
+                ("Resource ID", &oci.target_resource_id, true),
+                ("Address", &oci.target_private_ip, true),
+                ("SSH Key", &key_file, false),
+            ]
+        }
+        Provider::CloudflareAccess(cloudflare) => vec![
+            ("Host", &cloudflare.hostname, true),
+            (
+                "Username",
+                cloudflare.username.as_ref().unwrap_or(&none),
+                false,
+            ),
+        ],
+        Provider::Teleport(teleport) => vec![
+            ("Host", &teleport.host, true),
+            (
+                "Username",
+                teleport.username.as_ref().unwrap_or(&none),
+                false,
+            ),
+            ("Cluster", teleport.cluster.as_ref().unwrap_or(&none), false),
+        ],
+        Provider::TailscaleSsh(tailscale) => vec![
+            ("Host", &tailscale.host, true),
+            (
+                "Username",
+                tailscale.username.as_ref().unwrap_or(&none),
+                false,
+            ),
+        ],
+        Provider::Boundary(boundary) => vec![
+            ("Target", &boundary.target, true),
+            ("Address", boundary.addr.as_ref().unwrap_or(&none), false),
+        ],
+        Provider::HoopDev(hoop) => vec![
+            ("Name", &hoop.connection_name, true),
+            ("Address", hoop.gateway_url.as_ref().unwrap_or(&none), false),
+            ("Address", hoop.grpc_url.as_ref().unwrap_or(&none), false),
+        ],
+        // A command of the user, which is shown whole before it is imported.
+        Provider::Generic(_) => return Ok(()),
     };
     fields.push(("Username", conn.username.as_ref().unwrap_or(&none), false));
     for (name, value, needed) in fields {
@@ -250,6 +299,7 @@ mod tests {
     use crate::conn_detail::{get_connection_detail_with_cm, save_connection_detail_with_cm};
     use crate::e2e_crud_tests::TempConfigDir;
     use crate::inventory::resolve_connection_launch_with_cm;
+    use serde_json::json;
 
     fn saved(protocol: &str, target: &str, cloud: CloudDto) -> Result<Vec<String>, String> {
         let tmp = TempConfigDir::new("cloud");
@@ -320,6 +370,42 @@ mod tests {
                 ..CloudDto::default()
             };
             assert!(saved("gcp_iap", "vm", cloud).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_fields_of_every_provider_are_checked() {
+        let providers = [
+            json!({"provider_type": "azure_ssh", "vm_name": "vm", "resource_group": "rg"}),
+            json!({"provider_type": "oci_bastion", "bastion_id": "b", "target_resource_id": "t",
+                "target_private_ip": "192.0.2.1", "ssh_public_key_file": "/k.pub"}),
+            json!({"provider_type": "cloudflare_access", "hostname": "h", "username": "ada"}),
+            json!({"provider_type": "teleport", "host": "h", "username": "ada", "cluster": "c"}),
+            json!({"provider_type": "tailscale_ssh", "host": "h", "username": "ada"}),
+            json!({"provider_type": "boundary", "target": "t", "addr": "https://b.example.com"}),
+            json!({"provider_type": "hoop_dev", "connection_name": "c",
+                "gateway_url": "https://h.example.com", "grpc_url": "h.example.com:8443"}),
+        ];
+        let open = |provider: &serde_json::Value| {
+            let config = ZeroTrustConfig {
+                provider_config: serde_json::from_value(provider.clone()).expect("provider"),
+                ..ZeroTrustConfig::default()
+            };
+            let config = ProtocolConfig::ZeroTrust(config);
+            command(&Connection::new("C".into(), "h".into(), 0, config), None)
+        };
+        for provider in providers {
+            open(&provider).expect("valid");
+            for name in provider.as_object().expect("fields").keys() {
+                if name == "provider_type" {
+                    continue;
+                }
+                for bad in ["--config=x", "a & calc", "a\nb"] {
+                    let mut odd = provider.clone();
+                    odd[name] = json!(bad);
+                    assert!(open(&odd).is_err(), "{provider} {name} {bad}");
+                }
+            }
         }
     }
 

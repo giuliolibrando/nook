@@ -836,6 +836,8 @@ async fn launch_connection(
 
     let login = LoginCheck::for_program(&launch.program);
     let replies = Box::pin(auto_replies(&launch, vault, login)).await;
+    let context = launch.vault_context.as_ref();
+    let warning = context.and_then(|(conn, _, _)| AutoReplies::warning(conn));
     pty.spawn(
         app,
         PtyCommand {
@@ -854,6 +856,10 @@ async fn launch_connection(
         cols,
         rows,
     )
+    .map(|session| SpawnedSession {
+        warning: warning.or(session.warning),
+        ..session
+    })
     .inspect_err(|err| record.finish(None, Some(err.clone())))
 }
 

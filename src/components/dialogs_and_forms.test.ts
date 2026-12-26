@@ -403,7 +403,13 @@ describe("Escape", () => {
       allow_all_supported: true,
       session_id: "s-1",
     });
-    expect((await screen.findByRole("dialog")).textContent).toContain('Workspace "Prod"');
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain('Workspace "Prod"');
+    // The answer is not only for the program that asks.
+    expect(screen.getByRole("button", { name: "Allow All" }).getAttribute("aria-describedby")).toBe(
+      "mcp-allow-all-note",
+    );
+    expect(dialog.querySelector("#mcp-allow-all-note")?.textContent).toContain("every program");
     mockedApi.onMcpApprovalExpired.mock.calls[0][0]("r-2");
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(mockedApi.resolveMcpApproval).not.toHaveBeenCalled();
