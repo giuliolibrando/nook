@@ -46,7 +46,11 @@
   let iconPickerOpen = $state(false);
   let pending = $state(emptyRows());
   let testing = $state(false);
-  let testResult = $state<TestResult | null>(null);
+  /** The last test, with the settings it was made with. */
+  let outcome = $state<{ of: string; result: TestResult } | null>(null);
+  /** What a test depends on: its result is no longer shown once any of it changes. */
+  const tested = $derived(JSON.stringify([{ ...folder, name: "", icon: null, description: null }, password]));
+  const testResult = $derived(outcome?.of === tested ? outcome.result : null);
   let busy = $state(false);
   let probeCount = 0;
   let nameInput = $state<HTMLInputElement | null>(null);
@@ -62,7 +66,7 @@
     iconPickerOpen = false;
     pending = emptyRows();
     testing = false;
-    testResult = null;
+    outcome = null;
     busy = false;
     probeCount += 1;
     guard.stop();
@@ -88,6 +92,11 @@
   const sourceMissing = $derived(
     folder?.kind === "script" ? !folder.script.trim() : !folder?.host.trim(),
   );
+  const missing = $derived.by((): string | null => {
+    if (!folder?.name.trim()) return tr("Name");
+    if (!sourceMissing) return null;
+    return folder.kind === "script" ? tr("Command") : tr("Host");
+  });
   const parents = $derived(groupChoices(store.groups, folder?.id));
 
   function typedPassword(form: FolderDto): string | null {
@@ -99,8 +108,9 @@
     const input = $state.snapshot(folder);
     probeCount += 1;
     const mine = probeCount;
+    const of = tested;
     testing = true;
-    testResult = null;
+    outcome = null;
     let result: TestResult | null = null;
     try {
       const found = await store.probeFolder(input, typedPassword(input));
@@ -118,7 +128,7 @@
     }
     // Another test, or another folder, meanwhile.
     if (mine !== probeCount) return;
-    testResult = result;
+    outcome = result && { of, result };
     testing = false;
   }
 
@@ -170,6 +180,7 @@
     {testing}
     testDisabled={sourceMissing}
     {testResult}
+    {missing}
     ontest={() => void test()}
     onsubmit={submit}
     onclose={close}
@@ -263,7 +274,7 @@
       <button
         type="submit"
         class="cm-btn-blue"
-        disabled={busy || !folder?.name.trim() || sourceMissing}
+        disabled={busy || missing !== null}
       >
         {busy ? tr("Saving…") : folder?.id ? tr("Save") : tr("Create")}
       </button>

@@ -34,6 +34,10 @@ pub enum DynamicFolderError {
         stderr: String,
     },
 
+    /// Script returned non-zero exit code, and printed no error
+    #[error("Script exited with code {0} and printed no error")]
+    SilentExit(i32),
+
     /// Failed to parse script output as JSON
     #[error("Failed to parse script output: {0}")]
     ParseError(String),
@@ -105,7 +109,11 @@ pub async fn execute_script(config: &DynamicFolderConfig) -> DynamicFolderResult
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
         let code = output.status.code().unwrap_or(-1);
-        return Err(DynamicFolderError::NonZeroExit { code, stderr });
+        return Err(if stderr.trim().is_empty() {
+            DynamicFolderError::SilentExit(code)
+        } else {
+            DynamicFolderError::NonZeroExit { code, stderr }
+        });
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);

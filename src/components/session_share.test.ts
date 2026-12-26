@@ -5,6 +5,7 @@ import * as api from "../lib/api";
 import { sessionShares } from "../lib/sessionShares.svelte";
 import { store } from "../lib/stores.svelte";
 import type { AppTab, SessionShare } from "../lib/types";
+import ConnectionContextMenu from "./ConnectionContextMenu.svelte";
 import ScreenshotPreviewModal from "./ScreenshotPreviewModal.svelte";
 import SessionShareModal from "./SessionShareModal.svelte";
 import SettingsView from "./SettingsView.svelte";
@@ -122,6 +123,32 @@ describe("The sharing switches of the settings", () => {
     for (const label of ["With a Person…", "With AI"]) {
       expect(Boolean(screen.queryByText(label)), label).toBe(shown.includes(label));
     }
+  });
+});
+
+describe("The menu of a connection", () => {
+  it("shares its terminal with the same entries as the menu of the tab", async () => {
+    const conn = { id: "c-1", name: "web", host: "192.0.2.9", port: 22, protocol: "ssh", tags: [] } as never;
+    const own = { ...tab, connectionId: "c-1" };
+    const before = store.settings;
+    store.settings = { ...before, sharing_enabled: true, person_sharing_enabled: true, ai_sharing_enabled: true };
+    store.tabs = [own];
+    const entries = async (Menu: typeof TabContextMenu, open: () => void): Promise<string> => {
+      render(Menu);
+      open();
+      await fireEvent.click(await screen.findByText("Share Session"));
+      const text = document.querySelector(".ctx-submenu")?.textContent ?? "";
+      cleanup();
+      return text;
+    };
+    const ofTab = await entries(TabContextMenu, () => (store.tabContextMenu = { x: 0, y: 0, tab: own }));
+    store.tabContextMenu = null;
+    const ofConnection = await entries(ConnectionContextMenu, () => (store.contextMenu = { x: 0, y: 0, connection: conn }));
+    expect(ofTab).toContain("With AI");
+    expect(ofConnection).toBe(ofTab);
+    store.contextMenu = null;
+    store.settings = before;
+    store.tabs = [];
   });
 });
 

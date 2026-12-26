@@ -24,7 +24,6 @@
   let busy = $state(false);
   let showRestoreInput = $state(false);
   let restorePath = $state("");
-  let confirmReset = $state(false);
   let lastBackupPath = $state<string | null>(null);
 
   async function handleResetOverrides(): Promise<void> {
@@ -114,13 +113,17 @@
   }
 
   async function handleFactoryReset(): Promise<void> {
+    const confirmed = await dialogs.confirm({
+      title: tr("Reset all preferences to factory defaults?"),
+      message: tr("Resets appearance, terminal, logging, highlight rules, connection and network defaults, monitoring and keyboard shortcuts. Connections, groups, snippets, vaults with their profiles, and global variables are kept. This action cannot be undone."),
+      confirmLabel: tr("Confirm Reset"),
+      danger: true,
+    });
+    if (!confirmed) return;
     busy = true;
     try {
       const ok = await store.resetSettingsToDefaults();
-      if (ok) {
-        draft = { ...store.settings };
-        confirmReset = false;
-      }
+      if (ok) draft = { ...store.settings };
     } finally {
       busy = false;
     }
@@ -287,35 +290,14 @@
           {tr("Resets appearance, terminal, logging, highlight rules, connection and network defaults, monitoring and keyboard shortcuts. Connections, groups, snippets, vaults with their profiles, and global variables are kept. This action cannot be undone.")}
         </span>
       </div>
-      {#if confirmReset}
-        <div class="archive-btns">
-          <button
-            type="button"
-            class="s-btn-subtle"
-            disabled={busy}
-            onclick={() => (confirmReset = false)}
-          >
-            {tr("Cancel")}
-          </button>
-          <button
-            type="button"
-            class="danger-btn"
-            disabled={busy}
-            onclick={() => void handleFactoryReset()}
-          >
-            {tr("Confirm Reset")}
-          </button>
-        </div>
-      {:else}
-        <button
-          type="button"
-          class="danger-btn"
-          disabled={busy}
-          onclick={() => (confirmReset = true)}
-        >
-          {tr("↻ Reset All to Defaults")}
-        </button>
-      {/if}
+      <button
+        type="button"
+        class="danger-btn"
+        disabled={busy}
+        onclick={() => void handleFactoryReset()}
+      >
+        {tr("↻ Reset All to Defaults")}
+      </button>
     </div>
   </div>
 {/if}

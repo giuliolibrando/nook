@@ -1043,7 +1043,6 @@
     "Manage and launch multi-window environments, split layouts, and clustered server terminal views.": "Управляйте многооконными средами, раскладками панелей и видами терминалов групп серверов.",
     "Manage external binaries, remote clients, and CLI tools": "Внешние программы, удалённые клиенты и инструменты CLI",
     "Manage Shared Sessions": "Общие сеансы",
-    "Manage Shared Sessions…": "Общие сеансы…",
     "Managed by your organization": "Управляется вашей организацией",
     "Master password (optional)": "Мастер-пароль (необязательно)",
     "master password or token to unlock the vault": "мастер-пароль или токен для разблокировки хранилища",
@@ -1783,8 +1782,6 @@
     "Share with AI (Read-Write)": "Поделиться с ИИ (чтение и запись)",
     "Share with AI Assistant — {title}": "Поделиться с ИИ-ассистентом — {title}",
     "Share with people": "Делиться с людьми",
-    "Shared (Read-Only)": "Доступ открыт (только чтение)",
-    "Shared (Read-Write)": "Доступ открыт (чтение и запись)",
     "Shared Folder": "Общая папка",
     "Shared folder": "Общая папка",
     "Shared Folders": "Общие папки",
@@ -1792,15 +1789,7 @@
     "Shared with the AI assistant (Read-Only)": "Доступно ИИ-ассистенту (только чтение)",
     "Shared with the AI assistant (Read-Write)": "Доступно ИИ-ассистенту (чтение и запись)",
     "Sharing": "Общий доступ",
-    "Sharing \"{title}\" with MCP (Read & Write)": "Доступ к «{title}» через MCP (чтение и запись)",
-    "Sharing \"{title}\" with MCP (Read-Only)": "Доступ к «{title}» через MCP (только чтение)",
     "sharing let an assistant reach the terminals you share stops every share and closes the connection": "общий доступ дать ассистенту работать с общими терминалами прекращает весь доступ и закрывает соединение",
-    "Sharing {n} terminal of \"{title}\" with MCP ({mode})": {
-      "one": "Через MCP доступен {n} терминал «{title}» ({mode})",
-      "few": "Через MCP доступны {n} терминала «{title}» ({mode})",
-      "many": "Через MCP доступно {n} терминалов «{title}» ({mode})",
-      "other": "Через MCP доступны {n} терминала «{title}» ({mode})"
-    },
     "Shell": "Оболочка",
     "Shortcut reset to default": "Сочетание клавиш сброшено",
     "Shortcut updated": "Сочетание клавиш изменено",
@@ -2484,7 +2473,35 @@
     "↻ Reset All to Defaults": "↻ Сбросить всё по умолчанию",
     "⌘ or Ctrl": "⌘ или Ctrl",
     "▷ Start Agent": "▷ Запустить агент",
-    "✓ Show Hidden Files": "✓ Показывать скрытые файлы"
+    "✓ Show Hidden Files": "✓ Показывать скрытые файлы",
+    "The server refused the password": "Сервер отклонил пароль",
+    "New password": "Новый пароль",
+    "Save and Retry": "Сохранить и повторить",
+    "{host} refused the login of {user}": "{host} отклонил вход пользователя {user}",
+    "The AI assistant can now read {n} terminal of \"{title}\"": {
+      "one": "ИИ-ассистент теперь может читать {n} терминал «{title}»",
+      "few": "ИИ-ассистент теперь может читать {n} терминала «{title}»",
+      "many": "ИИ-ассистент теперь может читать {n} терминалов «{title}»",
+      "other": "ИИ-ассистент теперь может читать {n} терминала «{title}»"
+    },
+    "{host} refuses connections on port {port}": "{host} отклоняет подключения к порту {port}",
+    "The AI assistant can now read \"{title}\" and type in it": "ИИ-ассистент теперь может читать «{title}» и вводить в него текст",
+    "{host} does not answer on port {port}": "{host} не отвечает на порту {port}",
+    "The host name {host} cannot be found": "Имя хоста {host} не найдено",
+    "The AI assistant can now read \"{title}\"": "ИИ-ассистент теперь может читать «{title}»",
+    "Still needed: {field}": "Не заполнено: {field}",
+    "Left empty, it is called {name}": "Если оставить пустым, имя будет {name}",
+    "Reset all preferences to factory defaults?": "Сбросить все настройки к заводским?",
+    "The AI assistant can now read {n} terminal of \"{title}\" and type in it": {
+      "one": "ИИ-ассистент теперь может читать {n} терминал «{title}» и вводить в него текст",
+      "few": "ИИ-ассистент теперь может читать {n} терминала «{title}» и вводить в них текст",
+      "many": "ИИ-ассистент теперь может читать {n} терминалов «{title}» и вводить в них текст",
+      "other": "ИИ-ассистент теперь может читать {n} терминала «{title}» и вводить в них текст"
+    },
+    "User name and password have not been tried.": "Имя пользователя и пароль не проверялись.",
+    "It replaces the stored one": "Заменит сохранённый",
+    "Asked for when you connect. Type it here to keep it in {vault}": "Запрашивается при подключении. Введите здесь, чтобы сохранить в {vault}",
+    "The port answers": "Порт отвечает"
   },
   "backend": {
     "\"{}\" ({}) not imported: it is already here as \"{}\" ({})": "«{}» ({}) не импортировано: оно уже есть здесь как «{}» ({})",
@@ -2996,6 +3013,18 @@
     "{} wants to run a command on {}": "{} хочет выполнить команду на {}",
     "{} wants to send input to \"{}\"": "{} хочет отправить ввод в «{}»",
     "{}:{} is offline or unreachable": "{}:{} не в сети или недоступен",
-    "{}:{} is online ({} ms)": "{}:{} в сети ({} мс)"
+    "{}:{} is online ({} ms)": "{}:{} в сети ({} мс)",
+    "The host key of {} is not known yet": "Ключ хоста {} ещё не известен",
+    "The cluster does not allow this. Choose the namespaces you have access to": "Кластер это не разрешает. Выберите пространства имён, к которым у вас есть доступ",
+    "The kubeconfig has no such context": "В kubeconfig нет такого контекста",
+    "this computer": "этом компьютере",
+    "{} refused the SSH login": "{} отклонил вход по SSH",
+    "kubectl was not found on {}. Set its command in the Protocol section": "На {} не найден kubectl. Укажите его команду в разделе «Протокол»",
+    "The cluster does not answer": "Кластер не отвечает",
+    "The host key of {} has changed": "Ключ хоста {} изменился",
+    "Script exited with code {} and printed no error": "Скрипт завершился с кодом {} и не вывел ошибку",
+    "kubectl failed": "Ошибка kubectl",
+    "The cluster refused the credentials of the kubeconfig": "Кластер отклонил учётные данные из kubeconfig",
+    "No usable kubeconfig was found on {}": "На {} не найден пригодный kubeconfig"
   }
 }

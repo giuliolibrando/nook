@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tr, trBackend } from "../lib/i18n.svelte";
-  import { openOnEnter } from "../lib/openOnEnter";
   import { addressOf, protocolLabel } from "../lib/protocol";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
@@ -143,6 +142,8 @@
   >
     <button
       class="tree-row group-row"
+      data-group={node.group.id}
+      aria-expanded={isExpanded}
       onclick={() => store.toggleGroup(node.group.id)}
       title={node.group.dynamic_last_error
         ? tr("{name} — Last refresh error: {dynamic_last_error}", { name: node.group.name, dynamic_last_error: trBackend(node.group.dynamic_last_error) })
@@ -232,6 +233,7 @@
 
     {#each node.connections as conn (conn.id)}
       <button
+        data-conn={conn.id}
         class={[
           "tree-row",
           "conn-row",
@@ -251,7 +253,6 @@
         ondrop={(e) => handleConnDrop(e, conn)}
         onclick={(e) => store.selectConnection(conn.id, e)}
         ondblclick={() => void store.openConnection(conn)}
-        onkeydown={(e) => openOnEnter(e, conn)}
         oncontextmenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -392,6 +393,11 @@
   .group-row {
     color: var(--text-primary);
     font-weight: 500;
+  }
+
+  .tree-row:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
   }
 
   .conn-row.selected {

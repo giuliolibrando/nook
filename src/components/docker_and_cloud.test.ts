@@ -136,12 +136,12 @@ it("tells apart groups with the same name, and leaves out those inside the group
   expect(groupChoices(groups, "a")).toEqual([["c", "Lab"]]);
 });
 
-it("moves a submenu up when it does not fit below", () => {
+it("moves a menu up and to the left when it does not fit", () => {
   const node = document.createElement("div");
   const top = window.innerHeight - 100;
-  node.getBoundingClientRect = () => ({ top, bottom: top + 150 }) as DOMRect;
+  node.getBoundingClientRect = () => ({ top, bottom: top + 150, left: window.innerWidth - 100, right: window.innerWidth + 50 }) as DOMRect;
   keepInside(node);
-  expect(node.style.marginTop).toBe("-58px");
+  expect([node.style.marginTop, node.style.marginLeft]).toEqual(["-58px", "-58px"]);
 });
 
 it("translates why a folder could not be read, also when ssh says more", () => {

@@ -1001,7 +1001,6 @@
     "Manage and launch multi-window environments, split layouts, and clustered server terminal views.": "マルチウィンドウ環境、分割レイアウト、サーバー群のターミナル表示を管理して起動します。",
     "Manage external binaries, remote clients, and CLI tools": "外部プログラム、リモートクライアント、CLI ツールを管理します",
     "Manage Shared Sessions": "共有中のセッションを管理",
-    "Manage Shared Sessions…": "共有中のセッションを管理…",
     "Managed by your organization": "組織によって管理されています",
     "Master password (optional)": "マスターパスワード (任意)",
     "master password or token to unlock the vault": "保管庫のロックを解除するマスターパスワードまたはトークン",
@@ -1711,8 +1710,6 @@
     "Share with AI (Read-Write)": "AI と共有 (読み書き)",
     "Share with AI Assistant — {title}": "AI アシスタントと共有 — {title}",
     "Share with people": "ほかの人と共有",
-    "Shared (Read-Only)": "共有中 (読み取り専用)",
-    "Shared (Read-Write)": "共有中 (読み書き)",
     "Shared Folder": "共有フォルダー",
     "Shared folder": "共有フォルダー",
     "Shared Folders": "共有フォルダー",
@@ -1720,12 +1717,7 @@
     "Shared with the AI assistant (Read-Only)": "AI アシスタントと共有中 (読み取り専用)",
     "Shared with the AI assistant (Read-Write)": "AI アシスタントと共有中 (読み書き)",
     "Sharing": "共有",
-    "Sharing \"{title}\" with MCP (Read & Write)": "「{title}」を MCP で共有中 (読み書き)",
-    "Sharing \"{title}\" with MCP (Read-Only)": "「{title}」を MCP で共有中 (読み取り専用)",
     "sharing let an assistant reach the terminals you share stops every share and closes the connection": "共有 共有したターミナルにアシスタントがアクセスできるようにする すべての共有を停止し接続を閉じる",
-    "Sharing {n} terminal of \"{title}\" with MCP ({mode})": {
-      "other": "「{title}」の {n} 個のターミナルを MCP で共有中 ({mode})"
-    },
     "Shell": "シェル",
     "Shortcut reset to default": "ショートカットを既定に戻しました",
     "Shortcut updated": "ショートカットを更新しました",
@@ -2334,7 +2326,29 @@
     "↻ Reset All to Defaults": "↻ すべて既定に戻す",
     "⌘ or Ctrl": "⌘ または Ctrl",
     "▷ Start Agent": "▷ エージェントを開始",
-    "✓ Show Hidden Files": "✓ 隠しファイルを表示"
+    "✓ Show Hidden Files": "✓ 隠しファイルを表示",
+    "The server refused the password": "サーバーがパスワードを拒否しました",
+    "New password": "新しいパスワード",
+    "Save and Retry": "保存して再試行",
+    "{host} refused the login of {user}": "{host} が {user} のログインを拒否しました",
+    "The AI assistant can now read {n} terminal of \"{title}\"": {
+      "other": "AI アシスタントが「{title}」の {n} 個のターミナルを読めるようになりました"
+    },
+    "{host} refuses connections on port {port}": "{host} がポート {port} への接続を拒否しています",
+    "The AI assistant can now read \"{title}\" and type in it": "AI アシスタントが「{title}」を読み、入力できるようになりました",
+    "{host} does not answer on port {port}": "{host} がポート {port} で応答しません",
+    "The host name {host} cannot be found": "ホスト名 {host} が見つかりません",
+    "The AI assistant can now read \"{title}\"": "AI アシスタントが「{title}」を読めるようになりました",
+    "Still needed: {field}": "未入力: {field}",
+    "Left empty, it is called {name}": "空欄の場合の名前: {name}",
+    "Reset all preferences to factory defaults?": "すべての設定を初期状態に戻しますか？",
+    "The AI assistant can now read {n} terminal of \"{title}\" and type in it": {
+      "other": "AI アシスタントが「{title}」の {n} 個のターミナルを読み、入力できるようになりました"
+    },
+    "User name and password have not been tried.": "ユーザー名とパスワードは確認していません。",
+    "It replaces the stored one": "保存済みのものを置き換えます",
+    "Asked for when you connect. Type it here to keep it in {vault}": "接続時に尋ねます。ここに入力すると {vault} に保存されます",
+    "The port answers": "ポートは応答しています"
   },
   "backend": {
     "\"{}\" ({}) not imported: it is already here as \"{}\" ({})": "「{}」({}) はインポートされませんでした: すでに「{}」({}) としてあります",
@@ -2846,6 +2860,18 @@
     "{} wants to run a command on {}": "{} が {} でコマンドを実行しようとしています",
     "{} wants to send input to \"{}\"": "{} が「{}」に入力を送ろうとしています",
     "{}:{} is offline or unreachable": "{}:{} はオフラインか到達できません",
-    "{}:{} is online ({} ms)": "{}:{} はオンラインです ({} ms)"
+    "{}:{} is online ({} ms)": "{}:{} はオンラインです ({} ms)",
+    "The host key of {} is not known yet": "{} のホストキーはまだ登録されていません",
+    "The cluster does not allow this. Choose the namespaces you have access to": "クラスターで許可されていません。アクセスできる名前空間を選んでください",
+    "The kubeconfig has no such context": "kubeconfig にそのコンテキストはありません",
+    "this computer": "このコンピューター",
+    "{} refused the SSH login": "{} が SSH ログインを拒否しました",
+    "kubectl was not found on {}. Set its command in the Protocol section": "{} に kubectl が見つかりません。「プロトコル」セクションでコマンドを設定してください",
+    "The cluster does not answer": "クラスターが応答しません",
+    "The host key of {} has changed": "{} のホストキーが変更されました",
+    "Script exited with code {} and printed no error": "スクリプトがコード {} で終了しました。エラーの出力はありません",
+    "kubectl failed": "kubectl が失敗しました",
+    "The cluster refused the credentials of the kubeconfig": "クラスターが kubeconfig の認証情報を拒否しました",
+    "No usable kubeconfig was found on {}": "{} に使用できる kubeconfig が見つかりません"
   }
 }

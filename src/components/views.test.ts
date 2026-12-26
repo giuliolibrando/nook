@@ -827,6 +827,27 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     expect(store.commandPaletteOpen).toBe(false);
   });
 
+  it("App edits the connection on screen, or the selected one from the list", async () => {
+    render(App);
+    await tick();
+    const conn = (id: string) => ({ id, name: id, host: "192.0.2.9", port: 22, protocol: "ssh", tags: [] }) as never;
+    store.connections = [conn("c-1"), conn("c-2")];
+    store.expandedGroups = {};
+    store.tabs = [{ id: "t-1", kind: "terminal", title: "c-1", protocol: "ssh", status: "exited", connectionId: "c-1" }];
+    store.activeTabId = "t-1";
+    await tick();
+    store.selectedConnectionId = "c-2";
+    const edit = vi.spyOn(store, "openEditConnectionModal").mockImplementation(() => {});
+    (document.activeElement as HTMLElement | null)?.blur();
+    await fireEvent.keyDown(window, { key: "e", ctrlKey: true });
+    expect(edit).toHaveBeenLastCalledWith(expect.objectContaining({ id: "c-1" }));
+
+    document.querySelector<HTMLElement>('[data-conn="c-2"]')?.focus();
+    await fireEvent.keyDown(window, { key: "e", ctrlKey: true });
+    expect(edit).toHaveBeenLastCalledWith(expect.objectContaining({ id: "c-2" }));
+    edit.mockRestore();
+  });
+
   it("App follows the shortcuts set by the user", async () => {
     render(App);
     await tick();

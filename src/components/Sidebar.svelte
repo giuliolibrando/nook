@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tr, trn } from "../lib/i18n.svelte";
   import { untrack } from "svelte";
-  import { openOnEnter } from "../lib/openOnEnter";
   import { addressOf } from "../lib/protocol";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
@@ -9,6 +8,7 @@
   import ActivitiesPanel from "./ActivitiesPanel.svelte";
   import WorkspacesPanel from "./WorkspacesPanel.svelte";
   import { store } from "../lib/stores.svelte";
+  import { focusClickedRow, handleTreeKey } from "../lib/treeKeys";
 
   let { searchInput = $bindable<HTMLInputElement | null>(null) } = $props();
 
@@ -101,7 +101,7 @@
           target.tagName === "SELECT" ||
           target.isContentEditable ||
           target.closest(".xterm"));
-      if (!inEditable && target?.closest(".sidebar")) {
+      if (!inEditable && target?.closest(".sidebar") && !target.closest("[data-group]")) {
         const selected = store.selectedConnections();
         if (selected.length > 0) {
           e.preventDefault();
@@ -321,9 +321,11 @@
         </div>
       </div>
 
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
       <div
         class={["tree-scroll", dragOverRoot && "drag-root"]}
+        onclick={focusClickedRow}
+        onkeydown={handleTreeKey}
         ondragover={(e) => {
           if (!store.draggingConnectionId) return;
           e.preventDefault();
@@ -370,6 +372,7 @@
 
           {#each tree.ungrouped as conn (conn.id)}
             <button
+              data-conn={conn.id}
               class={[
                 "ungrouped-row",
                 store.selectedConnectionIds.includes(conn.id) && "selected",
@@ -409,7 +412,6 @@
               }}
               onclick={(e) => store.selectConnection(conn.id, e)}
               ondblclick={() => void store.openConnection(conn)}
-              onkeydown={(e) => openOnEnter(e, conn)}
               oncontextmenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -747,6 +749,11 @@
   .ungrouped-row:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
+  }
+
+  .ungrouped-row:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
   }
 
   .ungrouped-row.selected {

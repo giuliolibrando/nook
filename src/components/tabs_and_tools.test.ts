@@ -253,7 +253,7 @@ describe("Sharing a workspace with the assistant", () => {
     store.tabContextMenu = { x: 0, y: 0, tab: workspace() };
     await fireEvent.click(await screen.findByRole("button", { name: /Share with AI/ }));
     await fireEvent.click(screen.getByRole("button", { name: /Share All Windows \(Read-Write\)/ }));
-    await vi.waitFor(() => expect(store.toast?.message).toContain("Sharing 3 terminals"));
+    await vi.waitFor(() => expect(store.toast?.message).toContain("can now read 3 terminals"));
     expect(store.toast?.message).toContain("1 without a terminal left out");
     // Two windows with one name can be told apart.
     expect(mockedApi.setSessionShare.mock.calls).toEqual([
@@ -294,7 +294,7 @@ describe("Sharing a workspace with the assistant", () => {
 
   it("stops and is out of the menus when turned off in the settings", async () => {
     store.setTabShareMode("ws", "read_write");
-    await vi.waitFor(() => expect(store.toast?.message).toContain("Sharing 3 terminals"));
+    await vi.waitFor(() => expect(store.toast?.message).toContain("can now read 3 terminals"));
     const before = store.settings;
     vi.spyOn(api, "saveSettings").mockImplementation(async (s) => s);
     await store.persistSettings({ ...before, ai_sharing_enabled: false }, true);

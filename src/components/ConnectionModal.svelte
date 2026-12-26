@@ -109,7 +109,8 @@
 
   // Test Connection state
   let testing = $state(false);
-  let testResult = $state<TestResult | null>(null);
+  /** The last test, with the settings it was made with. */
+  let outcome = $state<{ of: string; result: TestResult } | null>(null);
 
   // A Kubernetes cluster: a wizard of two steps in the Basic section. The other sections are the
   // settings of the sessions in its pods.
@@ -162,6 +163,19 @@
     const { zone, bastion_name, resource_group } = draft.cloud;
     if (draft.protocol === "gcp_iap") return !zone.trim();
     return draft.protocol === "azure_bastion" && !(bastion_name.trim() && resource_group.trim());
+  });
+  /** The name it is saved with: that of the server when none was typed. */
+  const finalName = $derived(
+    draft.name.trim() || (cluster ? cluster.host : draft.host).trim().replace(/^\w+:\/\/|\/+$/g, ""),
+  );
+  const missing = $derived.by((): string | null => {
+    if (loadingDetail) return null;
+    if (hostMissing) return hostField[0];
+    if (cloudMissing) {
+      if (draft.protocol === "gcp_iap") return tr("Zone");
+      return draft.cloud.bastion_name.trim() ? tr("Resource Group") : tr("Bastion");
+    }
+    return finalName ? null : tr("Name");
   });
   const hasAddress = $derived(!isCloud && !["serial", "zerotrust", "kubernetes"].includes(draft.protocol.toLowerCase()));
   const isSshLike = $derived(["ssh", "sftp"].includes(draft.protocol.toLowerCase()));
@@ -378,8 +392,11 @@
 
   const passwordSourceSelectValue = $derived.by(() => {
     const src = draft.password_source || "prompt";
-    if (src !== "vault") return src;
+    return src === "vault" ? vaultOption : src;
+  });
 
+  /** The vault of this connection, or the one a password typed now would go to. */
+  const vaultOption = $derived.by(() => {
     if (draft.secret_backend && !draft.secret_backend_off) {
       const exact = `vault:${draft.secret_backend}`;
       if (vaultBackendOptions.some((o) => o.value === exact)) return exact;
@@ -403,6 +420,11 @@
 
     return vaultBackendOptions[0]?.value ?? "vault:__system_keyring__";
   });
+
+  const asksPassword = $derived((draft.password_source || "prompt") === "prompt");
+  const vaultOptionLabel = $derived(
+    vaultBackendOptions.find((o) => o.value === vaultOption)?.displayLabel ?? nativeKeyringLabel,
+  );
 
   const selectedBackendDisplayLabel = $derived.by(() => {
     const matched = vaultBackendOptions.find((o) => o.value === passwordSourceSelectValue);
@@ -491,6 +513,12 @@
     secretBackendDirty,
   ]);
 
+  /** What a test depends on: its result is no longer shown once any of it changes. */
+  const tested = $derived(
+    JSON.stringify([{ ...draft, name: "", icon: null, tags: [], description: null }, vaultPassword, cluster, clusterPassword]),
+  );
+  const testResult = $derived(outcome?.of === tested ? outcome.result : null);
+
   /** Changes when the form opens or closes, so that an answer for an earlier one is dropped. */
   let formId = 0;
 
@@ -526,7 +554,7 @@
     unlockPromptOpen = false;
     unlockMasterSecret = "";
     unlockError = null;
-    testResult = null;
+    outcome = null;
     showIconPicker = false;
     pending = emptyRows();
     cluster = null;
@@ -642,7 +670,7 @@
     session.local_variables = session.local_variables.filter((v) => v.name.trim() || v.value);
     return {
       ...$state.snapshot(cluster),
-      name: draft.name.trim(),
+      name: finalName,
       icon: draft.icon,
       parent_id: draft.group_id,
       host: cluster.host.trim(),
@@ -654,33 +682,35 @@
   async function probeCluster(contextsOnly: boolean, quiet = true): Promise<void> {
     const input = clusterInput();
     if (!input) return;
+    const of = tested;
     if (hostMissing) {
-      testResult = { ok: false, status: tr("Missing host"), detail: tr("Enter a host or IP first") };
+      outcome = { of, result: { ok: false, status: tr("Missing host"), detail: tr("Enter a host or IP first") } };
       return;
     }
     probeCount += 1;
     const mine = probeCount;
     testing = true;
-    if (!quiet) testResult = null;
+    if (!quiet) outcome = null;
     try {
       const found = await store.probeCluster(input, clusterPassword || null, contextsOnly);
       if (mine !== probeCount) return;
       if (!found) return;
       clusterProbe = found;
       if (!quiet) {
-        testResult = found.error
+        const result = found.error
           ? { ok: false, status: tr("Failed"), detail: trBackend(found.error) }
           : {
               ok: true,
               status: tr("Connection successful"),
               detail: trn(found.namespaces.length, "{n} namespace", "{n} namespaces"),
             };
+        outcome = { of, result };
       }
     } catch (err) {
       if (mine !== probeCount) return;
       const error = err instanceof Error ? err.message : String(err);
       clusterProbe = { contexts: [], current_context: null, namespaces: [], error };
-      if (!quiet) testResult = { ok: false, status: tr("Failed"), detail: error };
+      if (!quiet) outcome = { of, result: { ok: false, status: tr("Failed"), detail: error } };
     } finally {
       if (mine === probeCount) testing = false;
     }
@@ -693,10 +723,10 @@
       return;
     }
     commitTagInput();
-    const missing = addPendingRows();
+    const unfinished = addPendingRows();
     const input = clusterInput();
-    if (missing || !input) {
-      store.showToast(tr("{missing}, or clear it, before saving", { missing }), "error");
+    if (unfinished || !input) {
+      store.showToast(tr("{missing}, or clear it, before saving", { missing: unfinished ?? "" }), "error");
       return;
     }
     busy = true;
@@ -719,7 +749,7 @@
     draft.protocol = nextProto;
     if (!store.editingConnection) {
       cluster = nextProto === "kubernetes" ? createEmptyCluster() : null;
-      testResult = null;
+      outcome = null;
     }
     if (nextInfo && (!draft.id || draft.port === prevDefault)) {
       draft.port = nextInfo.port;
@@ -859,15 +889,16 @@
       await probeCluster(false, false);
       return;
     }
+    const of = tested;
     const host = draft.host.trim();
     const port = Number(draft.port) || 22;
     if (!host) {
-      testResult = { ok: false, status: tr("Missing host"), detail: tr("Enter a host or IP first") };
+      outcome = { of, result: { ok: false, status: tr("Missing host"), detail: tr("Enter a host or IP first") } };
       return;
     }
     const isCurrent = thisForm();
     testing = true;
-    testResult = null;
+    outcome = null;
     try {
       const sequence = usesKnock ? (draft.port_knock_sequence?.trim() ?? "") : "";
       const res = await testHostPort(
@@ -880,17 +911,24 @@
       if (!isCurrent()) return;
       if (res.online) {
         const latency = res.latency_ms !== null && res.latency_ms !== undefined ? tr(" ({latency_ms} ms)", { latency_ms: res.latency_ms }) : "";
-        testResult = { ok: true, status: tr("Reachable"), detail: `${res.host}:${res.port}${latency}` };
+        const address = `${res.host}:${res.port}${latency}`;
+        const result =
+          draft.protocol === "web"
+            ? { ok: true, status: tr("Reachable"), detail: address }
+            : {
+                ok: true,
+                partial: true,
+                status: tr("The port answers"),
+                detail: `${address} · ${tr("User name and password have not been tried.")}`,
+              };
+        outcome = { of, result };
       } else {
-        testResult = { ok: false, status: tr("Unreachable"), detail: trBackend(res.message) || `${host}:${port}` };
+        outcome = { of, result: { ok: false, status: tr("Unreachable"), detail: trBackend(res.message) || `${host}:${port}` } };
       }
     } catch (err) {
       if (!isCurrent()) return;
-      testResult = {
-        ok: false,
-        status: tr("Unreachable"),
-        detail: err instanceof Error ? err.message : String(err),
-      };
+      const detail = err instanceof Error ? err.message : String(err);
+      outcome = { of, result: { ok: false, status: tr("Unreachable"), detail } };
     } finally {
       if (isCurrent()) testing = false;
     }
@@ -898,15 +936,15 @@
 
   async function submit(e: Event): Promise<void> {
     e.preventDefault();
-    if (!draft.name.trim() || hostMissing || cloudMissing || busy) return;
+    if (missing || busy) return;
     if (cluster) {
       await submitCluster();
       return;
     }
     commitTagInput();
-    const missing = addPendingRows();
-    if (missing) {
-      store.showToast(tr("{missing}, or clear it, before saving", { missing }), "error");
+    const unfinished = addPendingRows();
+    if (unfinished) {
+      store.showToast(tr("{missing}, or clear it, before saving", { missing: unfinished }), "error");
       return;
     }
     const isCurrent = thisForm();
@@ -918,7 +956,7 @@
     const clearSecret = clearStoredOnSave && !newSecret && !secretBackendChanged;
     const payload: ConnectionDetailDto = {
       ...draft,
-      name: draft.name.trim(),
+      name: finalName,
       host: draft.host.trim(),
       port: Number(draft.port) || 0,
       tags: [...draft.tags],
@@ -985,6 +1023,7 @@
     {testing}
     testDisabled={cluster ? hostMissing : !draft.host.trim() || !hasAddress}
     {testResult}
+    {missing}
     ontest={() => void handleTestConnection()}
     onsubmit={submit}
     onclose={close}
@@ -1006,15 +1045,19 @@
           <div class="cm-card-title">{tr("Identity")}</div>
 
           <div class="cm-row">
-            <div class="cm-meta"><strong>{tr("Name")}</strong></div>
+            <div class="cm-meta">
+              <strong>{tr("Name")}</strong>
+              {#if !draft.name.trim() && finalName}
+                <span>{tr("Left empty, it is called {name}", { name: finalName })}</span>
+              {/if}
+            </div>
             <input
               bind:this={nameInputEl}
               type="text"
               class="cm-input lg"
               aria-label={tr("Connection name")}
-              placeholder={tr("Connection name")}
+              placeholder={finalName || tr("Connection name")}
               bind:value={draft.name}
-              required
             />
           </div>
 
@@ -1082,30 +1125,6 @@
                 </span>
               </div>
             </div>
-
-            <div class="cm-row">
-              <div class="cm-meta">
-                <strong>{tr("Network Mode")}</strong>
-                <span>{tr("Direct ignores a jump host inherited from a group or globally")}</span>
-              </div>
-              <select class="cm-select" bind:value={draft.network_mode}>
-                <option value="inherit">{tr("Inherit")}</option>
-                <option value="direct">{tr("Direct")}</option>
-              </select>
-            </div>
-          {/if}
-
-          {#if isSshLike}
-            <div class="cm-row">
-              <div class="cm-meta">
-                <strong>{tr("Offer as Jump Host")}</strong>
-                <span>{tr("List this connection when choosing a jump host for other connections")}</span>
-              </div>
-              <div class="toggle-wrap">
-                <span class="toggle-state">{draft.offer_as_jump_host ? "ON" : "OFF"}</span>
-                <ToggleSwitch bind:checked={draft.offer_as_jump_host} ariaLabel={tr("Offer as Jump Host")} />
-              </div>
-            </div>
           {/if}
         </div>
 
@@ -1137,29 +1156,14 @@
               </div>
             {/if}
 
-            <div class="cm-row">
-              <div class="cm-meta"><strong>{tr("Password Source")}</strong></div>
-              <select
-                class="cm-select lg"
-                aria-label={tr("Password Source")}
-                value={passwordSourceSelectValue}
-                onchange={(e) => onPasswordSourceChange(e.currentTarget.value)}
-              >
-                <option value="prompt">{tr("Prompt")}</option>
-                {#each vaultBackendOptions as opt (opt.value)}
-                  <option value={opt.value}>{opt.label}</option>
-                {/each}
-                <option value="inherit">{tr("Inherit (from group)")}</option>
-                <option value="none">{tr("None (SSH key / agent)")}</option>
-              </select>
-            </div>
-
-            {#if draft.password_source === "vault"}
+            {#if draft.password_source === "vault" || (asksPassword && store.settings.policy.saving_passwords)}
               <div class="cm-row">
                 <div class="cm-meta">
-                  <strong>{tr("Vault Password")}</strong>
+                  <strong>{asksPassword ? tr("Password") : tr("Vault Password")}</strong>
                   <span>
-                    {#if vaultNeedsUnlock && !secretBackendChanged}
+                    {#if asksPassword}
+                      {tr("Asked for when you connect. Type it here to keep it in {vault}", { vault: vaultOptionLabel })}
+                    {:else if vaultNeedsUnlock && !secretBackendChanged}
                       {tr("{selectedBackendDisplayLabel} is locked · Click eye to unlock & reveal", { selectedBackendDisplayLabel })}
                     {:else if clearStoredOnSave && !vaultPassword && !secretBackendChanged}
                       {tr("Will be removed from {selectedBackendDisplayLabel} when you save", { selectedBackendDisplayLabel })}
@@ -1181,13 +1185,18 @@
                       !secretBackendChanged
                         ? "••••••••••••"
                         : tr("Enter password…")}
+                      aria-label={asksPassword ? tr("Password") : tr("Vault Password")}
+                      autocomplete="off"
                       disabled={!store.settings.policy.saving_passwords}
                       value={vaultPassword}
                       oninput={(e) => {
-                        vaultPassword = e.currentTarget.value;
+                        const typed = e.currentTarget.value;
+                        if (asksPassword) onPasswordSourceChange(vaultOption);
+                        vaultPassword = typed;
                         vaultPasswordDirty = true;
                       }}
                     />
+                    {#if !asksPassword}
                     <button
                       type="button"
                       class={["pw-eye-btn", showVaultPassword && "active"]}
@@ -1216,6 +1225,7 @@
                         </svg>
                       {/if}
                     </button>
+                    {/if}
                   </div>
                   {#if clearStoredOnSave && !vaultPassword && !secretBackendChanged}
                     <button
@@ -1297,6 +1307,23 @@
                 </div>
               {/if}
             {/if}
+
+            <div class="cm-row">
+              <div class="cm-meta"><strong>{tr("Password Source")}</strong></div>
+              <select
+                class="cm-select lg"
+                aria-label={tr("Password Source")}
+                value={passwordSourceSelectValue}
+                onchange={(e) => onPasswordSourceChange(e.currentTarget.value)}
+              >
+                <option value="prompt">{tr("Prompt")}</option>
+                {#each vaultBackendOptions as opt (opt.value)}
+                  <option value={opt.value}>{opt.label}</option>
+                {/each}
+                <option value="inherit">{tr("Inherit (from group)")}</option>
+                <option value="none">{tr("None (SSH key / agent)")}</option>
+              </select>
+            </div>
           </div>
         {/if}
 
@@ -1719,6 +1746,33 @@
         <ConnAutomationSection bind:draft />
       {:else}
         <ConnAdvancedSection bind:draft bind:pending={pending.rule} />
+        {#if !cluster && !isCloud && !isSerial}
+          <div class="cm-card">
+            <div class="cm-card-title">{tr("Connection & Routing")}</div>
+            <div class="cm-row">
+              <div class="cm-meta">
+                <strong>{tr("Network Mode")}</strong>
+                <span>{tr("Direct ignores a jump host inherited from a group or globally")}</span>
+              </div>
+              <select class="cm-select" bind:value={draft.network_mode}>
+                <option value="inherit">{tr("Inherit")}</option>
+                <option value="direct">{tr("Direct")}</option>
+              </select>
+            </div>
+          {#if isSshLike}
+            <div class="cm-row">
+              <div class="cm-meta">
+                <strong>{tr("Offer as Jump Host")}</strong>
+                <span>{tr("List this connection when choosing a jump host for other connections")}</span>
+              </div>
+              <div class="toggle-wrap">
+                <span class="toggle-state">{draft.offer_as_jump_host ? "ON" : "OFF"}</span>
+                <ToggleSwitch bind:checked={draft.offer_as_jump_host} ariaLabel={tr("Offer as Jump Host")} />
+              </div>
+            </div>
+          {/if}
+          </div>
+        {/if}
       {/if}
 
     {#snippet actions()}
@@ -1730,7 +1784,7 @@
       <button
         type="submit"
         class="cm-btn-blue save-btn"
-        disabled={busy || !draft.name.trim() || hostMissing || cloudMissing}
+        disabled={busy || missing !== null}
       >
         {busy ? tr("Saving…") : !cluster ? tr("Save") : step === 1 ? tr("Next ›") : tr("Finish")}
       </button>

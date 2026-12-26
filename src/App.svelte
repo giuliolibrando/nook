@@ -256,7 +256,7 @@
       return;
     }
 
-    if (action && runShortcut(action)) e.preventDefault();
+    if (action && runShortcut(action, e.metaKey)) e.preventDefault();
   }
 
   /** What the shortcuts do in a window that only has moved tabs. */
@@ -273,9 +273,9 @@
   }
 
   /** Runs the action of a shortcut; false when it does not apply here. */
-  function runShortcut(action: string): boolean {
+  function runShortcut(action: string, withCommand: boolean): boolean {
     if (store.tabWindow && !TAB_WINDOW_ACTIONS.has(action)) return false;
-    if (SELECTED_CONNECTION_ACTIONS.has(action)) return runConnectionShortcut(action);
+    if (SELECTED_CONNECTION_ACTIONS.has(action)) return runConnectionShortcut(action, withCommand);
     switch (action) {
       case "win.toggle-sidebar":
         if (store.settingsOpen) {
@@ -334,17 +334,24 @@
     }
   }
 
-  /** Acts on the connection selected in the sidebar, unless the user is typing somewhere. */
-  function runConnectionShortcut(action: string): boolean {
+  /**
+   * Acts on the connection of the session on screen, or on the selected one while the user is in
+   * the list. Not while the user is typing, but a terminal has no use for the Command key.
+   */
+  function runConnectionShortcut(action: string, withCommand: boolean): boolean {
     const activeEl = document.activeElement;
-    const inTextOrTerminal =
-      activeEl instanceof HTMLInputElement ||
-      activeEl instanceof HTMLTextAreaElement ||
-      activeEl instanceof HTMLSelectElement ||
-      (activeEl instanceof HTMLElement && activeEl.closest(".xterm") !== null);
-    const selected = store.connections.find((c) => c.id === store.selectedConnectionId);
-    if (inTextOrTerminal || !selected) return false;
-    const several = store.selectedConnectionIds.length > 1;
+    const inTerminal = activeEl instanceof HTMLElement && activeEl.closest(".xterm") !== null;
+    const inText =
+      !inTerminal &&
+      (activeEl instanceof HTMLInputElement ||
+        activeEl instanceof HTMLTextAreaElement ||
+        activeEl instanceof HTMLSelectElement);
+    if (inText || (inTerminal && !withCommand)) return false;
+    const inList = activeEl instanceof HTMLElement && activeEl.closest(".sidebar") !== null;
+    const onScreen = inList || store.settingsOpen ? undefined : focusedSession()?.connectionId;
+    const selected = store.connections.find((c) => c.id === (onScreen ?? store.selectedConnectionId));
+    if (!selected) return false;
+    const several = !onScreen && store.selectedConnectionIds.length > 1;
     switch (action) {
       case "win.rename-connection":
         store.openConnectionActionModal("rename", selected);

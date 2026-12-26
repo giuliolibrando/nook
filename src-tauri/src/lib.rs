@@ -691,6 +691,23 @@ async fn withhold_password_from_host_key_question(
     secret_env.retain(|e| !e.starts_with(&file_entry) && !e.starts_with("SSH_ASKPASS"));
 }
 
+/// Makes `ssh` give up after a stored password was refused: the askpass helper has only that one, and
+/// sending it again fills the log of the server and may lock the account.
+fn send_password_once(launch: &mut inventory::LaunchCommand, secret_env: &SecretEnv) {
+    let start = match launch.program.as_str() {
+        "ssh" | "sftp" => 0,
+        "mptcpize" => 2,
+        _ => return,
+    };
+    let file_entry = format!("{}=", ssh_askpass::TARGET_PASSWORD_ENV);
+    let is_set = |arg: &String| arg.to_ascii_lowercase().contains("numberofpasswordprompts");
+    if !secret_env.iter().any(|e| e.starts_with(&file_entry)) || launch.args.iter().any(is_set) {
+        return;
+    }
+    let option = ["-o", "NumberOfPasswordPrompts=1"].map(String::from);
+    launch.args.splice(start..start, option);
+}
+
 async fn knock_before_connecting(launch: &inventory::LaunchCommand) {
     if let Some((conn, groups, _)) = &launch.vault_context {
         Box::pin(port_knock::knock_on_the_way(
@@ -828,6 +845,7 @@ async fn launch_connection(
         let (mut secret_env, cleanup_paths) =
             prepare_ssh_askpass_and_proxy(&mut launch, vault).await?;
         withhold_password_from_host_key_question(&launch, &mut secret_env).await;
+        send_password_once(&mut launch, &secret_env);
         Ok::<_, String>((secret_env, cleanup_paths))
     }
     .await;
@@ -936,6 +954,7 @@ async fn spawn_quick_connect(
             secret_env = env_entries;
             cleanup_paths = paths;
             withhold_password_from_host_key_question(&launch, &mut secret_env).await;
+            send_password_once(&mut launch, &secret_env);
         }
     }
 
@@ -2009,6 +2028,7 @@ async fn spawn_connection_tool_cmd(
     let (mut secret_env, cleanup_paths) =
         prepare_ssh_askpass_and_proxy(&mut launch, &vault).await?;
     withhold_password_from_host_key_question(&launch, &mut secret_env).await;
+    send_password_once(&mut launch, &secret_env);
 
     let log = build_session_log_config(&launch.title);
     pty.spawn(
@@ -2785,6 +2805,37 @@ mod capability_tests {
         for needed in ["core:window:allow-close", "core:window:allow-destroy"] {
             assert!(permissions.iter().any(|p| p == needed), "missing {needed}");
         }
+    }
+}
+
+#[cfg(test)]
+mod password_tests {
+    use super::{SecretEnv, inventory, send_password_once, ssh_askpass};
+
+    #[test]
+    fn a_stored_password_is_sent_once() {
+        let env: SecretEnv = vec![format!("{}=/x", ssh_askpass::TARGET_PASSWORD_ENV).into()];
+        let launch = |program: &str, args: &[&str]| {
+            let mut launch = inventory::parse_quick_connect("ada@web.lan").expect("valid");
+            launch.program = program.to_string();
+            launch.args = args.iter().map(ToString::to_string).collect();
+            launch
+        };
+        let sent = |program: &str, args: &[&str], env: &SecretEnv| {
+            let mut launch = launch(program, args);
+            send_password_once(&mut launch, env);
+            launch.args.join(" ")
+        };
+        assert_eq!(sent("ssh", &["h"], &env), "-o NumberOfPasswordPrompts=1 h");
+        assert_eq!(
+            sent("mptcpize", &["run", "ssh", "h"], &env),
+            "run ssh -o NumberOfPasswordPrompts=1 h"
+        );
+        // The user types the password, or has decided how many times.
+        assert_eq!(sent("ssh", &["h"], &SecretEnv::new()), "h");
+        let own = ["-o", "numberofpasswordprompts=2", "h"];
+        assert_eq!(sent("ssh", &own, &env), own.join(" "));
+        assert_eq!(sent("mosh", &["h"], &env), "h");
     }
 }
 

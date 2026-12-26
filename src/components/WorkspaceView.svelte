@@ -137,7 +137,7 @@
                 ? tr("Shared with the AI assistant (Read-Write)")
                 : tr("Shared with the AI assistant (Read-Only)")}
             >
-              AI {pane.tab.shareMode === "read_write" ? "RW" : "RO"}
+              AI{pane.tab.shareMode === "read_write" ? " ✎" : ""}
             </span>
           {/if}
           {#if pane.tab.kind === "terminal" && (tab.broadcast || pane.tab.broadcast)}
@@ -272,8 +272,8 @@
     padding: 1px 6px;
     border-radius: 5px;
     background: color-mix(in srgb, var(--accent-blue) 20%, transparent);
-    color: var(--accent-blue);
-    font-size: 9.5px;
+    color: color-mix(in srgb, var(--accent-blue) 45%, var(--text-primary));
+    font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.03em;
   }

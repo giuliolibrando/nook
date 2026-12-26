@@ -1001,7 +1001,6 @@
     "Manage and launch multi-window environments, split layouts, and clustered server terminal views.": "管理并启动多窗口环境、拆分布局和服务器集群终端视图。",
     "Manage external binaries, remote clients, and CLI tools": "管理外部程序、远程客户端和 CLI 工具",
     "Manage Shared Sessions": "管理共享会话",
-    "Manage Shared Sessions…": "管理共享会话…",
     "Managed by your organization": "由您的组织管理",
     "Master password (optional)": "主密码（可选）",
     "master password or token to unlock the vault": "用于解锁保管库的主密码或令牌",
@@ -1711,8 +1710,6 @@
     "Share with AI (Read-Write)": "与 AI 共享（读写）",
     "Share with AI Assistant — {title}": "与 AI 助手共享 — {title}",
     "Share with people": "与他人共享",
-    "Shared (Read-Only)": "已共享（只读）",
-    "Shared (Read-Write)": "已共享（读写）",
     "Shared Folder": "共享文件夹",
     "Shared folder": "共享文件夹",
     "Shared Folders": "共享文件夹",
@@ -1720,12 +1717,7 @@
     "Shared with the AI assistant (Read-Only)": "已与 AI 助手共享（只读）",
     "Shared with the AI assistant (Read-Write)": "已与 AI 助手共享（读写）",
     "Sharing": "共享",
-    "Sharing \"{title}\" with MCP (Read & Write)": "正在通过 MCP 共享 \"{title}\"（读写）",
-    "Sharing \"{title}\" with MCP (Read-Only)": "正在通过 MCP 共享 \"{title}\"（只读）",
     "sharing let an assistant reach the terminals you share stops every share and closes the connection": "共享 允许助手访问您共享的终端 停止所有共享并关闭连接",
-    "Sharing {n} terminal of \"{title}\" with MCP ({mode})": {
-      "other": "正在通过 MCP 共享 \"{title}\" 的 {n} 个终端（{mode}）"
-    },
     "Shell": "Shell",
     "Shortcut reset to default": "快捷键已重置为默认值",
     "Shortcut updated": "快捷键已更新",
@@ -2334,7 +2326,29 @@
     "↻ Reset All to Defaults": "↻ 全部重置为默认值",
     "⌘ or Ctrl": "⌘ 或 Ctrl",
     "▷ Start Agent": "▷ 启动代理",
-    "✓ Show Hidden Files": "✓ 显示隐藏文件"
+    "✓ Show Hidden Files": "✓ 显示隐藏文件",
+    "The server refused the password": "服务器拒绝了该密码",
+    "New password": "新密码",
+    "Save and Retry": "保存并重试",
+    "{host} refused the login of {user}": "{host} 拒绝了 {user} 的登录",
+    "The AI assistant can now read {n} terminal of \"{title}\"": {
+      "other": "AI 助手现在可以读取 \"{title}\" 的 {n} 个终端"
+    },
+    "{host} refuses connections on port {port}": "{host} 拒绝端口 {port} 上的连接",
+    "The AI assistant can now read \"{title}\" and type in it": "AI 助手现在可以读取 \"{title}\" 并在其中输入",
+    "{host} does not answer on port {port}": "{host} 在端口 {port} 上没有响应",
+    "The host name {host} cannot be found": "找不到主机名 {host}",
+    "The AI assistant can now read \"{title}\"": "AI 助手现在可以读取 \"{title}\"",
+    "Still needed: {field}": "还需填写：{field}",
+    "Left empty, it is called {name}": "留空则命名为 {name}",
+    "Reset all preferences to factory defaults?": "将所有偏好设置恢复为出厂默认值？",
+    "The AI assistant can now read {n} terminal of \"{title}\" and type in it": {
+      "other": "AI 助手现在可以读取 \"{title}\" 的 {n} 个终端并在其中输入"
+    },
+    "User name and password have not been tried.": "尚未验证用户名和密码。",
+    "It replaces the stored one": "将替换已保存的密码",
+    "Asked for when you connect. Type it here to keep it in {vault}": "连接时会询问。在此输入可将其保存到 {vault}",
+    "The port answers": "端口有响应"
   },
   "backend": {
     "\"{}\" ({}) not imported: it is already here as \"{}\" ({})": "未导入 \"{}\" ({})：此处已有 \"{}\" ({})",
@@ -2846,6 +2860,18 @@
     "{} wants to run a command on {}": "{} 想要在 {} 上运行命令",
     "{} wants to send input to \"{}\"": "{} 想要向 \"{}\" 发送输入",
     "{}:{} is offline or unreachable": "{}:{} 离线或无法访问",
-    "{}:{} is online ({} ms)": "{}:{} 在线（{} 毫秒）"
+    "{}:{} is online ({} ms)": "{}:{} 在线（{} 毫秒）",
+    "The host key of {} is not known yet": "{} 的主机密钥尚未知",
+    "The cluster does not allow this. Choose the namespaces you have access to": "集群不允许此操作。请选择您有权访问的命名空间",
+    "The kubeconfig has no such context": "kubeconfig 中没有此上下文",
+    "this computer": "这台电脑",
+    "{} refused the SSH login": "{} 拒绝了 SSH 登录",
+    "kubectl was not found on {}. Set its command in the Protocol section": "在 {} 上找不到 kubectl。请在“协议”部分设置其命令",
+    "The cluster does not answer": "集群没有响应",
+    "The host key of {} has changed": "{} 的主机密钥已更改",
+    "Script exited with code {} and printed no error": "脚本退出，代码 {}，未输出任何错误",
+    "kubectl failed": "kubectl 失败",
+    "The cluster refused the credentials of the kubeconfig": "集群拒绝了 kubeconfig 中的凭据",
+    "No usable kubeconfig was found on {}": "在 {} 上未找到可用的 kubeconfig"
   }
 }

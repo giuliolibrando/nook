@@ -27,6 +27,7 @@
   import { entriesOfDrop, hasFiles } from "../lib/droppedFiles";
   import { sendDroppedFiles } from "../lib/fileTransfers.svelte";
   import { RemoteFolder } from "../lib/remoteFolder";
+  import { sshFailure, type SshFailure } from "../lib/sshFailure";
   import { store } from "../lib/stores.svelte";
   import { isTerminalReply, pasted, textOfPaste } from "../lib/terminalInput";
   import TerminalFindBar from "./TerminalFindBar.svelte";
@@ -70,11 +71,51 @@
   let lastExitCode = $state<number | null>(null);
   /** The sign-in to a cloud that the end of this session asks for. */
   let signIn = $state<(CloudSignIn & { output: string }) | null>(null);
+  /** Whether the session has shown anything yet. */
+  let hasOutput = $state(false);
+  /** What came before the login was over. */
+  let loginOutput = "";
+  /** The session ended before its login was over. */
+  let neverConnected = $state(false);
+  let failure = $state<SshFailure | null>(null);
+  let newPassword = $state("");
   let activeSessionId = $state<string | null>(null);
 
   let connDetail = $state<ConnectionDetailDto | null>(null);
 
   const connection = $derived(store.connections.find((c) => c.id === tab.connectionId));
+
+  const passwordRefused = $derived(
+    failure?.kind === "login" &&
+      failure.takesPassword &&
+      ["vault", "inherit"].includes(connection?.password_source ?? "") &&
+      // Not that of a jump host on the way.
+      failure.host.toLowerCase() === connection?.host.trim().toLowerCase(),
+  );
+  const canRetypePassword = $derived(
+    passwordRefused &&
+      connection?.password_source === "vault" &&
+      !connection.is_dynamic &&
+      store.settings.policy.saving_passwords,
+  );
+  const endedBecause = $derived.by((): string => {
+    if (tab.error) return trBackend(tab.error);
+    if (passwordRefused) return tr("The server refused the password");
+    switch (failure?.kind) {
+      case "login":
+        return tr("{host} refused the login of {user}", { host: failure.host, user: failure.user });
+      case "refused":
+        return tr("{host} refuses connections on port {port}", { host: failure.host, port: failure.port });
+      case "unreachable":
+        return tr("{host} does not answer on port {port}", { host: failure.host, port: failure.port });
+      case "name":
+        return tr("The host name {host} cannot be found", { host: failure.host });
+    }
+    if (neverConnected) return tr("Could not connect to {title}", { title: tab.title });
+    return lastExitCode
+      ? tr("Session disconnected (exit {code})", { code: lastExitCode })
+      : tr("Session disconnected");
+  });
 
   /** Local address of the SOCKS proxy that this tab runs. */
   const proxyAddress = $derived(
@@ -600,6 +641,8 @@
       watchOutput();
       const bytes = decodeBase64ToBytes(dataB64);
       const decodedText = displayDecoder.decode(bytes, { stream: true });
+      hasOutput = true;
+      if (tab.status === "connecting") loginOutput = (loginOutput + decodedText).slice(-8000);
       if (compiledHighlights.length > 0) {
         // Never the bytes as they came: a character may be split between two chunks.
         term.write(textEncoder.encode(applyTerminalHighlights(decodedText, compiledHighlights)));
@@ -633,6 +676,8 @@
       if (exitHandledFor === exitedSid) return;
       exitHandledFor = exitedSid;
       lastExitCode = exitCode;
+      neverConnected = tab.status === "connecting" && exitCode !== 0;
+      failure = neverConnected ? sshFailure(loginOutput) : null;
       store.markSessionExited(exitedSid);
       if (monitoringActive) {
         monitoringActive = false;
@@ -829,6 +874,22 @@
     }
   }
 
+  async function retryWithPassword(e: Event): Promise<void> {
+    e.preventDefault();
+    if (reconnecting || !connection || !newPassword) return;
+    reconnecting = true;
+    try {
+      await store.retryWithPassword(tab.id, connection, newPassword);
+    } finally {
+      reconnecting = false;
+    }
+  }
+
+  /** The field takes the focus only in the terminal the user is working in. */
+  function focusIfActive(field: HTMLInputElement): void {
+    if (untrack(() => visible && focused)) field.focus();
+  }
+
   // Starts the monitor by itself once the login is over, also after Reconnect.
   $effect(() => {
     const sid = tab.sessionId;
@@ -849,6 +910,11 @@
     if (!nextSid || !activeSessionId || nextSid === activeSessionId || !term) return;
     activeSessionId = nextSid;
     lastExitCode = null;
+    hasOutput = false;
+    loginOutput = "";
+    neverConnected = false;
+    failure = null;
+    newPassword = "";
     remoteFolder.reset();
     // The monitor belonged to the previous session.
     monitoringActive = false;
@@ -952,6 +1018,13 @@
     bind:this={containerEl}
     oncontextmenu={(e) => void handleRightClick(e)}
   ></div>
+
+  {#if tab.status === "connecting" && !hasOutput}
+    <div class="waiting" role="status">
+      <span class="waiting-spin" aria-hidden="true"></span>
+      {tr("Connecting to {title}…", { title: tab.title })}
+    </div>
+  {/if}
 
   {#if dropping}
     <div class="drop-hint">
@@ -1059,12 +1132,7 @@
   {#if tab.status === "exited"}
     <div class="exited-bar">
       <div class="exited-left">
-        <span>
-          {(tab.error && trBackend(tab.error)) ??
-            (lastExitCode
-              ? tr("Session disconnected (exit {code})", { code: lastExitCode })
-              : tr("Session disconnected"))}
-        </span>
+        <span>{endedBecause}</span>
         {#if tab.commandPreview}
           <button
             type="button"
@@ -1079,6 +1147,22 @@
         {/if}
       </div>
       <div class="exited-actions">
+        {#if canRetypePassword}
+          <form class="retype" onsubmit={retryWithPassword}>
+            <input
+              type="password"
+              autocomplete="off"
+              aria-label={tr("New password")}
+              placeholder={tr("New password")}
+              title={tr("It replaces the stored one")}
+              bind:value={newPassword}
+              {@attach focusIfActive}
+            />
+            <button type="submit" class="bar-btn primary" disabled={reconnecting || !newPassword}>
+              {tr("Save and Retry")}
+            </button>
+          </form>
+        {/if}
         {#if signIn && connection}
           <button
             type="button"
@@ -1093,7 +1177,7 @@
         {/if}
         <button
           type="button"
-          class={["bar-btn", !signIn && "primary"]}
+          class={["bar-btn", !signIn && !canRetypePassword && "primary"]}
           disabled={reconnecting}
           onclick={() => void handleReconnect()}
         >
@@ -1434,6 +1518,60 @@
     word-break: break-all;
   }
 
+  .waiting {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 13px;
+    /* What is typed and clicked is for the terminal below. */
+    pointer-events: none;
+  }
+
+  .waiting-spin {
+    width: 15px;
+    height: 15px;
+    border: 2px solid var(--border-strong);
+    border-top-color: var(--accent-blue);
+    border-radius: 50%;
+    animation: waiting-spin 0.9s linear infinite;
+  }
+
+  @keyframes waiting-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .waiting-spin {
+      animation: none;
+    }
+  }
+
+  .retype {
+    display: flex;
+    gap: 6px;
+  }
+
+  .retype input {
+    width: 170px;
+    padding: 4px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    font-size: 12px;
+  }
+
   .exited-actions {
     display: flex;
     align-items: center;
@@ -1506,6 +1644,7 @@
   }
 
   .exited-bar {
+    flex-wrap: wrap;
     min-height: 34px;
     flex-shrink: 0;
     padding: 4px 14px;

@@ -501,7 +501,7 @@
     <div class="modal-card editor-card" role="dialog" aria-modal="true">
       <header class="modal-head">
         <div class="ed-title">
-          <span class="ed-pill">{editor.side === "local" ? "LOCAL" : "REMOTE"}</span>
+          <span class="ed-pill">{editor.side === "local" ? tr("LOCAL") : tr("REMOTE")}</span>
           <h3>{editor.entry.name}</h3>
           {#if editorDirty}
             <span class="dirty-dot" title={tr("Unsaved changes")}></span>

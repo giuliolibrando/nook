@@ -4076,6 +4076,19 @@ class NookStore {
     return true;
   }
 
+  /** Keeps the password typed after the server refused the stored one, and connects again. */
+  async retryWithPassword(tabId: string, conn: ConnectionDto, password: string): Promise<boolean> {
+    try {
+      const action = tr("save the password of \"{name}\"", { name: conn.name });
+      if (!(await this.ensureConnectionVaultUnlocked(conn, action))) return false;
+      await storeConnectionSecret(conn.id, conn.username, password, null);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+    return this.reconnectTab(tabId);
+  }
+
   /** Copies of files that go on outside a file browser. */
   fileTransfers = $state<FileTransfer[]>([]);
 
@@ -4749,9 +4762,9 @@ class NookStore {
     if (mode === "none") {
       this.showToast(tr("Stopped sharing \"{title}\"", { title: target.title }));
     } else if (mode === "read_only") {
-      this.showToast(tr("Sharing \"{title}\" with MCP (Read-Only)", { title: target.title }));
+      this.showToast(tr("The AI assistant can now read \"{title}\"", { title: target.title }));
     } else {
-      this.showToast(tr("Sharing \"{title}\" with MCP (Read & Write)", { title: target.title }));
+      this.showToast(tr("The AI assistant can now read \"{title}\" and type in it", { title: target.title }));
     }
   }
 
@@ -4774,10 +4787,9 @@ class NookStore {
     const count = terminals.length;
     const others = (workspace.workspacePanes ?? []).length - count;
     this.showToast(
-      trn(count, "Sharing {n} terminal of \"{title}\" with MCP ({mode})", "Sharing {n} terminals of \"{title}\" with MCP ({mode})", {
-        title: workspace.title,
-        mode: mode === "read_only" ? tr("Read-Only") : tr("Read & Write"),
-      }) +
+      (mode === "read_only"
+        ? trn(count, "The AI assistant can now read {n} terminal of \"{title}\"", "The AI assistant can now read {n} terminals of \"{title}\"", { title: workspace.title })
+        : trn(count, "The AI assistant can now read {n} terminal of \"{title}\" and type in it", "The AI assistant can now read {n} terminals of \"{title}\" and type in them", { title: workspace.title })) +
         (others > 0 ? tr("; {others} without a terminal left out", { others }) : ""),
     );
   }

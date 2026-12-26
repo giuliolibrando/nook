@@ -324,6 +324,43 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(screen.getByText("windows-workstation")).toBeTruthy();
   });
 
+  it("Sidebar can be used with the keyboard alone", async () => {
+    store.groups = [sampleGroup("g-1", "Homelab")];
+    store.expandedGroups = { "g-1": false };
+    store.connections = [sampleConn("c-1", "one", "ssh", "g-1"), sampleConn("c-2", "two", "ssh", "g-1")];
+    const open = vi.spyOn(store, "openConnection").mockResolvedValue(null);
+    const remove = vi.spyOn(store, "removeConnections").mockResolvedValue(undefined);
+    render(Sidebar);
+    const focused = (): string => (document.activeElement as HTMLElement).dataset.conn ?? (document.activeElement as HTMLElement).dataset.group ?? "";
+    const press = (key: string, more = {}) => fireEvent.keyDown(document.activeElement!, { key, ...more });
+
+    // A click gives the focus, which WebKit does not do by itself.
+    await fireEvent.click(screen.getByText("Homelab"));
+    expect([focused(), store.expandedGroups["g-1"]]).toEqual(["g-1", true]);
+    await press("ArrowDown");
+    expect([focused(), store.selectedConnectionId]).toEqual(["c-1", "c-1"]);
+    await press("ArrowDown", { shiftKey: true });
+    expect(store.selectedConnectionIds).toEqual(["c-1", "c-2"]);
+    await press("ArrowUp");
+    await press("Enter");
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: "c-1" }));
+    await press("Delete");
+    expect(remove).toHaveBeenCalledTimes(1);
+
+    // Delete on a group must not touch the connection that was selected before.
+    await press("ArrowLeft");
+    expect([focused(), store.selectedConnectionId]).toEqual(["g-1", null]);
+    store.selectedConnectionId = "c-2";
+    await press("Delete");
+    expect(remove).toHaveBeenCalledTimes(1);
+    await press("ArrowLeft");
+    expect(store.expandedGroups["g-1"]).toBe(false);
+    await press("ArrowRight");
+    expect(store.expandedGroups["g-1"]).toBe(true);
+    open.mockRestore();
+    remove.mockRestore();
+  });
+
   it("ImportModal lists sources, filters by keyword, and runs selected file import", async () => {
     store.importModalOpen = true;
     render(ImportModal);

@@ -370,9 +370,21 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
       expect(mocked.backupSettingsArchive).toHaveBeenCalledTimes(1);
     });
 
-    // Clicking Reset All to Defaults shows confirmation step before executing
-    await fireEvent.click(screen.getByRole("button", { name: /Reset All to Defaults/i }));
-    expect(screen.getByRole("button", { name: /Confirm Reset/i })).toBeTruthy();
+    // The question comes in a dialog of its own, never under the pointer that has just clicked.
+    const reset = vi.spyOn(store, "resetSettingsToDefaults").mockResolvedValue(true);
+    const button = screen.getByRole("button", { name: /Reset All to Defaults/i });
+    await fireEvent.click(button);
+    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
+    expect(dialogs.current?.kind === "confirm" && dialogs.current.options.danger).toBe(true);
+    dialogs.cancel();
+    await Promise.resolve();
+    expect(reset).not.toHaveBeenCalled();
+
+    await fireEvent.click(button);
+    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
+    dialogs.accept();
+    await vi.waitFor(() => expect(reset).toHaveBeenCalledTimes(1));
+    reset.mockRestore();
   });
 
   it("SettingsOps restores a backup only after confirmation and asks for a restart", async () => {
@@ -593,6 +605,34 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     await vi.waitFor(() => {
       expect(nodeRow.querySelector("[data-shared-indicator]")).not.toBeNull();
     });
+  });
+
+  it("TerminalView waits for the first answer, and lets a refused password be typed again", async () => {
+    const tab: AppTab = {
+      id: "pty-login", kind: "terminal", title: "web-01", connectionId: "c-login", sessionId: "sess-login", protocol: "ssh", status: "connecting",
+    };
+    const conn = { id: "c-login", name: "web-01", host: "web.lan", port: 22, protocol: "ssh", tags: [], password_source: "vault", is_dynamic: false };
+    store.connections = [conn as never];
+    store.tabs = [tab];
+    const view = render(TerminalView, { props: { tab, visible: true, focused: true } });
+    await vi.waitFor(() => expect(mocked.getPtyDataCb()).not.toBeNull());
+    await vi.waitFor(() => expect(mocked.getPtyExitCb()).not.toBeNull());
+    expect(screen.getByRole("status").textContent).toContain("Connecting to web-01…");
+
+    const said = "Permission denied, please try again.\r\nada@web.lan: Permission denied (password).\r\n";
+    mocked.getPtyDataCb()?.({ session_id: "sess-login", data_b64: btoa(said), seq: 0 });
+    await vi.waitFor(() => expect(screen.queryByText("Connecting to web-01…")).toBeNull());
+    mocked.getPtyExitCb()?.({ session_id: "sess-login", exit_code: 255 });
+    await view.rerender({ tab: { ...tab, status: "exited" } });
+    expect(screen.getByText("The server refused the password")).toBeTruthy();
+
+    const retry = vi.spyOn(store, "retryWithPassword").mockResolvedValue(true);
+    await fireEvent.input(screen.getByLabelText("New password"), { target: { value: "rc-test-pass-1" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save and Retry" }));
+    expect(retry).toHaveBeenCalledWith("pty-login", expect.objectContaining({ id: "c-login" }), "rc-test-pass-1");
+    retry.mockRestore();
+    store.connections = [];
+    store.tabs = [];
   });
 
   it("TerminalView says when a program is not taking its input", async () => {

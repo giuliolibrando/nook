@@ -32,7 +32,7 @@ const backend = import.meta.glob<string>(
 
 /** The parts of the engine whose errors reach the user as they are. */
 const engine = import.meta.glob<string>(
-  "../../crates/rustconn-core/src/{host_check,dynamic_folder,docker,proxmox,models/dynamic_folder,models/history,import/csv_import}.rs",
+  "../../crates/rustconn-core/src/{host_check,dynamic_folder,docker,proxmox,kubernetes,models/dynamic_folder,models/history,import/csv_import}.rs",
   { eager: true, query: "?raw", import: "default" },
 );
 
@@ -54,7 +54,9 @@ function usedTexts(): { single: Set<string>; counted: Set<string> } {
   const counted = new Set<string>();
   for (const [path, source] of Object.entries(pages)) {
     if (path.endsWith("i18n.svelte.ts")) continue;
-    for (const call of source.matchAll(new RegExp(String.raw`\b(?:tr|rich)\(([^"()]*(?:\?|:)?\s*${STRING}(?:\s*:\s*${STRING})?)`, "g"))) {
+    // What a condition compares with is not a text: `side === "local" ? "Here" : "There"`.
+    const code = source.replace(new RegExp(String.raw`([!=]==) ${STRING}`, "g"), "$1 0");
+    for (const call of code.matchAll(new RegExp(String.raw`\b(?:tr|rich)\(([^"()]*(?:\?|:)?\s*${STRING}(?:\s*:\s*${STRING})?)`, "g"))) {
       for (const [text] of call[1].matchAll(new RegExp(STRING, "g"))) single.add(JSON.parse(text));
     }
     for (const call of source.matchAll(
@@ -67,7 +69,7 @@ function usedTexts(): { single: Set<string>; counted: Set<string> } {
 }
 
 /** The string literals of a Rust source, up to its tests, with `{}` for every value. */
-function rustStrings(source: string): { text: string; before: string }[] {
+function rustStrings(source: string): { text: string; before: string; after: string }[] {
   const tests = source.search(/#\[cfg\(test\)\]\nmod \w+ \{/);
   const code = tests < 0 ? source : source.slice(0, tests);
   const token =
@@ -83,7 +85,19 @@ function rustStrings(source: string): { text: string; before: string }[] {
         .replaceAll("{{", "{")
         .replaceAll("}}", "}"),
       before: code.slice(Math.max(0, m.index - 60), m.index),
+      after: code.slice(m.index + m[0].length, m.index + m[0].length + 30),
     }));
+}
+
+/** What the functions of the engine that explain a failure tell the user, and its folder errors. */
+function engineErrors(): string[] {
+  return Object.values(engine).flatMap((source) => {
+    const explained = [...source.matchAll(/\npub fn explain_\w+[\s\S]*?\n\}\n/g)].flatMap(([body]) =>
+      rustStrings(body).filter((s) => /format!\(\s*$/.test(s.before) || /^\s*\.to_string\(\)/.test(s.after)),
+    );
+    const declared = rustStrings(source).filter((s) => /#\[error\($/.test(s.before));
+    return [...explained, ...declared].map((s) => s.text).filter((t) => t.replaceAll("{}", "").trim().includes(" "));
+  });
 }
 
 /** Errors that hold no words to translate, or that only an assistant or a developer reads. */
@@ -130,7 +144,8 @@ describe("translations", () => {
       .filter((t) => t.replaceAll("{}", "").trim().includes(" "))
       .filter((t) => !NOT_TRANSLATED.some((pattern) => pattern.test(t)));
     const texts = new Set([...strings, ...Object.values(engine).flatMap(rustStrings)].map((s) => s.text));
-    expect([...new Set(errors)].filter((t) => !(t in catalog.backend))).toEqual([]);
+    const needed = new Set([...errors, ...engineErrors()]);
+    expect([...needed].filter((t) => !(t in catalog.backend))).toEqual([]);
     expect(Object.keys(catalog.backend).filter((t) => !texts.has(t))).toEqual([]);
     const count = (text: string): number => (text.match(/\{\d*\}/g) ?? []).length;
     expect(Object.entries(catalog.backend).filter(([a, b]) => count(a) !== count(b))).toEqual([]);
@@ -172,6 +187,9 @@ describe("language", () => {
     expect(trn(3, "{n} host", "{n} hosts")).toBe("3 host");
     expect(trBackend("Failed to save groups: Failed to open /x: denied")).toBe(
       "Impossibile salvare i gruppi: Impossibile aprire /x: denied",
+    );
+    expect(trBackend("h refused the login. Set a key or a stored password on this folder, and log in as root or as a user that may use sudo (h: Permission denied)")).toMatch(
+      /^h ha rifiutato l'accesso\..* \(h: Permission denied\)$/,
     );
     expect(trBackend("ssh: connect to host x port 22")).toBe("ssh: connect to host x port 22");
     expect(document.documentElement.lang).toBe("it");

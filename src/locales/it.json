@@ -1015,7 +1015,6 @@
     "Manage and launch multi-window environments, split layouts, and clustered server terminal views.": "Gestisci e avvia ambienti a più finestre, riquadri divisi e gruppi di terminali.",
     "Manage external binaries, remote clients, and CLI tools": "Gestisci programmi esterni, client remoti e strumenti CLI",
     "Manage Shared Sessions": "Gestisci le sessioni condivise",
-    "Manage Shared Sessions…": "Gestisci le sessioni condivise…",
     "Managed by your organization": "Gestito dalla tua organizzazione",
     "Master password (optional)": "Password principale (facoltativa)",
     "master password or token to unlock the vault": "password principale o token per sbloccare il vault",
@@ -1735,8 +1734,6 @@
     "Share with AI (Read-Write)": "Condividi con l'IA (lettura e scrittura)",
     "Share with AI Assistant — {title}": "Condividi con l'assistente IA — {title}",
     "Share with people": "Condividi con le persone",
-    "Shared (Read-Only)": "Condiviso (sola lettura)",
-    "Shared (Read-Write)": "Condiviso (lettura e scrittura)",
     "Shared Folder": "Cartella condivisa",
     "Shared folder": "Cartella condivisa",
     "Shared Folders": "Cartelle condivise",
@@ -1744,13 +1741,7 @@
     "Shared with the AI assistant (Read-Only)": "Condiviso con l'assistente IA (sola lettura)",
     "Shared with the AI assistant (Read-Write)": "Condiviso con l'assistente IA (lettura e scrittura)",
     "Sharing": "Condivisione",
-    "Sharing \"{title}\" with MCP (Read & Write)": "\"{title}\" è condiviso tramite MCP (lettura e scrittura)",
-    "Sharing \"{title}\" with MCP (Read-Only)": "\"{title}\" è condiviso tramite MCP (sola lettura)",
     "sharing let an assistant reach the terminals you share stops every share and closes the connection": "condivisione permetti a un assistente di raggiungere i terminali condivisi interrompe ogni condivisione e chiude la connessione",
-    "Sharing {n} terminal of \"{title}\" with MCP ({mode})": {
-      "one": "{n} terminale di \"{title}\" condiviso tramite MCP ({mode})",
-      "other": "{n} terminali di \"{title}\" condivisi tramite MCP ({mode})"
-    },
     "Shell": "Shell",
     "Shortcut reset to default": "Scorciatoia riportata al valore predefinito",
     "Shortcut updated": "Scorciatoia aggiornata",
@@ -2223,7 +2214,7 @@
     "Windows Encrypted Storage": "Archivio cifrato di Windows",
     "Windows PowerShell": "Windows PowerShell",
     "With a Person…": "Con una persona…",
-    "With AI": "Con l'AI",
+    "With AI": "Con l'IA",
     "With the passwords in the vault, encrypted with a passphrase": "Con le password del vault, cifrate con una passphrase",
     "Working Directory": "Cartella di lavoro",
     "Workspace \"{trimmed}\" created": "Workspace \"{trimmed}\" creato",
@@ -2384,7 +2375,31 @@
     "↻ Reset All to Defaults": "↻ Torna ai valori predefiniti",
     "⌘ or Ctrl": "⌘ o Ctrl",
     "▷ Start Agent": "▷ Avvia agente",
-    "✓ Show Hidden Files": "✓ Mostra i file nascosti"
+    "✓ Show Hidden Files": "✓ Mostra i file nascosti",
+    "The server refused the password": "Il server ha rifiutato la password",
+    "New password": "Nuova password",
+    "Save and Retry": "Salva e riprova",
+    "{host} refused the login of {user}": "{host} ha rifiutato l'accesso di {user}",
+    "The AI assistant can now read {n} terminal of \"{title}\"": {
+      "one": "L'assistente IA ora può leggere {n} terminale di \"{title}\"",
+      "other": "L'assistente IA ora può leggere {n} terminali di \"{title}\""
+    },
+    "{host} refuses connections on port {port}": "{host} rifiuta le connessioni sulla porta {port}",
+    "The AI assistant can now read \"{title}\" and type in it": "L'assistente IA ora può leggere \"{title}\" e scriverci",
+    "{host} does not answer on port {port}": "{host} non risponde sulla porta {port}",
+    "The host name {host} cannot be found": "Il nome host {host} non esiste o non si trova",
+    "The AI assistant can now read \"{title}\"": "L'assistente IA ora può leggere \"{title}\"",
+    "Still needed: {field}": "Manca: {field}",
+    "Left empty, it is called {name}": "Se lo lasci vuoto si chiamerà {name}",
+    "Reset all preferences to factory defaults?": "Riportare tutte le preferenze ai valori predefiniti?",
+    "The AI assistant can now read {n} terminal of \"{title}\" and type in it": {
+      "one": "L'assistente IA ora può leggere {n} terminale di \"{title}\" e scriverci",
+      "other": "L'assistente IA ora può leggere {n} terminali di \"{title}\" e scriverci"
+    },
+    "User name and password have not been tried.": "Nome utente e password non sono stati provati.",
+    "It replaces the stored one": "Sostituisce quella conservata",
+    "Asked for when you connect. Type it here to keep it in {vault}": "Viene chiesta quando ti connetti. Scrivila qui per conservarla in {vault}",
+    "The port answers": "La porta risponde"
   },
   "backend": {
     "\"{}\" ({}) not imported: it is already here as \"{}\" ({})": "\"{}\" ({}) non importata: è già presente come \"{}\" ({})",
@@ -2896,6 +2911,18 @@
     "{} wants to run a command on {}": "{} vuole eseguire un comando su {}",
     "{} wants to send input to \"{}\"": "{} vuole scrivere in \"{}\"",
     "{}:{} is offline or unreachable": "{}:{} è offline o non raggiungibile",
-    "{}:{} is online ({} ms)": "{}:{} è online ({} ms)"
+    "{}:{} is online ({} ms)": "{}:{} è online ({} ms)",
+    "The host key of {} is not known yet": "La chiave host di {} non è ancora nota",
+    "The cluster does not allow this. Choose the namespaces you have access to": "Il cluster non lo permette. Scegli i namespace a cui hai accesso",
+    "The kubeconfig has no such context": "Il kubeconfig non ha questo contesto",
+    "this computer": "questo computer",
+    "{} refused the SSH login": "{} ha rifiutato l'accesso SSH",
+    "kubectl was not found on {}. Set its command in the Protocol section": "Su {} non si trova kubectl. Imposta il suo comando nella sezione Protocollo",
+    "The cluster does not answer": "Il cluster non risponde",
+    "The host key of {} has changed": "La chiave host di {} è cambiata",
+    "Script exited with code {} and printed no error": "Lo script è terminato con codice {} senza scrivere nessun errore",
+    "kubectl failed": "kubectl non è riuscito",
+    "The cluster refused the credentials of the kubeconfig": "Il cluster ha rifiutato le credenziali del kubeconfig",
+    "No usable kubeconfig was found on {}": "Su {} non si trova un kubeconfig utilizzabile"
   }
 }

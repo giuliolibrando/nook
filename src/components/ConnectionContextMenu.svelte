@@ -4,6 +4,7 @@
   import { isCloudProtocol, isProxyTab } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto } from "../lib/types";
+  import ShareMenuItems from "./ShareMenuItems.svelte";
 
   type SubmenuId = "duplicate" | "copy" | "activity" | "share" | "tools" | null;
 
@@ -16,6 +17,13 @@
   const activeTab = $derived(
     conn
       ? (store.tabs.find((t) => t.connectionId === conn.id && t.status === "connected") ?? null)
+      : null,
+  );
+  const shareTab = $derived(
+    conn
+      ? (store.tabs.find(
+          (t) => t.connectionId === conn.id && t.kind === "terminal" && t.status === "connected",
+        ) ?? null)
       : null,
   );
   const activeTunnelTab = $derived(
@@ -574,7 +582,7 @@
       </div>
 
       <!-- Share Session > Submenu -->
-      {#if store.sharesWithAi}
+      {#if shareTab && (store.sharesWithAi || store.sharesWithPeople)}
         <div
           class="sub-anchor"
           onmouseenter={() => openSub("share")}
@@ -586,7 +594,7 @@
             onclick={() => openSub("share")}
           >
             <svg
-              class={["ico", activeTab.shareMode && activeTab.shareMode !== "none" && "accent-on"]}
+              class={["ico", (shareTab.shareMode ?? "none") !== "none" && "accent-on"]}
               viewBox="0 0 16 16"
               fill="none"
               stroke="currentColor"
@@ -608,77 +616,7 @@
               onmouseenter={() => openSub("share")}
               onmouseleave={scheduleClearSub}
             >
-              <button
-                type="button"
-                class="ctx-item"
-                onclick={() => {
-                  const id = activeTab.id;
-                  const next = activeTab.shareMode === "read_only" ? "none" : "read_only";
-                  close();
-                  store.setTabShareMode(id, next);
-                }}
-              >
-                <span class="lbl">{tr("Read-Only")}</span>
-                {#if activeTab.shareMode === "read_only"}
-                  <span class="check-mark">✓</span>
-                {/if}
-              </button>
-
-              <button
-                type="button"
-                class="ctx-item"
-                onclick={() => {
-                  const id = activeTab.id;
-                  const next = activeTab.shareMode === "read_write" ? "none" : "read_write";
-                  close();
-                  store.setTabShareMode(id, next);
-                }}
-              >
-                <span class="lbl">{tr("Read & Write")}</span>
-                {#if activeTab.shareMode === "read_write"}
-                  <span class="check-mark">✓</span>
-                {/if}
-              </button>
-
-              {#if activeTab.shareMode && activeTab.shareMode !== "none"}
-                <button
-                  type="button"
-                  class="ctx-item danger"
-                  onclick={() => {
-                    const id = activeTab.id;
-                    close();
-                    store.setTabShareMode(id, "none");
-                  }}
-                >
-                  <span class="lbl">{tr("Stop Sharing")}</span>
-                </button>
-              {/if}
-
-              <div class="ctx-sep"></div>
-
-              <button
-                type="button"
-                class="ctx-item"
-                onclick={() => {
-                  const ref = activeTab.sessionId ?? activeTab.id;
-                  close();
-                  void store.copyText(tr("session ID"), ref);
-                }}
-              >
-                <span class="lbl">{tr("Copy Session ID")}</span>
-              </button>
-
-              <button
-                type="button"
-                class="ctx-item"
-                onclick={() => {
-                  const target = activeTab;
-                  close();
-                  store.tabActionModal = { kind: "manage_access", tab: target };
-                }}
-              >
-                <span class="lbl">{tr("Manage Shared Sessions…")}</span>
-              </button>
+              <ShareMenuItems tab={shareTab} onclose={close} />
             </div>
           {/if}
         </div>

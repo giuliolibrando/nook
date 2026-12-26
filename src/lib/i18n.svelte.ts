@@ -209,7 +209,10 @@ export function trBackend(message: string): string {
       trBackend(found[index ? Number(index) : ++next] ?? ""),
     );
   }
-  return message;
+  // An explanation, with the output of the program it is about.
+  const [, reason, output] = message.match(/^([^(]+) (\([\s\S]*\))$/) ?? [];
+  const translated = reason && trBackend(reason);
+  return translated && translated !== reason ? `${translated} ${output}` : message;
 }
 
 /** An error of the backend: `message` for the user, `source` as the backend wrote it. */

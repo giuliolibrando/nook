@@ -77,6 +77,9 @@ pub(crate) fn nested_proxy_command(
     if probe || hop.askpass.is_some() {
         parts.extend(["-o", "StrictHostKeyChecking=yes"].map(String::from));
     }
+    if hop.askpass.is_some() {
+        parts.extend(["-o", "NumberOfPasswordPrompts=1"].map(String::from));
+    }
     if probe && hop.askpass.is_none() {
         parts.extend(["-o", "BatchMode=yes"].map(String::from));
     }

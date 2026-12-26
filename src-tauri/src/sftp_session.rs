@@ -642,6 +642,9 @@ async fn login(
         "BatchMode={}",
         if password.is_some() { "no" } else { "yes" }
     ));
+    if password.is_some() {
+        option("NumberOfPasswordPrompts=1".to_string());
+    }
 
     if password.is_some() {
         let mut args = options.clone();

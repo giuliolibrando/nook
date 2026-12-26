@@ -6,8 +6,16 @@
 
   export interface TestResult {
     ok: boolean;
+    /** Only a part was tried, such as the port without the login. */
+    partial?: boolean;
     status: string;
     detail: string;
+  }
+
+  /** Parts what to do from what the program said, which the engine adds as `… (output)`. */
+  function parts(detail: string): { text: string; output: string } {
+    const found = /^([^(]+) \(([\s\S]+)\)$/.exec(detail.trim());
+    return found ? { text: found[1], output: found[2] } : { text: detail, output: "" };
   }
 </script>
 
@@ -25,6 +33,8 @@
     testing: boolean;
     testDisabled: boolean;
     testResult: TestResult | null;
+    /** The field that has to be filled in before saving. */
+    missing?: string | null;
     ontest: () => void;
     onsubmit: (e: Event) => void;
     onclose: () => void;
@@ -42,6 +52,7 @@
     testing,
     testDisabled,
     testResult,
+    missing = null,
     ontest,
     onsubmit,
     onclose,
@@ -50,6 +61,9 @@
   }: Props = $props();
 
   let content = $state<HTMLElement>();
+
+  const tone = $derived(!testResult?.ok ? "err" : testResult.partial ? "partial" : "ok");
+  const told = $derived(testResult && (testResult.ok ? { text: testResult.detail, output: "" } : parts(testResult.detail)));
 
   // A section opens from its top, wherever the last one was scrolled to.
   $effect(() => {
@@ -116,6 +130,17 @@
       </div>
     </div>
 
+    {#if testResult && told}
+      <div class={["test-box", tone]} role="status">
+        <span class={["test-dot", tone]}></span>
+        <div class="test-words">
+          <span class={["test-status", tone]}>{testResult.status}</span>
+          {#if told.text}<p>{told.text}</p>{/if}
+          {#if told.output}<pre>{told.output}</pre>{/if}
+        </div>
+      </div>
+    {/if}
+
     <footer class="cm-footer">
       <div class="foot-left">
         <button type="button" class="cm-test-btn" disabled={testing || testDisabled} onclick={ontest}>
@@ -125,18 +150,12 @@
           </svg>
           {testing ? tr("Testing…") : testLabel}
         </button>
-
-        {#if testResult}
-          <div class="test-inline" role="status">
-            <span class={["test-dot", testResult.ok ? "ok" : "err"]}></span>
-            <span class={["test-status", testResult.ok ? "ok" : "err"]}>{testResult.status}</span>
-            <span class="test-sep">·</span>
-            <span class="test-detail" title={testResult.detail}>{testResult.detail}</span>
-          </div>
-        {/if}
       </div>
 
       <div class="foot-right">
+        {#if missing}
+          <span class="missing">{tr("Still needed: {field}", { field: missing })}</span>
+        {/if}
         <button type="button" class="cm-btn-sec" onclick={onclose}>{tr("Cancel")}</button>
         {@render actions()}
       </div>
@@ -522,18 +541,46 @@
     cursor: not-allowed;
   }
 
-  .test-inline {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12.2px;
+  .missing {
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  .test-box {
+    display: flex;
+    gap: 9px;
+    max-height: 170px;
+    padding: 10px 20px;
+    overflow-y: auto;
+    flex-shrink: 0;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    font-size: 12.5px;
+    line-height: 1.45;
+    user-select: text;
+  }
+
+  .test-words {
     min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+
+  .test-words p {
+    margin: 1px 0 0;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+
+  .test-words pre {
+    margin: 5px 0 0;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .test-dot {
+    margin-top: 6px;
     width: 7px;
     height: 7px;
     border-radius: 50%;
@@ -545,24 +592,24 @@
     box-shadow: 0 0 6px rgba(56, 211, 153, 0.45);
   }
 
+  .test-dot.partial {
+    background: var(--status-amber);
+  }
+
   .test-dot.err {
     background: var(--status-red);
   }
 
+  .test-status {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+
   .test-status.ok {
     color: var(--status-green);
-    font-weight: 500;
   }
 
   .test-status.err {
     color: var(--status-red);
-    font-weight: 500;
-  }
-
-  .test-sep,
-  .test-detail {
-    color: var(--text-secondary);
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 </style>

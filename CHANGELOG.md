@@ -11,6 +11,13 @@ What users notice in each version. The complete notes are on the [releases page]
 - **Connect to All** in the menu of a group opens all its connections, each in its own tab.
 - **Open All in Separate Tabs** in the menu of a workspace opens its connections as normal tabs.
 - Who asks to watch a shared terminal is shown with the address next to the name.
+- When a server refuses a saved password, a new one can be typed in the tab.
+- A new SSH connection without a name takes the one of its host.
+
+### Changed
+- The sharing of a session is the same in the menu of its tab and of its connection, and says when it is with the AI assistant.
+- The grey text is easier to read in every theme.
+- The arrows, Home and End move in the list of connections; left and right close and open a folder.
 
 ### Security
 - The password of a Proxmox VE or Docker folder answers only the `sudo` that Nook starts. Refresh the folders made with an earlier version once: until then it is not typed, and Nook says so.
@@ -35,6 +42,11 @@ What users notice in each version. The complete notes are on the [releases page]
 - On Windows, Nook finds command line tools also when there are programs in the folder of the user.
 - Submenus stay inside the window, and menus of groups show the whole path.
 - Enter opens the connection selected in the sidebar.
+- A saved password that is wrong is sent once instead of three times, and Nook says why a connection could not be opened.
+- **Test Connection** says that it tries only the port, not the login, and its result goes away when something changes.
+- The shortcuts to edit, rename, move and duplicate a connection act on the one of the session on screen, unless the list has the focus.
+- Resetting the preferences asks in a window: a double click no longer does it.
+- The list of open tabs stays inside the window.
 - The first command after the start of a recording is in its list.
 - The terminals of the SSH tools are logged like the others.
 - Tab stays inside an open dialog, and Escape asks before it discards changes.

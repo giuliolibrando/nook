@@ -178,13 +178,38 @@ describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
 
     // Run Test Connection
     await fireEvent.click(screen.getByRole("button", { name: /Test Connection/ }));
-    expect(await screen.findByText("Reachable")).toBeTruthy();
+    // The login was not tried, and any change makes the answer an old one.
+    expect(await screen.findByText("The port answers")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("User name and password have not been tried.");
+    await fireEvent.click(screen.getByRole("button", { name: /Basic/ }));
+    await fireEvent.input(screen.getByPlaceholderText("hostname or IP"), { target: { value: "10.0.0.6" } });
+    expect(screen.queryByText("The port answers")).toBeNull();
 
     // Submit Save
     await fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
     await vi.waitFor(() => {
       expect(store.connectionModalOpen).toBe(false);
     });
+  });
+
+  it("ConnectionModal takes the host as name and keeps a password as soon as it is typed", async () => {
+    store.newConnectionInitialProtocol = { id: "ssh", port: 22 };
+    store.connectionModalOpen = true;
+    const save = vi.spyOn(store, "persistConnectionDetail").mockResolvedValue(true);
+    render(ConnectionModal);
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: /^Save$/ });
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText("Still needed: Host")).toBeTruthy();
+    await fireEvent.input(screen.getByPlaceholderText("hostname or IP"), { target: { value: "web.lan" } });
+    expect(button.disabled).toBe(false);
+    await fireEvent.input(screen.getByLabelText("Password"), { target: { value: "rc-test-pass-1" } });
+    const field = screen.getByLabelText<HTMLInputElement>("Vault Password");
+    expect(field.value).toBe("rc-test-pass-1");
+    await fireEvent.click(button);
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][0]).toMatchObject({ name: "web.lan", password_source: "vault" });
+    expect(save.mock.calls[0][1]).toBe("rc-test-pass-1");
+    save.mockRestore();
   });
 
   it("ConnectionModal closes instead of offering an empty form when a connection cannot be loaded", async () => {

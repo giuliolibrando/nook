@@ -1015,7 +1015,6 @@
     "Manage and launch multi-window environments, split layouts, and clustered server terminal views.": "Umgebungen mit mehreren Fenstern, geteilte Layouts und Terminalansichten von Servergruppen verwalten und starten.",
     "Manage external binaries, remote clients, and CLI tools": "Externe Programme, entfernte Clients und CLI-Werkzeuge verwalten",
     "Manage Shared Sessions": "Geteilte Sitzungen verwalten",
-    "Manage Shared Sessions…": "Geteilte Sitzungen verwalten…",
     "Managed by your organization": "Von Ihrer Organisation verwaltet",
     "Master password (optional)": "Master-Passwort (optional)",
     "master password or token to unlock the vault": "master-passwort oder token zum entsperren des tresors",
@@ -1735,8 +1734,6 @@
     "Share with AI (Read-Write)": "Mit KI teilen (Lesen und Schreiben)",
     "Share with AI Assistant — {title}": "Mit KI-Assistent teilen — {title}",
     "Share with people": "Mit Personen teilen",
-    "Shared (Read-Only)": "Geteilt (nur Lesen)",
-    "Shared (Read-Write)": "Geteilt (Lesen und Schreiben)",
     "Shared Folder": "Freigegebener Ordner",
     "Shared folder": "Freigegebener Ordner",
     "Shared Folders": "Freigegebene Ordner",
@@ -1744,13 +1741,7 @@
     "Shared with the AI assistant (Read-Only)": "Mit dem KI-Assistenten geteilt (nur Lesen)",
     "Shared with the AI assistant (Read-Write)": "Mit dem KI-Assistenten geteilt (Lesen und Schreiben)",
     "Sharing": "Teilen",
-    "Sharing \"{title}\" with MCP (Read & Write)": "„{title}“ wird mit MCP geteilt (Lesen & Schreiben)",
-    "Sharing \"{title}\" with MCP (Read-Only)": "„{title}“ wird mit MCP geteilt (nur Lesen)",
     "sharing let an assistant reach the terminals you share stops every share and closes the connection": "teilen einen assistenten die geteilten terminals erreichen lassen beendet jedes teilen und schließt die verbindung",
-    "Sharing {n} terminal of \"{title}\" with MCP ({mode})": {
-      "one": "{n} Terminal von „{title}“ wird mit MCP geteilt ({mode})",
-      "other": "{n} Terminals von „{title}“ werden mit MCP geteilt ({mode})"
-    },
     "Shell": "Shell",
     "Shortcut reset to default": "Tastenkürzel auf Standard zurückgesetzt",
     "Shortcut updated": "Tastenkürzel aktualisiert",
@@ -2384,7 +2375,31 @@
     "↻ Reset All to Defaults": "↻ Alle auf Standard zurücksetzen",
     "⌘ or Ctrl": "⌘ oder Strg",
     "▷ Start Agent": "▷ Agent starten",
-    "✓ Show Hidden Files": "✓ Versteckte Dateien anzeigen"
+    "✓ Show Hidden Files": "✓ Versteckte Dateien anzeigen",
+    "The server refused the password": "Der Server hat das Passwort abgelehnt",
+    "New password": "Neues Passwort",
+    "Save and Retry": "Speichern und erneut versuchen",
+    "{host} refused the login of {user}": "{host} hat die Anmeldung von {user} abgelehnt",
+    "The AI assistant can now read {n} terminal of \"{title}\"": {
+      "one": "Der KI-Assistent kann jetzt {n} Terminal von „{title}“ lesen",
+      "other": "Der KI-Assistent kann jetzt {n} Terminals von „{title}“ lesen"
+    },
+    "{host} refuses connections on port {port}": "{host} lehnt Verbindungen auf Port {port} ab",
+    "The AI assistant can now read \"{title}\" and type in it": "Der KI-Assistent kann „{title}“ jetzt lesen und darin schreiben",
+    "{host} does not answer on port {port}": "{host} antwortet nicht auf Port {port}",
+    "The host name {host} cannot be found": "Der Hostname {host} wurde nicht gefunden",
+    "The AI assistant can now read \"{title}\"": "Der KI-Assistent kann „{title}“ jetzt lesen",
+    "Still needed: {field}": "Noch nötig: {field}",
+    "Left empty, it is called {name}": "Bleibt das Feld leer, heißt sie {name}",
+    "Reset all preferences to factory defaults?": "Alle Einstellungen auf die Werkseinstellungen zurücksetzen?",
+    "The AI assistant can now read {n} terminal of \"{title}\" and type in it": {
+      "one": "Der KI-Assistent kann jetzt {n} Terminal von „{title}“ lesen und darin schreiben",
+      "other": "Der KI-Assistent kann jetzt {n} Terminals von „{title}“ lesen und darin schreiben"
+    },
+    "User name and password have not been tried.": "Benutzername und Passwort wurden nicht geprüft.",
+    "It replaces the stored one": "Ersetzt das gespeicherte",
+    "Asked for when you connect. Type it here to keep it in {vault}": "Wird beim Verbinden abgefragt. Hier eingeben, um es in {vault} zu speichern",
+    "The port answers": "Der Port antwortet"
   },
   "backend": {
     "\"{}\" ({}) not imported: it is already here as \"{}\" ({})": "„{}“ ({}) nicht importiert: Es ist hier bereits als „{}“ vorhanden ({})",
@@ -2896,6 +2911,18 @@
     "{} wants to run a command on {}": "{} möchte einen Befehl auf {} ausführen",
     "{} wants to send input to \"{}\"": "{} möchte Eingaben an „{}“ senden",
     "{}:{} is offline or unreachable": "{}:{} ist offline oder nicht erreichbar",
-    "{}:{} is online ({} ms)": "{}:{} ist online ({} ms)"
+    "{}:{} is online ({} ms)": "{}:{} ist online ({} ms)",
+    "The host key of {} is not known yet": "Der Hostschlüssel von {} ist noch nicht bekannt",
+    "The cluster does not allow this. Choose the namespaces you have access to": "Der Cluster erlaubt das nicht. Wählen Sie die Namespaces, auf die Sie Zugriff haben",
+    "The kubeconfig has no such context": "Die kubeconfig enthält diesen Kontext nicht",
+    "this computer": "diesem Computer",
+    "{} refused the SSH login": "{} hat die SSH-Anmeldung abgelehnt",
+    "kubectl was not found on {}. Set its command in the Protocol section": "kubectl wurde auf {} nicht gefunden. Legen Sie den Befehl im Abschnitt „Protokoll“ fest",
+    "The cluster does not answer": "Der Cluster antwortet nicht",
+    "The host key of {} has changed": "Der Hostschlüssel von {} hat sich geändert",
+    "Script exited with code {} and printed no error": "Skript endete mit Code {} ohne Fehlermeldung",
+    "kubectl failed": "kubectl ist fehlgeschlagen",
+    "The cluster refused the credentials of the kubeconfig": "Der Cluster hat die Anmeldedaten der kubeconfig abgelehnt",
+    "No usable kubeconfig was found on {}": "Auf {} wurde keine verwendbare kubeconfig gefunden"
   }
 }

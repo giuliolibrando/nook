@@ -4,6 +4,7 @@
   import { sessionShares } from "../lib/sessionShares.svelte";
   import type { AppTab } from "../lib/types";
   import { store } from "../lib/stores.svelte";
+  import { keepInside } from "../lib/keepInside";
 
   interface Props {
     /** A dialog is open: the keyboard must not reach the tabs either. */
@@ -236,9 +237,9 @@
         {#if store.shareModeOf(tab) !== "none"}
           <span
             class="tab-badge share"
-            title={store.shareModeOf(tab) === "read_write" ? tr("Shared (Read-Write)") : tr("Shared (Read-Only)")}
+            title={store.shareModeOf(tab) === "read_write" ? tr("Shared with the AI assistant (Read-Write)") : tr("Shared with the AI assistant (Read-Only)")}
           >
-            {store.shareModeOf(tab) === "read_write" ? "RW" : "RO"}
+            AI{store.shareModeOf(tab) === "read_write" ? " ✎" : ""}
           </span>
         {/if}
 
@@ -305,7 +306,7 @@
         {#if tabMenuOpen}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div class="tab-menu-backdrop" role="presentation" onclick={() => (tabMenuOpen = false)}></div>
-          <div class="tab-menu" role="menu">
+          <div class="tab-menu" role="menu" {@attach keepInside}>
             {#each store.tabs as t (t.id)}
               <div
                 class={["tab-menu-row", store.activeTabId === t.id && !store.settingsOpen && "active"]}
@@ -516,7 +517,6 @@
   .tab-menu {
     position: absolute;
     top: calc(100% + 6px);
-    left: 0;
     z-index: 150;
     min-width: 230px;
     max-width: 320px;
@@ -719,8 +719,8 @@
   }
 
   .tab-badge.share {
-    background: rgba(47, 109, 246, 0.2);
-    color: var(--accent-blue);
+    background: color-mix(in srgb, var(--accent-blue) 20%, transparent);
+    color: color-mix(in srgb, var(--accent-blue) 45%, var(--text-primary));
   }
 
   .add-tab-btn {
