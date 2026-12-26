@@ -54,7 +54,8 @@ jobs:
   backend:
     name: Backend (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Without a cache macOS needs half an hour, and only a run that ends saves one.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
