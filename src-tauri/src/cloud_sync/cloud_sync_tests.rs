@@ -914,6 +914,62 @@ async fn another_content_of_a_script_waits() {
 }
 
 #[tokio::test]
+async fn a_script_that_comes_back_with_another_content_waits() {
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let dir = |c: &Computer| c.cm.config_dir().join("scripts");
+    let write = |name: &str, text: &str| {
+        std::fs::create_dir_all(dir(&a)).expect("folder");
+        std::fs::write(dir(&a).join(name), text).expect("script");
+    };
+    let delete = |name: &str| std::fs::remove_file(dir(&a).join(name)).expect("delete");
+    let read = |name: &str| std::fs::read_to_string(dir(&b).join(name)).ok();
+    let sync = async || {
+        a.run().await;
+        b.run().await;
+    };
+    write("check.sh", "echo first");
+    sync().await;
+    delete("check.sh");
+    sync().await;
+    assert_eq!(read("check.sh"), None);
+
+    // The same one, or one that was never here, can come.
+    write("check.sh", "echo first");
+    write("other.sh", "echo other");
+    sync().await;
+    assert!(b.status().waiting.is_empty());
+    assert_eq!(read("check.sh").as_deref(), Some("echo first"));
+    assert_eq!(read("other.sh").as_deref(), Some("echo other"));
+
+    // On many computers the second name is the same file.
+    for name in ["check.sh", "Check.sh"] {
+        delete("check.sh");
+        sync().await;
+        write(name, "echo second");
+        sync().await;
+        assert_eq!(read(name), None, "{name}");
+        let waiting = b.status().waiting;
+        assert_eq!(waiting.len(), 1, "{name}");
+        assert_eq!(waiting[0].commands[0].command, "echo second");
+        // It goes on waiting.
+        sync().await;
+        assert_eq!(read(name), None, "{name}");
+        delete(name);
+        write("check.sh", "echo first");
+        sync().await;
+        assert_eq!(read("check.sh").as_deref(), Some("echo first"));
+    }
+
+    write("check.sh", "echo second");
+    sync().await;
+    let key = b.status().waiting[0].key.clone();
+    b.sync.allow(&b.cm, &[key]).await.expect("allow");
+    b.run().await;
+    assert_eq!(read("check.sh").as_deref(), Some("echo second"));
+}
+
+#[tokio::test]
 async fn what_opens_this_computer_to_a_server_waits_too() {
     let folder = Folder::new();
     let (a, b) = pair(&folder, &["one"]).await;

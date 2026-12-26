@@ -239,12 +239,15 @@ fn plan(
     state
         .places
         .note(&local.connections, &local.groups, &local.settings, false);
+    state.scripts.note(&local);
     let trust = Trust {
         all: state.trust_commands,
         approved: &state.approved,
         places: &state.places,
+        scripts: &state.scripts,
     };
     let applied = items::apply(&state.document, &local, state.with_settings, &trust);
+    state.scripts.note(&applied.local);
     state.remember(items::snapshot(&applied.local, state.with_settings));
     Ok(Some(Plan {
         state,

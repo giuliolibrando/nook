@@ -1079,11 +1079,30 @@ impl Changes {
     }
 }
 
+/// The content of scripts by name. The case of a name is ignored, as many file systems do.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(super) struct KnownScripts(BTreeMap<String, String>);
+
+impl KnownScripts {
+    /// Adds the scripts of this computer.
+    pub(super) fn note(&mut self, local: &Local) {
+        let scripts = local.scripts.iter();
+        self.0
+            .extend(scripts.map(|(name, content)| (name.to_lowercase(), content.clone())));
+    }
+
+    fn get(&self, name: &str) -> Option<&String> {
+        self.0.get(&name.to_lowercase())
+    }
+}
+
 /// Which automatic commands are allowed, and where the saved passwords go already.
 pub(super) struct Trust<'a> {
     pub(super) all: bool,
     pub(super) approved: &'a BTreeMap<String, Vec<AutomaticCommand>>,
     pub(super) places: &'a Places,
+    pub(super) scripts: &'a KnownScripts,
 }
 
 /// What [`apply`] did.
@@ -1427,8 +1446,11 @@ pub(super) fn apply(doc: &Document, local: &Local, with_settings: bool, trust: &
             when: "script".to_string(),
             command: content.to_string(),
         };
-        // It is run by its name, so another content would go unnoticed.
-        let is_another = (out.local.scripts.get(&name)).is_some_and(|own| own != content);
+        // It is run by its name, so another content would go unnoticed, also when the script was
+        // deleted in between.
+        let own = out.local.scripts.get(&name);
+        let own = own.or_else(|| trust.scripts.get(&name));
+        let is_another = own.is_some_and(|own| own != content);
         let allowed = trust.approved.get(key);
         if is_another && !trust.all && !allowed.is_some_and(|list| list.contains(&command)) {
             out.waiting.push(Waiting {
