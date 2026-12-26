@@ -64,8 +64,21 @@ jobs:
           URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
         run: |
           new=$(dpkg-deb --field packages/*.deb Version)
-          published=$(curl -fsSL --retry 3 "$URL/apt/dists/stable/main/binary-amd64/Packages" | awk '$1 == "Version:" { print $2; exit }' || true)
-          if [ -n "$published" ] && dpkg --compare-versions "$new" lt "$published"; then
+          list=$RUNNER_TEMP/published
+          status=$(curl -sSL --retry 3 -o "$list" -w '%{http_code}' "$URL/apt/dists/stable/main/binary-amd64/Packages")
+          # Nothing is published yet. After any other answer it is not known what is.
+          if [ "$status" = 404 ]; then
+            exit 0
+          fi
+          published=
+          if [ "$status" = 200 ]; then
+            published=$(awk '$1 == "Version:" { print $2; exit }' "$list")
+          fi
+          if [ -z "$published" ]; then
+            echo "Could not read which version is published (HTTP $status)" >&2
+            exit 1
+          fi
+          if dpkg --compare-versions "$new" lt "$published"; then
             echo "Version $new is older than $published, which is published" >&2
             exit 1
           fi

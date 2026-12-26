@@ -226,6 +226,10 @@ jobs:
     name: AUR
     if: vars.AUR == 'true' && !contains(github.ref_name, '-')
     needs: publish-release
+    # What aur.yml asks for: it cannot get more than this.
+    permissions:
+      contents: read
+      attestations: read
     uses: ./.github/workflows/aur.yml
     with:
       tag: ${{ github.ref_name }}

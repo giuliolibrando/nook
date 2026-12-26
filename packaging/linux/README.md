@@ -66,6 +66,7 @@ The scripts are in `repository/`. Packages built in another way do not have them
 4. Set the repository variable `AUR` to `true`.
 
 The first release after that makes the package. To publish one that is already there, run the workflow by hand.
+Like the repositories, it takes only a package that `release.yml` made and attested.
 
 ## Adding a repository by hand
 
