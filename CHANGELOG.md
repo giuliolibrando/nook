@@ -2,7 +2,7 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
-## Unreleased
+## [0.8.0](https://github.com/giuliolibrando/nook/releases/tag/v0.8.0) – 2026-12-26
 
 ### Added
 - **Docker** in New Connection lists the containers of a host over SSH, like a Proxmox VE folder, and opens a shell in the one you choose. Those of a Compose project are in a folder of their own.

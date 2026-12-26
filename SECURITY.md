@@ -19,7 +19,7 @@ Only the [latest release](https://github.com/giuliolibrando/nook/releases/latest
 
 ## Checking a download
 
-Releases after 0.7.0 come with `SHA256SUMS`, and with an attestation that they were built from this repository:
+Releases from 0.8.0 on come with `SHA256SUMS`, and with an attestation that they were built from this repository:
 
 ```bash
 gh attestation verify Nook_*_amd64.deb --repo giuliolibrando/nook

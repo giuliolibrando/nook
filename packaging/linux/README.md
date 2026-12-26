@@ -28,7 +28,7 @@ once it is set up:
 
 Each release fills the repositories by itself, except for pre-releases. To fill them from a release
 that is already there, run the workflow by hand with its tag. It takes only packages that `release.yml` made and attested, which
-it does since the version after 0.7.0, and none that is older than what is published.
+it does since version 0.8.0, and none that is older than what is published.
 
 ## Packages that add the repository
 
