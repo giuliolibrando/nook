@@ -176,6 +176,7 @@ export const SETTING_ENTRIES: SettingEntry[] = [
     ["Shared folder", "cloud icloud drive dropbox nextcloud syncthing onedrive network share synchronize devices"],
     ["Computer name", "device name shown on the others"],
     ["Preferences", "theme terminal shortcuts same on every computer"],
+    ["Sync automatically", "automatic manual by hand on off sync now pause"],
     ["Last sync", "sync now status errors changes backup"],
     ["Turn off sync", "stop disconnect leave folder"],
   ]),

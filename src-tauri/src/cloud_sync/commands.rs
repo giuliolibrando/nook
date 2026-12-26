@@ -73,7 +73,7 @@ pub(crate) fn watch(app: &AppHandle) {
             let Ok(cm) = ConfigManager::new() else {
                 continue;
             };
-            let Ok(Some(folder)) = State::load(&cm).map(|s| s.map(|s| s.folder)) else {
+            let Some(folder) = State::load_automatic(&cm).map(|s| s.folder) else {
                 continue;
             };
             if turn.is_multiple_of(FOLDER_EVERY) {
@@ -101,7 +101,7 @@ pub(crate) fn finish_on_exit(app: &AppHandle) {
     let Some(sync) = app.try_state::<CloudSync>() else {
         return;
     };
-    if !State::path(&cm).is_file() || lock(&sync.seen).0 == config_signature(&cm) {
+    if State::load_automatic(&cm).is_none() || lock(&sync.seen).0 == config_signature(&cm) {
         return;
     }
     let (done, finished) = std::sync::mpsc::channel();
@@ -149,9 +149,10 @@ pub(crate) async fn cloud_sync_start_cmd(
     folder: String,
     device_name: String,
     with_settings: bool,
+    automatic: bool,
 ) -> Result<CloudSyncDto, String> {
     let cm = config()?;
-    let started = sync.start(&vault, &cm, &folder, &device_name, with_settings);
+    let started = sync.start(&vault, &cm, &folder, &device_name, with_settings, automatic);
     let changed = Box::pin(started).await?;
     Ok(answer(&app, &sync, &cm, changed))
 }
@@ -177,10 +178,14 @@ pub(crate) async fn cloud_sync_configure_cmd(
     device_name: String,
     with_settings: bool,
     trust_commands: bool,
+    automatic: bool,
 ) -> Result<CloudSyncDto, String> {
     let cm = config()?;
-    sync.configure(&cm, &device_name, with_settings, trust_commands)
-        .await?;
+    let configured = sync.configure(&cm, &device_name, with_settings, trust_commands, automatic);
+    configured.await?;
+    if !automatic {
+        return Ok(sync.status(&cm));
+    }
     let changed = Box::pin(sync.run(&vault, &cm, Deletions::Ask)).await;
     Ok(answer(&app, &sync, &cm, changed.unwrap_or(false)))
 }

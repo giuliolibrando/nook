@@ -107,6 +107,7 @@ pub(crate) struct CloudSyncDto {
     device_name: String,
     with_settings: bool,
     trust_commands: bool,
+    automatic: bool,
     passwords: bool,
     /// Whether the default vault is one whose passwords Nook can send.
     passwords_available: bool,
@@ -621,6 +622,7 @@ impl CloudSync {
         chosen: &str,
         device_name: &str,
         with_settings: bool,
+        automatic: bool,
     ) -> Result<bool, String> {
         let _running = self.running.lock().await;
         if State::load(cm).is_ok_and(|state| state.is_some()) {
@@ -636,7 +638,7 @@ impl CloudSync {
             .map_err(|e| format!("The sync folder cannot be written: {e}"))?;
         let name = Some(device_name.trim()).filter(|n| !n.is_empty());
         let name = name.map_or_else(default_device_name, ToString::to_string);
-        State::new(folder, name, with_settings).save(cm)?;
+        State::new(folder, name, with_settings, automatic).save(cm)?;
         *lock(&self.report) = Report::default();
         let result = Box::pin(self.run_locked(vault, cm, Deletions::Ask)).await;
         if result.is_err() {
@@ -684,6 +686,7 @@ impl CloudSync {
         device_name: &str,
         with_settings: bool,
         trust_commands: bool,
+        automatic: bool,
     ) -> Result<(), String> {
         self.change(cm, |state| {
             if !device_name.trim().is_empty() {
@@ -696,6 +699,7 @@ impl CloudSync {
                 state.with_settings = with_settings;
             }
             state.trust_commands = trust_commands;
+            state.automatic = automatic;
         })
         .await
     }
@@ -797,6 +801,7 @@ impl CloudSync {
         dto.device_name = state.device_name;
         dto.with_settings = state.with_settings;
         dto.trust_commands = state.trust_commands;
+        dto.automatic = state.automatic;
         dto.passwords = state.passwords;
         dto.passwords_shared = report.passwords_shared;
         dto.last_sync = report.last_sync;

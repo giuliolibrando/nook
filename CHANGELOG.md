@@ -2,6 +2,14 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
+## Unreleased
+
+### Added
+- **Sync automatically** in the settings of the sync: turned off, Nook syncs only when you press **Sync Now**.
+
+### Changed
+- The page of the sync says whether it is on, and what can be chosen, also before a folder is.
+
 ## [0.8.0](https://github.com/giuliolibrando/nook/releases/tag/v0.8.0) – 2026-12-26
 
 ### Added

@@ -75,7 +75,7 @@ impl Computer {
         // As the page does: with the folder that the preview proposes.
         let chosen = look(&folder.0.display().to_string())?.folder;
         self.sync
-            .start(&self.vault, &self.cm, &chosen, "computer", true)
+            .start(&self.vault, &self.cm, &chosen, "computer", true, true)
             .await
     }
 
@@ -190,14 +190,47 @@ async fn a_folder_that_is_not_there_is_not_made() {
     let gone = std::env::temp_dir().join(format!("nook-gone-{}", Uuid::new_v4()));
     for chosen in [gone.clone(), gone.join("Nook Sync")] {
         let chosen = chosen.display().to_string();
-        let start = computer
-            .sync
-            .start(&computer.vault, &computer.cm, &chosen, "computer", true);
+        let start = computer.sync.start(
+            &computer.vault,
+            &computer.cm,
+            &chosen,
+            "computer",
+            true,
+            true,
+        );
         let refused = start.await.expect_err("no folder");
         assert!(refused.starts_with("Folder not found: "), "{refused}");
     }
     assert!(!gone.exists());
     assert!(!computer.status().enabled);
+}
+
+#[tokio::test]
+async fn a_sync_by_hand_is_not_started_by_nook() {
+    let folder = Folder::new();
+    let computer = Computer::new();
+    computer.join(&folder).await;
+    assert!(computer.status().automatic);
+    assert!(State::load_automatic(&computer.cm).is_some());
+
+    let by_hand = computer
+        .sync
+        .configure(&computer.cm, "computer", true, false, false);
+    by_hand.await.expect("configured");
+    assert!(State::load_automatic(&computer.cm).is_none());
+    let status = computer.status();
+    assert!(status.enabled && !status.automatic);
+    // The button still works, and leaves the choice as it is.
+    computer.run().await;
+    assert!(!computer.status().automatic);
+
+    // The file of a version that had no choice.
+    let path = State::path(&computer.cm);
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("state")).expect("json");
+    old.as_object_mut().expect("object").remove("automatic");
+    std::fs::write(&path, old.to_string()).expect("written");
+    assert!(computer.status().automatic);
 }
 
 #[tokio::test]

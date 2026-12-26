@@ -12,6 +12,7 @@
   let preview = $state<FolderPreview | null>(null);
   let deviceName = $state("");
   let withSettings = $state(true);
+  let automatic = $state(true);
   let askingPassphrase = $state(false);
   let passphrase = $state("");
   let repeated = $state("");
@@ -53,7 +54,7 @@
 
   async function start(): Promise<void> {
     if (!preview) return;
-    if (await cloudSync.start(preview.folder, deviceName, withSettings)) preview = null;
+    if (await cloudSync.start(preview.folder, deviceName, withSettings, automatic)) preview = null;
   }
 
   async function stop(): Promise<void> {
@@ -124,7 +125,8 @@
 
 {#if status && !status.enabled}
   <div class="s-card">
-    <div class="s-card-title">{tr("Sync Between Computers")}</div>
+    <div class="s-card-title">{tr("Sync Between Computers")} <span class="status-pill">{tr("Sync is off")}</span></div>
+    <p class="s-card-desc">{tr("Nothing is sent or received until you choose a folder and turn sync on. From then on Nook syncs by itself, or only when you ask. You can also sync passwords, and turn sync off at any time.")}</p>
     <p class="s-card-desc">
       {tr("Nook uses a folder that your computers share already, such as one in iCloud Drive, Dropbox, Nextcloud, Syncthing, or on a network drive. There is no account to create. Do this once on each computer, with the same folder.")}
     </p>
@@ -169,6 +171,13 @@
       </div>
       <div class="s-row">
         <div class="s-meta">
+          <strong>{tr("Sync automatically")}</strong>
+          <span>{tr("While Nook is open, changes are sent and received within seconds. When this is off, only with Sync Now.")}</span>
+        </div>
+        <ToggleSwitch bind:checked={automatic} ariaLabel={tr("Sync automatically")} />
+      </div>
+      <div class="s-row">
+        <div class="s-meta">
           <span>
             {joining
               ? tr("What is on this computer is kept and added to the rest. A backup is made first.")
@@ -188,7 +197,10 @@
   </div>
 {:else if status}
   <div class="s-card">
-    <div class="s-card-title">{tr("Sync Between Computers")}</div>
+    <div class="s-card-title">
+      {tr("Sync Between Computers")}
+      <span class="status-pill ready">{status.automatic ? tr("Sync is on") : tr("Sync is on, by hand")}</span>
+    </div>
 
     <div class="s-row">
       <div class="s-meta">
@@ -278,6 +290,19 @@
         disabled={busy}
         ariaLabel={tr("Preferences")}
         onchange={(on) => void cloudSync.configure({ with_settings: on })}
+      />
+    </div>
+
+    <div class="s-row">
+      <div class="s-meta">
+        <strong>{tr("Sync automatically")}</strong>
+        <span>{tr("While Nook is open, changes are sent and received within seconds. When this is off, only with Sync Now.")}</span>
+      </div>
+      <ToggleSwitch
+        checked={status.automatic}
+        disabled={busy}
+        ariaLabel={tr("Sync automatically")}
+        onchange={(on) => void cloudSync.configure({ automatic: on })}
       />
     </div>
 

@@ -16,6 +16,8 @@ export interface SyncStatus {
   device_name: string;
   with_settings: boolean;
   trust_commands: boolean;
+  /** Whether Nook syncs by itself, or only when the user asks. */
+  automatic: boolean;
   passwords: boolean;
   /** Whether the default vault is one whose passwords Nook can send. */
   passwords_available: boolean;
@@ -91,21 +93,22 @@ class CloudSyncStore {
     }
   }
 
-  start(folder: string, deviceName: string, withSettings: boolean): Promise<boolean> {
-    return this.act(() => call("cloud_sync_start_cmd", { folder, deviceName, withSettings }));
+  start(folder: string, deviceName: string, withSettings: boolean, automatic: boolean): Promise<boolean> {
+    return this.act(() => call("cloud_sync_start_cmd", { folder, deviceName, withSettings, automatic }));
   }
 
   sync(deletions: "ask" | "confirm" | "bring_back" = "ask"): Promise<boolean> {
     return this.act(() => call("cloud_sync_run_cmd", { deletions }));
   }
 
-  configure(change: Partial<Pick<SyncStatus, "device_name" | "with_settings" | "trust_commands">>): Promise<boolean> {
+  configure(change: Partial<Pick<SyncStatus, "device_name" | "with_settings" | "trust_commands" | "automatic">>): Promise<boolean> {
     const now = { ...this.status, ...change };
     return this.act(() =>
       call("cloud_sync_configure_cmd", {
         deviceName: now.device_name,
         withSettings: now.with_settings,
         trustCommands: now.trust_commands,
+        automatic: now.automatic,
       }),
     );
   }

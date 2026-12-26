@@ -24,6 +24,7 @@ const off: SyncStatus = {
   device_name: "laptop",
   with_settings: false,
   trust_commands: false,
+  automatic: false,
   passwords: false,
   passwords_available: true,
   passwords_shared: false,
@@ -38,7 +39,7 @@ const off: SyncStatus = {
   missing_keys: [],
   deletions: 0,
 };
-const on: SyncStatus = { ...off, enabled: true, folder: "/shared/Nook Sync", with_settings: true, last_sync: 1_700_000_000_000_000 };
+const on: SyncStatus = { ...off, enabled: true, folder: "/shared/Nook Sync", with_settings: true, automatic: true, last_sync: 1_700_000_000_000_000 };
 
 /** Answers the backend's commands; the calls are in `invoke.mock.calls`. */
 function backend(answers: Record<string, unknown>): void {
@@ -74,8 +75,29 @@ describe("sync settings", () => {
     await fireEvent.click(screen.getByText("Join"));
     await screen.findByText("Sync Now");
     expect(sent("cloud_sync_start_cmd")).toEqual([
-      { folder: "/shared/Nook Sync", deviceName: "laptop", withSettings: true },
+      { folder: "/shared/Nook Sync", deviceName: "laptop", withSettings: true, automatic: true },
     ]);
+  });
+
+  it("says that it is off, and can sync only when asked", async () => {
+    pickDirectory.mockResolvedValue("/shared");
+    const manual = { ...on, automatic: false };
+    backend({
+      cloud_sync_status_cmd: off,
+      cloud_sync_look_cmd: { folder: "/shared/Nook Sync", devices: [], connections: 0, passwords: false, unreadable: 0 },
+      cloud_sync_start_cmd: manual,
+      cloud_sync_configure_cmd: on,
+    });
+    render(SettingsSync);
+    await screen.findByText("Sync is off");
+    await fireEvent.click(screen.getByText("Choose Folder…"));
+    await fireEvent.click(await screen.findByLabelText("Sync automatically"));
+    await fireEvent.click(turnOn());
+    await screen.findByText("Sync is on, by hand");
+    expect(sent("cloud_sync_start_cmd")).toMatchObject([{ automatic: false }]);
+    await fireEvent.click(screen.getByLabelText("Sync automatically"));
+    await screen.findByText("Sync is on");
+    expect(sent("cloud_sync_configure_cmd")).toMatchObject([{ automatic: true, withSettings: true, trustCommands: false }]);
   });
 
   it("does not join while files are missing, and keeps the form after an error", async () => {

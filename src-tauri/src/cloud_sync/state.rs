@@ -25,12 +25,19 @@ pub(crate) struct LastChange {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of the settings page"
+)]
 pub(super) struct State {
     pub(super) folder: PathBuf,
     pub(super) device_id: Uuid,
     pub(super) device_name: String,
     pub(super) with_settings: bool,
     pub(super) trust_commands: bool,
+    /// Whether changes are sent and received without the user asking.
+    #[serde(default = "yes")]
+    pub(super) automatic: bool,
     /// Whether the passwords of the encrypted vault are sent.
     pub(super) passwords: bool,
     /// The files this computer wrote last: the newest, and the one before in case the newest
@@ -62,14 +69,25 @@ pub(super) struct State {
     pub(super) app_version: String,
 }
 
+/// Before this could be chosen, every sync was automatic.
+fn yes() -> bool {
+    true
+}
+
 impl State {
-    pub(super) fn new(folder: PathBuf, device_name: String, with_settings: bool) -> Self {
+    pub(super) fn new(
+        folder: PathBuf,
+        device_name: String,
+        with_settings: bool,
+        automatic: bool,
+    ) -> Self {
         Self {
             folder,
             device_id: Uuid::new_v4(),
             device_name,
             with_settings,
             trust_commands: false,
+            automatic,
             passwords: false,
             revisions: Vec::new(),
             document: Document::default(),
@@ -98,6 +116,11 @@ impl State {
         serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|e| format!("The state of the sync could not be read: {e}"))
+    }
+
+    /// `None` also when only the user starts a sync, or when the file cannot be read.
+    pub(super) fn load_automatic(cm: &ConfigManager) -> Option<Self> {
+        Self::load(cm).ok().flatten().filter(|s| s.automatic)
     }
 
     /// Writes the file, unless it says the same already.
