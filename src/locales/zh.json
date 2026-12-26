@@ -2364,7 +2364,7 @@
     "Backup archive not found: {}": "未找到备份归档：{}",
     "Backup failed: {}": "备份失败：{}",
     "Bitwarden CLI is not logged in{}. Run `bw login` first.": "Bitwarden CLI 未登录{}。请先运行 `bw login`。",
-    "Bitwarden is signed in already. Enter the master password": "Bitwarden 已登录。请输入主密码",
+    "Bitwarden is signed in already, on {}. Enter the master password": "Bitwarden 已在 {} 上登录。请输入主密码",
     "Bitwarden local vault cache is corrupted{}. Run `bw logout` then `bw login`.": "Bitwarden 本地保管库缓存已损坏{}。请先运行 `bw logout`，再运行 `bw login`。",
     "Bitwarden unlock failed{}": "Bitwarden 解锁失败{}",
     "Bitwarden unlock failed{}: {}": "Bitwarden 解锁失败{}：{}",

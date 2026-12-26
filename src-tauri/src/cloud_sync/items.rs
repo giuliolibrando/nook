@@ -68,6 +68,7 @@ const PROTOCOL_LOCAL: &[&str] = &[
 const PATHS: &[&str] = &[
     "key_path",
     "ssh_key_path",
+    "ssh_key",
     "ca_cert_path",
     "ssh_public_key_file",
     "kubeconfig",
@@ -825,8 +826,8 @@ fn listed_commands(fields: &Fields) -> Vec<AutomaticCommand> {
                 add("share", Some(&json!(option)));
             }
         }
-        let template = protocol.pointer("/provider_config/command_template");
-        add("connect", template);
+        // Of a custom command: the settings of a provider are beside those of the protocol.
+        add("connect", protocol.get("command_template"));
         add("login", protocol.get("startup_command"));
         if let Some(Value::Object(options)) = protocol.get("custom_options") {
             for (name, value) in options.iter().filter(|(name, _)| is_risky_ssh_option(name)) {
@@ -881,16 +882,46 @@ fn destination(fields: &Fields, doc: &Document) -> String {
     shown
 }
 
-/// The change of where a connection leads, when a password would go there without the user typing
-/// it.
+/// The servers that a folder logs in to for its list.
+fn folder_servers(fields: &Fields, doc: &Document) -> String {
+    let folder = fields.get("dynamic_folder");
+    let servers = ["proxmox", "docker", "kubernetes"]
+        .into_iter()
+        .filter_map(|kind| {
+            let server = folder?.get(kind)?;
+            let host = server.get("host")?.as_str()?;
+            let port = server.get("port").and_then(Value::as_u64).unwrap_or(22);
+            Some(format!("{} {host}:{port}", kind.to_uppercase()))
+        });
+    let mut shown = servers.collect::<Vec<_>>().join(", ");
+    let jump = fields.get("ssh_jump_host_id").and_then(Value::as_str);
+    if let Some(jump) = jump.filter(|_| !shown.is_empty()) {
+        let named = doc.entities.get(&format!("connection/{jump}"));
+        let name = named.and_then(|e| e.get("name")).and_then(Value::as_str);
+        shown.push_str(" via ");
+        shown.push_str(name.unwrap_or(jump));
+    }
+    shown
+}
+
+/// The change of where a connection or the list of a folder leads, when a password would go there
+/// without the user typing it.
 fn moved_password(own: &Fields, arriving: &Fields, doc: &Document) -> Option<AutomaticCommand> {
     let gives_one = |fields: &Fields| {
         fields
             .get("password_source")
             .is_some_and(|s| *s != json!("none") && *s != json!("prompt"))
     };
-    let (from, to) = (destination(own, doc), destination(arriving, doc));
-    (from != to && (gives_one(own) || gives_one(arriving))).then(|| AutomaticCommand {
+    let is_folder = own.contains_key("dynamic_folder") || arriving.contains_key("dynamic_folder");
+    let place = if is_folder {
+        folder_servers
+    } else {
+        destination
+    };
+    let (from, to) = (place(own, doc), place(arriving, doc));
+    // A folder may have its password from the one around it.
+    let has_password = is_folder && !to.is_empty() || gives_one(own) || gives_one(arriving);
+    (from != to && has_password).then(|| AutomaticCommand {
         when: "host".to_string(),
         command: format!("{from}\n→ {to}"),
     })
@@ -1086,7 +1117,10 @@ fn apply_list<T: Item>(
             arriving.retain(|name, _| !sent.kept.contains(name));
         }
         let mut commands = automatic_commands(&arriving);
-        if let Some(sent) = sent.as_ref().filter(|_| T::KIND == "connection") {
+        if let Some(sent) = sent
+            .as_ref()
+            .filter(|_| ["connection", "group"].contains(&T::KIND))
+        {
             commands.extend(moved_password(&sent.data, &arriving, doc));
         }
         let allowed = |c: &AutomaticCommand| {

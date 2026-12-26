@@ -407,21 +407,25 @@ pub(crate) async fn bitwarden_login(
     };
     let status = run_bw(&effective, &["status"]).await?;
     let status = serde_json::from_slice::<serde_json::Value>(&status).unwrap_or_default();
+    let current = status["serverUrl"].as_str().unwrap_or("bitwarden.com");
     if status["status"]
         .as_str()
         .is_some_and(|s| s != "unauthenticated")
     {
-        return Err("Bitwarden is signed in already. Enter the master password".to_string());
+        return Err(format!(
+            "Bitwarden is signed in already, on {current}. Enter the master password"
+        ));
     }
-    // `bw` changes the server only before the sign-in.
+    // `bw` changes the server only before the sign-in. One set outside Nook stays.
     let server = effective.bitwarden_server_url.as_deref().map(str::trim);
-    let wanted = server.filter(|s| !s.is_empty()).unwrap_or("bitwarden.com");
-    if wanted.starts_with('-') {
-        return Err("The address of the Bitwarden server is not valid".to_string());
+    let server = server.filter(|s| !s.is_empty());
+    if let Some(server) = server {
+        if server.starts_with('-') {
+            return Err("The address of the Bitwarden server is not valid".to_string());
+        }
+        run_bw(&effective, &["config", "server", server]).await?;
     }
-    if server.is_some_and(|s| !s.is_empty()) || !status["serverUrl"].is_null() {
-        run_bw(&effective, &["config", "server", wanted]).await?;
-    }
+    let server = server.unwrap_or(current);
 
     let mut env = crate::cloud::tool_path();
     if let Some(dir) = &effective.bitwarden_data_dir {
@@ -441,7 +445,8 @@ pub(crate) async fn bitwarden_login(
         ("/bin/sh", vec!["-c".to_string(), script, bw])
     };
     Ok(crate::pty::PtyCommand {
-        title: "bw login".to_string(),
+        // So that the user sees who gets the password.
+        title: format!("bw login · {}", server.trim_start_matches("https://")),
         program: program.to_string(),
         args,
         env,

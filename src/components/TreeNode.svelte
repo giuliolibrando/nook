@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tr, trBackend } from "../lib/i18n.svelte";
-  import { protocolLabel } from "../lib/protocol";
+  import { addressOf, protocolLabel } from "../lib/protocol";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
   import { resolveFaClass } from "../lib/iconCatalog";
@@ -257,7 +257,7 @@
         }}
         title={isPod(conn)
           ? tr("{name} ({description})\nDouble-click to choose a container and connect", { name: conn.name, description: conn.description ?? tr("Unknown") })
-          : `${conn.name} — ${protocolLabel(conn.protocol)} (${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port})\n${tr("Double-click to connect · Right-click for options · Drag to move")}`}
+          : `${conn.name} — ${protocolLabel(conn.protocol)} (${conn.username ? `${conn.username}@` : ""}${addressOf(conn)})\n${tr("Double-click to connect · Right-click for options · Drag to move")}`}
       >
         <span class="row-icon">
           <ConnectionIcon {conn} />

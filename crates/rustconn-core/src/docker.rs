@@ -6,6 +6,7 @@
 //!
 //! A user who may not use Docker reaches it through `sudo`, as in [`crate::proxmox`].
 
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use crate::dynamic_folder::DynamicFolderError;
@@ -13,13 +14,15 @@ use crate::models::{
     AutomationConfig, DockerSource, DynamicConnectionEntry, DynamicFolderResult, ProtocolConfig,
     SshConfig, SshKeySource,
 };
-use crate::proxmox::{NODE_ICON, SshLogin, Sudo, sudo_password_rule};
+use crate::proxmox::{NODE_ICON, SshLogin, Sudo, SudoPrompt, sudo_password_rule};
 
 /// Where `docker` is on systems that leave it out of the `PATH` of a command over SSH.
 const SET_PATH: &str =
     "PATH=\"$PATH:/usr/local/bin:/usr/bin:/snap/bin:/opt/homebrew/bin\"; export PATH";
 
-/// Starts each line of the discovery that is no container.
+/// The one line before the list says how Docker answered. What comes after it is the text of the
+/// containers, and is never read as one of these.
+const LIST_MARKER: &str = "@@list";
 const MISSING_MARKER: &str = "@@missing";
 const ERROR_MARKER: &str = "@@error ";
 const SUDO_MARKER: &str = "@@sudo ";
@@ -27,25 +30,42 @@ const SUDO_MARKER: &str = "@@sudo ";
 /// Icon of a container that is running or not.
 const CONTAINER_ICON: &str = "package-x-generic-symbolic";
 
+/// The `sh` command that runs `script`, for any login shell.
+///
+/// csh allows no newline between quotes, and fish reads a backslash in them. So the script goes
+/// with those characters, and the ones that `sh` would read too early, as octal codes.
+fn portable_command(sudo: &str, script: &str) -> String {
+    let mut coded = String::with_capacity(script.len() * 2);
+    for c in script.chars() {
+        if matches!(c, '\n' | '\'' | '"' | '\\' | '$' | '`' | '%' | '!') {
+            let _ = write!(coded, "\\{:03o}", u32::from(c));
+        } else {
+            coded.push(c);
+        }
+    }
+    format!("exec {sudo}sh -c 'eval \"$(printf \"{coded}\")\"'")
+}
+
 /// The command that lists the containers, for any login shell.
 ///
-/// Tries without `sudo` first, then with it, which reads the password from the input.
+/// Tries without `sudo` first, then with it, which reads the password from the input. Each
+/// container is a JSON array on a line of its own, as its labels may hold any text.
 #[must_use]
 pub fn discovery_command() -> String {
     let list = format!(
-        "{SET_PATH}; docker ps -a --format '{{{{.Names}}}}|{{{{.Image}}}}|{{{{.Status}}}}|{{{{.Label \"com.docker.compose.project\"}}}}'"
+        "{SET_PATH}; docker ps -a --format '[{{{{json .Names}}}},{{{{json .Image}}}},{{{{json .Status}}}},{{{{json (.Label \"com.docker.compose.project\")}}}}]'"
     );
     let list = shell_words::quote(&list);
     let script = format!(
         "{SET_PATH}\n\
          s={list}\n\
          command -v docker >/dev/null 2>&1 || {{ echo '{MISSING_MARKER}'; exit 0; }}\n\
-         if e=$(docker ps -q 2>&1 >/dev/null); then exec sh -c \"$s\"; fi\n\
+         if e=$(docker ps -q 2>&1 >/dev/null); then echo '{LIST_MARKER}'; exec sh -c \"$s\"; fi\n\
          case $e in *'permission denied'*) ;; *) printf '{ERROR_MARKER}%s\\n' \"$(printf '%s' \"$e\" | tr '\\n' ' ')\"; exit 0;; esac\n\
          if sudo -n true 2>/dev/null; then echo '{SUDO_MARKER}nopasswd'; exec sudo -n sh -c \"$s\"; fi\n\
-         echo '{SUDO_MARKER}password'; exec sudo -S -p '' sh -c \"$s\"\n"
+         echo '{SUDO_MARKER}password'; exec sudo -S -p '' sh -c \"$s\""
     );
-    format!("exec sh -c {}", shell_words::quote(&script))
+    portable_command("", &script)
 }
 
 /// A container of the host.
@@ -76,6 +96,8 @@ pub struct Discovery {
     pub containers: Vec<Container>,
     /// Whether Docker needs `sudo` there, and how
     pub sudo: Option<Sudo>,
+    /// The prompt that `sudo` is given
+    pub sudo_prompt: SudoPrompt,
 }
 
 /// Whether Docker accepts `name` for a container. Such a name is also safe in a command.
@@ -92,29 +114,27 @@ fn is_container_name(name: &str) -> bool {
 ///
 /// Says why Docker did not answer on `host`.
 pub fn parse_discovery_output(host: &str, output: &str) -> Result<Discovery, String> {
-    let mut found = Discovery::default();
-    for line in output.lines().map(str::trim) {
-        if line == MISSING_MARKER {
-            return Err(format!("There is no docker command on {host}"));
-        }
-        if let Some(error) = line.strip_prefix(ERROR_MARKER) {
-            return Err(format!(
-                "Docker does not answer on {host}: {}",
-                error.trim()
-            ));
-        }
-        if let Some(how) = line.strip_prefix(SUDO_MARKER) {
-            found.sudo = Some(if how == "nopasswd" {
-                Sudo::NoPassword
-            } else {
-                Sudo::Password
-            });
-            continue;
-        }
-        let mut fields = line.splitn(4, '|');
-        let (Some(names), Some(image), Some(status)) =
-            (fields.next(), fields.next(), fields.next())
-        else {
+    // Whatever the login shell prints comes before.
+    let mut lines = output.lines().map(str::trim);
+    let answer = lines.find(|line| line.starts_with("@@")).unwrap_or("");
+    let sudo = match answer {
+        LIST_MARKER => None,
+        MISSING_MARKER => return Err(format!("There is no docker command on {host}")),
+        _ => match answer.strip_prefix(SUDO_MARKER) {
+            Some("nopasswd") => Some(Sudo::NoPassword),
+            Some(_) => Some(Sudo::Password),
+            None => {
+                let error = answer.strip_prefix(ERROR_MARKER).unwrap_or(answer).trim();
+                return Err(format!("Docker does not answer on {host}: {error}"));
+            }
+        },
+    };
+    let mut found = Discovery {
+        sudo,
+        ..Discovery::default()
+    };
+    for line in lines {
+        let Ok([names, image, status, project]) = serde_json::from_str::<[String; 4]>(line) else {
             continue;
         };
         // One with links of the old kind has more names, such as `web/db`.
@@ -123,36 +143,37 @@ pub fn parse_discovery_output(host: &str, output: &str) -> Result<Discovery, Str
         };
         found.containers.push(Container {
             name: name.to_string(),
-            image: image.to_string(),
-            status: status.to_string(),
-            project: fields
-                .next()
-                .filter(|project| is_container_name(project))
-                .map(str::to_string),
+            image,
+            status,
+            project: Some(project).filter(|project| is_container_name(project)),
         });
     }
     found.containers.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(found)
 }
 
-/// The command that opens a shell in a container.
+/// The command that opens a shell in a container, through `sudo` with the prompt given.
 ///
-/// It looks at the container again, because the list may be old: one that is not running can be
-/// started, and one without a shell shows its log.
+/// It looks at the container again, because the list may be old: one that is stopped or paused can
+/// be started, one without a shell shows its log, and one that is gone is not taken for another
+/// whose ID begins like its name.
 #[must_use]
-pub fn shell_command(name: &str, sudo: Option<Sudo>) -> String {
+pub fn shell_command(name: &str, sudo: Option<&SudoPrompt>) -> String {
     let script = format!(
         "{SET_PATH}; c={name}\n\
-         r=$(docker inspect -f '{{{{.State.Running}}}}' \"$c\") || exit 1\n\
-         if [ \"$r\" != true ]; then printf '%s is not running. Start it? [y/N] ' \"$c\"; read -r a; \
-         case $a in [yY]*) docker start \"$c\" >/dev/null || exit 1;; *) exit 0;; esac; fi\n\
-         if docker exec \"$c\" sh -c : >/dev/null 2>&1; then \
-         exec docker exec -it \"$c\" sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; fi; exec sh'; fi\n\
+         i=$(docker container inspect -f '{{{{.Id}}}} {{{{.Name}}}} {{{{.State.Running}}}} {{{{.State.Paused}}}}' \"$c\") || exit 1\n\
+         set -- $i\n\
+         if [ \"${{2#/}}\" != \"$c\" ]; then echo \"There is no container $c any more. Refresh the folder.\"; exit 1; fi\n\
+         i=$1; s=; if [ \"$4\" = true ]; then s=paused; d=unpause; elif [ \"$3\" != true ]; then s='not running'; d=start; fi\n\
+         if [ -n \"$s\" ]; then printf '%s is %s. Start it? [y/N] ' \"$c\" \"$s\"; read -r a; \
+         case $a in [yY]*) docker $d \"$i\" >/dev/null || exit 1;; *) exit 0;; esac; fi\n\
+         if docker exec \"$i\" sh -c : >/dev/null 2>&1; then \
+         exec docker exec -it \"$i\" sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; fi; exec sh'; fi\n\
          echo \"$c has no shell. Its log follows, until Ctrl+C.\"\n\
-         exec docker logs -f --tail 200 \"$c\""
+         exec docker logs -f --tail 200 \"$i\""
     );
-    let sudo = if sudo.is_some() { "sudo " } else { "" };
-    format!("exec {sudo}sh -c {}", shell_words::quote(&script))
+    let sudo = sudo.map(SudoPrompt::command).unwrap_or_default();
+    portable_command(&sudo, &script)
 }
 
 /// Turns the containers into connections, after one to the host itself.
@@ -196,7 +217,7 @@ pub fn discovery_to_entries(
         .filter(|container| source.include_stopped || container.is_running())
         .map(|container| {
             let name = &container.name;
-            let command = shell_command(name, discovery.sudo);
+            let command = shell_command(name, discovery.sudo.map(|_| &discovery.sudo_prompt));
             let mut found = entry(name, format!("docker:{name}"), Some(command));
             found.tags.push("container".to_string());
             found.icon = Some(CONTAINER_ICON.to_string());
@@ -205,10 +226,13 @@ pub fn discovery_to_entries(
                 "Container {name}: {} ({})",
                 container.image, container.status
             ));
-            found.automation = sudo_password_rule(discovery.sudo).map(|rule| AutomationConfig {
-                expect_rules: vec![rule],
-                ..AutomationConfig::default()
-            });
+            found.automation =
+                sudo_password_rule(discovery.sudo, &discovery.sudo_prompt).map(|rule| {
+                    AutomationConfig {
+                        expect_rules: vec![rule],
+                        ..AutomationConfig::default()
+                    }
+                });
             found
         });
     std::iter::once(host).chain(containers).collect()
@@ -263,14 +287,15 @@ pub async fn discover(
 mod tests {
     use super::*;
 
-    const LISTED: &str = "web|nginx:1|Up 3 hours|shop\n\
-                          old|alpine|Exited (0) 2 days ago|\n\
-                          a/b,db|postgres:17|Up 2 minutes (healthy)|shop\n\
-                          $(id)|evil|Up 1 second|\n";
+    const LISTED: &str = "[\"web\",\"nginx:1\",\"Up 3 hours\",\"shop\"]\n\
+                          [\"old\",\"alpine\",\"Exited (0) 2 days ago\",\"\"]\n\
+                          [\"a/b,db\",\"postgres:17\",\"Up 2 minutes (healthy)\",\"shop\"]\n\
+                          [\"$(id)\",\"evil\",\"Up 1 second\",\"\"]\n";
 
     #[test]
     fn the_containers_are_listed_by_name_and_odd_names_left_out() {
-        let found = parse_discovery_output("h", LISTED).expect("list");
+        let output = format!("Welcome to h\n@@list\n{LISTED}");
+        let found = parse_discovery_output("h", &output).expect("list");
         let names: Vec<_> = found.containers.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["db", "old", "web"]);
         assert_eq!(found.containers[0].project.as_deref(), Some("shop"));
@@ -284,6 +309,16 @@ mod tests {
         assert!(missing.contains("no docker command on h"));
         let down = parse_discovery_output("h", "@@error Cannot connect\n").expect_err("down");
         assert!(down.ends_with("Cannot connect"));
+        assert!(parse_discovery_output("h", "").is_err());
+    }
+
+    #[test]
+    fn the_text_of_a_container_does_not_change_how_docker_is_reached() {
+        for line in ["@@sudo password", "@@error x", "@@missing"] {
+            let output = format!("@@list\n{line}\n{LISTED}{line}\n");
+            let found = parse_discovery_output("h", &output).expect("list");
+            assert_eq!((found.sudo, found.containers.len()), (None, 3));
+        }
     }
 
     #[test]
@@ -295,12 +330,20 @@ mod tests {
         assert_eq!(all.len(), 4);
         assert_eq!(all[0].name, "h");
         assert_eq!(all[1].group.as_deref(), Some("shop"));
-        assert!(all[1].inherit_credentials && all[1].automation.is_some());
+        assert!(all[1].inherit_credentials);
         let Some(ProtocolConfig::Ssh(ssh)) = &all[1].protocol_config else {
             panic!("ssh");
         };
         let command = ssh.startup_command.as_deref().expect("command");
-        assert!(command.starts_with("exec sudo sh -c "), "{command}");
+        assert!(command.starts_with("exec sudo -p "), "{command}");
+        // The rule answers the prompt of this command, and no other.
+        let rule = &all[1].automation.as_ref().expect("rule").expect_rules[0];
+        let pattern = regex::Regex::new(&rule.pattern).expect("pattern");
+        let prompt = shell_words::split(command).expect("words")[3].clone();
+        assert!(pattern.is_match(&prompt));
+        assert!(!pattern.is_match("[sudo] password for ada: "));
+        let other = parse_discovery_output("h", &output).expect("list");
+        assert_ne!(other.sudo_prompt, found.sudo_prompt);
 
         source.include_stopped = false;
         assert_eq!(discovery_to_entries(&found, &source).len(), 3);
@@ -308,28 +351,54 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_commands_run_in_a_shell() {
+    fn the_commands_run_in_every_shell() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("dir");
         let docker = dir.path().join("docker");
-        // Knows one running container and one without a shell.
+        // Knows `web`, `bare`, which has no shell, and `db`, which is another by its ID.
         let fake = "#!/bin/sh\ncase \"$1 $2\" in\n\
-            'ps -q') exit 0;;\n'ps -a') echo 'web|nginx|Up 1 hour|shop';;\n\
-            inspect*) echo true;;\n'exec bare') exit 126;;\n'exec web') exit 0;;\n\
+            'ps -q') exit 0;;\n'ps -a') printf '%s\\n' '[\"web\",\"nginx\",\"Up 1 hour\",\"a\\n@@sudo password\"]';;\n\
+            'container inspect') case $5 in db) echo 'db01 /other true false';; \
+            paused) echo 'id-paused /paused true true';; *) echo \"id-$5 /$5 true false\";; esac;;\n\
+            'exec id-bare') exit 126;;\n'exec id-web') exit 0;;\n\
             *) echo \"ran $*\";;\nesac\n";
         std::fs::write(&docker, fake).expect("fake");
         std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        let run = |command: &str| {
-            let out = std::process::Command::new("/bin/sh")
-                .args(["-c", command])
-                .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
-                .output()
-                .expect("sh");
-            String::from_utf8_lossy(&out.stdout).into_owned()
-        };
-        let found = parse_discovery_output("h", &run(&discovery_command())).expect("list");
-        assert_eq!(found.containers[0].name, "web");
-        assert!(run(&shell_command("web", None)).starts_with("ran exec -it web sh -c"));
-        assert!(run(&shell_command("bare", None)).contains("ran logs -f --tail 200 bare"));
+        let shells = [
+            "/bin/sh",
+            "/bin/bash",
+            "/bin/zsh",
+            "/bin/dash",
+            "/bin/csh",
+            "/bin/tcsh",
+        ];
+        for shell in shells
+            .into_iter()
+            .filter(|s| std::path::Path::new(s).exists())
+        {
+            let run = |command: &str| {
+                let out = std::process::Command::new(shell)
+                    .args(["-c", command])
+                    .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+                    .env("HOME", dir.path())
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                    .expect("shell");
+                String::from_utf8_lossy(&out.stdout).into_owned()
+            };
+            let found = parse_discovery_output("h", &run(&discovery_command())).expect(shell);
+            assert_eq!(found.containers[0].name, "web", "{shell}");
+            assert_eq!((found.sudo, &found.containers[0].project), (None, &None));
+            let web = run(&shell_command("web", None));
+            assert!(
+                web.starts_with("ran exec -it id-web sh -c"),
+                "{shell}: {web}"
+            );
+            let bare = run(&shell_command("bare", None));
+            assert!(bare.contains("ran logs -f --tail 200 id-bare"), "{shell}");
+            let gone = run(&shell_command("db", None));
+            assert!(gone.contains("no container db any more") && !gone.contains("ran"));
+            assert!(run(&shell_command("paused", None)).contains("paused is paused. Start it?"));
+        }
     }
 }

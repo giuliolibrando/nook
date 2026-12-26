@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatLocale, rich, tr, trBackend } from "../lib/i18n.svelte";
   import { cancelFileTransfer, type FileTransfer } from "../lib/fileTransfers.svelte";
-  import { isDesktopProtocol, isProxyTab as isTunnelTab, protocolLabel } from "../lib/protocol";
+  import { addressOf, isDesktopProtocol, isProxyTab as isTunnelTab, protocolLabel } from "../lib/protocol";
   import { quickTarget } from "../lib/quickTarget";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, HistoryDto } from "../lib/types";
@@ -354,7 +354,7 @@
                 <div class="row-text">
                   <span class="row-name">{item.connection_name}</span>
                   <span class="row-sub">
-                    {protocolLabel(item.protocol)} · {item.username ? `${item.username}@` : ""}{item.host}:{item.port}
+                    {protocolLabel(item.protocol)} · {item.username ? `${item.username}@` : ""}{addressOf(item)}
                   </span>
                   {#if outcome(item).text}
                     <span class={["row-meta", outcome(item).failed && "failed"]}>

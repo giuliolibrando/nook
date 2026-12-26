@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tr, trn } from "../lib/i18n.svelte";
-  import { isProxyTab } from "../lib/protocol";
+  import { isCloudProtocol, isProxyTab } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto } from "../lib/types";
 
@@ -173,6 +173,7 @@
   >
     <!-- 1. Quick Actions -->
     {#if !activeTab}
+      {#if !isCloudProtocol(conn.protocol)}
       <button
         type="button"
         class="ctx-item"
@@ -232,6 +233,7 @@
         </svg>
         <span class="lbl">{tr("Check if Online")}</span>
       </button>
+      {/if}
       {#if conn.can_wake}
         <button
           type="button"
@@ -420,6 +422,7 @@
             <span class="val-hint">{conn.host}</span>
           </button>
 
+          {#if !isCloudProtocol(conn.protocol)}
           <button
             type="button"
             class="ctx-item"
@@ -432,6 +435,7 @@
             <span class="lbl">{tr("Copy Host:Port")}</span>
             <span class="val-hint">:{conn.port}</span>
           </button>
+          {/if}
 
           {#if conn.username}
             <button

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tr } from "../lib/i18n.svelte";
-  import { protocolLabel } from "../lib/protocol";
+  import { addressOf, protocolLabel } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
   import { modalFocus } from "../lib/modalFocus";
 
@@ -99,7 +99,7 @@
       list.push({
         id: `conn-${c.id}`,
         label: c.name,
-        detail: `${c.username ? `${c.username}@` : ""}${c.host}:${c.port}`,
+        detail: `${c.username ? `${c.username}@` : ""}${addressOf(c)}`,
         badge: protocolLabel(c.protocol),
         run: () => void store.openConnection(c),
       });

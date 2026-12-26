@@ -19,6 +19,11 @@ export function isCloudProtocol(protocol: string): boolean {
   return ["aws_ssm", "azure_bastion", "gcp_iap"].includes(protocol.toLowerCase());
 }
 
+/** The host of a connection with its port, which a cloud machine does not have. */
+export function addressOf(item: { protocol: string; host: string; port: number }): string {
+  return isCloudProtocol(item.protocol) ? item.host : `${item.host}:${item.port}`;
+}
+
 export function isDesktopProtocol(protocol: string): protocol is DesktopProtocol {
   return ["rdp", "vnc", "spice"].includes(protocol);
 }

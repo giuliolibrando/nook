@@ -1028,7 +1028,7 @@ fn build_detail_protocol_config(input: &ConnectionDetailDto) -> Result<ProtocolC
         "web" => Ok(ProtocolConfig::Web(WebConfig::default())),
         other => {
             if let Some(mut config) = crate::cloud::new_config(other, &input.host) {
-                input.cloud.apply(&mut config)?;
+                input.cloud.apply(&mut config);
                 return Ok(ProtocolConfig::ZeroTrust(config));
             }
             let mut cfg = SshConfig::default();
@@ -1376,7 +1376,7 @@ fn update_existing_protocol_config(
         ProtocolConfig::Serial(serial) => input.serial_line.apply(serial),
         ProtocolConfig::Spice(spice) => input.spice.apply(spice),
         ProtocolConfig::WinRm(winrm) => winrm.use_ssl = input.winrm_use_ssl,
-        ProtocolConfig::ZeroTrust(zt) => input.cloud.apply(zt)?,
+        ProtocolConfig::ZeroTrust(zt) => input.cloud.apply(zt),
         _ => {}
     }
     Ok(())
@@ -1434,6 +1434,10 @@ fn apply_protocol_config(conn: &mut Connection, input: &ConnectionDetailDto) -> 
         update_existing_protocol_config(&mut conn.protocol_config, input)?;
     } else {
         conn.protocol = new_proto;
+        // Its new settings may name the target already, so `apply_host` would see no change.
+        if !input.host.trim().is_empty() {
+            conn.host = input.host.trim().to_string();
+        }
         // SSH and SFTP share their settings, including the ones the form does not show.
         conn.protocol_config = match (&mut conn.protocol_config, new_proto_cfg) {
             (ProtocolConfig::Ssh(cfg), ProtocolConfig::Sftp(_)) => {
@@ -1535,6 +1539,7 @@ pub(crate) fn save_connection_copy_with_cm(
 
         apply_protocol_config(existing, &input)?;
         apply_host(existing, &host)?;
+        crate::cloud::check(existing)?;
         refuse_option_as_destination(&existing.host, existing.username.as_deref())?;
 
         apply_automation_and_advanced(existing, &input)?;
@@ -1548,6 +1553,7 @@ pub(crate) fn save_connection_copy_with_cm(
         conn.offer_as_jump_host = input.offer_as_jump_host;
         conn.username = non_empty(input.username.clone());
         refuse_option_as_destination(&conn.host, conn.username.as_deref())?;
+        crate::cloud::check(&conn)?;
         conn.domain = non_empty(input.domain.clone());
         conn.password_source = parse_password_source(&input.password_source, &conn.password_source);
         conn.secret_backend = secret_backend;

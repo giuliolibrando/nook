@@ -1690,7 +1690,9 @@ fn build_cli_protocol_launch(
         }
     };
     let (program, args) = split_command_tokens(&tokens, fallback)?;
-    let env = if matches!(program.as_str(), "aws" | "az" | "gcloud") {
+    let env = if crate::cloud::protocol_name(connection) != "zerotrust"
+        && connection.protocol == ProtocolType::ZeroTrust
+    {
         crate::cloud::tool_path()
     } else {
         HashMap::new()

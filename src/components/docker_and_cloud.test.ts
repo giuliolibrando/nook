@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../lib/api";
-import { protocolLabel } from "../lib/protocol";
+import { addressOf, protocolLabel } from "../lib/protocol";
 import { store } from "../lib/stores.svelte";
 import type { InventorySnapshot } from "../lib/types";
 import ConnectionModal from "./ConnectionModal.svelte";
@@ -75,6 +75,8 @@ it("creates a connection through a cloud once its fields are filled in", async (
     username: "ada",
     cloud: { zone: "europe-west8-a" },
   });
+  expect(addressOf({ protocol: "gcp_iap", host: "my-vm", port: 0 })).toBe("my-vm");
+  expect(addressOf({ protocol: "ssh", host: "h", port: 22 })).toBe("h:22");
   expect(["aws_ssm", "azure_bastion", "gcp_iap"].map(protocolLabel)).toEqual(["AWS", "AZURE", "GCP"]);
 });
 

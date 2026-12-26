@@ -105,7 +105,7 @@ impl CloudDto {
         dto
     }
 
-    pub(crate) fn apply(&self, config: &mut ZeroTrustConfig) -> Result<(), String> {
+    pub(crate) fn apply(&self, config: &mut ZeroTrustConfig) {
         match &mut config.provider_config {
             Provider::AwsSsm(aws) => {
                 aws.region = optional(&self.region);
@@ -122,17 +122,19 @@ impl CloudDto {
                 gcp.zone = self.zone.trim().to_string();
                 gcp.project = optional(&self.project);
             }
-            _ => return Ok(()),
+            _ => {}
         }
-        check(config)
     }
 }
 
 /// Checks that a cloud connection is complete, and that its values can only be read as values.
 /// The connection may come from a file.
-pub(crate) fn check(config: &ZeroTrustConfig) -> Result<(), String> {
+pub(crate) fn check(conn: &Connection) -> Result<(), String> {
+    let ProtocolConfig::ZeroTrust(config) = &conn.protocol_config else {
+        return Ok(());
+    };
     let none = String::new();
-    let fields = match &config.provider_config {
+    let mut fields = match &config.provider_config {
         Provider::AwsSsm(aws) => vec![
             ("Instance", &aws.target, true),
             ("Region", aws.region.as_ref().unwrap_or(&none), false),
@@ -154,6 +156,7 @@ pub(crate) fn check(config: &ZeroTrustConfig) -> Result<(), String> {
         ],
         _ => return Ok(()),
     };
+    fields.push(("Username", conn.username.as_ref().unwrap_or(&none), false));
     for (name, value, needed) in fields {
         if needed && value.trim().is_empty() {
             return Err(format!("Fill in the field \"{name}\""));
@@ -173,12 +176,27 @@ pub(crate) fn check(config: &ZeroTrustConfig) -> Result<(), String> {
 pub(crate) fn command(conn: &Connection, user: Option<String>) -> Result<Vec<String>, String> {
     let mut conn = conn.clone();
     conn.username = user;
-    if let ProtocolConfig::ZeroTrust(zt) = &conn.protocol_config {
-        check(zt)?;
-    }
-    ZeroTrustProtocol::new()
+    check(&conn)?;
+    let mut command = ZeroTrustProtocol::new()
         .build_command(&conn)
-        .ok_or_else(|| "Failed to build the custom command".to_string())
+        .ok_or_else(|| "Failed to build the custom command".to_string())?;
+    if let Some(tool) = command
+        .first_mut()
+        .filter(|_| protocol_name(&conn) != "zerotrust")
+    {
+        *tool = program(tool);
+    }
+    Ok(command)
+}
+
+/// The program of a tool. On Windows the ones of Azure and Google are scripts, which have beside
+/// them one without extension that Windows cannot run.
+fn program(tool: &str) -> String {
+    if cfg!(windows) && matches!(tool, "az" | "gcloud") {
+        format!("{tool}.cmd")
+    } else {
+        tool.to_string()
+    }
 }
 
 /// The `PATH` that finds the tools of the clouds when Nook was not started from a shell.
@@ -199,7 +217,7 @@ fn login_of(conn: &Connection, output: &str) -> Option<rustconn_core::protocol::
         return None;
     };
     provider_name(&zt.provider_config)?;
-    check(zt).ok()?;
+    check(conn).ok()?;
     expired_credentials_login(zt, output)
 }
 
@@ -216,7 +234,7 @@ pub(crate) fn sign_in_launch(conn: &Connection, output: &str) -> Result<LaunchCo
     let login = login_of(conn, output).ok_or("This connection does not ask to sign in")?;
     Ok(LaunchCommand {
         title: login.command_line(),
-        program: login.program().to_string(),
+        program: program(login.program()),
         args: login.args().to_vec(),
         env: tool_path(),
         history_entry: None,
@@ -235,8 +253,8 @@ mod tests {
 
     fn saved(protocol: &str, target: &str, cloud: CloudDto) -> Result<Vec<String>, String> {
         let tmp = TempConfigDir::new("cloud");
-        let mut config = new_config(protocol, target).expect("cloud");
-        let blank = ProtocolConfig::ZeroTrust(config.clone());
+        let config = new_config(protocol, target).expect("cloud");
+        let blank = ProtocolConfig::ZeroTrust(config);
         let mut conn = Connection::new("C".into(), target.into(), 0, blank);
         conn.username = Some("ada".into());
         tmp.cm.save_connections(&[conn.clone()]).expect("save");
@@ -245,7 +263,6 @@ mod tests {
         assert_eq!(detail.protocol, protocol);
         detail.cloud = cloud.clone();
         save_connection_detail_with_cm(&tmp.cm, detail)?;
-        cloud.apply(&mut config)?;
         let again = get_connection_detail_with_cm(&tmp.cm, &id)?;
         assert_eq!(again.cloud, cloud);
         let launch = resolve_connection_launch_with_cm(&tmp.cm, &id)?;
@@ -301,13 +318,52 @@ mod tests {
     }
 
     #[test]
+    fn a_user_that_a_script_would_run_is_refused() {
+        let mut config = new_config("gcp_iap", "vm").expect("gcp");
+        let cloud = CloudDto {
+            zone: "z".into(),
+            ..CloudDto::default()
+        };
+        cloud.apply(&mut config);
+        let config = ProtocolConfig::ZeroTrust(config);
+        let conn = Connection::new("C".into(), "vm".into(), 0, config);
+        assert!(command(&conn, Some("ada".into())).is_ok());
+        assert!(command(&conn, Some("x&calc".into())).is_err());
+        assert!(command(&conn, Some("--flag".into())).is_err());
+    }
+
+    #[test]
+    fn the_target_follows_a_change_of_protocol_and_an_invalid_one_can_be_corrected() {
+        let tmp = TempConfigDir::new("cloud-change");
+        let mut conn = Connection::new_ssh("C".into(), "h1".into(), 22);
+        tmp.cm.save_connections(&[conn.clone()]).expect("save");
+        let id = conn.id.to_string();
+        let mut detail = get_connection_detail_with_cm(&tmp.cm, &id).expect("detail");
+        detail.protocol = "aws_ssm".into();
+        detail.host = "i-9".into();
+        save_connection_detail_with_cm(&tmp.cm, detail).expect("change");
+        let changed = tmp.cm.load_connections().expect("load").remove(0);
+        assert_eq!(changed.host, "i-9");
+
+        conn = changed;
+        if let ProtocolConfig::ZeroTrust(zt) = &mut conn.protocol_config {
+            *crate::conn_detail::zero_trust_target(&mut zt.provider_config) = "bad|x".into();
+        }
+        tmp.cm.save_connections(&[conn]).expect("save");
+        let mut detail = get_connection_detail_with_cm(&tmp.cm, &id).expect("detail");
+        assert!(save_connection_detail_with_cm(&tmp.cm, detail.clone()).is_err());
+        detail.host = "i-fixed".into();
+        save_connection_detail_with_cm(&tmp.cm, detail).expect("corrected");
+    }
+
+    #[test]
     fn an_expired_sign_in_can_be_done_again() {
         let mut config = new_config("aws_ssm", "i-0abc").expect("aws");
         let cloud = CloudDto {
             profile: "work".into(),
             ..CloudDto::default()
         };
-        cloud.apply(&mut config).expect("apply");
+        cloud.apply(&mut config);
         let conn = Connection::new(
             "C".into(),
             "i-0abc".into(),

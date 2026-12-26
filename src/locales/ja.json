@@ -2364,7 +2364,7 @@
     "Backup archive not found: {}": "バックアップアーカイブが見つかりません: {}",
     "Backup failed: {}": "バックアップに失敗しました: {}",
     "Bitwarden CLI is not logged in{}. Run `bw login` first.": "Bitwarden CLI にログインしていません{}。先に `bw login` を実行してください。",
-    "Bitwarden is signed in already. Enter the master password": "Bitwarden には既にサインインしています。マスターパスワードを入力してください",
+    "Bitwarden is signed in already, on {}. Enter the master password": "Bitwarden には既に {} でサインインしています。マスターパスワードを入力してください",
     "Bitwarden local vault cache is corrupted{}. Run `bw logout` then `bw login`.": "Bitwarden のローカル保管庫キャッシュが破損しています{}。`bw logout` の後に `bw login` を実行してください。",
     "Bitwarden unlock failed{}": "Bitwarden のロックを解除できませんでした{}",
     "Bitwarden unlock failed{}: {}": "Bitwarden のロックを解除できませんでした{}: {}",

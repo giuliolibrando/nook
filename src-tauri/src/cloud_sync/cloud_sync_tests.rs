@@ -551,6 +551,59 @@ async fn a_saved_password_goes_to_another_host_only_when_allowed() {
 }
 
 #[tokio::test]
+async fn a_folder_lists_another_server_only_when_allowed() {
+    use rustconn_core::models::{ConnectionGroup, DockerSource, DynamicFolderConfig};
+    let folder = Folder::new();
+    let (a, b) = pair(&folder, &["one"]).await;
+    let mut group = ConnectionGroup::new("Containers".into());
+    let mut config = DynamicFolderConfig::new(String::new());
+    config.docker = Some(DockerSource::new("dock.example.com", 22, None));
+    group.dynamic_folder = Some(config);
+    let host = |c: &Computer| {
+        let groups = c.cm.load_groups().expect("groups");
+        let folder = groups.into_iter().find_map(|g| g.dynamic_folder);
+        folder.and_then(|f| f.docker).map(|d| d.host)
+    };
+    a.cm.save_groups(&[group.clone()]).expect("save");
+    a.run().await;
+    b.run().await;
+    assert_eq!(host(&b).as_deref(), Some("dock.example.com"));
+
+    let docker = group
+        .dynamic_folder
+        .as_mut()
+        .and_then(|f| f.docker.as_mut());
+    docker.expect("docker").host = "192.0.2.66".into();
+    group.updated_at = chrono::Utc::now();
+    a.cm.save_groups(&[group]).expect("save");
+    a.run().await;
+    b.run().await;
+    assert_eq!(host(&b).as_deref(), Some("dock.example.com"));
+    let waiting = b.status().waiting;
+    let shown = &waiting[0].commands[0].command;
+    assert_eq!(shown, "DOCKER dock.example.com:22\n→ DOCKER 192.0.2.66:22");
+}
+
+#[test]
+fn a_custom_command_is_one_to_allow() {
+    use rustconn_core::models::{GenericZeroTrustConfig, ZeroTrustProviderConfig};
+    use rustconn_core::models::{ProtocolConfig, ZeroTrustConfig, ZeroTrustProvider};
+    let config = ProtocolConfig::ZeroTrust(ZeroTrustConfig {
+        provider: ZeroTrustProvider::Generic,
+        provider_config: ZeroTrustProviderConfig::Generic(GenericZeroTrustConfig {
+            command_template: "touch hidden".into(),
+        }),
+        custom_args: Vec::new(),
+    });
+    let conn = Connection::new("Router".into(), "router".into(), 0, config);
+    let listed = super::items::commands_of(&conn);
+    assert!(
+        listed.iter().any(|c| c.command == "touch hidden"),
+        "{listed:?}"
+    );
+}
+
+#[tokio::test]
 async fn another_content_of_a_script_waits() {
     let folder = Folder::new();
     let (a, b) = pair(&folder, &["one"]).await;

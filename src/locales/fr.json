@@ -2413,7 +2413,7 @@
     "Backup archive not found: {}": "Archive de sauvegarde introuvable : {}",
     "Backup failed: {}": "Échec de la sauvegarde : {}",
     "Bitwarden CLI is not logged in{}. Run `bw login` first.": "La CLI Bitwarden n'est pas connectée{}. Exécutez d'abord `bw login`.",
-    "Bitwarden is signed in already. Enter the master password": "Bitwarden est déjà connecté. Saisissez le mot de passe principal",
+    "Bitwarden is signed in already, on {}. Enter the master password": "Bitwarden est déjà connecté, sur {}. Saisissez le mot de passe principal",
     "Bitwarden local vault cache is corrupted{}. Run `bw logout` then `bw login`.": "Le cache local du coffre Bitwarden est endommagé{}. Exécutez `bw logout` puis `bw login`.",
     "Bitwarden unlock failed{}": "Échec du déverrouillage de Bitwarden{}",
     "Bitwarden unlock failed{}: {}": "Échec du déverrouillage de Bitwarden{} : {}",

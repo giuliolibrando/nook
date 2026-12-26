@@ -225,6 +225,8 @@ pub struct Discovery {
     pub nodes_listed: bool,
     /// Whether the login is not root and reaches root through `sudo`.
     pub sudo: Option<Sudo>,
+    /// The prompt that `sudo` is given for the consoles.
+    pub sudo_prompt: SudoPrompt,
 }
 
 /// Which ways into a virtual machine a folder allows, from its
@@ -376,6 +378,7 @@ pub fn parse_discovery_output(output: &str) -> Result<Discovery, ProxmoxError> {
         node_addresses: agents.nodes,
         nodes_listed: agents.nodes_listed,
         sudo,
+        sudo_prompt: SudoPrompt::default(),
     })
 }
 
@@ -587,7 +590,8 @@ pub fn console_command(guest: &ProxmoxGuest, discovery: &Discovery) -> String {
     if discovery.sudo.is_some() {
         // The whole command runs as root, so the hop to another node uses
         // root's cluster key as it does for a root login.
-        format!("exec sudo sh -c {}", shell_words::quote(&command))
+        let sudo = discovery.sudo_prompt.command();
+        format!("exec {sudo}sh -c {}", shell_words::quote(&command))
     } else {
         command
     }
@@ -675,6 +679,31 @@ fn serial_login_rules(answer_password: bool) -> AutomationConfig {
     }
 }
 
+/// The prompt that the host's `sudo` is given for a console, with a word made up at each refresh.
+///
+/// The usual prompt can be printed by the guest too, and would get the password whenever the
+/// `sudo` of the host does not ask for one. No guest knows this one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SudoPrompt(String);
+
+impl Default for SudoPrompt {
+    fn default() -> Self {
+        Self(uuid::Uuid::new_v4().simple().to_string())
+    }
+}
+
+impl SudoPrompt {
+    /// `sudo` with this prompt, up to the command that it runs.
+    pub(crate) fn command(&self) -> String {
+        format!("sudo -p 'sudo password [{}]: ' ", self.0)
+    }
+
+    /// What the prompt looks like. sudo-rs writes more after it.
+    fn pattern(&self) -> String {
+        format!(r"sudo password \[{}\]:[^\r\n]*$", self.0)
+    }
+}
+
 /// How long the rule that answers the host's `sudo` stays armed: long enough
 /// for a slow login, short enough that it is gone before the guest's own
 /// prompts appear.
@@ -686,15 +715,12 @@ const SUDO_RULE_TIMEOUT_MS: u32 = 20_000;
 /// A one-shot rule rather than Inject Password at Escalation Prompts: that
 /// would keep answering for the whole session, so a `sudo` or a `Password:`
 /// prompt inside the guest would get the host user's password. This rule
-/// answers `sudo`'s prompt once and is dropped after
+/// answers the prompt of [`SudoPrompt`] once and is dropped after
 /// [`SUDO_RULE_TIMEOUT_MS`] if it never fires.
-pub(crate) fn sudo_password_rule(sudo: Option<Sudo>) -> Option<ExpectRule> {
+pub(crate) fn sudo_password_rule(sudo: Option<Sudo>, prompt: &SudoPrompt) -> Option<ExpectRule> {
     (sudo == Some(Sudo::Password)).then(|| {
-        let mut rule = ExpectRule::new(
-            crate::models::ElevatedCredentials::sudo_prompt_pattern(),
-            ELEVATED_RESPONSE_TEMPLATE,
-        )
-        .with_timeout(SUDO_RULE_TIMEOUT_MS);
+        let mut rule = ExpectRule::new(prompt.pattern(), ELEVATED_RESPONSE_TEMPLATE)
+            .with_timeout(SUDO_RULE_TIMEOUT_MS);
         rule.priority = 40;
         rule.delay_ms = Some(100);
         rule
@@ -802,7 +828,7 @@ fn route_vm(
     let mut automation = serial_login_rules(!sudo_password);
     automation
         .expect_rules
-        .extend(sudo_password_rule(discovery.sudo));
+        .extend(sudo_password_rule(discovery.sudo, &discovery.sudo_prompt));
     entry.automation = Some(automation);
     let login_hint = if sudo_password {
         format!(
@@ -905,59 +931,60 @@ pub fn discovery_to_entries(
         ),
     );
 
-    let guests = discovery.guests.iter().map(|guest| {
-        let mut description = match guest.kind {
-            GuestKind::Container => format!("Container {} on node {}", guest.vmid, guest.node),
-            GuestKind::Vm => format!("Virtual machine {} on node {}", guest.vmid, guest.node),
-        };
-        if let Some(status) = &guest.status {
-            description = format!("{description} ({status})");
-        }
-        let mut entry = DynamicConnectionEntry {
-            name: display_name(guest),
-            host: host.to_string(),
-            port: Some(port),
-            protocol: "ssh".to_string(),
-            username: username.map(str::to_string),
-            group: node_group(&guest.node),
-            tags: vec!["proxmox".to_string()],
-            description: None,
-            protocol_config: None,
-            inherit_credentials: false,
-            icon: Some(guest_icon(guest.kind).to_string()),
-            group_icon: node_icon.clone(),
-            // A guest is no gateway to anything else.
-            offer_as_jump_host: Some(false),
-            stable_id: Some(format!("proxmox:{}", guest.vmid)),
-            standalone: false,
-            jump_host: None,
-            automation: None,
-        };
-        let console = |key_source| {
-            Some(ProtocolConfig::Ssh(SshConfig {
-                key_source,
-                startup_command: Some(console_command(guest, discovery)),
-                ..SshConfig::default()
-            }))
-        };
-        match guest.kind {
-            GuestKind::Container => {
-                entry.tags.push("container".to_string());
-                entry.protocol_config = console(SshKeySource::Inherit);
-                entry.inherit_credentials = true;
-                entry.automation =
-                    sudo_password_rule(discovery.sudo).map(|rule| AutomationConfig {
-                        expect_rules: vec![rule],
-                        ..AutomationConfig::default()
-                    });
+    let guests =
+        discovery.guests.iter().map(|guest| {
+            let mut description = match guest.kind {
+                GuestKind::Container => format!("Container {} on node {}", guest.vmid, guest.node),
+                GuestKind::Vm => format!("Virtual machine {} on node {}", guest.vmid, guest.node),
+            };
+            if let Some(status) = &guest.status {
+                description = format!("{description} ({status})");
             }
-            GuestKind::Vm => {
-                description = route_vm(&mut entry, guest, discovery, &description);
+            let mut entry = DynamicConnectionEntry {
+                name: display_name(guest),
+                host: host.to_string(),
+                port: Some(port),
+                protocol: "ssh".to_string(),
+                username: username.map(str::to_string),
+                group: node_group(&guest.node),
+                tags: vec!["proxmox".to_string()],
+                description: None,
+                protocol_config: None,
+                inherit_credentials: false,
+                icon: Some(guest_icon(guest.kind).to_string()),
+                group_icon: node_icon.clone(),
+                // A guest is no gateway to anything else.
+                offer_as_jump_host: Some(false),
+                stable_id: Some(format!("proxmox:{}", guest.vmid)),
+                standalone: false,
+                jump_host: None,
+                automation: None,
+            };
+            let console = |key_source| {
+                Some(ProtocolConfig::Ssh(SshConfig {
+                    key_source,
+                    startup_command: Some(console_command(guest, discovery)),
+                    ..SshConfig::default()
+                }))
+            };
+            match guest.kind {
+                GuestKind::Container => {
+                    entry.tags.push("container".to_string());
+                    entry.protocol_config = console(SshKeySource::Inherit);
+                    entry.inherit_credentials = true;
+                    entry.automation = sudo_password_rule(discovery.sudo, &discovery.sudo_prompt)
+                        .map(|rule| AutomationConfig {
+                            expect_rules: vec![rule],
+                            ..AutomationConfig::default()
+                        });
+                }
+                GuestKind::Vm => {
+                    description = route_vm(&mut entry, guest, discovery, &description);
+                }
             }
-        }
-        entry.description = Some(description);
-        entry
-    });
+            entry.description = Some(description);
+            entry
+        });
 
     // The other nodes of the cluster, each in its own sub-folder next to its
     // guests, reached through the host at their cluster address.
@@ -1758,13 +1785,13 @@ mod tests {
         let local = d.guests.iter().find(|g| g.node == d.local_node).unwrap();
         let other = d.guests.iter().find(|g| g.node != d.local_node).unwrap();
         let cmd = console_command(local, &d);
-        assert!(cmd.starts_with("exec sudo sh -c "), "{cmd}");
+        assert!(cmd.starts_with("exec sudo -p "), "{cmd}");
         assert_eq!(
             shell_words::split(&cmd).unwrap().last().unwrap(),
             &root_console_command(local, &d)
         );
         let hop = console_command(other, &d);
-        assert!(hop.starts_with("exec sudo sh -c "), "{hop}");
+        assert!(hop.starts_with("exec sudo -p "), "{hop}");
         assert!(hop.contains("HostKeyAlias"), "{hop}");
     }
 
@@ -1798,7 +1825,12 @@ mod tests {
         assert_eq!(rule.timeout_ms, Some(SUDO_RULE_TIMEOUT_MS));
         assert_eq!(rule.response, ELEVATED_RESPONSE_TEMPLATE);
         let prompt = regex::Regex::new(&rule.pattern).unwrap();
-        assert!(prompt.is_match("[sudo] password for admin: "));
+        let command = ssh(&ct).startup_command.unwrap();
+        assert!(prompt.is_match(&shell_words::split(&command).unwrap()[3]));
+        assert!(
+            !prompt.is_match("[sudo] password for admin: "),
+            "a guest can print this one"
+        );
         assert!(
             !prompt.is_match("Password: "),
             "a guest's login is not sudo"
@@ -1831,7 +1863,7 @@ mod tests {
             ssh(&serial)
                 .startup_command
                 .unwrap()
-                .starts_with("exec sudo sh -c ")
+                .starts_with("exec sudo -p ")
         );
     }
 

@@ -2413,7 +2413,7 @@
     "Backup archive not found: {}": "Sicherungsarchiv nicht gefunden: {}",
     "Backup failed: {}": "Sicherung fehlgeschlagen: {}",
     "Bitwarden CLI is not logged in{}. Run `bw login` first.": "Bitwarden CLI ist nicht angemeldet{}. Führen Sie zuerst `bw login` aus.",
-    "Bitwarden is signed in already. Enter the master password": "Bitwarden ist bereits angemeldet. Geben Sie das Master-Passwort ein",
+    "Bitwarden is signed in already, on {}. Enter the master password": "Bitwarden ist bereits angemeldet, bei {}. Geben Sie das Master-Passwort ein",
     "Bitwarden local vault cache is corrupted{}. Run `bw logout` then `bw login`.": "Der lokale Bitwarden-Tresorcache ist beschädigt{}. Führen Sie `bw logout` und dann `bw login` aus.",
     "Bitwarden unlock failed{}": "Entsperren von Bitwarden fehlgeschlagen{}",
     "Bitwarden unlock failed{}: {}": "Entsperren von Bitwarden fehlgeschlagen{}: {}",

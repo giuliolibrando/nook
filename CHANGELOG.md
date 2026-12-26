@@ -13,6 +13,9 @@ What users notice in each version. The complete notes are on the [releases page]
 - Who asks to watch a shared terminal is shown with the address next to the name.
 
 ### Security
+- The password of a Proxmox VE or Docker folder answers only the `sudo` that Nook starts. Refresh the folders made with an earlier version once.
+- Importing or syncing a Custom Command asks before it is accepted, like the other commands.
+- Sync asks before a Proxmox VE, Docker or Kubernetes folder goes to another server.
 - Sync asks before a saved password goes to another host, and before a script gets another content. Files with dates in the future, which would win over every later change, are left out.
 - Restoring a backup shows the commands that none of your connections runs yet, and restores nothing until you allow them.
 - After you refuse a request of an AI assistant, it cannot ask about the same terminal for 30 seconds, and its other requests about it are refused too. Requests go away when the terminal is no longer shared.

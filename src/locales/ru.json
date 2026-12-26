@@ -2511,7 +2511,7 @@
     "Backup archive not found: {}": "Архив резервной копии не найден: {}",
     "Backup failed: {}": "Ошибка резервного копирования: {}",
     "Bitwarden CLI is not logged in{}. Run `bw login` first.": "В Bitwarden CLI не выполнен вход{}. Сначала выполните `bw login`.",
-    "Bitwarden is signed in already. Enter the master password": "Вход в Bitwarden уже выполнен. Введите мастер-пароль",
+    "Bitwarden is signed in already, on {}. Enter the master password": "Вход в Bitwarden уже выполнен, сервер {}. Введите мастер-пароль",
     "Bitwarden local vault cache is corrupted{}. Run `bw logout` then `bw login`.": "Локальный кэш хранилища Bitwarden повреждён{}. Выполните `bw logout`, затем `bw login`.",
     "Bitwarden unlock failed{}": "Не удалось разблокировать Bitwarden{}",
     "Bitwarden unlock failed{}: {}": "Не удалось разблокировать Bitwarden{}: {}",
