@@ -5,6 +5,8 @@ first, so that no work is lost.
 
 Security problems do not go in an issue: see [SECURITY.md](SECURITY.md).
 
+Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Setting up
 
 You need **Rust 1.99+** and **Node.js 22+**, and on Linux the
