@@ -155,9 +155,9 @@ jobs:
 
       - name: Collect the assets and their checksums
         run: |
-          mkdir assets
-          find release-artifacts -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' -o -name 'Nook_policies.zip' \) -exec cp -t assets {} +
-          cd assets
+          mkdir release-assets
+          find release-artifacts -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.AppImage' -o -name '*.msi' -o -name '*.exe' -o -name 'Nook_policies.zip' \) -exec cp -t release-assets {} +
+          cd release-assets
           if [ -z "$(ls)" ]; then
             echo "No release assets found" >&2
             exit 1
@@ -169,14 +169,14 @@ jobs:
       - name: Attest where the assets come from
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: assets/*
+          subject-path: release-assets/*
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          ASSETS=(assets/*)
+          ASSETS=(release-assets/*)
           NOTES=$(cat <<EOF
           ## Nook ${TAG}
 
