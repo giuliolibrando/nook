@@ -255,6 +255,22 @@
           <span class="lbl">{tr("Check if Online")}</span>
         </button>
       {/if}
+      <button
+        type="button"
+        class="ctx-item"
+        onmouseenter={() => openSub(null)}
+        onclick={() => {
+          const target = conn;
+          close();
+          store.diagnosing = target;
+        }}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">
+          <path d="M4 2v3.2a2.8 2.8 0 0 0 5.6 0V2M6.8 8v2.4a3 3 0 0 0 6 0V9" />
+          <circle cx="12.8" cy="7.6" r="1.3" />
+        </svg>
+        <span class="lbl">{tr("Diagnose…")}</span>
+      </button>
       {#if conn.can_wake}
         <button
           type="button"

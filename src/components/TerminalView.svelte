@@ -1185,6 +1185,11 @@
         >
           {reconnecting ? tr("Reconnecting…") : tr("Reconnect")}
         </button>
+        {#if connection && neverConnected}
+          <button type="button" class="bar-btn" onclick={() => (store.diagnosing = connection)}>
+            {tr("Diagnose…")}
+          </button>
+        {/if}
         {#if connection}
           <button
             type="button"

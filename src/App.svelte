@@ -25,6 +25,7 @@
   import FolderModal from "./components/FolderModal.svelte";
   import GroupModal from "./components/GroupModal.svelte";
   import ExportModal from "./components/ExportModal.svelte";
+  import DiagnosisModal from "./components/DiagnosisModal.svelte";
   import ImportModal from "./components/ImportModal.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import ConnectionContextMenu from "./components/ConnectionContextMenu.svelte";
@@ -502,6 +503,7 @@
       Boolean(store.connectionActionModal) ||
       Boolean(store.tabActionModal) ||
       Boolean(store.vaultUnlockPrompt) ||
+      store.diagnosing !== null ||
       store.recordingsView !== null ||
       sessionShares.dialogTabId !== null ||
       store.screenshotPreview !== null ||
@@ -815,6 +817,7 @@
   <FolderModal />
   <ImportModal />
   <ExportModal />
+  <DiagnosisModal />
   <CommandPalette />
   <ConnectionContextMenu />
   <ConnectionActionModal />

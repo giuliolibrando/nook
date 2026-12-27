@@ -263,6 +263,8 @@ class NookStore {
   groups = $state<GroupDto[]>([]);
   connections = $state<ConnectionDto[]>([]);
   expandedGroups = $state<Record<string, boolean>>({});
+  /** The connection whose diagnosis is on screen. */
+  diagnosing = $state<ConnectionDto | null>(null);
   private readonly environmentsOfGroups = $derived(groupEnvironments(this.groups));
   private readonly environmentsOfConnections = $derived(
     new Map(this.connections.map((c) => [c.id, environmentFrom(c.environment) ?? this.environmentOfGroup(c.group_id)])),

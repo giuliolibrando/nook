@@ -20,6 +20,7 @@ mod config_migration;
 mod config_write;
 mod conn_detail;
 mod desktop;
+mod diagnosis;
 mod dropped_files;
 #[cfg(test)]
 mod e2e_crud_tests;
@@ -2339,6 +2340,16 @@ async fn check_quick_connect_host_key_cmd(
     check_host_keys(&launch.ssh_args(), &[], &[], &pending).await
 }
 
+/// Looks at what a connection needs, and reports each thing it finds.
+#[tauri::command]
+async fn diagnose_connection_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    on_finding: tauri::ipc::Channel<diagnosis::Finding>,
+) -> Result<(), String> {
+    Box::pin(diagnosis::diagnose(&vault, &connection_id, &on_finding)).await
+}
+
 /// Adds a host key the user approved to `known_hosts`.
 #[tauri::command]
 fn accept_ssh_host_key_cmd(
@@ -2776,6 +2787,7 @@ pub fn run() {
             duplicate_connection_range_cmd,
             connection_command_preview_cmd,
             check_connection_online_cmd,
+            diagnose_connection_cmd,
             wake_connection_cmd,
             container_action_cmd,
             read_connection_session_logs_cmd,

@@ -34,6 +34,7 @@ import type {
   ImportAppliedDto,
   ImportedCommands,
   ImportKey,
+  DiagnosisFinding,
   ImportPreviewDto,
   ImportSourceDto,
   InventorySnapshot,
@@ -1201,6 +1202,14 @@ export async function getConnectionCommandPreview(connectionId: string): Promise
 
 export async function checkConnectionOnline(connectionId: string): Promise<HostOnlineCheckDto> {
   return invoke<HostOnlineCheckDto>("check_connection_online_cmd", { connectionId });
+}
+
+/** Looks at what a connection needs, and tells each thing it finds. */
+export async function diagnoseConnection(
+  connectionId: string,
+  onFinding: (finding: DiagnosisFinding) => void,
+): Promise<void> {
+  await invoke<void>("diagnose_connection_cmd", { connectionId, onFinding: new Channel<DiagnosisFinding>(onFinding) });
 }
 
 /** Starts, stops or restarts the Docker container that a connection opens. */

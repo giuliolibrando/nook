@@ -157,6 +157,7 @@ commands.allow = [
   "duplicate_connection_range_cmd",
   "connection_command_preview_cmd",
   "check_connection_online_cmd",
+  "diagnose_connection_cmd",
   "wake_connection_cmd",
   "container_action_cmd",
   "read_connection_session_logs_cmd",

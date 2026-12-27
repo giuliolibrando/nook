@@ -739,6 +739,15 @@ export interface PlannedConnection {
   refused: string | null;
 }
 
+/** One thing that the diagnosis of a connection looked at. `code` says what was found. */
+export interface DiagnosisFinding {
+  status: "ok" | "note" | "failed";
+  code: string;
+  subject: string;
+  value: string;
+  output: string;
+}
+
 export interface SourcePreviewDto {
   connections: PlannedConnection[];
   /** The folders of the source that are not here yet. */

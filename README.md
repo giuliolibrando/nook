@@ -42,6 +42,7 @@
 - **SPICE:** the desktop of a virtual machine, with TLS, a proxy, a shared folder and USB devices. It opens in `remote-viewer`, from the virt-viewer package, which you install yourself.
 - **Port knocking:** for a server that opens its SSH port only after a sequence of TCP or UDP knocks.
 - **Environments:** mark connections and groups as Production, Staging, Development or a name of your own, shown in the sidebar and in the tab. In production Nook asks before it pastes several lines, runs a script or broadcasts what you type.
+- **Diagnosis:** when a connection does not work, check what it needs one step at a time, from the name of the server to the login, with advice on what is wrong.
 - **Wake-on-LAN:** turn on the computer of a connection from its menu.
 - **Several at once:** select connections with `Cmd/Ctrl` or `Shift` to open, move, edit or delete them together.
 - **Import:** SSH config, Ansible, PuTTY, MobaXterm, mRemoteNG, Remmina, Royal TS, Remote Desktop Manager, SecureCRT, Asbru-CM, libvirt, `.rdp`, `.vv`, CSV and RustConn `.rcn` files. Nook shows what it found, and you choose what to bring in.

@@ -7,6 +7,7 @@ What users notice in each version. The complete notes are on the [releases page]
 ### Added
 - **Environment** on connections, groups and dynamic folders: Production, Staging, Development or a name of your own. What is in a group has that of the group, and it is shown in the sidebar and in the tab. In production Nook asks before it pastes several lines, runs a script or snippet, or broadcasts what you type.
 - An import first shows the connections it found, and which of them are already here: you choose what to bring in.
+- **Diagnose** in the menu of a connection, and in a terminal that could not connect: it checks the program, the key, the password, the name, the port, the host key and the login one by one, and says what to do about what is wrong.
 
 ### Changed
 - The tools for AI assistants say in full what they do: whether they only read, and whether they reach a server.
