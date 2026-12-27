@@ -883,6 +883,11 @@ export async function refreshDynamicFolder(groupId: string): Promise<DynamicRefr
   return invoke<DynamicRefreshSummaryDto>("refresh_dynamic_folder_cmd", { groupId });
 }
 
+/** Remembers what to open a device of a private network with. Returns the id of its folder. */
+export async function setDeviceProtocol(connectionId: string, protocol: string): Promise<string> {
+  return invoke<string>("set_device_protocol_cmd", { connectionId, protocol });
+}
+
 export async function getCluster(groupId: string): Promise<ClusterDto> {
   return invoke<ClusterDto>("get_cluster_cmd", { groupId });
 }
@@ -952,6 +957,9 @@ export function createEmptyFolder(
     ssh_through_host: true,
     serial_fallback: true,
     include_stopped: true,
+    network: "tailscale",
+    rdp_username: null,
+    show_offline: true,
     session: kind === "script" ? null : createEmptyConnectionDetail("ssh"),
     script: "",
     working_directory: null,

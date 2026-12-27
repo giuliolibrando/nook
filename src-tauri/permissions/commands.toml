@@ -113,6 +113,7 @@ commands.allow = [
   "stop_monitoring_cmd",
   "get_folder_cmd",
   "save_folder_cmd",
+  "set_device_protocol_cmd",
   "probe_folder_cmd",
   "check_folder_host_keys_cmd",
   "refresh_dynamic_folder_cmd",

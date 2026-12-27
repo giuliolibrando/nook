@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../lib/api";
 import { store } from "../lib/stores.svelte";
-import type { GroupDto, InventorySnapshot, SshHostKeyCheckDto } from "../lib/types";
+import type { ConnectionDto, GroupDto, InventorySnapshot, SshHostKeyCheckDto } from "../lib/types";
 import FolderModal from "./FolderModal.svelte";
 import GroupContextMenu from "./GroupContextMenu.svelte";
 import NewConnectionPickerModal from "./NewConnectionPickerModal.svelte";
@@ -168,6 +168,56 @@ describe("Proxmox VE wizard", () => {
 
     await fireEvent.keyDown(window, { key: "Escape" });
     expect(store.folderForm).toBeNull();
+  });
+});
+
+describe("Private network wizard", () => {
+  it("needs only a name, and shows which devices are online", async () => {
+    const mesh: GroupDto = { ...FOLDER, is_proxmox: false, mesh: "netbird" };
+    const device = (id: string): ConnectionDto =>
+      ({ id, name: id, host: `${id}.lan`, protocol: "ssh", group_id: "f", is_dynamic: true }) as ConnectionDto;
+    const listed = { ...inventory(), groups: [mesh], connections: [device("on"), device("off"), device("idle")] };
+    const hostKeys = vi.spyOn(api, "checkFolderHostKeys");
+    vi.spyOn(api, "probeFolder").mockResolvedValue({ names: ["on"], warnings: [] });
+    const save = vi.spyOn(api, "saveFolder").mockResolvedValue({ group_id: "f", inventory: listed });
+    const refresh = vi.spyOn(api, "refreshDynamicFolder").mockResolvedValue({
+      group_name: "Devices",
+      discovered_count: 3,
+      removed_count: 0,
+      duration_ms: 5,
+      warnings: [],
+      online: { on: true, off: false },
+      inventory: listed,
+    });
+    render(NewConnectionPickerModal);
+    render(FolderModal);
+    store.openNewConnectionModal();
+    await fireEvent.click(await screen.findByText("Private Network"));
+    expect(await screen.findByText("New Private Network")).toBeTruthy();
+    expect(screen.queryByLabelText("Host")).toBeNull();
+    await type("Name", "Devices");
+    await fireEvent.change(screen.getByLabelText("Network"), { target: { value: "netbird" } });
+    await type("Username for RDP", "Administrator");
+    await fireEvent.click(button("Test Connection"));
+    expect(await screen.findByText("1 connection found")).toBeTruthy();
+    expect(hostKeys).not.toHaveBeenCalled();
+    await fireEvent.click(button("Create"));
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][0]).toMatchObject({
+      kind: "mesh",
+      network: "netbird",
+      rdp_username: "Administrator",
+      show_offline: true,
+    });
+    await waitFor(() => expect(store.onlineState(device("on"))).toBe("online"));
+    expect(store.onlineState(device("off"))).toBe("offline");
+    expect(store.onlineState(device("idle"))).toBeUndefined();
+
+    // Another protocol is saved, and the folder read again.
+    const choose = vi.spyOn(api, "setDeviceProtocol").mockResolvedValue("f");
+    await store.setDeviceProtocol(device("on"), "rdp");
+    expect(choose).toHaveBeenCalledWith("on", "rdp");
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 });
 

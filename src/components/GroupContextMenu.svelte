@@ -106,7 +106,7 @@
           <path d="M13 8a5 5 0 1 1-1.35-3.42" />
           <path d="M13 2.8v2.6h-2.6" />
         </svg>
-        <span>{group.cluster ? tr("Refresh Cluster") : group.is_proxmox ? tr("Refresh Proxmox VE") : group.is_docker ? tr("Refresh Docker") : tr("Refresh Dynamic Script")}</span>
+        <span>{group.cluster ? tr("Refresh Cluster") : group.is_proxmox ? tr("Refresh Proxmox VE") : group.is_docker ? tr("Refresh Docker") : group.mesh ? tr("Refresh Private Network") : tr("Refresh Dynamic Script")}</span>
       </button>
     {/if}
 
@@ -131,6 +131,8 @@
             ? tr("Edit Proxmox VE…")
             : group.is_docker
             ? tr("Edit Docker…")
+            : group.mesh
+            ? tr("Edit Private Network…")
             : group.is_dynamic
               ? tr("Edit Dynamic Script…")
               : tr("Edit Group…")}

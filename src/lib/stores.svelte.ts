@@ -60,6 +60,7 @@ import {
   saveVaultProfile,
   saveVaultSettings,
   saveWorkspacesJson,
+  setDeviceProtocol,
   setGroupExpanded,
   setSessionShare,
   checkClusterHostKeys,
@@ -362,6 +363,8 @@ class NookStore {
       | "move_several";
     connection: ConnectionDto;
   } | null>(null);
+  /** Which devices of a private network are online, by the folder that lists them. */
+  private devicesOnline = $state<Record<string, Record<string, boolean>>>({});
   onlineCheckMap = $state<Record<string, "checking" | "online" | "offline">>({});
 
   private terminalHandles = new Map<
@@ -589,7 +592,10 @@ class NookStore {
       }
     }
     this.expandedGroups = expanded;
-    for (const g of snap.groups) this.scheduleClusterRefresh(g);
+    for (const g of snap.groups) {
+      this.scheduleClusterRefresh(g);
+      if (g.mesh && this.expandedGroups[g.id]) this.readDevices(g, Infinity);
+    }
   }
 
   /** Terminals that have become production ones while they were part of a broadcast nobody confirmed. */
@@ -619,6 +625,36 @@ class NookStore {
 
   clusterOfPod(conn: ConnectionDto): GroupDto | null {
     return conn.is_dynamic && conn.protocol === "kubernetes" ? this.clusterOf(conn) : null;
+  }
+
+  /** The folder of a private network that a device is in. */
+  meshOf(conn: ConnectionDto): GroupDto | null {
+    return this.groups.find((g) => g.id === conn.group_id && g.mesh) ?? null;
+  }
+
+  /** What the last check of a connection found or, for a device, what its network says. */
+  onlineState(conn: ConnectionDto): "checking" | "online" | "offline" | undefined {
+    const online = this.devicesOnline[conn.group_id ?? ""]?.[conn.id];
+    return this.onlineCheckMap[conn.id] ?? (online === undefined ? undefined : online ? "online" : "offline");
+  }
+
+  private deviceReads = new Map<string, number>();
+
+  /** Asks a private network again for its devices when the last answer is older than `maxAge`. */
+  private readDevices(folder: GroupDto, maxAge: number): void {
+    const last = this.deviceReads.get(folder.id);
+    if (last !== undefined && Date.now() - last <= maxAge) return;
+    void this.refreshDynamicFolderById(folder.id, true);
+  }
+
+  /** Opens a device with another protocol from now on. */
+  async setDeviceProtocol(conn: ConnectionDto, protocol: string): Promise<void> {
+    try {
+      const folderId = await setDeviceProtocol(conn.id, protocol);
+      await this.refreshDynamicFolderById(folderId);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
   }
 
   /** When each cluster was read last, how often it has failed since and when it is read again. */
@@ -1564,12 +1600,14 @@ class NookStore {
     const folder = this.groups.find((g) => g.id === groupId);
     const cluster = folder?.cluster;
     this.refreshingGroups = { ...this.refreshingGroups, [groupId]: true };
+    if (folder?.mesh) this.deviceReads.set(groupId, Date.now());
     try {
       if (folder && !quiet && !(await this.prepareServer(folder, tr("refresh \"{name}\"", { name: folder.name })))) {
         return;
       }
       const summary = await refreshDynamicFolder(groupId);
       this.noteClusterRead(groupId, null);
+      this.devicesOnline = { ...this.devicesOnline, [groupId]: summary.online ?? {} };
       this.applyInventory(summary.inventory);
       if (quiet) return;
       this.expandedGroups = { ...this.expandedGroups, [groupId]: true };
@@ -1586,6 +1624,7 @@ class NookStore {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.noteClusterRead(groupId, err instanceof BackendError ? err.source : message);
+      this.devicesOnline = { ...this.devicesOnline, [groupId]: {} };
       await this.loadInventory();
       if (!quiet) this.showToast(message, "error");
     } finally {
@@ -1937,7 +1976,7 @@ class NookStore {
 
   /** Tries a folder in its wizard. Returns null when the user stopped it. */
   async probeFolder(input: FolderDto, password: string | null): Promise<FolderProbeDto | null> {
-    if (input.kind !== "script") {
+    if (input.kind !== "script" && input.kind !== "mesh") {
       const check = () => checkFolderHostKeys(input);
       if (!(await this.trustServer(input.jump_host_id, check, tr("test \"{host}\"", { host: input.host })))) return null;
     }
@@ -1949,6 +1988,8 @@ class NookStore {
     try {
       const saved = await this.saveWithPassword(input, () => saveFolder(input, password));
       if (!saved) return false;
+      // It is read below, where what goes wrong is shown.
+      if (input.kind === "mesh") this.deviceReads.set(saved.group_id, Date.now());
       this.applyInventory(saved.inventory);
       this.showEdited(!isNew ? tr("Updated \"{name}\"", { name: input.name }) : tr("Added \"{name}\"", { name: input.name }), saved);
       if (this.expandedGroups[saved.group_id]) {
@@ -2614,6 +2655,8 @@ class NookStore {
     void setGroupExpanded(groupId, next).catch(() => {});
     const read = this.clusterReads.get(groupId);
     if (next && read && Date.now() - read.at > 60_000) void this.refreshDynamicFolderById(groupId);
+    const folder = this.groups.find((g) => g.id === groupId);
+    if (next && folder?.mesh) this.readDevices(folder, 15_000);
   }
 
   cycleSortMode(): void {

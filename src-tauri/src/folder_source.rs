@@ -1,4 +1,4 @@
-//! What a dynamic folder lists: a Proxmox VE or Docker host or a script, as their wizards show and save
+//! What a dynamic folder lists: a Proxmox VE or Docker host, a private network or a script, as their wizards show and save
 //! it, and the parts that every kind of dynamic folder with a login shares.
 
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use rustconn_core::config::{AppSettings, ConfigManager};
 use rustconn_core::dynamic_folder::descendant_group_ids;
 use rustconn_core::models::{
     AutomationConfig, Connection, ConnectionGroup, Credentials, DockerSource, DynamicFolderConfig,
-    PasswordSource, ProxmoxSource, SshAuthMethod,
+    MeshNetwork, MeshSource, PasswordSource, ProxmoxSource, SshAuthMethod,
 };
 use rustconn_core::proxmox;
 use secrecy::{ExposeSecret, SecretString};
@@ -28,10 +28,15 @@ use crate::vault_move::{self, Edited};
 pub(crate) enum SourceKind {
     Proxmox,
     Docker,
+    Mesh,
     Script,
 }
 
-/// A Proxmox VE, Docker or script folder as its wizard shows and saves it.
+/// A Proxmox VE, Docker, private network or script folder as its wizard shows and saves it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "IPC DTO mirrors independent options of the wizards"
+)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct FolderDto {
     pub(crate) id: Option<String>,
@@ -56,6 +61,13 @@ pub(crate) struct FolderDto {
     /// Whether a Docker folder lists the containers that are not running.
     #[serde(default = "yes")]
     pub(crate) include_stopped: bool,
+    // Private network
+    #[serde(default = "first_network")]
+    pub(crate) network: MeshNetwork,
+    #[serde(default)]
+    pub(crate) rdp_username: Option<String>,
+    #[serde(default = "yes")]
+    pub(crate) show_offline: bool,
     /// Logging, automation, variables and the like of the sessions in the guests.
     #[serde(default)]
     pub(crate) session: Option<Box<ConnectionDetailDto>>,
@@ -66,6 +78,10 @@ pub(crate) struct FolderDto {
 
 const fn yes() -> bool {
     true
+}
+
+const fn first_network() -> MeshNetwork {
+    MeshNetwork::Tailscale
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -220,7 +236,7 @@ fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), St
     let parent_id = parse_id(input.parent_id.as_deref(), "group")?;
     let mut icon = non_empty(input.icon.as_deref());
     let (mut script, mut working_directory) = (String::new(), None);
-    let (mut source, mut docker) = (None, None);
+    let (mut source, mut docker, mut mesh) = (None, None, None);
     let guest_session = |old: Option<Box<Connection>>| match &input.session {
         Some(input) => {
             let old = old.map_or_else(blank_guest_session, |s| *s);
@@ -265,6 +281,22 @@ fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), St
             icon = icon.or_else(|| Some("fa-brands fa-docker".to_string()));
             docker = Some(host);
         }
+        SourceKind::Mesh => {
+            let old = group.dynamic_folder.as_mut().and_then(|f| f.mesh.take());
+            let (protocols, old) = old.map(|m| (m.protocols, m.session)).unwrap_or_default();
+            let devices = MeshSource {
+                network: input.network,
+                username: non_empty(input.username.as_deref()),
+                rdp_username: non_empty(input.rdp_username.as_deref()),
+                show_offline: input.show_offline,
+                protocols,
+                session: guest_session(old)?,
+            };
+            devices.validate().map_err(|e| e.to_string())?;
+            apply_login(group, input)?;
+            icon = icon.or_else(|| Some("fa-solid fa-network-wired".to_string()));
+            mesh = Some(devices);
+        }
         SourceKind::Script => {
             script = non_empty(Some(&input.script))
                 .ok_or_else(|| "The command cannot be empty".to_string())?;
@@ -286,6 +318,7 @@ fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), St
     folder.working_directory = working_directory;
     folder.proxmox = source;
     folder.docker = docker;
+    folder.mesh = mesh;
     folder.timeout_secs = input.timeout_secs.clamp(1, 600);
     folder.last_error = None;
     group.dynamic_folder = Some(folder);
@@ -308,22 +341,26 @@ pub(crate) fn get_folder(cm: &ConfigManager, group_id: &str) -> Result<FolderDto
         .filter(|f| f.kubernetes.is_none())
         .ok_or_else(|| {
             format!(
-                "\"{}\" is not a Proxmox VE, Docker or script folder",
+                "\"{}\" is not a Proxmox VE, Docker, private network or script folder",
                 group.name
             )
         })?;
     let source = folder.proxmox.as_ref();
     let docker = folder.docker.as_ref();
+    let mesh = folder.mesh.as_ref();
     let server = server_probe(folder, group.id);
     let session = source
         .map(|s| &s.session)
-        .or_else(|| docker.map(|s| &s.session));
+        .or_else(|| docker.map(|s| &s.session))
+        .or_else(|| mesh.map(|s| &s.session));
     Ok(FolderDto {
         id: Some(group.id.to_string()),
         kind: if source.is_some() {
             SourceKind::Proxmox
         } else if docker.is_some() {
             SourceKind::Docker
+        } else if mesh.is_some() {
+            SourceKind::Mesh
         } else {
             SourceKind::Script
         },
@@ -337,13 +374,18 @@ pub(crate) fn get_folder(cm: &ConfigManager, group_id: &str) -> Result<FolderDto
         port: server
             .as_ref()
             .map_or_else(ProxmoxSource::default_port, |s| s.port),
-        username: server.and_then(|s| s.username),
+        username: server
+            .and_then(|s| s.username)
+            .or_else(|| mesh?.username.clone()),
         auth: auth_of(group).to_string(),
         key_path: group.ssh_key_path.as_ref().map(|p| p.display().to_string()),
         jump_host_id: group.ssh_jump_host_id.map(|id| id.to_string()),
         ssh_through_host: source.is_none_or(|s| s.ssh_through_host),
         serial_fallback: source.is_none_or(|s| s.serial_fallback),
         include_stopped: docker.is_none_or(|s| s.include_stopped),
+        network: mesh.map_or_else(first_network, |s| s.network),
+        rdp_username: mesh.and_then(|s| s.rdp_username.clone()),
+        show_offline: mesh.is_none_or(|s| s.show_offline),
         session: session.map(|s| {
             let blank = blank_guest_session();
             Box::new(connection_to_detail(s.as_deref().unwrap_or(&blank)))
@@ -354,6 +396,42 @@ pub(crate) fn get_folder(cm: &ConfigManager, group_id: &str) -> Result<FolderDto
             .as_ref()
             .map(|p| p.display().to_string()),
     })
+}
+
+/// Remembers what to open a device of a private network with, from the next refresh of its folder
+/// on. Returns the id of the folder.
+pub(crate) fn set_device_protocol(
+    cm: &ConfigManager,
+    connection_id: &str,
+    protocol: &str,
+) -> Result<String, String> {
+    if !rustconn_core::mesh::PROTOCOLS.contains(&protocol) {
+        return Err(format!("Unknown protocol: {protocol}"));
+    }
+    let _lock = config_write_lock();
+    let connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    let mut groups = cm
+        .load_groups()
+        .map_err(|e| format!("Failed to load groups: {e}"))?;
+    let device = parse_id(Some(connection_id), "connection")?
+        .and_then(|id| connections.iter().find(|c| c.id == id && c.is_dynamic))
+        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+    let folder = groups
+        .iter_mut()
+        .find(|g| Some(g.id) == device.group_id)
+        .ok_or_else(|| "This folder was deleted meanwhile".to_string())?;
+    let folder_id = folder.id.to_string();
+    let source = folder
+        .dynamic_folder
+        .as_mut()
+        .and_then(|f| f.mesh.as_mut())
+        .ok_or_else(|| "Only for the devices of a private network".to_string())?;
+    source.protocols.insert(device.id, protocol.to_string());
+    cm.save_groups(&groups)
+        .map_err(|e| format!("Failed to save groups: {e}"))?;
+    Ok(folder_id)
 }
 
 pub(crate) async fn save_folder(
@@ -475,6 +553,15 @@ pub(crate) async fn store_password(
     let credentials = Credentials {
         username: login(group)
             .and_then(|l| l.username)
+            .or_else(|| {
+                group
+                    .dynamic_folder
+                    .as_ref()?
+                    .mesh
+                    .as_ref()?
+                    .username
+                    .clone()
+            })
             .or_else(|| group.username.clone()),
         password,
         domain: group.domain.clone(),

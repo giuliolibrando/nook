@@ -4,6 +4,7 @@
 //! of connection definitions. The connections are read-only and refreshed
 //! on demand or at a configurable interval.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -53,6 +54,10 @@ pub struct DynamicFolderConfig {
     /// List the namespaces and pods of a Kubernetes cluster instead of running `script`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kubernetes: Option<KubernetesSource>,
+
+    /// List the devices of the private network this computer is in instead of running `script`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<MeshSource>,
 
     /// The ordinary connections a refresh made from `standalone` entries.
     ///
@@ -212,6 +217,93 @@ pub struct KubernetesSource {
     pub session: Option<Box<super::Connection>>,
 }
 
+/// A private network whose program can list its devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshNetwork {
+    /// Tailscale, or a Headscale server used through it
+    Tailscale,
+    /// `NetBird`
+    Netbird,
+}
+
+impl MeshNetwork {
+    /// Its short name, which is also that of its program.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Tailscale => "tailscale",
+            Self::Netbird => "netbird",
+        }
+    }
+
+    /// Its name for people.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Tailscale => "Tailscale",
+            Self::Netbird => "NetBird",
+        }
+    }
+}
+
+/// The private network a dynamic folder lists the devices of.
+///
+/// The key or password for SSH comes from the folder, as for a [`ProxmoxSource`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeshSource {
+    /// Which network
+    pub network: MeshNetwork,
+
+    /// The user for SSH
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+
+    /// The user for RDP
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_username: Option<String>,
+
+    /// Whether the devices that are offline are listed too
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub show_offline: bool,
+
+    /// What the user opens a device with, by the id of its connection, where it is not the
+    /// usual one
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub protocols: BTreeMap<uuid::Uuid, String>,
+
+    /// Logging, automation, variables and the like for the sessions. Only these settings of the
+    /// connection matter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<Box<crate::models::Connection>>,
+}
+
+impl MeshSource {
+    /// A source for `network` with every device.
+    #[must_use]
+    pub const fn new(network: MeshNetwork) -> Self {
+        Self {
+            network,
+            username: None,
+            rdp_username: None,
+            show_offline: true,
+            protocols: BTreeMap::new(),
+            session: None,
+        }
+    }
+
+    /// Checks that the users can only be read as such.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`ProxmoxSource::validate`].
+    pub fn validate(&self) -> Result<(), ProxmoxSourceError> {
+        self.username
+            .as_deref()
+            .map_or(Ok(()), |user| check_login_field("user", user))
+    }
+}
+
 /// Helper for serde defaults.
 const fn default_true() -> bool {
     true
@@ -308,6 +400,7 @@ impl DynamicFolderConfig {
             proxmox: None,
             docker: None,
             kubernetes: None,
+            mesh: None,
             standalone_connections: Vec::new(),
             applied_variables: Vec::new(),
         }
@@ -317,9 +410,11 @@ impl DynamicFolderConfig {
     pub fn session_mut(&mut self) -> Option<&mut crate::models::Connection> {
         let guests = self.proxmox.as_mut().and_then(|s| s.session.as_deref_mut());
         let containers = self.docker.as_mut().and_then(|s| s.session.as_deref_mut());
+        let devices = self.mesh.as_mut().and_then(|s| s.session.as_deref_mut());
         let pods = self.kubernetes.as_mut();
         guests
             .or(containers)
+            .or(devices)
             .or_else(|| pods.and_then(|s| s.session.as_deref_mut()))
     }
 
@@ -478,6 +573,10 @@ pub struct DynamicFolderResult {
 
     /// Sub-folders to show even when no entry is in them, such as an empty namespace
     pub folders: Vec<String>,
+
+    /// Which connections lead to a device that is online now, by their id, where the source
+    /// says it
+    pub online: BTreeMap<uuid::Uuid, bool>,
 }
 
 #[cfg(test)]

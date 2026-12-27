@@ -198,7 +198,7 @@
 
       {#if node.group.is_dynamic}
         <span class={["dyn-tag", node.group.dynamic_last_error && "err"]}>
-          {node.group.cluster ? "k8s" : node.group.is_proxmox ? "pve" : node.group.is_docker ? "docker" : "dyn"}
+          {node.group.cluster ? "k8s" : node.group.is_proxmox ? "pve" : node.group.is_docker ? "docker" : node.group.mesh ? "net" : "dyn"}
         </span>
       {/if}
     </button>
@@ -241,6 +241,7 @@
           "tree-row",
           "conn-row",
           store.selectedConnectionIds.includes(conn.id) && "selected",
+          store.onlineState(conn) === "offline" && "is-offline",
           store.draggingConnectionId === conn.id && "dragging",
           dragOverConnId === conn.id && "drop-before",
         ]}
@@ -283,11 +284,11 @@
 
         {#if activeIds.has(conn.id)}
           <span class="live-dot" title={tr("Connected")}></span>
-        {:else if store.onlineCheckMap[conn.id] === "online"}
+        {:else if store.onlineState(conn) === "online"}
           <span class="online-ring-dot" title={tr("Reachable (not connected)")}></span>
-        {:else if store.onlineCheckMap[conn.id] === "offline"}
+        {:else if store.onlineState(conn) === "offline"}
           <span class="offline-dot" title={tr("Offline")}></span>
-        {:else if store.onlineCheckMap[conn.id] === "checking"}
+        {:else if store.onlineState(conn) === "checking"}
           <span class="checking-dot" title={tr("Checking…")}></span>
         {/if}
 
@@ -486,6 +487,10 @@
     flex-shrink: 0;
     margin-left: 2px;
     opacity: 0.9;
+  }
+
+  .conn-row.is-offline .row-label {
+    opacity: 0.55;
   }
 
   .offline-dot {

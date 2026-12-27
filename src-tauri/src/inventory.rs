@@ -13,10 +13,10 @@ use rustconn_core::connection::ssh_inheritance::{
 };
 use rustconn_core::connection::{JumpChain, resolve_jump_chain, resolve_proxy_jump_value};
 use rustconn_core::models::{
-    Connection, ConnectionGroup, ConnectionHistoryEntry, Environment, KubernetesConfig, MoshConfig,
-    PasswordSource, ProtocolConfig, ProtocolType, RdpConfig, SerialConfig, SpiceConfig, SshConfig,
-    SshKeySource, TelnetConfig, VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig,
-    effective_group_environment,
+    Connection, ConnectionGroup, ConnectionHistoryEntry, Environment, KubernetesConfig,
+    MeshNetwork, MoshConfig, PasswordSource, ProtocolConfig, ProtocolType, RdpConfig, SerialConfig,
+    SpiceConfig, SshConfig, SshKeySource, TelnetConfig, VncConfig, WebConfig, WinRmConfig,
+    ZeroTrustConfig, effective_group_environment,
 };
 use rustconn_core::protocol::{
     KubernetesProtocol, MoshProtocol, Protocol, SerialProtocol, SshProtocol, TelnetProtocol,
@@ -50,6 +50,8 @@ pub(crate) struct GroupDto {
     pub(crate) is_dynamic: bool,
     pub(crate) is_proxmox: bool,
     pub(crate) is_docker: bool,
+    /// The private network whose devices a dynamic folder lists.
+    pub(crate) mesh: Option<MeshNetwork>,
     /// Whether the login of a dynamic folder has its password in the vault.
     pub(crate) uses_vault: bool,
     /// What its connections inherit where they have none of their own.
@@ -353,6 +355,10 @@ pub(crate) fn load_inventory_with_cm(
                 .dynamic_folder
                 .as_ref()
                 .is_some_and(|df| df.docker.is_some()),
+            mesh: g
+                .dynamic_folder
+                .as_ref()
+                .and_then(|df| Some(df.mesh.as_ref()?.network)),
             is_proxmox: g
                 .dynamic_folder
                 .as_ref()

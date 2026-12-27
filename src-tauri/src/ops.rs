@@ -458,6 +458,8 @@ pub(crate) struct DynamicRefreshSummaryDto {
     pub(crate) removed_count: usize,
     pub(crate) duration_ms: u64,
     pub(crate) warnings: Vec<String>,
+    /// Which connections lead to a device that is online now, where the source says it.
+    pub(crate) online: std::collections::BTreeMap<Uuid, bool>,
     pub(crate) inventory: InventorySnapshot,
 }
 
@@ -585,6 +587,7 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
         removed_count,
         duration_ms,
         warnings: result.warnings,
+        online: result.online,
         inventory,
     })
 }
@@ -596,6 +599,9 @@ pub(crate) async fn discover_by_script_or_server(
     (connections, groups, settings): (&[Connection], &[ConnectionGroup], &AppSettings),
     password: Option<secrecy::SecretString>,
 ) -> Result<rustconn_core::models::DynamicFolderResult, String> {
+    if let Some(source) = &cfg.mesh {
+        return rustconn_core::mesh::discover(source, base_id, cfg.timeout()).await;
+    }
     let mut login = if let Some(probe) = crate::folder_source::server_probe(cfg, base_id) {
         let mut l = proxmox::folder_login(&probe, groups, connections, &settings.network);
         l.password = password;
@@ -684,10 +690,11 @@ fn apply_dynamic_refresh_plan(
         crate::kubernetes::apply_session_settings(&mut plan.connections, source);
     }
     let mut applied_variables = Vec::new();
-    if cfg.proxmox.is_some() || cfg.docker.is_some() {
+    if cfg.proxmox.is_some() || cfg.docker.is_some() || cfg.mesh.is_some() {
         let proxmox = cfg.proxmox.as_ref().and_then(|s| s.session.as_deref());
         let docker = cfg.docker.as_ref().and_then(|s| s.session.as_deref());
-        let session = proxmox.or(docker);
+        let mesh = cfg.mesh.as_ref().and_then(|s| s.session.as_deref());
+        let session = proxmox.or(docker).or(mesh);
         crate::folder_source::apply_session_settings(
             &mut plan.connections,
             session,

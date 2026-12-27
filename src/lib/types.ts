@@ -12,6 +12,8 @@ export interface GroupDto {
   is_dynamic: boolean;
   is_proxmox: boolean;
   is_docker?: boolean;
+  /** The private network whose devices a dynamic folder lists. */
+  mesh?: MeshNetwork | null;
   /** Whether the login of a dynamic folder has its password in the vault. */
   uses_vault?: boolean;
   /** What its connections inherit where they have none of their own. */
@@ -125,10 +127,12 @@ export interface ClusterProbeDto {
   error: string | null;
 }
 
-/** A Proxmox VE, Docker or script folder in its wizard. */
+export type MeshNetwork = "tailscale" | "netbird";
+
+/** A Proxmox VE, Docker, private network or script folder in its wizard. */
 export interface FolderDto {
   id: string | null;
-  kind: "proxmox" | "docker" | "script";
+  kind: "proxmox" | "docker" | "mesh" | "script";
   name: string;
   icon: string | null;
   parent_id: string | null;
@@ -148,6 +152,10 @@ export interface FolderDto {
   serial_fallback: boolean;
   /** Whether a Docker folder lists the containers that are not running. */
   include_stopped: boolean;
+  /** The private network, the user for RDP there, and whether offline devices are listed. */
+  network: MeshNetwork;
+  rdp_username: string | null;
+  show_offline: boolean;
   /** Logging, automation and the like for the sessions in the guests; a script has none. */
   session: ConnectionDetailDto | null;
   script: string;
@@ -1027,6 +1035,8 @@ export interface DynamicRefreshSummaryDto {
   removed_count: number;
   duration_ms: number;
   warnings: string[];
+  /** Which connections lead to a device that is online now, where the source says it. */
+  online?: Record<string, boolean>;
   inventory: InventorySnapshot;
 }
 

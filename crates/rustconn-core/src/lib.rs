@@ -77,6 +77,7 @@ pub mod jump_route;
 pub mod kubernetes;
 pub mod lock_events;
 pub mod mc_ssh;
+pub mod mesh;
 pub mod models;
 pub mod monitoring;
 pub mod network_scan;

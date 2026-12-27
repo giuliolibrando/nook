@@ -412,7 +412,7 @@ const FOLDER_LOCAL: &[&str] = &["last_refreshed_at", "last_error", "applied_vari
 fn sessions_in(folder: &mut Fields) -> impl Iterator<Item = &mut Value> {
     folder
         .iter_mut()
-        .filter(|(name, _)| matches!(name.as_str(), "kubernetes" | "proxmox" | "docker"))
+        .filter(|(name, _)| matches!(name.as_str(), "kubernetes" | "proxmox" | "docker" | "mesh"))
         .filter_map(|(_, source)| source.get_mut("session"))
         .filter(|session| session.is_object())
 }
@@ -828,9 +828,9 @@ fn listed_commands(fields: &Fields) -> Vec<AutomaticCommand> {
         for variable in plain_variables(session.and_then(|s| s.get("local_variables"))) {
             add("folder", Some(&json!(variable)));
         }
-        let guests = folder.pointer("/proxmox/session");
-        let containers = folder.pointer("/docker/session");
-        let sessions = [session, guests, containers].into_iter().flatten();
+        let others = ["proxmox", "docker", "mesh"]
+            .map(|kind| folder.get(kind).and_then(|source| source.get("session")));
+        let sessions = others.into_iter().chain([session]).flatten();
         in_sessions.extend(
             sessions
                 .filter_map(Value::as_object)

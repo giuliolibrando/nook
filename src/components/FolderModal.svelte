@@ -11,6 +11,7 @@
   import ConnVariablesSection from "./connection/ConnVariablesSection.svelte";
   import DockerSection from "./connection/DockerSection.svelte";
   import IconField from "./connection/IconField.svelte";
+  import MeshSection from "./connection/MeshSection.svelte";
   import { emptyRows, withPendingRows } from "./connection/pendingRows";
   import ProxmoxSection from "./connection/ProxmoxSection.svelte";
   import ScriptSection from "./connection/ScriptSection.svelte";
@@ -29,6 +30,13 @@
       get subtitle() { return tr("List the containers of a Docker host"); },
       icon: "fa-brands fa-docker",
       get name() { return tr("Homelab"); },
+      second: { id: "protocol", get label() { return tr("Options"); } },
+    },
+    mesh: {
+      get label() { return tr("Private Network"); },
+      get subtitle() { return tr("List the devices of your Tailscale or NetBird network"); },
+      icon: "fa-solid fa-network-wired",
+      get name() { return tr("My Devices"); },
       second: { id: "protocol", get label() { return tr("Options"); } },
     },
     script: {
@@ -91,7 +99,9 @@
       : []),
   ]);
   const sourceMissing = $derived(
-    folder?.kind === "script" ? !folder.script.trim() : !folder?.host.trim(),
+    folder?.kind === "script"
+      ? !folder.script.trim()
+      : folder?.kind !== "mesh" && !folder?.host.trim(),
   );
   const missing = $derived.by((): string | null => {
     if (!folder?.name.trim()) return tr("Name");
@@ -210,6 +220,8 @@
         <ProxmoxSection part="server" bind:folder bind:password keepsPassword={hadPassword} />
       {:else if folder.kind === "docker"}
         <DockerSection part="server" bind:folder bind:password keepsPassword={hadPassword} />
+      {:else if folder.kind === "mesh"}
+        <MeshSection part="network" bind:folder bind:password keepsPassword={hadPassword} />
       {:else}
         <ScriptSection part="command" bind:folder />
       {/if}
@@ -258,6 +270,8 @@
         <p>
           {folder.kind === "docker"
             ? tr("These settings are for every container of the folder, and reach them at its next refresh.")
+            : folder.kind === "mesh"
+            ? tr("These settings are for every device of the folder, and reach them at its next refresh.")
             : tr("These settings are for every VM and container of the folder, and reach them at its next refresh.")}
         </p>
       </div>
@@ -274,6 +288,8 @@
       <ProxmoxSection part="options" bind:folder bind:password keepsPassword={hadPassword} />
     {:else if folder.kind === "docker"}
       <DockerSection part="options" bind:folder bind:password keepsPassword={hadPassword} />
+    {:else if folder.kind === "mesh"}
+      <MeshSection part="options" bind:folder bind:password keepsPassword={hadPassword} />
     {:else}
       <ScriptSection part="output" bind:folder />
     {/if}

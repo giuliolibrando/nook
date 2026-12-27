@@ -380,6 +380,7 @@ impl Kubectl {
             duration: start.elapsed(),
             keep_unlisted_standalone: false,
             folders,
+            online: std::collections::BTreeMap::new(),
         })
     }
 

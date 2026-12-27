@@ -347,6 +347,7 @@ async fn dynamic_script_folder_executes_and_plans_hosts() {
         proxmox: None,
         docker: None,
         kubernetes: None,
+        mesh: None,
         standalone_connections: Vec::new(),
         applied_variables: Vec::new(),
     };
@@ -658,6 +659,7 @@ async fn live_docker_proxmox_ve_dynamic_discovery() {
         proxmox: Some(source),
         docker: None,
         kubernetes: None,
+        mesh: None,
         standalone_connections: Vec::new(),
         applied_variables: Vec::new(),
     };

@@ -391,6 +391,7 @@ pub async fn discover(
         duration: start.elapsed(),
         keep_unlisted_standalone: false,
         folders: Vec::new(),
+        online: std::collections::BTreeMap::new(),
     })
 }
 

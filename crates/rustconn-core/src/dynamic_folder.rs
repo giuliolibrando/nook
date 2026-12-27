@@ -132,6 +132,7 @@ pub async fn execute_script(config: &DynamicFolderConfig) -> DynamicFolderResult
         duration,
         keep_unlisted_standalone: false,
         folders: Vec::new(),
+        online: std::collections::BTreeMap::new(),
     })
 }
 
@@ -153,6 +154,10 @@ pub async fn execute(
         crate::proxmox::discover(source, login, config.timeout()).await
     } else if let Some(source) = &config.docker {
         crate::docker::discover(source, login, config.timeout()).await
+    } else if config.mesh.is_some() {
+        Err(DynamicFolderError::ExecutionFailed(
+            "the devices of a private network are listed by the app".to_string(),
+        ))
     } else {
         execute_script(config).await
     }

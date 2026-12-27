@@ -3,13 +3,15 @@
 #![allow(clippy::unwrap_used, reason = "tests unwrap expected values directly")]
 
 use rustconn_core::automation::ExpectRule;
-use rustconn_core::models::{Connection, PasswordSource, ProxmoxSource, SshAuthMethod};
+use rustconn_core::models::{
+    Connection, MeshNetwork, PasswordSource, ProxmoxSource, SshAuthMethod,
+};
 use secrecy::SecretString;
 
 use crate::e2e_crud_tests::TempConfigDir;
 use crate::folder_source::{
     FolderDto, SourceKind, apply_session_settings, get_folder, host_key_launch, probe_folder,
-    save_folder,
+    save_folder, set_device_protocol,
 };
 use crate::kubernetes::find_target;
 use crate::vault::VaultState;
@@ -33,6 +35,9 @@ fn folder(kind: SourceKind, name: &str) -> FolderDto {
         ssh_through_host: true,
         serial_fallback: true,
         include_stopped: true,
+        network: MeshNetwork::Tailscale,
+        rdp_username: None,
+        show_offline: true,
         session: None,
         script: String::new(),
         working_directory: None,
@@ -57,6 +62,50 @@ async fn save(tmp: &TempConfigDir, input: FolderDto) -> Result<String, String> {
     save_folder(&VaultState::new(), &tmp.cm, input, None)
         .await
         .map(|saved| saved.result.group_id)
+}
+
+#[tokio::test]
+async fn a_folder_of_a_private_network_keeps_what_its_devices_are_opened_with() {
+    let tmp = TempConfigDir::new("mesh-folder");
+    let mesh = |user: &str| FolderDto {
+        username: Some(user.to_string()),
+        rdp_username: Some("Administrator".to_string()),
+        network: MeshNetwork::Netbird,
+        show_offline: false,
+        ..folder(SourceKind::Mesh, "Devices")
+    };
+    assert!(save(&tmp, mesh("-oProxyCommand=x")).await.is_err());
+    let id = save(&tmp, mesh("ada")).await.unwrap();
+
+    let mut device = Connection::new_ssh("web".into(), "web.netbird.cloud".into(), 22);
+    device.is_dynamic = true;
+    device.group_id = Some(id.parse().unwrap());
+    let other = Connection::new_ssh("other".into(), "other.lan".into(), 22);
+    let (device_id, other_id) = (device.id.to_string(), other.id.to_string());
+    tmp.cm.save_connections(&[device, other]).unwrap();
+    assert!(set_device_protocol(&tmp.cm, &device_id, "telnet").is_err());
+    assert!(set_device_protocol(&tmp.cm, &other_id, "rdp").is_err());
+    assert_eq!(set_device_protocol(&tmp.cm, &device_id, "rdp").unwrap(), id);
+
+    // An edit keeps the choice.
+    let mut saved = get_folder(&tmp.cm, &id).unwrap();
+    assert_eq!(saved.kind, SourceKind::Mesh);
+    assert_eq!(saved.network, MeshNetwork::Netbird);
+    assert_eq!(saved.username.as_deref(), Some("ada"));
+    assert_eq!(saved.rdp_username.as_deref(), Some("Administrator"));
+    assert!(!saved.show_offline && saved.session.is_some());
+    saved.username = Some("grace".to_string());
+    save(&tmp, saved).await.unwrap();
+    let groups = tmp.cm.load_groups().unwrap();
+    let source = groups[0]
+        .dynamic_folder
+        .as_ref()
+        .unwrap()
+        .mesh
+        .as_ref()
+        .unwrap();
+    assert_eq!(source.username.as_deref(), Some("grace"));
+    assert_eq!(source.protocols.values().collect::<Vec<_>>(), ["rdp"]);
 }
 
 #[tokio::test]

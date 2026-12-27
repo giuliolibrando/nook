@@ -290,6 +290,28 @@
       {/if}
     {/if}
 
+    {#if conn.is_dynamic && store.meshOf(conn)}
+      <div class="ctx-sep"></div>
+
+      {#each ["ssh", "rdp", "vnc"].filter((p) => p !== conn.protocol) as protocol (protocol)}
+        <button
+          type="button"
+          class="ctx-item"
+          onmouseenter={() => openSub(null)}
+          onclick={() => {
+            const target = conn;
+            close();
+            void store.setDeviceProtocol(target, protocol);
+          }}
+        >
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 5.5h9M9.5 3 12 5.5 9.5 8M13 10.5H4M6.5 8 4 10.5 6.5 13" />
+          </svg>
+          <span class="lbl">{tr("Use {protocol}", { protocol: protocol.toUpperCase() })}</span>
+        </button>
+      {/each}
+    {/if}
+
     {#if hasLogs}
       <div class="ctx-sep"></div>
 

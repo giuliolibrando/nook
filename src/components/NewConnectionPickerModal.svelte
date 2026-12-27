@@ -120,7 +120,7 @@
     {
       id: "infrastructure",
       get title() { return tr("INFRASTRUCTURE"); },
-      cols: 4,
+      cols: 3,
       items: [
         {
           id: "kubernetes",
@@ -142,6 +142,13 @@
           get subtitle() { return tr("Containers of a host"); },
           defaultPort: 22,
           keywords: "docker container compose dynamic folder",
+        },
+        {
+          id: "mesh",
+          get label() { return tr("Private Network"); },
+          subtitle: "Tailscale, NetBird",
+          defaultPort: 22,
+          keywords: "tailscale headscale netbird vpn mesh wireguard private network devices dynamic folder",
         },
         {
           id: "script",
@@ -226,7 +233,7 @@
 
   function chooseCard(card: ProtocolCard): void {
     close();
-    if (card.id === "proxmox" || card.id === "docker" || card.id === "script") {
+    if (card.id === "proxmox" || card.id === "docker" || card.id === "mesh" || card.id === "script") {
       store.openFolderForm(card.id);
       return;
     }
@@ -396,6 +403,8 @@
                         </svg>
                       {:else if card.id === "docker"}
                         <i class="fa-brands fa-docker"></i>
+                      {:else if card.id === "mesh"}
+                        <i class="fa-solid fa-network-wired"></i>
                       {:else if card.id === "aws_ssm"}
                         <i class="fa-brands fa-aws"></i>
                       {:else if card.id === "azure_bastion"}

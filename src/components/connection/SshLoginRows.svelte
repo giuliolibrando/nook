@@ -12,6 +12,8 @@
     /** Whether there is a saved password that an empty field leaves as it is. */
     keepsPassword: boolean;
     hostPlaceholder?: string;
+    /** Without it the login is for many hosts. */
+    withHost?: boolean;
   }
 
   let {
@@ -19,6 +21,7 @@
     password = $bindable(),
     keepsPassword,
     hostPlaceholder = tr("hostname or IP"),
+    withHost = true,
   }: Props = $props();
 
   let keyFiles = $state<string[]>([]);
@@ -30,19 +33,21 @@
   });
 </script>
 
-<div class="cm-row line">
-  <strong>{tr("Host")}</strong>
-  <input
-    type="text"
-    class="cm-input grow"
-    aria-label={tr("Host")}
-    placeholder={hostPlaceholder}
-    bind:value={login.host}
-  />
-  <strong class="inner">{tr("Port")}</strong>
-  <NumberStepper bind:value={login.port} min={1} max={65535} ariaLabel={tr("SSH Port")} />
-  <span class="hint">{tr("SSH Port")}</span>
-</div>
+{#if withHost}
+  <div class="cm-row line">
+    <strong>{tr("Host")}</strong>
+    <input
+      type="text"
+      class="cm-input grow"
+      aria-label={tr("Host")}
+      placeholder={hostPlaceholder}
+      bind:value={login.host}
+    />
+    <strong class="inner">{tr("Port")}</strong>
+    <NumberStepper bind:value={login.port} min={1} max={65535} ariaLabel={tr("SSH Port")} />
+    <span class="hint">{tr("SSH Port")}</span>
+  </div>
+{/if}
 <div class="cm-row line">
   <strong>{tr("Username")}</strong>
   <input

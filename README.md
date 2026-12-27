@@ -31,6 +31,7 @@
 - **Kubernetes:** browse the namespaces and pods of a cluster through `kubectl`, on this computer or on an SSH server, and open a shell or the logs of the container you choose.
 - **Proxmox VE:** list the VMs and containers of a server over SSH, with a wizard that tests the connection before saving it. Variables, logging, automation and the like are set once and hold for all of them.
 - **Docker:** list the containers of a host over SSH, open a shell in the one you choose, read its logs, start, stop or restart it.
+- **Tailscale and NetBird:** a folder with the devices of your private network, which of them are online, and SSH or RDP with a double click. No token is needed.
 - **Cloud machines:** AWS Session Manager, Azure Bastion and Google Cloud IAP, through `aws`, `az` and `gcloud`, which you install yourself.
 - **Dynamic scripts:** fill a folder with the hosts that your own script prints as JSON.
 - **SSH logins:** keys, agent or password, chains of jump hosts, and host key checks on every hop.
