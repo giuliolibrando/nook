@@ -2,7 +2,7 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
-## Unreleased
+## [0.8.2](https://github.com/giuliolibrando/nook/releases/tag/v0.8.2) – 2026-12-27
 
 ### Added
 - **Environment** on connections, groups and dynamic folders: Production, Staging, Development or a name of your own. What is in a group has that of the group, and it is shown in the sidebar and in the tab. In production Nook asks before it pastes several lines, runs a script or snippet, or broadcasts what you type.
