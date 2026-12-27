@@ -127,7 +127,12 @@
       const found = await store.probeFolder(input, typedPassword(input));
       if (found) {
         const count = trn(found.names.length, "{n} connection found", "{n} connections found");
-        result = {
+        const devices = trn(found.names.length, "{n} device found", "{n} devices found");
+        result = input.kind === "mesh" ? {
+          ok: true,
+          status: tr("The network answered"),
+          detail: [devices, tr("the login was not tried")].join(" · "),
+        } : {
           ok: true,
           status: input.kind === "script" ? tr("Script finished") : tr("Connection successful"),
           detail: [count, ...found.warnings.map(trBackend)].join(" · "),
@@ -187,7 +192,7 @@
     subtitle={texts.subtitle}
     {sections}
     bind:active={section}
-    testLabel={folder.kind === "script" ? tr("Test Script") : tr("Test Connection")}
+    testLabel={folder.kind === "script" ? tr("Test Script") : folder.kind === "mesh" ? tr("Look for Devices") : tr("Test Connection")}
     {testing}
     testDisabled={sourceMissing}
     {testResult}

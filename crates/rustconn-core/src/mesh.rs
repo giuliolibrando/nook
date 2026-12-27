@@ -13,13 +13,17 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::dynamic_folder::stable_connection_id;
+use crate::dynamic_folder::{entry_to_connection, stable_connection_id};
 use crate::models::{
-    DynamicConnectionEntry, DynamicFolderResult, MeshNetwork, MeshSource, ProtocolConfig,
-    SshConfig, SshKeySource,
+    AppliedDevice, Connection, DeviceState, DynamicConnectionEntry, DynamicFolderResult,
+    MeshNetwork, MeshSource, PasswordSource, ProtocolConfig, SshAuthMethod, SshConfig,
+    SshKeySource,
 };
 
-/// What a device with an override may be opened with.
+/// How much the program may print. A network of ten thousand devices needs less.
+const MAX_OUTPUT: u64 = 32 * 1024 * 1024;
+
+/// What a device may be opened with.
 pub const PROTOCOLS: &[&str] = &["ssh", "rdp", "vnc"];
 
 /// One of the other devices of the network.
@@ -36,6 +40,9 @@ pub struct Device {
     pub system: Option<String>,
     /// `None` when the network connects to it only once it is used.
     pub online: Option<bool>,
+    /// Whether it belongs to the user or to the network. One of somebody else does not get the
+    /// login of the folder until the user says so.
+    pub own: bool,
 }
 
 impl Device {
@@ -48,12 +55,6 @@ impl Device {
         matches!(self.system.as_deref(), Some("ios" | "android" | "tvos"))
     }
 
-    /// Whether the folder shows it.
-    #[must_use]
-    pub fn is_listed(&self, source: &MeshSource) -> bool {
-        !self.is_handheld() && (source.show_offline || self.online != Some(false))
-    }
-
     fn icon(&self) -> &'static str {
         match self.system.as_deref() {
             Some("windows") => "fa-brands fa-windows",
@@ -63,47 +64,184 @@ impl Device {
         }
     }
 
-    /// The connection to it in the folder `base`.
+    /// The connection to it, before [`settle`].
     #[must_use]
-    pub fn entry(&self, source: &MeshSource, base: Uuid) -> DynamicConnectionEntry {
+    pub fn entry(&self, source: &MeshSource) -> DynamicConnectionEntry {
         let mut entry = DynamicConnectionEntry {
-            name: self.name.clone(),
-            host: self.host.clone(),
-            port: None,
-            protocol: String::new(),
-            username: None,
-            group: None,
             tags: vec![source.network.id().to_string()],
             description: self.system.clone(),
-            protocol_config: None,
-            inherit_credentials: false,
             icon: Some(self.icon().to_string()),
-            group_icon: None,
-            offer_as_jump_host: None,
             stable_id: Some(format!("{}:{}", source.network.id(), self.id)),
-            jump_host: None,
-            automation: None,
-            standalone: false,
+            ..blank_entry(&self.name, &self.host)
         };
-        let chosen = source.protocols.get(&stable_connection_id(base, &entry));
-        let protocol = chosen
-            .map(String::as_str)
-            .filter(|p| PROTOCOLS.contains(p))
-            .unwrap_or_else(|| if self.is_windows() { "rdp" } else { "ssh" });
-        entry.protocol = protocol.to_string();
-        if protocol == "ssh" {
-            entry.protocol_config = Some(ProtocolConfig::Ssh(SshConfig {
-                key_source: SshKeySource::Inherit,
-                ..SshConfig::default()
-            }));
-            entry.port = Some(22);
-            entry.username.clone_from(&source.username);
-            entry.inherit_credentials = true;
-        } else if protocol == "rdp" {
-            // The password of the folder is the one of SSH. A Windows computer asks for its own.
-            entry.username.clone_from(&source.rdp_username);
-        }
+        let protocol = if self.is_windows() { "rdp" } else { "ssh" };
+        set_protocol(&mut entry, source, protocol);
         entry
+    }
+}
+
+/// Gives `entry` what the folder has for `protocol`.
+fn set_protocol(entry: &mut DynamicConnectionEntry, source: &MeshSource, protocol: &str) {
+    entry.protocol = protocol.to_string();
+    if protocol == "ssh" {
+        entry.protocol_config = Some(ProtocolConfig::Ssh(SshConfig {
+            key_source: SshKeySource::Inherit,
+            ..SshConfig::default()
+        }));
+        entry.port = Some(22);
+        entry.username.clone_from(&source.username);
+        entry.inherit_credentials = true;
+    } else if protocol == "rdp" {
+        // The password of the folder is the one of SSH. A Windows computer asks for its own.
+        entry.username.clone_from(&source.rdp_username);
+    }
+}
+
+/// A connection to `host` that nothing is chosen for yet.
+fn blank_entry(name: &str, host: &str) -> DynamicConnectionEntry {
+    DynamicConnectionEntry {
+        name: name.to_string(),
+        host: host.to_string(),
+        port: None,
+        protocol: String::new(),
+        username: None,
+        group: None,
+        tags: Vec::new(),
+        description: None,
+        protocol_config: None,
+        inherit_credentials: false,
+        icon: None,
+        group_icon: None,
+        offer_as_jump_host: None,
+        stable_id: None,
+        jump_host: None,
+        automation: None,
+        standalone: false,
+    }
+}
+
+/// Opens a device with `protocol` from now on. It gets the login of the folder if it is `own`.
+pub fn open_with(connection: &mut Connection, source: &MeshSource, protocol: &str, own: bool) {
+    let mut entry = blank_entry(&connection.name, &connection.host);
+    set_protocol(&mut entry, source, protocol);
+    let fresh = entry_to_connection(&entry, Uuid::nil());
+    connection.protocol = fresh.protocol;
+    connection.port = fresh.port;
+    connection.protocol_config = fresh.protocol_config;
+    connection.username = fresh.username;
+    connection.password_source = fresh.password_source;
+    connection.domain = None;
+    if !own {
+        use_folder_login(connection, false);
+    }
+    never_search_vault(connection);
+}
+
+/// Logs in to a device with the key or password of its folder, or makes it ask for its own.
+pub fn use_folder_login(connection: &mut Connection, of_folder: bool) {
+    let (from, to, password) = if of_folder {
+        (
+            SshKeySource::Default,
+            SshKeySource::Inherit,
+            PasswordSource::Inherit,
+        )
+    } else {
+        (
+            SshKeySource::Inherit,
+            SshKeySource::Default,
+            PasswordSource::Prompt,
+        )
+    };
+    if of_folder || connection.password_source == PasswordSource::Inherit {
+        connection.password_source = password;
+    }
+    if let ProtocolConfig::Ssh(ssh) = &mut connection.protocol_config
+        && (of_folder || ssh.key_source == from)
+    {
+        ssh.key_source = to;
+        ssh.auth_method = SshAuthMethod::default();
+    }
+}
+
+/// Without a source the vault is searched by the name, which another device can have had before.
+fn never_search_vault(connection: &mut Connection) {
+    if connection.password_source == PasswordSource::None {
+        connection.password_source = PasswordSource::Prompt;
+    }
+}
+
+/// Puts what the user changed back into the connections to the devices, which a refresh makes
+/// again, and decides which of them may use a saved login.
+///
+/// `applied` is what the refresh before gave them: what differs from it is the user's. Returns
+/// the same for this one. A login stays with a device only as long as it has the same address
+/// and owner, and a device cannot get that of the folder by saying it has another system.
+pub fn settle(
+    planned: &mut [Connection],
+    existing: &[Connection],
+    source: &MeshSource,
+    devices: &BTreeMap<Uuid, DeviceState>,
+    applied: &BTreeMap<Uuid, AppliedDevice>,
+) -> BTreeMap<Uuid, AppliedDevice> {
+    let mut now = BTreeMap::new();
+    for new in planned {
+        let own = devices.get(&new.id).is_some_and(|d| d.own);
+        if !own {
+            use_folder_login(new, false);
+        }
+        let old = existing.iter().find(|c| c.id == new.id);
+        if let Some(old) = old
+            && old.protocol != new.protocol
+            && PROTOCOLS.contains(&old.protocol.as_str())
+        {
+            open_with(new, source, old.protocol.as_str(), own);
+        }
+        now.insert(new.id, AppliedDevice::new(new, own));
+        if let (Some(old), Some(given)) = (old, applied.get(&new.id)) {
+            keep_edits(new, old, given, own);
+        }
+        never_search_vault(new);
+    }
+    now
+}
+
+fn keep_edits(new: &mut Connection, old: &Connection, given: &AppliedDevice, own: bool) {
+    // Whatever it leads to, its place in the lists is the user's.
+    new.is_pinned = old.is_pinned;
+    new.pin_order = old.pin_order;
+    new.sort_order = old.sort_order;
+    new.environment = old.environment.clone();
+    new.last_connected = old.last_connected;
+    if old.name != given.name {
+        new.name.clone_from(&old.name);
+    }
+    if old.port != given.port {
+        new.port = old.port;
+    }
+    if old.host != given.host {
+        new.host.clone_from(&old.host);
+    }
+    let changed_hands = given.own && !own;
+    if old.host != new.host || changed_hands {
+        if old.password_source != PasswordSource::Inherit {
+            use_folder_login(new, false);
+        }
+        return;
+    }
+    if old.username != given.username {
+        new.username.clone_from(&old.username);
+    }
+    new.domain.clone_from(&old.domain);
+    new.password_source = old.password_source.clone();
+    new.protocol_config = old.protocol_config.clone();
+    new.description.clone_from(&old.description);
+    new.icon.clone_from(&old.icon);
+    new.tags.clone_from(&old.tags);
+    new.offer_as_jump_host = old.offer_as_jump_host;
+    new.local_variables.clone_from(&old.local_variables);
+    if new.password_source == PasswordSource::Vault && new.name != old.name {
+        // The vault has the password under the name it had.
+        new.password_source = PasswordSource::Prompt;
     }
 }
 
@@ -133,24 +271,36 @@ fn short_name(host: &str) -> &str {
     host.split('.').next().unwrap_or(host)
 }
 
+/// The system a device says it has, if it is one that is known.
+fn known_system(value: &str) -> Option<String> {
+    const KNOWN: &[&str] = &[
+        "linux", "windows", "macos", "freebsd", "openbsd", "illumos", "ios", "android", "tvos",
+    ];
+    let value = value.to_lowercase();
+    KNOWN.contains(&value.as_str()).then_some(value)
+}
+
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
     value.get(name).and_then(Value::as_str).unwrap_or_default()
 }
 
 fn waits_for_login(label: &str) -> String {
-    format!("{label} waits for you to log in. Log in there, then refresh")
+    format!("{label} waits for you to log in. Log in there, then try again")
 }
 
 fn not_connected(label: &str) -> String {
-    format!("{label} is not connected. Connect it, then refresh")
+    format!("{label} is not connected. Connect it, then try again")
 }
 
 /// Reads `tailscale status --json`.
 fn read_tailscale(status: &Value) -> Result<Vec<Device>, String> {
     match text(status, "BackendState") {
         "Running" => {}
-        "NeedsLogin" | "NeedsMachineAuth" => {
-            return Err(waits_for_login("Tailscale"));
+        "NeedsLogin" => return Err(waits_for_login("Tailscale")),
+        "NeedsMachineAuth" => {
+            return Err(
+                "Tailscale waits for an administrator to approve this computer".to_string(),
+            );
         }
         _ => return Err(not_connected("Tailscale")),
     }
@@ -158,6 +308,9 @@ fn read_tailscale(status: &Value) -> Result<Vec<Device>, String> {
         .pointer("/CurrentTailnet/MagicDNSEnabled")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let network = text(&status["CurrentTailnet"], "MagicDNSSuffix").trim_matches('.');
+    let network = format!(".{}", network.to_lowercase());
+    let user = status.pointer("/Self/UserID");
     let peers = status.get("Peer").and_then(Value::as_object);
     let device = |peer: &Value| {
         let tags = peer.get("Tags").and_then(Value::as_array);
@@ -171,20 +324,35 @@ fn read_tailscale(status: &Value) -> Result<Vec<Device>, String> {
         let addresses = peer.get("TailscaleIPs").and_then(Value::as_array);
         let address = best_address(addresses.into_iter().flatten().filter_map(Value::as_str));
         let full_name = plain_host(text(peer, "DNSName"));
+        // One that somebody shared has the name of the other network, which is shown in full.
+        let is_of_network = full_name
+            .as_deref()
+            .is_some_and(|name| network.len() > 1 && name.to_lowercase().ends_with(&network));
+        // One with a tag belongs to the network, not to a user.
+        let has_tag = peer
+            .get("Tags")
+            .and_then(Value::as_array)
+            .is_some_and(|t| !t.is_empty());
         let name = full_name
             .as_deref()
-            .map(short_name)
+            .map(|name| {
+                if is_of_network {
+                    short_name(name)
+                } else {
+                    name
+                }
+            })
             .or(address.as_deref())?
             .to_string();
         let host = full_name.filter(|_| names_work).or(address)?;
         let id = text(peer, "ID");
-        let system = text(peer, "OS").to_lowercase();
         Some(Device {
             id: (!id.is_empty()).then(|| id.to_string())?,
             name,
             host,
-            system: (!system.is_empty()).then_some(system),
+            system: known_system(text(peer, "OS")),
             online: Some(peer.get("Online") == Some(&Value::Bool(true))),
+            own: is_of_network && (has_tag || (user.is_some() && peer.get("UserID") == user)),
         })
     };
     Ok(peers
@@ -226,6 +394,8 @@ fn read_netbird(status: &Value) -> Result<Vec<Device>, String> {
                 "Idle" => None,
                 _ => Some(false),
             },
+            // It does not say whose a device is, and has none of other networks.
+            own: true,
         })
     };
     Ok(peers.into_iter().flatten().filter_map(device).collect())
@@ -285,17 +455,24 @@ pub async fn discover(
     timeout: Duration,
 ) -> Result<DynamicFolderResult, String> {
     let start = Instant::now();
+    source.validate().map_err(|e| e.to_string())?;
     let mut entries = Vec::new();
-    let mut online = BTreeMap::new();
+    let mut states = BTreeMap::new();
     for device in devices(source.network, timeout).await? {
-        if !device.is_listed(source) {
+        if device.is_handheld() {
             continue;
         }
-        let entry = device.entry(source, base);
-        if let Some(is_online) = device.online {
-            online.insert(stable_connection_id(base, &entry), is_online);
-        }
+        let entry = device.entry(source);
+        let state = DeviceState {
+            online: device.online,
+            own: device.own,
+        };
+        states.insert(stable_connection_id(base, &entry), state);
         entries.push(entry);
+    }
+    if entries.is_empty() {
+        // While a network starts it may know none: what the user changed in them must not go.
+        return Err(format!("{} lists no other device", source.network.label()));
     }
     Ok(DynamicFolderResult {
         entries,
@@ -303,8 +480,21 @@ pub async fn discover(
         duration: start.elapsed(),
         keep_unlisted_standalone: false,
         folders: Vec::new(),
-        online,
+        devices: states,
     })
+}
+
+/// Reads at most `limit` bytes. The rest is not read, which ends the program.
+async fn read_some(
+    pipe: Option<impl tokio::io::AsyncRead + Unpin>,
+    limit: u64,
+) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut read = Vec::new();
+    if let Some(pipe) = pipe {
+        pipe.take(limit).read_to_end(&mut read).await?;
+    }
+    Ok(read)
 }
 
 /// Asks the program of the network for the other devices.
@@ -315,7 +505,7 @@ pub async fn discover(
 pub async fn devices(network: MeshNetwork, timeout: Duration) -> Result<Vec<Device>, String> {
     let label = network.label();
     let program = find_program(network).ok_or_else(|| {
-        format!("{label} is not installed on this computer. Install and connect it, then refresh")
+        format!("{label} is not installed on this computer. Install and connect it, then try again")
     })?;
     let mut command = tokio::process::Command::new(program);
     command
@@ -326,19 +516,28 @@ pub async fn devices(network: MeshNetwork, timeout: Duration) -> Result<Vec<Devi
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let output = tokio::time::timeout(timeout, command.output())
+    let run = async {
+        let mut child = command.spawn()?;
+        let (out, err) = (child.stdout.take(), child.stderr.take());
+        let (out, err) = tokio::try_join!(read_some(out, MAX_OUTPUT), read_some(err, 4096))?;
+        Ok::<_, std::io::Error>((child.wait().await?, out, err))
+    };
+    let (status, out, err) = tokio::time::timeout(timeout, run)
         .await
         .map_err(|_| format!("{label} did not answer in time"))?
         .map_err(|e| format!("{label} could not be started: {e}"))?;
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
+    if !status.success() {
+        let said = String::from_utf8_lossy(&err);
         let said = said.lines().map(str::trim).find(|line| !line.is_empty());
         return Err(match said {
-            Some(said) => format!("{label} is not running: {said}"),
-            None => format!("{label} is not running. Start it, then refresh"),
+            Some(said) => {
+                let said: String = said.chars().take(300).collect();
+                format!("{label} could not list the devices: {said}")
+            }
+            None => format!("{label} is not running. Start it, then try again"),
         });
     }
-    read_status(network, &String::from_utf8_lossy(&output.stdout))
+    read_status(network, &String::from_utf8_lossy(&out))
 }
 
 #[cfg(test)]
@@ -377,9 +576,9 @@ mod tests {
         read_status(source.network, output)
             .expect("devices")
             .into_iter()
-            .filter(|d| d.is_listed(source))
+            .filter(|d| !d.is_handheld())
             .map(|d| {
-                let entry = d.entry(source, Uuid::nil());
+                let entry = d.entry(source);
                 (entry.name, entry.host, entry.protocol, d.online)
             })
             .collect()
@@ -396,7 +595,7 @@ mod tests {
 
     #[test]
     fn the_devices_of_tailscale_are_servers_with_a_safe_name() {
-        let mut source = MeshSource::new(MeshNetwork::Tailscale);
+        let source = MeshSource::new(MeshNetwork::Tailscale);
         let found = listed(&source, TAILSCALE);
         assert_eq!(
             found,
@@ -406,11 +605,9 @@ mod tests {
                 row("web", "web.example.ts.net", "ssh", Some(true)),
             ]
         );
-        source.show_offline = false;
-        assert_eq!(listed(&source, TAILSCALE).len(), 2);
         // Without the names of the network the addresses are left.
         let output = TAILSCALE.replace("\"MagicDNSEnabled\": true", "\"MagicDNSEnabled\": false");
-        assert_eq!(listed(&source, &output)[1].1, "100.64.0.1");
+        assert_eq!(listed(&source, &output)[2].1, "100.64.0.1");
     }
 
     #[test]
@@ -437,39 +634,193 @@ mod tests {
         };
         assert!(tailscale("Stopped").contains("not connected"));
         assert!(tailscale("NeedsLogin").contains("log in"));
+        assert!(tailscale("NeedsMachineAuth").contains("administrator"));
         let text = "Daemon status: NeedsLogin\n\nRun UP command to log in";
         assert!(of(MeshNetwork::Netbird, text).contains("log in"));
         assert!(of(MeshNetwork::Netbird, r#"{"daemonStatus":"Idle"}"#).contains("not connected"));
         assert!(of(MeshNetwork::Netbird, "nonsense").contains("could not be read"));
     }
 
+    /// What a refresh of a folder with `devices` leaves of `old`.
+    struct Folder {
+        source: MeshSource,
+        connections: Vec<Connection>,
+        applied: BTreeMap<Uuid, AppliedDevice>,
+    }
+
+    impl Folder {
+        fn new() -> Self {
+            let mut source = MeshSource::new(MeshNetwork::Tailscale);
+            source.username = Some("ada".into());
+            source.rdp_username = Some("Administrator".into());
+            Self {
+                source,
+                connections: Vec::new(),
+                applied: BTreeMap::new(),
+            }
+        }
+
+        fn read(&mut self, devices: &[Device]) {
+            let base = Uuid::from_u128(7);
+            let mut states = BTreeMap::new();
+            let mut planned = Vec::new();
+            for device in devices {
+                let entry = device.entry(&self.source);
+                let state = DeviceState {
+                    online: device.online,
+                    own: device.own,
+                };
+                states.insert(stable_connection_id(base, &entry), state);
+                planned.push(entry_to_connection(&entry, base));
+            }
+            let old = &self.connections;
+            self.applied = settle(&mut planned, old, &self.source, &states, &self.applied);
+            self.connections = planned;
+        }
+
+        fn login(&self, index: usize) -> (&str, Option<&str>, &PasswordSource) {
+            let c = &self.connections[index];
+            (
+                c.protocol.as_str(),
+                c.username.as_deref(),
+                &c.password_source,
+            )
+        }
+    }
+
+    fn device(id: &str, system: &str) -> Device {
+        Device {
+            id: id.into(),
+            name: "office".into(),
+            host: "office.example".into(),
+            system: Some(system.into()),
+            online: Some(true),
+            own: true,
+        }
+    }
+
     #[test]
-    fn a_device_is_opened_with_what_was_chosen_for_it_and_only_ssh_has_the_password() {
-        let mut source = MeshSource::new(MeshNetwork::Netbird);
-        source.username = Some("root".into());
-        source.rdp_username = Some("Administrator".into());
-        let base = Uuid::from_u128(7);
-        let device = read_status(MeshNetwork::Netbird, NETBIRD)
-            .expect("devices")
-            .remove(1);
-        let ssh = device.entry(&source, base);
+    fn only_ssh_has_the_login_of_the_folder() {
+        let mut folder = Folder::new();
+        folder.read(&[device("1", "linux"), device("2", "windows")]);
         assert_eq!(
-            (ssh.username.as_deref(), ssh.inherit_credentials),
-            (Some("root"), true)
+            folder.login(0),
+            ("ssh", Some("ada"), &PasswordSource::Inherit)
         );
-        source
-            .protocols
-            .insert(stable_connection_id(base, &ssh), "rdp".into());
-        let rdp = device.entry(&source, base);
-        assert_eq!(rdp.protocol, "rdp");
         assert_eq!(
-            (rdp.username.as_deref(), rdp.inherit_credentials),
-            (Some("Administrator"), false)
+            folder.login(1),
+            ("rdp", Some("Administrator"), &PasswordSource::Prompt)
         );
-        // It stays the same connection.
+    }
+
+    #[test]
+    fn a_refresh_keeps_what_the_user_changed_and_the_rest_follows_the_folder() {
+        let mut folder = Folder::new();
+        folder.read(&[device("1", "linux")]);
+        folder.source.username = Some("grace".into());
+        folder.read(&[device("1", "linux")]);
+        assert_eq!(folder.login(0).1, Some("grace"));
+
+        let edited = &mut folder.connections[0];
+        edited.name = "My server".into();
+        edited.port = 2222;
+        edited.username = Some("root".into());
+        edited.password_source = PasswordSource::Vault;
+        edited.is_pinned = true;
+        for _ in 0..2 {
+            folder.read(&[device("1", "linux")]);
+            let kept = &folder.connections[0];
+            assert_eq!((kept.name.as_str(), kept.port), ("My server", 2222));
+            assert!(kept.is_pinned);
+            assert_eq!(
+                folder.login(0),
+                ("ssh", Some("root"), &PasswordSource::Vault)
+            );
+        }
+
+        // At another address the login of the user stays behind, and that of the folder too.
+        let mut moved = device("1", "linux");
+        moved.host = "other.example".into();
+        folder.read(&[moved]);
         assert_eq!(
-            stable_connection_id(base, &ssh),
-            stable_connection_id(base, &rdp)
+            folder.login(0),
+            ("ssh", Some("grace"), &PasswordSource::Prompt)
         );
+        assert_eq!(folder.connections[0].host, "other.example");
+    }
+
+    #[test]
+    fn a_saved_password_does_not_follow_the_name() {
+        let mut folder = Folder::new();
+        folder.read(&[device("1", "windows")]);
+        folder.connections[0].password_source = PasswordSource::Vault;
+        folder.read(&[device("1", "windows"), device("2", "windows")]);
+        assert_eq!(folder.login(0).2, &PasswordSource::Vault);
+        assert_eq!(folder.login(1).2, &PasswordSource::Prompt);
+        folder.read(&[device("2", "windows")]);
+        assert_eq!(folder.login(0).2, &PasswordSource::Prompt);
+
+        // The first one gets a name that may have been that of another one.
+        folder.connections[0].password_source = PasswordSource::Vault;
+        let mut renamed = device("2", "windows");
+        renamed.name = "server".into();
+        folder.read(&[renamed]);
+        assert_eq!(folder.login(0).2, &PasswordSource::Prompt);
+    }
+
+    #[test]
+    fn a_device_does_not_get_the_login_by_saying_it_is_another_one() {
+        let mut folder = Folder::new();
+        folder.read(&[device("1", "windows")]);
+        folder.read(&[device("1", "linux")]);
+        assert_eq!(folder.login(0).0, "rdp");
+
+        let mut lent = device("3", "linux");
+        lent.own = false;
+        folder.read(std::slice::from_ref(&lent));
+        assert_eq!(folder.login(0).2, &PasswordSource::Prompt);
+        assert!(matches!(
+            &folder.connections[0].protocol_config,
+            ProtocolConfig::Ssh(ssh) if ssh.key_source == SshKeySource::Default
+        ));
+        // Another protocol is no way around it, and what the user allows stays.
+        open_with(&mut folder.connections[0], &folder.source, "ssh", false);
+        assert_eq!(folder.login(0).2, &PasswordSource::Prompt);
+        use_folder_login(&mut folder.connections[0], true);
+        folder.read(std::slice::from_ref(&lent));
+        assert_eq!(folder.login(0).2, &PasswordSource::Inherit);
+
+        // One that is given to somebody else asks again.
+        lent.own = true;
+        folder.read(std::slice::from_ref(&lent));
+        assert_eq!(folder.login(0).2, &PasswordSource::Inherit);
+        lent.own = false;
+        folder.read(&[lent]);
+        assert_eq!(folder.login(0).2, &PasswordSource::Prompt);
+    }
+
+    #[test]
+    fn the_devices_of_others_are_known_by_their_network_and_owner() {
+        let output = r#"{ "BackendState": "Running",
+          "CurrentTailnet": { "MagicDNSSuffix": "mine.example", "MagicDNSEnabled": true },
+          "Self": { "UserID": 1 }, "Peer": {
+            "a": { "ID": "1", "UserID": 1, "DNSName": "db.mine.example.", "OS": "linux" },
+            "b": { "ID": "2", "UserID": 9, "DNSName": "db.other.example.", "OS": "<b>x</b>" },
+            "c": { "ID": "3", "UserID": 2, "DNSName": "laptop.mine.example." },
+            "d": { "ID": "4", "UserID": 3, "DNSName": "web.mine.example.", "Tags": ["tag:web"] },
+            "e": { "ID": "5", "UserID": 1, "DNSName": "db.notmine.example." } } }"#;
+        let devices = read_status(MeshNetwork::Tailscale, output).expect("devices");
+        let found: Vec<_> = devices.iter().map(|d| (d.name.as_str(), d.own)).collect();
+        assert_eq!(
+            found,
+            [
+                ("db", true),
+                ("db.notmine.example", false),
+                ("db.other.example", false),
+                ("laptop", false),
+                ("web", true),
+            ]
+        );
+        assert_eq!(devices[2].system, None);
     }
 }

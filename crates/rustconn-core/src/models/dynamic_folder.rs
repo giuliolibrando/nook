@@ -73,6 +73,11 @@ pub struct DynamicFolderConfig {
     /// a connection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub applied_variables: Vec<String>,
+
+    /// What the last refresh gave each device of a private network, to tell it from what the
+    /// user changed there
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub applied_devices: BTreeMap<uuid::Uuid, AppliedDevice>,
 }
 
 /// The Proxmox VE host a dynamic folder lists the guests of.
@@ -217,6 +222,46 @@ pub struct KubernetesSource {
     pub session: Option<Box<super::Connection>>,
 }
 
+/// What a private network says of a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeviceState {
+    /// Whether it is online. `None` when the network connects to it only once it is used.
+    pub online: Option<bool>,
+    /// Whether it belongs to the user or to the network, and not to somebody else
+    pub own: bool,
+}
+
+/// What a refresh gave the connection to a device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedDevice {
+    /// Its name
+    pub name: String,
+    /// Its address
+    pub host: String,
+    /// Its port
+    pub port: u16,
+    /// The user of the folder
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// Whether it belonged to the user or to the network
+    #[serde(default)]
+    pub own: bool,
+}
+
+impl AppliedDevice {
+    /// What `connection` is before the changes of the user are put back.
+    #[must_use]
+    pub fn new(connection: &crate::models::Connection, own: bool) -> Self {
+        Self {
+            name: connection.name.clone(),
+            host: connection.host.clone(),
+            port: connection.port,
+            username: connection.username.clone(),
+            own,
+        }
+    }
+}
+
 /// A private network whose program can list its devices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -267,11 +312,6 @@ pub struct MeshSource {
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub show_offline: bool,
 
-    /// What the user opens a device with, by the id of its connection, where it is not the
-    /// usual one
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub protocols: BTreeMap<uuid::Uuid, String>,
-
     /// Logging, automation, variables and the like for the sessions. Only these settings of the
     /// connection matter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -287,7 +327,6 @@ impl MeshSource {
             username: None,
             rdp_username: None,
             show_offline: true,
-            protocols: BTreeMap::new(),
             session: None,
         }
     }
@@ -298,9 +337,15 @@ impl MeshSource {
     ///
     /// The same as [`ProxmoxSource::validate`].
     pub fn validate(&self) -> Result<(), ProxmoxSourceError> {
-        self.username
-            .as_deref()
-            .map_or(Ok(()), |user| check_login_field("user", user))
+        if let Some(user) = &self.username {
+            check_login_field("user", user)?;
+        }
+        // One of Windows may have spaces, and no command gets it.
+        let rdp = self.rdp_username.as_deref().unwrap_or_default();
+        if rdp.chars().any(char::is_control) {
+            return Err(ProxmoxSourceError::BadCharacter("user"));
+        }
+        Ok(())
     }
 }
 
@@ -403,6 +448,7 @@ impl DynamicFolderConfig {
             mesh: None,
             standalone_connections: Vec::new(),
             applied_variables: Vec::new(),
+            applied_devices: BTreeMap::new(),
         }
     }
 
@@ -574,9 +620,8 @@ pub struct DynamicFolderResult {
     /// Sub-folders to show even when no entry is in them, such as an empty namespace
     pub folders: Vec<String>,
 
-    /// Which connections lead to a device that is online now, by their id, where the source
-    /// says it
-    pub online: BTreeMap<uuid::Uuid, bool>,
+    /// What a private network says of its devices, by the id of their connection
+    pub devices: BTreeMap<uuid::Uuid, DeviceState>,
 }
 
 #[cfg(test)]

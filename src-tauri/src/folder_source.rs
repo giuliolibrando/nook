@@ -222,6 +222,11 @@ pub(crate) fn apply_session_settings(
         guest.offer_as_jump_host = own.offer_as_jump_host;
         guest.icon = own.icon;
         guest.is_dynamic = true;
+        guest.environment = own.environment;
+        guest.is_pinned = own.is_pinned;
+        guest.pin_order = own.pin_order;
+        guest.sort_order = own.sort_order;
+        guest.last_connected = own.last_connected;
         guest.created_at = own.created_at;
         guest.updated_at = own.updated_at;
     }
@@ -283,13 +288,12 @@ fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), St
         }
         SourceKind::Mesh => {
             let old = group.dynamic_folder.as_mut().and_then(|f| f.mesh.take());
-            let (protocols, old) = old.map(|m| (m.protocols, m.session)).unwrap_or_default();
+            let old = old.and_then(|m| m.session);
             let devices = MeshSource {
                 network: input.network,
                 username: non_empty(input.username.as_deref()),
                 rdp_username: non_empty(input.rdp_username.as_deref()),
                 show_offline: input.show_offline,
-                protocols,
                 session: guest_session(old)?,
             };
             devices.validate().map_err(|e| e.to_string())?;
@@ -398,40 +402,81 @@ pub(crate) fn get_folder(cm: &ConfigManager, group_id: &str) -> Result<FolderDto
     })
 }
 
-/// Remembers what to open a device of a private network with, from the next refresh of its folder
-/// on. Returns the id of the folder.
-pub(crate) fn set_device_protocol(
+/// Changes the device `connection_id` of a private network. `edit` gets the source of its folder
+/// and whether the device belongs to the user.
+fn edit_device(
     cm: &ConfigManager,
     connection_id: &str,
-    protocol: &str,
-) -> Result<String, String> {
-    if !rustconn_core::mesh::PROTOCOLS.contains(&protocol) {
-        return Err(format!("Unknown protocol: {protocol}"));
-    }
+    edit: impl FnOnce(&mut Connection, &MeshSource, bool),
+) -> Result<InventorySnapshot, String> {
     let _lock = config_write_lock();
-    let connections = cm
+    let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
     let mut groups = cm
         .load_groups()
         .map_err(|e| format!("Failed to load groups: {e}"))?;
     let device = parse_id(Some(connection_id), "connection")?
-        .and_then(|id| connections.iter().find(|c| c.id == id && c.is_dynamic))
+        .and_then(|id| connections.iter_mut().find(|c| c.id == id && c.is_dynamic))
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
     let folder = groups
         .iter_mut()
         .find(|g| Some(g.id) == device.group_id)
         .ok_or_else(|| "This folder was deleted meanwhile".to_string())?;
-    let folder_id = folder.id.to_string();
-    let source = folder
+    let (source, applied) = folder
         .dynamic_folder
         .as_mut()
-        .and_then(|f| f.mesh.as_mut())
+        .and_then(|f| Some((f.mesh.as_ref()?, &mut f.applied_devices)))
         .ok_or_else(|| "Only for the devices of a private network".to_string())?;
-    source.protocols.insert(device.id, protocol.to_string());
+    let given = applied.get_mut(&device.id);
+    let before = device.protocol;
+    edit(device, source, given.as_ref().is_some_and(|g| g.own));
+    if let Some(given) = given
+        && device.protocol != before
+    {
+        given.port = device.port;
+        given.username.clone_from(&device.username);
+    }
     cm.save_groups(&groups)
         .map_err(|e| format!("Failed to save groups: {e}"))?;
-    Ok(folder_id)
+    cm.save_connections(&connections)
+        .map_err(|e| format!("Failed to save connections: {e}"))?;
+    load_inventory_with_cm(cm)
+}
+
+/// Opens a device of a private network with another protocol from now on.
+pub(crate) fn set_device_protocol(
+    cm: &ConfigManager,
+    connection_id: &str,
+    protocol: &str,
+) -> Result<InventorySnapshot, String> {
+    if !rustconn_core::mesh::PROTOCOLS.contains(&protocol) {
+        return Err(format!("Unknown protocol: {protocol}"));
+    }
+    edit_device(cm, connection_id, |device, source, own| {
+        rustconn_core::mesh::open_with(device, source, protocol, own);
+    })
+}
+
+/// Logs in to a device of a private network with the key or password of its folder from now on,
+/// or not any more.
+pub(crate) fn set_device_login(
+    cm: &ConfigManager,
+    connection_id: &str,
+    of_folder: bool,
+) -> Result<InventorySnapshot, String> {
+    let mut is_ssh = false;
+    let edited = edit_device(cm, connection_id, |device, _, _| {
+        is_ssh = device.protocol == rustconn_core::models::ProtocolType::Ssh;
+        if is_ssh {
+            rustconn_core::mesh::use_folder_login(device, of_folder);
+        }
+    })?;
+    if is_ssh {
+        Ok(edited)
+    } else {
+        Err("Only a device opened with SSH can use the login of its folder".to_string())
+    }
 }
 
 pub(crate) async fn save_folder(

@@ -4,15 +4,16 @@
 
 use rustconn_core::automation::ExpectRule;
 use rustconn_core::models::{
-    Connection, MeshNetwork, PasswordSource, ProxmoxSource, SshAuthMethod,
+    Connection, MeshNetwork, PasswordSource, ProtocolType, ProxmoxSource, SshAuthMethod,
 };
 use secrecy::SecretString;
 
 use crate::e2e_crud_tests::TempConfigDir;
 use crate::folder_source::{
     FolderDto, SourceKind, apply_session_settings, get_folder, host_key_launch, probe_folder,
-    save_folder, set_device_protocol,
+    save_folder, set_device_login, set_device_protocol,
 };
+use crate::inventory::move_connection_with_cm;
 use crate::kubernetes::find_target;
 use crate::vault::VaultState;
 
@@ -85,9 +86,22 @@ async fn a_folder_of_a_private_network_keeps_what_its_devices_are_opened_with() 
     tmp.cm.save_connections(&[device, other]).unwrap();
     assert!(set_device_protocol(&tmp.cm, &device_id, "telnet").is_err());
     assert!(set_device_protocol(&tmp.cm, &other_id, "rdp").is_err());
-    assert_eq!(set_device_protocol(&tmp.cm, &device_id, "rdp").unwrap(), id);
+    set_device_protocol(&tmp.cm, &device_id, "rdp").unwrap();
+    let opened = tmp.cm.load_connections().unwrap().remove(0);
+    assert_eq!((opened.protocol, opened.port), (ProtocolType::Rdp, 3389));
+    assert_eq!(opened.username.as_deref(), Some("Administrator"));
+    // A refresh would list it a second time.
+    assert!(move_connection_with_cm(&tmp.cm, &device_id, None, None).is_err());
+    move_connection_with_cm(&tmp.cm, &device_id, Some(id.clone()), None).unwrap();
 
-    // An edit keeps the choice.
+    assert!(set_device_login(&tmp.cm, &device_id, true).is_err());
+    set_device_protocol(&tmp.cm, &device_id, "ssh").unwrap();
+    for of_folder in [true, false] {
+        set_device_login(&tmp.cm, &device_id, of_folder).unwrap();
+        let source = tmp.cm.load_connections().unwrap().remove(0).password_source;
+        assert_eq!(source == PasswordSource::Inherit, of_folder);
+    }
+
     let mut saved = get_folder(&tmp.cm, &id).unwrap();
     assert_eq!(saved.kind, SourceKind::Mesh);
     assert_eq!(saved.network, MeshNetwork::Netbird);
@@ -105,7 +119,6 @@ async fn a_folder_of_a_private_network_keeps_what_its_devices_are_opened_with() 
         .as_ref()
         .unwrap();
     assert_eq!(source.username.as_deref(), Some("grace"));
-    assert_eq!(source.protocols.values().collect::<Vec<_>>(), ["rdp"]);
 }
 
 #[tokio::test]

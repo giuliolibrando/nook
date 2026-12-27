@@ -54,6 +54,23 @@
 
   const isNamespace = $derived(!node.group.cluster && store.clusterOf(node.group) !== null);
 
+  /** Why the devices of the private network could not be read. */
+  const networkError = $derived(node.group.mesh ? node.group.dynamic_last_error : null);
+
+  /** The class and the meaning of the dot after the name. */
+  function dotOf(conn: ConnectionDto): [string, string] | null {
+    const checked = store.onlineCheckMap[conn.id];
+    if (checked === "checking") return ["checking-dot", tr("Checking…")];
+    if (checked === "online") return ["online-ring-dot", tr("Reachable (not connected)")];
+    if (checked === "offline") return ["offline-dot", tr("Offline")];
+    const online = store.deviceOnline(conn);
+    if (online === undefined) return null;
+    if (online === null) return ["idle-dot", tr("The network connects to it when it is used")];
+    return online
+      ? ["online-ring-dot", tr("Online in the network")]
+      : ["idle-dot off", tr("Offline in the network")];
+  }
+
   function isPod(conn: ConnectionDto): boolean {
     return conn.is_dynamic && conn.protocol === "kubernetes";
   }
@@ -198,7 +215,7 @@
 
       {#if node.group.is_dynamic}
         <span class={["dyn-tag", node.group.dynamic_last_error && "err"]}>
-          {node.group.cluster ? "k8s" : node.group.is_proxmox ? "pve" : node.group.is_docker ? "docker" : node.group.mesh ? "net" : "dyn"}
+          {node.group.cluster ? "k8s" : node.group.is_proxmox ? "pve" : node.group.is_docker ? "docker" : node.group.mesh ? node.group.mesh : "dyn"}
         </span>
       {/if}
     </button>
@@ -223,6 +240,12 @@
   </div>
 
   {#if isExpanded}
+    {#if networkError}
+      <div class="network-error" style="padding-left: {TREE_BASE_PAD + (depth + 1) * TREE_INDENT_STEP + TREE_ICON_OFFSET}px">
+        <span>{trBackend(networkError)}</span>
+        <button type="button" onclick={() => void store.refreshDynamicFolderById(node.group.id)}>{tr("Retry")}</button>
+      </div>
+    {/if}
     {#each node.children as child (child.group.id)}
       <TreeNode
         node={child}
@@ -241,7 +264,7 @@
           "tree-row",
           "conn-row",
           store.selectedConnectionIds.includes(conn.id) && "selected",
-          store.onlineState(conn) === "offline" && "is-offline",
+          (networkError || store.deviceOnline(conn) === false) && "is-offline",
           store.draggingConnectionId === conn.id && "dragging",
           dragOverConnId === conn.id && "drop-before",
         ]}
@@ -284,12 +307,8 @@
 
         {#if activeIds.has(conn.id)}
           <span class="live-dot" title={tr("Connected")}></span>
-        {:else if store.onlineState(conn) === "online"}
-          <span class="online-ring-dot" title={tr("Reachable (not connected)")}></span>
-        {:else if store.onlineState(conn) === "offline"}
-          <span class="offline-dot" title={tr("Offline")}></span>
-        {:else if store.onlineState(conn) === "checking"}
-          <span class="checking-dot" title={tr("Checking…")}></span>
+        {:else}
+          {@render statusDot(dotOf(conn))}
         {/if}
 
         <span class="row-trailing">
@@ -308,6 +327,12 @@
     {/each}
   {/if}
 </div>
+
+{#snippet statusDot(dot: [string, string] | null)}
+  {#if dot}
+    <span class={dot[0]} role="img" aria-label={dot[1]} title={dot[1]}></span>
+  {/if}
+{/snippet}
 
 <style>
   .tree-group {
@@ -490,7 +515,35 @@
   }
 
   .conn-row.is-offline .row-label {
-    opacity: 0.55;
+    opacity: 0.75;
+  }
+
+  .network-error {
+    padding: 3px 10px 6px 0;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .network-error button {
+    margin-left: 4px;
+    color: var(--accent-blue);
+    text-decoration: underline;
+  }
+
+  .idle-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    border: 1.5px dashed var(--text-muted);
+    flex-shrink: 0;
+    margin-left: 2px;
+  }
+
+  .idle-dot.off {
+    border: 0;
+    background: var(--text-muted);
   }
 
   .offline-dot {

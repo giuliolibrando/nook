@@ -14,6 +14,8 @@ export interface GroupDto {
   is_docker?: boolean;
   /** The private network whose devices a dynamic folder lists. */
   mesh?: MeshNetwork | null;
+  /** Whether the devices that are offline there are not shown. */
+  hides_offline?: boolean;
   /** Whether the login of a dynamic folder has its password in the vault. */
   uses_vault?: boolean;
   /** What its connections inherit where they have none of their own. */
@@ -1035,8 +1037,8 @@ export interface DynamicRefreshSummaryDto {
   removed_count: number;
   duration_ms: number;
   warnings: string[];
-  /** Which connections lead to a device that is online now, where the source says it. */
-  online?: Record<string, boolean>;
+  /** Which connections lead to a device that is online now, where the source says it; `null` is not known. */
+  online?: Record<string, boolean | null>;
   inventory: InventorySnapshot;
 }
 

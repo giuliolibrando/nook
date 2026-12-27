@@ -27,7 +27,7 @@ use crate::conn_detail::{
 use crate::folder_source::store_password;
 use crate::group_login::GroupLoginDto;
 use crate::inventory::{
-    InventorySnapshot, delete_connection_with_cm, delete_group_with_cm, edit_group,
+    InventorySnapshot, check_may_move, delete_connection_with_cm, delete_group_with_cm, edit_group,
     move_connection_with_cm, rename_connection_with_cm, update_group_with_cm,
 };
 use crate::vault::{VaultState, find_connection, load_config};
@@ -428,6 +428,7 @@ pub(crate) async fn move_connection(
         force,
         |connections, _| {
             if let Some(c) = connections.iter_mut().find(|c| Some(c.id) == id) {
+                check_may_move(c, group)?;
                 c.group_id = group;
             }
             Ok(())

@@ -48,12 +48,12 @@
     <span class="hint">{tr("SSH Port")}</span>
   </div>
 {/if}
-<div class="cm-row line">
-  <strong>{tr("Username")}</strong>
+<div class={["cm-row", "line", !withHost && "wide-label"]}>
+  <strong>{withHost ? tr("Username") : tr("Username for SSH")}</strong>
   <input
     type="text"
     class="cm-input grow"
-    aria-label={tr("Username")}
+    aria-label={withHost ? tr("Username") : tr("Username for SSH")}
     placeholder="username"
     value={login.username ?? ""}
     oninput={(e) => (login.username = e.currentTarget.value)}
@@ -92,6 +92,7 @@
 
 <style>
   .line {
+    flex-wrap: wrap;
     justify-content: flex-start;
     gap: 10px;
   }
@@ -104,6 +105,11 @@
     color: var(--text-primary);
   }
 
+  .line.wide-label strong {
+    width: auto;
+    min-width: 84px;
+  }
+
   .line strong.inner {
     width: auto;
     margin-left: 6px;
@@ -111,7 +117,7 @@
 
   .grow {
     flex: 1 1 0;
-    min-width: 0;
+    min-width: 140px;
   }
 
   .line .cm-select.auth {

@@ -186,7 +186,7 @@ describe("Private network wizard", () => {
       removed_count: 0,
       duration_ms: 5,
       warnings: [],
-      online: { on: true, off: false },
+      online: { on: true, off: false, idle: null },
       inventory: listed,
     });
     render(NewConnectionPickerModal);
@@ -198,8 +198,8 @@ describe("Private network wizard", () => {
     await type("Name", "Devices");
     await fireEvent.change(screen.getByLabelText("Network"), { target: { value: "netbird" } });
     await type("Username for RDP", "Administrator");
-    await fireEvent.click(button("Test Connection"));
-    expect(await screen.findByText("1 connection found")).toBeTruthy();
+    await fireEvent.click(button("Look for Devices"));
+    expect(await screen.findByText("1 device found · the login was not tried")).toBeTruthy();
     expect(hostKeys).not.toHaveBeenCalled();
     await fireEvent.click(button("Create"));
     await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
@@ -209,15 +209,24 @@ describe("Private network wizard", () => {
       rdp_username: "Administrator",
       show_offline: true,
     });
-    await waitFor(() => expect(store.onlineState(device("on"))).toBe("online"));
-    expect(store.onlineState(device("off"))).toBe("offline");
-    expect(store.onlineState(device("idle"))).toBeUndefined();
+    await waitFor(() => expect(store.deviceOnline(device("on"))).toBe(true));
+    expect(store.deviceOnline(device("off"))).toBe(false);
+    expect(store.deviceOnline(device("idle"))).toBeNull();
 
-    // Another protocol is saved, and the folder read again.
-    const choose = vi.spyOn(api, "setDeviceProtocol").mockResolvedValue("f");
+    // Another protocol works even when the network does not answer.
+    const choose = vi.spyOn(api, "setDeviceProtocol").mockResolvedValue(listed);
     await store.setDeviceProtocol(device("on"), "rdp");
     expect(choose).toHaveBeenCalledWith("on", "rdp");
-    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledOnce();
+
+    const login = vi.spyOn(api, "setDeviceLogin").mockResolvedValue(listed);
+    await store.setDeviceLogin(device("on"), true);
+    expect(login).toHaveBeenCalledWith("on", true);
+
+    // The folder would list them again.
+    const remove = vi.spyOn(api, "deleteConnection");
+    await store.removeConnection(device("on"));
+    expect(remove).not.toHaveBeenCalled();
   });
 });
 

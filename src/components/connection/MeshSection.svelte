@@ -38,7 +38,8 @@
   <div class="cm-card">
     <div class="cm-card-title">{tr("Login")}</div>
     <p class="cm-card-sub">
-      {tr("A Windows computer opens with RDP, any other with SSH. The menu of a device changes that.")}
+      {tr("A Windows computer opens with RDP, any other with SSH. You can choose another protocol, such as VNC, in the menu of a device.")}
+      {tr("A device of somebody else gets this login only if you choose so in its menu.")}
     </p>
     <SshLoginRows bind:login={folder} bind:password {keepsPassword} withHost={false} />
     <div class="cm-row">

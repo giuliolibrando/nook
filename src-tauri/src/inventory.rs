@@ -52,6 +52,8 @@ pub(crate) struct GroupDto {
     pub(crate) is_docker: bool,
     /// The private network whose devices a dynamic folder lists.
     pub(crate) mesh: Option<MeshNetwork>,
+    /// Whether the devices that are offline there are not shown.
+    pub(crate) hides_offline: bool,
     /// Whether the login of a dynamic folder has its password in the vault.
     pub(crate) uses_vault: bool,
     /// What its connections inherit where they have none of their own.
@@ -359,6 +361,11 @@ pub(crate) fn load_inventory_with_cm(
                 .dynamic_folder
                 .as_ref()
                 .and_then(|df| Some(df.mesh.as_ref()?.network)),
+            hides_offline: g
+                .dynamic_folder
+                .as_ref()
+                .and_then(|df| df.mesh.as_ref())
+                .is_some_and(|mesh| !mesh.show_offline),
             is_proxmox: g
                 .dynamic_folder
                 .as_ref()
@@ -775,6 +782,17 @@ pub(crate) fn delete_group_with_cm(
     load_inventory_with_cm(cm)
 }
 
+/// A refresh would list a moved connection of a dynamic folder a second time.
+pub(crate) fn check_may_move(connection: &Connection, group: Option<Uuid>) -> Result<(), String> {
+    if connection.is_dynamic && connection.group_id != group {
+        return Err(format!(
+            "\"{}\" stays in the folder that lists it. Duplicate it to have a copy elsewhere",
+            connection.name
+        ));
+    }
+    Ok(())
+}
+
 /// Moves a connection to a target group (or root when `None`) and optionally reorders it
 /// right before `before_connection_id`.
 pub(crate) fn move_connection_with_cm(
@@ -805,6 +823,7 @@ pub(crate) fn move_connection_with_cm(
         .iter_mut()
         .find(|c| c.id == conn_uuid)
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+    check_may_move(moving, group_uuid)?;
     moving.group_id = group_uuid;
     moving.updated_at = Utc::now();
 

@@ -1196,7 +1196,7 @@ pub async fn discover(
         duration: start.elapsed(),
         keep_unlisted_standalone: !discovery.nodes_listed,
         folders: Vec::new(),
-        online: std::collections::BTreeMap::new(),
+        devices: std::collections::BTreeMap::new(),
     })
 }
 

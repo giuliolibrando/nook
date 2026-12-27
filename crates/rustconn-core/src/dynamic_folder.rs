@@ -132,7 +132,7 @@ pub async fn execute_script(config: &DynamicFolderConfig) -> DynamicFolderResult
         duration,
         keep_unlisted_standalone: false,
         folders: Vec::new(),
-        online: std::collections::BTreeMap::new(),
+        devices: std::collections::BTreeMap::new(),
     })
 }
 

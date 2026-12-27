@@ -3,7 +3,7 @@
 //! Directly reuses `rustconn_core::monitoring` (agentless `/proc/*`, `df`,
 //! RouterOS) and `rustconn_core::dynamic_folder` + `rustconn_core::proxmox`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,7 +17,8 @@ use rustconn_core::dynamic_folder::{
     plan_dynamic_refresh, settle_standalone, stable_subgroup_id, subgroup_icon_update,
 };
 use rustconn_core::models::{
-    Connection, ConnectionGroup, DynamicFolderConfig, ProtocolConfig, ProtocolType,
+    AutomationConfig, Connection, ConnectionGroup, DynamicFolderConfig, PasswordSource,
+    ProtocolConfig, ProtocolType,
 };
 use rustconn_core::monitoring::{
     CollectorHandle, ExecTarget, Guest, GuestKind, JumpProxy, MetricsEvent, MonitoringSettings,
@@ -459,7 +460,7 @@ pub(crate) struct DynamicRefreshSummaryDto {
     pub(crate) duration_ms: u64,
     pub(crate) warnings: Vec<String>,
     /// Which connections lead to a device that is online now, where the source says it.
-    pub(crate) online: std::collections::BTreeMap<Uuid, bool>,
+    pub(crate) online: BTreeMap<Uuid, Option<bool>>,
     pub(crate) inventory: InventorySnapshot,
 }
 
@@ -587,7 +588,11 @@ pub(crate) async fn refresh_dynamic_folder_with_cm(
         removed_count,
         duration_ms,
         warnings: result.warnings,
-        online: result.online,
+        online: result
+            .devices
+            .iter()
+            .map(|(id, device)| (*id, device.online))
+            .collect(),
         inventory,
     })
 }
@@ -677,6 +682,10 @@ fn apply_dynamic_refresh_plan(
 
     let mut plan = plan_dynamic_refresh(base_id, &result.entries);
     keep_user_credentials(&mut plan, &result.entries, connections);
+    let applied_devices = cfg.mesh.as_ref().map_or_else(BTreeMap::new, |source| {
+        let (planned, applied) = (&mut plan.connections, &cfg.applied_devices);
+        rustconn_core::mesh::settle(planned, connections, source, &result.devices, applied)
+    });
 
     let standalone = settle_standalone(
         &mut plan,
@@ -703,6 +712,12 @@ fn apply_dynamic_refresh_plan(
         let session = session.into_iter();
         applied_variables.extend(session.flat_map(|s| s.local_variables.keys().cloned()));
         applied_variables.sort();
+        // The replies can type a password, so they go where the login of the folder goes.
+        for device in plan.connections.iter_mut().filter(|_| cfg.mesh.is_some()) {
+            if device.password_source != PasswordSource::Inherit {
+                device.automation = AutomationConfig::default();
+            }
+        }
     }
     // Shown even without a connection in them.
     let kept_folders: HashSet<Uuid> = result
@@ -762,6 +777,7 @@ fn apply_dynamic_refresh_plan(
         df.last_error = None;
         df.standalone_connections = standalone.ids;
         df.applied_variables = applied_variables;
+        df.applied_devices = applied_devices;
     }
 
     (discovered_count, removed_count)
@@ -945,8 +961,6 @@ mod monitoring_tests {
 
 #[cfg(all(test, unix))]
 mod monitoring_start_tests {
-    use rustconn_core::models::PasswordSource;
-
     use super::*;
 
     #[tokio::test]
@@ -988,5 +1002,60 @@ mod monitoring_start_tests {
         manager.stop_all().await;
         assert_eq!(slots(), 0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod device_tests {
+    use rustconn_core::mesh::Device;
+    use rustconn_core::models::{DeviceState, DynamicFolderResult, MeshNetwork, MeshSource};
+
+    use super::*;
+
+    #[test]
+    fn a_device_of_somebody_else_does_not_get_the_replies_of_the_folder() {
+        let mut session = Connection::new_ssh(String::new(), String::new(), 22);
+        session.automation.password_prompt = Some("PIN:".to_string());
+        let mut source = MeshSource::new(MeshNetwork::Tailscale);
+        source.session = Some(Box::new(session));
+        let mut group = ConnectionGroup::new("Devices".to_string());
+        let base = group.id;
+        let mut result = DynamicFolderResult {
+            entries: Vec::new(),
+            warnings: Vec::new(),
+            duration: Duration::ZERO,
+            keep_unlisted_standalone: false,
+            folders: Vec::new(),
+            devices: BTreeMap::new(),
+        };
+        for own in [true, false] {
+            let device = Device {
+                id: own.to_string(),
+                name: own.to_string(),
+                host: format!("{own}.example"),
+                system: None,
+                online: Some(true),
+                own,
+            };
+            let entry = device.entry(&source);
+            let id = dynamic_folder::stable_connection_id(base, &entry);
+            let online = device.online;
+            result.devices.insert(id, DeviceState { online, own });
+            result.entries.push(entry);
+        }
+        let mut config = DynamicFolderConfig::new(String::new());
+        config.mesh = Some(source);
+        group.dynamic_folder = Some(config.clone());
+        let (mut groups, mut found) = (vec![group], Vec::new());
+        apply_dynamic_refresh_plan(base, &config, &result, &mut groups, &mut found);
+        let logins = found.iter().map(|c| {
+            (
+                c.password_source == PasswordSource::Inherit,
+                c.automation.password_prompt.is_some(),
+            )
+        });
+        assert_eq!(logins.collect::<Vec<_>>(), [(true, true), (false, false)]);
+        let folder = groups[0].dynamic_folder.as_ref().expect("folder");
+        assert_eq!(folder.applied_devices.len(), 2);
     }
 }

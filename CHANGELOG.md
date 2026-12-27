@@ -5,7 +5,14 @@ What users notice in each version. The complete notes are on the [releases page]
 ## Unreleased
 
 ### Added
-- **Private Network**: a folder with the devices of your Tailscale or NetBird network, and which of them are online. A double click opens a Windows computer with RDP and any other with SSH; the menu of a device chooses another protocol. Nook asks the program on your computer, and needs no token.
+- **Private Network**: a folder with the devices of your Tailscale or NetBird network, and which of them are online. A double click opens a Windows computer with RDP and any other with SSH; the menu of a device chooses another protocol. Nook asks the program on your computer, and needs no token. What you change in a device stays, and one that belongs to somebody else gets the login of the folder only if you choose so in its menu.
+
+### Changed
+- A connection that is listed by a Proxmox VE, Docker, Kubernetes, script or private network folder stays in it: moved elsewhere, it came back a second time. Duplicate it to have a copy in another place.
+
+### Fixed
+- Favorites and their order in a Proxmox VE, Docker or script folder survive a refresh.
+- Sync and restore ask before the saved login of a folder goes to a private network.
 
 ## [0.8.2](https://github.com/giuliolibrando/nook/releases/tag/v0.8.2) – 2026-12-27
 

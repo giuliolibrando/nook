@@ -883,9 +883,14 @@ export async function refreshDynamicFolder(groupId: string): Promise<DynamicRefr
   return invoke<DynamicRefreshSummaryDto>("refresh_dynamic_folder_cmd", { groupId });
 }
 
-/** Remembers what to open a device of a private network with. Returns the id of its folder. */
-export async function setDeviceProtocol(connectionId: string, protocol: string): Promise<string> {
-  return invoke<string>("set_device_protocol_cmd", { connectionId, protocol });
+/** Opens a device of a private network with another protocol from now on. */
+export async function setDeviceProtocol(connectionId: string, protocol: string): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("set_device_protocol_cmd", { connectionId, protocol });
+}
+
+/** Logs in to a device of a private network with the login of its folder from now on, or not any more. */
+export async function setDeviceLogin(connectionId: string, ofFolder: boolean): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("set_device_login_cmd", { connectionId, ofFolder });
 }
 
 export async function getCluster(groupId: string): Promise<ClusterDto> {

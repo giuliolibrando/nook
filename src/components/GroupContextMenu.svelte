@@ -19,7 +19,10 @@
     };
   });
 
-  const connections = $derived(group ? store.connectionsOfGroup(group.id) : []);
+  const connections = $derived(
+    // Not the devices that are known to be off.
+    group ? store.connectionsOfGroup(group.id).filter((c) => store.deviceOnline(c) !== false) : [],
+  );
 
   function close(): void {
     store.groupContextMenu = null;

@@ -2258,9 +2258,22 @@ async fn check_folder_host_keys_cmd(
 
 /// Remembers whether a device of a private network is opened with SSH, RDP or VNC.
 #[tauri::command]
-fn set_device_protocol_cmd(connection_id: String, protocol: String) -> Result<String, String> {
+fn set_device_protocol_cmd(
+    connection_id: String,
+    protocol: String,
+) -> Result<InventorySnapshot, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     folder_source::set_device_protocol(&cm, &connection_id, &protocol)
+}
+
+/// Remembers whether a device of a private network uses the login of its folder.
+#[tauri::command]
+fn set_device_login_cmd(
+    connection_id: String,
+    of_folder: bool,
+) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    folder_source::set_device_login(&cm, &connection_id, of_folder)
 }
 
 /// Reads a Proxmox VE or script folder for its wizard.
@@ -2721,6 +2734,7 @@ pub fn run() {
             stop_monitoring_cmd,
             get_folder_cmd,
             save_folder_cmd,
+            set_device_login_cmd,
             set_device_protocol_cmd,
             probe_folder_cmd,
             check_folder_host_keys_cmd,

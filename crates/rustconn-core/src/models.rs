@@ -25,8 +25,9 @@ pub use connection::{
 pub use credentials::Credentials;
 pub use custom_property::{CustomProperty, PropertyType};
 pub use dynamic_folder::{
-    DockerSource, DynamicConnectionEntry, DynamicFolderConfig, DynamicFolderResult,
-    KubernetesSource, MeshNetwork, MeshSource, ProxmoxSource, ProxmoxSourceError,
+    AppliedDevice, DeviceState, DockerSource, DynamicConnectionEntry, DynamicFolderConfig,
+    DynamicFolderResult, KubernetesSource, MeshNetwork, MeshSource, ProxmoxSource,
+    ProxmoxSourceError,
 };
 pub use environment::{Environment, MAX_ENVIRONMENT_LABEL_CHARS, effective_group_environment};
 pub use group::{ConnectionGroup, collect_descendant_group_ids};

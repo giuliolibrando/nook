@@ -1350,3 +1350,27 @@ fn every_field_of_a_connection_is_known_to_be_harmless_or_is_shown() {
         assert_eq!(unknown, [""; 0], "of {name}");
     }
 }
+
+#[test]
+fn a_login_that_goes_to_a_private_network_is_asked_about() {
+    use rustconn_core::models::{DynamicFolderConfig, MeshNetwork, MeshSource, ProxmoxSource};
+
+    let mut own = ConnectionGroup::new("Servers".to_string());
+    own.password_source = Some(PasswordSource::Vault);
+    let mut config = DynamicFolderConfig::new(String::new());
+    config.proxmox = Some(ProxmoxSource::new("pve.example", 22, None));
+    own.dynamic_folder = Some(config);
+    let mut new = own.clone();
+    let config = new.dynamic_folder.as_mut().expect("folder");
+    config.proxmox = None;
+    config.mesh = Some(MeshSource::new(MeshNetwork::Tailscale));
+    let ask = |new: &ConnectionGroup, own: &ConnectionGroup| {
+        let settings = rustconn_core::config::AppSettings::default();
+        let (new, own) = (std::slice::from_ref(new), std::slice::from_ref(own));
+        super::passwords_moved_by((&[], new), (&[], own), &settings)
+    };
+    let asked = ask(&new, &own);
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].1.command.ends_with("TAILSCALE"));
+    assert!(ask(&new, &new).is_empty());
+}

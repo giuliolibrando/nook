@@ -406,7 +406,12 @@ fn fill_secrets(incoming: &mut Value, own: &Value, is_secret: impl Fn(&Value) ->
 }
 
 /// What a dynamic folder keeps for this computer only.
-const FOLDER_LOCAL: &[&str] = &["last_refreshed_at", "last_error", "applied_variables"];
+const FOLDER_LOCAL: &[&str] = &[
+    "last_refreshed_at",
+    "last_error",
+    "applied_variables",
+    "applied_devices",
+];
 
 /// The settings that a dynamic folder has for the sessions of its connections.
 fn sessions_in(folder: &mut Fields) -> impl Iterator<Item = &mut Value> {
@@ -423,9 +428,10 @@ fn fill_folder(incoming: &mut Value, own: &Value) {
         return;
     };
     for name in FOLDER_LOCAL {
-        if let Some(value) = own.get(*name) {
-            incoming.insert((*name).to_string(), value.clone());
-        }
+        match own.get(*name) {
+            Some(value) => incoming.insert((*name).to_string(), value.clone()),
+            None => incoming.remove(*name),
+        };
     }
     for (session, own) in sessions_in(incoming).zip(sessions_in(&mut own)) {
         if let Some(variables) = session.get_mut("local_variables") {
@@ -928,7 +934,8 @@ pub(super) fn destination(fields: &Fields, name_of: &dyn Fn(&str) -> Option<Stri
     shown
 }
 
-/// The servers that a folder logs in to for its list.
+/// The servers that a folder logs in to for its list, or the private network whose devices get its
+/// login.
 pub(super) fn folder_servers(fields: &Fields, name_of: &dyn Fn(&str) -> Option<String>) -> String {
     let folder = fields.get("dynamic_folder");
     let servers = ["proxmox", "docker", "kubernetes"]
@@ -939,7 +946,10 @@ pub(super) fn folder_servers(fields: &Fields, name_of: &dyn Fn(&str) -> Option<S
             let port = server.get("port").and_then(Value::as_u64).unwrap_or(22);
             Some(format!("{} {host}:{port}", kind.to_uppercase()))
         });
-    let mut shown = servers.collect::<Vec<_>>().join(", ");
+    let network = folder
+        .and_then(|f| f.pointer("/mesh/network")?.as_str())
+        .map(str::to_uppercase);
+    let mut shown = servers.chain(network).collect::<Vec<_>>().join(", ");
     let jump = fields.get("ssh_jump_host_id").and_then(Value::as_str);
     if let Some(jump) = jump.filter(|_| !shown.is_empty()) {
         shown.push_str(" via ");
@@ -1161,6 +1171,8 @@ fn build<T: DeserializeOwned>(
                 }
                 _ => {}
             }
+        } else if name == "dynamic_folder" {
+            fill_folder(&mut value, &json!({}));
         }
         fields.insert(name.clone(), value);
     }

@@ -292,24 +292,43 @@
 
     {#if conn.is_dynamic && store.meshOf(conn)}
       <div class="ctx-sep"></div>
-
-      {#each ["ssh", "rdp", "vnc"].filter((p) => p !== conn.protocol) as protocol (protocol)}
+      <div class="ctx-title">{tr("Open This Device With")}</div>
+      {#each ["ssh", "rdp", "vnc"] as protocol (protocol)}
         <button
           type="button"
           class="ctx-item"
+          aria-pressed={protocol === conn.protocol}
           onmouseenter={() => openSub(null)}
           onclick={() => {
             const target = conn;
             close();
-            void store.setDeviceProtocol(target, protocol);
+            if (protocol !== target.protocol) void store.setDeviceProtocol(target, protocol);
           }}
         >
-          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 5.5h9M9.5 3 12 5.5 9.5 8M13 10.5H4M6.5 8 4 10.5 6.5 13" />
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            {#if protocol === conn.protocol}<path d="m3.5 8.5 3 3 6-7" />{/if}
           </svg>
-          <span class="lbl">{tr("Use {protocol}", { protocol: protocol.toUpperCase() })}</span>
+          <span class="lbl">{protocol.toUpperCase()}</span>
         </button>
       {/each}
+      {#if conn.protocol === "ssh"}
+        <button
+          type="button"
+          class="ctx-item"
+          aria-pressed={conn.password_source === "inherit"}
+          onmouseenter={() => openSub(null)}
+          onclick={() => {
+            const target = conn;
+            close();
+            void store.setDeviceLogin(target, target.password_source !== "inherit");
+          }}
+        >
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            {#if conn.password_source === "inherit"}<path d="m3.5 8.5 3 3 6-7" />{/if}
+          </svg>
+          <span class="lbl">{tr("Use the Folder Login")}</span>
+        </button>
+      {/if}
     {/if}
 
     {#if hasLogs}
@@ -392,23 +411,25 @@
       <span class="kbd">{store.shortcutLabel("win.rename-connection")}</span>
     </button>
 
-    <button
-      type="button"
-      class="ctx-item"
-      onmouseenter={() => openSub(null)}
-      onclick={() => {
-        const target = conn;
-        close();
-        store.openConnectionActionModal("move", target);
-      }}
-    >
-      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-        <path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h2.8l1.3 1.5h4.9a1.3 1.3 0 0 1 1.3 1.3v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.3Z" />
-        <path d="M6.3 8.8h3.4M8.4 7.3 9.9 8.8l-1.5 1.5" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
-      <span class="lbl">{tr("Move to Group…")}</span>
-      <span class="kbd">{store.shortcutLabel("win.move-to-group")}</span>
-    </button>
+    {#if !conn.is_dynamic}
+      <button
+        type="button"
+        class="ctx-item"
+        onmouseenter={() => openSub(null)}
+        onclick={() => {
+          const target = conn;
+          close();
+          store.openConnectionActionModal("move", target);
+        }}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+          <path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h2.8l1.3 1.5h4.9a1.3 1.3 0 0 1 1.3 1.3v6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.3Z" />
+          <path d="M6.3 8.8h3.4M8.4 7.3 9.9 8.8l-1.5 1.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span class="lbl">{tr("Move to Group…")}</span>
+        <span class="kbd">{store.shortcutLabel("win.move-to-group")}</span>
+      </button>
+    {/if}
 
     <!-- Duplicate > Submenu -->
     <div
@@ -916,25 +937,27 @@
       <span class="lbl">{tr("Recordings…")}</span>
     </button>
 
-    <div class="ctx-sep"></div>
+    {#if !conn.is_dynamic}
+      <div class="ctx-sep"></div>
 
-    <!-- 4. Destructive -->
-    <button
-      type="button"
-      class="ctx-item danger"
-      onmouseenter={() => openSub(null)}
-      onclick={() => {
-        const target = conn;
-        close();
-        void store.removeConnection(target);
-      }}
-    >
-      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-        <path d="M3 4.5h10M6 4.5V3.1a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.5l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
-      <span class="lbl">{tr("Delete")}</span>
-      <span class="kbd">⌫</span>
-    </button>
+      <!-- 4. Destructive -->
+      <button
+        type="button"
+        class="ctx-item danger"
+        onmouseenter={() => openSub(null)}
+        onclick={() => {
+          const target = conn;
+          close();
+          void store.removeConnection(target);
+        }}
+      >
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+          <path d="M3 4.5h10M6 4.5V3.1a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.5l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span class="lbl">{tr("Delete")}</span>
+        <span class="kbd">⌫</span>
+      </button>
+    {/if}
   </div>
 {/if}
 
@@ -991,6 +1014,12 @@
   .ctx-submenu.flip-left {
     left: auto;
     right: calc(100% + 4px);
+  }
+
+  .ctx-title {
+    padding: 4px 9px 3px;
+    font-size: 11px;
+    color: var(--text-muted);
   }
 
   .ctx-item {

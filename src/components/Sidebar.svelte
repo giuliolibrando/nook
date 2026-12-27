@@ -432,11 +432,11 @@
               {/if}
               {#if activeIds.has(conn.id)}
                 <span class="live-dot" title={tr("Connected")}></span>
-              {:else if store.onlineState(conn) === "online"}
+              {:else if store.onlineCheckMap[conn.id] === "online"}
                 <span class="online-ring-dot" title={tr("Reachable (not connected)")}></span>
-              {:else if store.onlineState(conn) === "offline"}
+              {:else if store.onlineCheckMap[conn.id] === "offline"}
                 <span class="offline-dot" title={tr("Offline")}></span>
-              {:else if store.onlineState(conn) === "checking"}
+              {:else if store.onlineCheckMap[conn.id] === "checking"}
                 <span class="checking-dot" title={tr("Checking…")}></span>
               {/if}
             </button>

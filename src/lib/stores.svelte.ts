@@ -60,6 +60,7 @@ import {
   saveVaultProfile,
   saveVaultSettings,
   saveWorkspacesJson,
+  setDeviceLogin,
   setDeviceProtocol,
   setGroupExpanded,
   setSessionShare,
@@ -364,7 +365,7 @@ class NookStore {
     connection: ConnectionDto;
   } | null>(null);
   /** Which devices of a private network are online, by the folder that lists them. */
-  private devicesOnline = $state<Record<string, Record<string, boolean>>>({});
+  private devicesOnline = $state<Record<string, Record<string, boolean | null>>>({});
   onlineCheckMap = $state<Record<string, "checking" | "online" | "offline">>({});
 
   private terminalHandles = new Map<
@@ -639,10 +640,9 @@ class NookStore {
     return this.groups.find((g) => g.id === conn.group_id && g.mesh) ?? null;
   }
 
-  /** What the last check of a connection found or, for a device, what its network says. */
-  onlineState(conn: ConnectionDto): "checking" | "online" | "offline" | undefined {
-    const online = this.devicesOnline[conn.group_id ?? ""]?.[conn.id];
-    return this.onlineCheckMap[conn.id] ?? (online === undefined ? undefined : online ? "online" : "offline");
+  /** Whether the network of a device says it is online; `null` when it connects to it once it is used. */
+  deviceOnline(conn: ConnectionDto): boolean | null | undefined {
+    return this.devicesOnline[conn.group_id ?? ""]?.[conn.id];
   }
 
   private deviceReads = new Map<string, number>();
@@ -666,8 +666,22 @@ class NookStore {
   /** Opens a device with another protocol from now on. */
   async setDeviceProtocol(conn: ConnectionDto, protocol: string): Promise<void> {
     try {
-      const folderId = await setDeviceProtocol(conn.id, protocol);
-      await this.refreshDynamicFolderById(folderId);
+      this.applyInventory(await setDeviceProtocol(conn.id, protocol));
+      this.showToast(tr("\"{name}\" now opens with {protocol}", { name: conn.name, protocol: protocol.toUpperCase() }));
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  /** Logs in to a device with the key or password of its folder from now on, or not any more. */
+  async setDeviceLogin(conn: ConnectionDto, ofFolder: boolean): Promise<void> {
+    try {
+      this.applyInventory(await setDeviceLogin(conn.id, ofFolder));
+      this.showToast(
+        ofFolder
+          ? tr("\"{name}\" now uses the folder login", { name: conn.name })
+          : tr("\"{name}\" now asks for its own login", { name: conn.name }),
+      );
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -955,8 +969,8 @@ class NookStore {
     }
   }
 
-  async loadInventory(): Promise<void> {
-    this.loading = true;
+  async loadInventory(quiet = false): Promise<void> {
+    this.loading = !quiet;
     this.loadError = null;
     try {
       const snap = await getInventory();
@@ -1382,7 +1396,17 @@ class NookStore {
     }
   }
 
+  /** Says why connections that a folder lists cannot be deleted one by one. */
+  private isListedByFolder(connections: ConnectionDto[]): boolean {
+    const listed = connections.find((c) => c.is_dynamic);
+    if (listed) {
+      this.showToast(tr("\"{name}\" is listed by its folder, which would bring it back", { name: listed.name }), "error");
+    }
+    return listed !== undefined;
+  }
+
   async removeConnection(conn: ConnectionDto, skipConfirm = false): Promise<void> {
+    if (this.isListedByFolder([conn])) return;
     if (!skipConfirm) {
       const ok = await dialogs.confirm({
         title: tr("Delete connection \"{name}\"?", { name: conn.name }),
@@ -1513,7 +1537,7 @@ class NookStore {
 
   async removeConnections(connections: ConnectionDto[]): Promise<void> {
     if (connections.length === 1) return this.removeConnection(connections[0]);
-    if (connections.length === 0) return;
+    if (connections.length === 0 || this.isListedByFolder(connections)) return;
     const ok = await dialogs.confirm({
       title: trn(connections.length, "Delete {n} connection?", "Delete {n} connections?"),
       message: tr("This action cannot be undone."),
@@ -1641,7 +1665,7 @@ class NookStore {
       const message = err instanceof Error ? err.message : String(err);
       this.noteClusterRead(groupId, err instanceof BackendError ? err.source : message);
       this.devicesOnline = { ...this.devicesOnline, [groupId]: {} };
-      await this.loadInventory();
+      await this.loadInventory(quiet);
       if (!quiet) this.showToast(message, "error");
     } finally {
       this.refreshingGroups = { ...this.refreshingGroups, [groupId]: false };
@@ -2804,6 +2828,9 @@ class NookStore {
       return names;
     };
 
+    const isHidden = (c: ConnectionDto): boolean =>
+      this.deviceOnline(c) === false && groupById.get(c.group_id ?? "")?.hides_offline === true;
+
     const matchesFilter = (c: ConnectionDto): boolean => {
       if (this.protocolFilter !== "all") {
         if (this.protocolFilter === "other") {
@@ -2884,6 +2911,7 @@ class NookStore {
     };
 
     for (const conn of this.connections) {
+      if (isHidden(conn)) continue;
       if (!matchesFilter(conn) && !isInFoundGroup(conn.group_id)) continue;
       if (conn.group_id) {
         const list = byGroup.get(conn.group_id) ?? [];
