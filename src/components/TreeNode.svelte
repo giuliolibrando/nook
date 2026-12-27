@@ -270,8 +270,8 @@
         </span>
 
         <span class="row-label">{conn.name}</span>
-        {#if environmentFrom(conn.environment)}
-          <EnvironmentBadge environment={environmentFrom(conn.environment)!} />
+        {#if store.environmentOf(conn.id)}
+          <EnvironmentBadge environment={store.environmentOf(conn.id)!} />
         {/if}
         {#if isPod(conn) && conn.description}
           <span class="pod-status">({conn.description})</span>

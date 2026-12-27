@@ -489,17 +489,7 @@ pub(crate) async fn update_group(
             Ok(())
         },
         save_password,
-        || {
-            update_group_with_cm(
-                cm,
-                group_id,
-                &input.name,
-                input.parent_id,
-                input.description,
-                input.icon,
-                Some(login),
-            )
-        },
+        || update_group_with_cm(cm, group_id, input, Some(login)),
     ))
     .await
 }

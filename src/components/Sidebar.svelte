@@ -3,6 +3,7 @@
   import { untrack } from "svelte";
   import { addressOf } from "../lib/protocol";
   import TreeNode from "./TreeNode.svelte";
+  import EnvironmentBadge from "./EnvironmentBadge.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
   import SnippetsPanel from "./SnippetsPanel.svelte";
   import ActivitiesPanel from "./ActivitiesPanel.svelte";
@@ -423,6 +424,9 @@
                 <ConnectionIcon {conn} />
               </span>
               <span class="label">{conn.name}</span>
+              {#if store.environmentOf(conn.id)}
+                <EnvironmentBadge environment={store.environmentOf(conn.id)!} />
+              {/if}
               {#if conn.is_pinned}
                 <span class="fav-star" title={tr("Favorite")}>★</span>
               {/if}

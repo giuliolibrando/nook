@@ -42,6 +42,7 @@ use crate::settings_ext::{
     restore_settings_archive_with_cm, set_keybinding_override_with_cm,
 };
 use crate::vault::VaultState;
+use crate::vault_move::GroupEdit;
 
 pub(crate) struct TempConfigDir {
     pub(crate) path: PathBuf,
@@ -310,10 +311,13 @@ fn group_hierarchy_cycle_guard_and_delete_promotion() {
     let cycle_err = update_group_with_cm(
         &tmp.cm,
         &root_id,
-        "Root",
-        Some(leaf_id.clone()),
-        None,
-        None,
+        GroupEdit {
+            name: "Root".to_string(),
+            parent_id: Some(leaf_id.clone()),
+            description: None,
+            icon: None,
+            environment: None,
+        },
         None,
     )
     .expect_err("cycle must fail");
@@ -370,6 +374,29 @@ fn a_production_connection_stays_one_when_its_group_is_deleted() {
     let after = delete_group_with_cm(&tmp.cm, &id).expect("deleted");
     assert_eq!(of(&after, "follows").as_deref(), Some("production"));
     assert_eq!(of(&after, "own").as_deref(), Some("development"));
+}
+
+#[test]
+fn an_edited_group_keeps_its_environment() {
+    let tmp = TempConfigDir::new("group-environment");
+    let group = ConnectionGroup::new("Live".to_string());
+    let id = group.id.to_string();
+    tmp.cm.save_groups(&[group]).expect("groups");
+    let edit = |name: &str| GroupEdit {
+        name: name.to_string(),
+        parent_id: None,
+        description: None,
+        icon: None,
+        environment: Some("production".to_string()),
+    };
+    for name in ["Live", "Renamed"] {
+        update_group_with_cm(&tmp.cm, &id, edit(name), None).expect("edit");
+        let saved = tmp.cm.load_groups().expect("groups").remove(0);
+        assert_eq!(
+            (&*saved.name, saved.environment),
+            (name, rustconn_core::models::Environment::Production)
+        );
+    }
 }
 
 #[test]

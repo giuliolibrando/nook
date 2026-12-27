@@ -393,7 +393,7 @@ pub(crate) struct ImportAppliedDto {
 
 /// Tells a connection of a source from the others. Most sources have no ids of their own, and
 /// each reading makes new ones.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct ImportKey {
     pub(crate) name: String,
     pub(crate) host: String,
@@ -401,6 +401,8 @@ pub(crate) struct ImportKey {
     pub(crate) protocol: String,
     /// The folders it is in, from the top.
     pub(crate) folder: String,
+    /// How many like it come before it in the source.
+    pub(crate) nth: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -33,6 +33,7 @@
           {tr("Retry")}
         </button>
         {#if connection}
+          <button type="button" onclick={() => (store.diagnosing = connection)}>{tr("Diagnose…")}</button>
           <button type="button" onclick={() => store.openEditConnectionModal(connection)}>
             {tr("Edit Connection")}
           </button>

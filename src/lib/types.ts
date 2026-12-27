@@ -728,6 +728,8 @@ export interface ImportKey {
   protocol: string;
   /** The folders it is in, from the top. */
   folder: string;
+  /** How many like it come before it in the source. */
+  nth: number;
 }
 
 export interface PlannedConnection {

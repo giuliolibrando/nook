@@ -3,6 +3,7 @@
   import { tr } from "../lib/i18n.svelte";
   import { addressOf, protocolLabel } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
+  import EnvironmentBadge from "./EnvironmentBadge.svelte";
   import { modalFocus } from "../lib/modalFocus";
 
   interface PaletteItem {
@@ -10,6 +11,7 @@
     label: string;
     detail: string;
     badge: string;
+    environment?: string | null;
     run: () => void;
   }
 
@@ -113,6 +115,7 @@
         label: c.name,
         detail: `${c.username ? `${c.username}@` : ""}${addressOf(c)}`,
         badge: protocolLabel(c.protocol),
+        environment: store.environmentOf(c.id),
         run: () => void store.openConnection(c),
       });
     }
@@ -195,6 +198,7 @@
                 <strong>{item.label}</strong>
                 <span>{item.detail}</span>
               </div>
+              {#if item.environment}<EnvironmentBadge environment={item.environment} />{/if}
               <span class="badge">{item.badge}</span>
             </button>
           {/each}

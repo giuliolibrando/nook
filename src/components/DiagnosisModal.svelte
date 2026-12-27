@@ -16,6 +16,8 @@
 
   const failed = $derived(findings.some((f) => f.status === "failed"));
 
+  const loggedIn = $derived(findings.some((f) => f.code === "login_worked"));
+
   $effect(() => {
     const id = connection?.id;
     untrack(() => (id ? void start(id) : (run += 1)));
@@ -77,7 +79,7 @@
   >
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="diagnosis-title" tabindex="-1">
       <header>
-        <h2 id="diagnosis-title">{tr("Diagnosis of {name}", { name: connection.name })}</h2>
+        <h2 id="diagnosis-title" title={connection.name}>{tr("Diagnosis of {name}", { name: connection.name })}</h2>
         <button type="button" class="x" aria-label={tr("Close")} onclick={close}>×</button>
       </header>
 
@@ -90,7 +92,7 @@
         {:else if problem}
           <li class="failed"><i class="fa-solid fa-circle-xmark mark" aria-hidden="true"></i><span>{problem}</span></li>
         {:else if !failed}
-          <li class="end"><span>{tr("Nothing wrong was found")}</span></li>
+          <li class="end"><span>{loggedIn ? tr("Nothing wrong was found") : tr("The check is not complete: the login was not tried")}</span></li>
         {/if}
       </ul>
 
@@ -177,6 +179,9 @@
   }
 
   .x {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
     font-size: 18px;
     color: var(--text-muted);
   }

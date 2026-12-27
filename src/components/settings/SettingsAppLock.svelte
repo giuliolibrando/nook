@@ -2,7 +2,6 @@
   import { appLock } from "../../lib/appLock.svelte";
   import { tr } from "../../lib/i18n.svelte";
   import { store } from "../../lib/stores.svelte";
-  import ToggleSwitch from "./ToggleSwitch.svelte";
 
   const MIN_CHARS = 8;
   const MINUTES = [1, 2, 5, 10, 15, 30, 60];
@@ -17,6 +16,7 @@
   let problem = $state<string | null>(null);
 
   const status = $derived(appLock.status);
+  const lockFile = $derived(`${store.configDir}${store.platform === "windows" ? "\\" : "/"}app_lock.toml`);
 
   function show(next: typeof form): void {
     form = next;
@@ -72,23 +72,22 @@
         {tr("Nook asks for it when it starts and after a time without use. Sessions keep running while it is locked. It keeps others away from the windows, but does not encrypt the files of Nook.")}
       </span>
     </div>
-    <ToggleSwitch
-      checked={status.enabled || form === "on"}
-      disabled={busy}
-      ariaLabel={tr("Lock Nook with a password")}
-      onchange={(on) => show(on === status.enabled ? null : on ? "on" : "off")}
-    />
+    {#if !form}
+      <button type="button" class="s-btn-subtle" onclick={() => show(status.enabled ? "off" : "on")}>
+        {status.enabled ? tr("Turn Off…") : tr("Turn On…")}
+      </button>
+    {/if}
   </div>
 
   {#if form}
-    <form class="lock-form" onsubmit={(e) => void submit(e)}>
+    <form class="lock-form" oninput={() => (problem = null)} {@attach (el) => el.querySelector("input")?.focus()} onsubmit={(e) => void submit(e)}>
       {#if form !== "on"}
         <input type="password" class="s-input" autocomplete="off" placeholder={tr("Current password")} aria-label={tr("Current password")} bind:value={current} />
       {/if}
       {#if form !== "off"}
         <input type="password" class="s-input" autocomplete="off" placeholder={tr("New password")} aria-label={tr("New password")} bind:value={password} />
         <input type="password" class="s-input" autocomplete="off" placeholder={tr("Repeat the password")} aria-label={tr("Repeat the password")} bind:value={repeated} />
-        <p>{tr("Nook cannot recover a forgotten password: you would have to delete the file app_lock.toml in its configuration folder.")}</p>
+        <p>{tr("Nook cannot recover a forgotten password: you would have to quit Nook and delete the file {path}.", { path: lockFile })}</p>
       {/if}
       {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
       <div class="btns">
@@ -139,7 +138,7 @@
     flex-direction: column;
     gap: 10px;
     max-width: 420px;
-    padding: 4px 0 14px;
+    padding: 4px 16px 16px;
   }
 
   p {
@@ -147,6 +146,7 @@
     font-size: 12px;
     line-height: 1.45;
     color: var(--text-secondary);
+    overflow-wrap: anywhere;
   }
 
   .problem {

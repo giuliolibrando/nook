@@ -12,6 +12,7 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Changed
 - The tools for AI assistants say in full what they do: whether they only read, and whether they reach a server.
+- **About** and the README say that Nook is a modified version of RustConn, and whose work it is.
 
 ### Fixed
 - Several jump hosts written in one line, such as `gateway,inner`, are passed in the order in which they are written.

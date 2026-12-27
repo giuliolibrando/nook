@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from "svelte";
+  import { dialogs } from "../lib/dialogs.svelte";
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { listImportSources, pickImportFile } from "../lib/api";
   import { store } from "../lib/stores.svelte";
@@ -28,9 +30,11 @@
   let leftOut = $state<string[]>([]);
   let planQuery = $state("");
 
-  const idOf = (key: ImportKey): string => JSON.stringify([key.name, key.host, key.port, key.protocol, key.folder]);
+  const idOf = (key: ImportKey): string => JSON.stringify([key.name, key.host, key.port, key.protocol, key.folder, key.nth]);
   const importable = $derived((plan?.preview.connections ?? []).filter((c) => !c.existing && !c.refused));
   const chosen = $derived(importable.filter((c) => !leftOut.includes(idOf(c.key))).map((c) => c.key));
+  /** Folders come without connections only when there are none to choose. */
+  const onlyFolders = $derived(importable.length === 0 && (plan?.preview.new_folders ?? 0) > 0);
   const shownPlan = $derived.by(() => {
     const q = planQuery.trim().toLowerCase();
     return (plan?.preview.connections ?? []).filter((c) =>
@@ -109,6 +113,28 @@
     store.importModalOpen = false;
   }
 
+  /** Closes, but asks first when a choice would be lost. */
+  async function leave(): Promise<void> {
+    if (busy || dialogs.current) return;
+    if (plan && leftOut.length > 0) {
+      const sure = await dialogs.confirm({
+        title: tr("Close without importing?"),
+        message: tr("What you chose will be lost."),
+        confirmLabel: tr("Close"),
+        danger: true,
+      });
+      if (!sure) return;
+    }
+    close();
+  }
+
+  function goBack(): void {
+    plan = null;
+    locked = null;
+    passphrase = "";
+    void tick().then(() => searchEl?.focus());
+  }
+
   async function executeSelected(): Promise<void> {
     const src = selectedSource;
     if (!src || busy || (locked && !passphrase)) return;
@@ -160,9 +186,10 @@
 
   function handleKeydown(e: KeyboardEvent): void {
     if (!store.importModalOpen) return;
+    if (dialogs.current) return;
     if (e.key === "Escape") {
       e.preventDefault();
-      close();
+      void leave();
       return;
     }
     if (report || locked || asked || plan || filteredSources.length === 0) return;
@@ -196,7 +223,7 @@
     {@attach modalFocus}
     class="imp-backdrop"
     onclick={(e) => {
-      if (e.target === e.currentTarget) close();
+      if (e.target === e.currentTarget) void leave();
     }}
   >
     <div class="imp-modal" role="dialog" aria-modal="true" aria-labelledby="import-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
@@ -211,7 +238,7 @@
                 : tr("Choose the source from which to import connections")}
           </p>
         </div>
-        <button type="button" class="imp-x" aria-label={tr("Close")} onclick={close}>×</button>
+        <button type="button" class="imp-x" aria-label={tr("Close")} onclick={() => void leave()}>×</button>
       </header>
 
       {#if report}
@@ -271,8 +298,8 @@
           </div>
         </footer>
       {:else if plan}
-        <div class="search-wrap">
-          <input type="text" placeholder={tr("Filter…")} aria-label={tr("Filter…")} bind:value={planQuery} />
+        <div class="search-wrap plain">
+          <input type="text" placeholder={tr("Filter…")} aria-label={tr("Filter…")} bind:value={planQuery} {@attach (el) => el.focus()} />
         </div>
         <div class="imp-body">
           {#if plan.preview.connections.length === 0}
@@ -285,8 +312,10 @@
                 checked={shownImportable.length > 0 && allShownChosen}
                 onchange={(e) => choose(shownImportable, e.currentTarget.checked)}
               />
+              <span class="plan-text">{planQuery.trim() ? tr("Choose all those shown") : tr("Choose all")}</span>
               <span>{trn(chosen.length, "{n} connection chosen", "{n} connections chosen")}</span>
             </label>
+            {#if shownPlan.length === 0}<div class="empty-msg">{tr("No results")}</div>{/if}
             {#each shownPlan as item, index (index)}
               <label class={["plan-row", (item.existing || item.refused) && "off"]}>
                 <input
@@ -296,15 +325,16 @@
                   onchange={(e) => choose([idOf(item.key)], e.currentTarget.checked)}
                 />
                 <span class="plan-text">
-                  <strong>{visibleText(item.key.name)}</strong>
+                  <strong title={visibleText(item.key.name)}>{visibleText(item.key.name)}</strong>
                   <small>
                     {protocolLabel(item.key.protocol)} · {visibleText(plannedAddress(item))}{item.key.folder ? ` · ${visibleText(item.key.folder)}` : ""}{item.via ? ` · ${tr("through {host}", { host: visibleText(item.via) })}` : ""}
                   </small>
+                  {#if item.refused}<small class="problem">{trBackend(item.refused)}</small>{/if}
                 </span>
                 {#if item.existing}
                   <span class="plan-why" title={item.existing}>{tr("Already here")}</span>
                 {:else if item.refused}
-                  <span class="plan-why problem" title={trBackend(item.refused)}>{tr("Not valid")}</span>
+                  <span class="plan-why problem">{tr("Not valid")}</span>
                 {/if}
               </label>
             {/each}
@@ -321,16 +351,16 @@
         <footer class="imp-footer">
           <div class="foot-left"></div>
           <div class="foot-right">
-            <button type="button" class="btn-cancel" onclick={() => ((plan = null), (locked = null), (passphrase = ""))}>{tr("Back")}</button>
+            <button type="button" class="btn-cancel" onclick={goBack}>{tr("Back")}</button>
             <button
               type="button"
               class="btn-import"
-              disabled={busy || (chosen.length === 0 && plan.preview.new_folders === 0)}
+              disabled={busy || (chosen.length === 0 && !onlyFolders)}
               onclick={() => void executeSelected()}
             >
               {busy
                 ? tr("Importing…")
-                : chosen.length === 0 && plan.preview.new_folders > 0
+                : onlyFolders
                   ? tr("Import the Folders")
                   : trn(chosen.length, "Import {n} Connection", "Import {n} Connections")}
             </button>
@@ -718,6 +748,15 @@
     flex-shrink: 0;
   }
 
+  .plan-text small.problem {
+    white-space: normal;
+  }
+
+  .search-wrap.plain input {
+    padding-left: 12px;
+  }
+
+  .plan-text small.problem,
   .plan-why.problem {
     color: var(--status-red);
   }

@@ -151,6 +151,6 @@ The interface is written in English in the sources, and `src/locales/<language>.
 
 ## Credits & License
 
-Built on [`rustconn-core`](crates/rustconn-core/) from **[RustConn](https://github.com/totoshko88/RustConn)** by [Anton Isaiev (`totoshko88`)](https://github.com/totoshko88).
+Nook is a fork of **[RustConn](https://github.com/totoshko88/RustConn)**, © 2024-2026 [Anton Isaiev](https://github.com/totoshko88), Ukraine, modified by Giulio Librando: the [`rustconn-core`](crates/rustconn-core/) engine comes from there, the interface is new. It is a separate project, and its problems are to be reported here.
 
 Licensed under **GPL-3.0-or-later** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

@@ -1735,7 +1735,7 @@ class NookStore {
           ? this.connections.find((c) => c.id === session.connectionId)
           : undefined;
       if (activeConn && this.isProduction({ connectionId: activeConn.id })) {
-        if (!(await this.confirmProductionRun(script.id, activeConn.name))) return;
+        if (!(await this.confirmProductionRun(script.id, activeConn.name, script.content))) return;
       }
 
       let localTab =
@@ -1798,7 +1798,7 @@ class NookStore {
       this.showToast(tr("Open a terminal or SSH session first to run scripts"), "error");
       return;
     }
-    if (this.isProduction(target) && !(await this.confirmProductionRun(script.id, target.title))) return;
+    if (this.isProduction(target) && !(await this.confirmProductionRun(script.id, target.title, script.content))) return;
 
     try {
       const isLocal = target.protocol === "local" || !target.connectionId;

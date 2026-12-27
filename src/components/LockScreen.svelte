@@ -2,17 +2,19 @@
   import { onMount, tick } from "svelte";
   import { quitApp } from "../lib/api";
   import { appLock } from "../lib/appLock.svelte";
-  import { tr } from "../lib/i18n.svelte";
+  import { BackendError, tr, trBackend } from "../lib/i18n.svelte";
 
   let password = $state("");
   let busy = $state(false);
   let problem = $state<string | null>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let input = $state<HTMLInputElement | null>(null);
 
   onMount(() => {
     const before = document.activeElement;
     input?.focus();
     return () => {
+      clearTimeout(timer);
       // The page behind is inert until this screen is gone.
       void tick().then(() => {
         if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
@@ -20,15 +22,30 @@
     };
   });
 
+  /** Says how long is left, and goes away when it is over. */
+  function countDown(seconds: number): void {
+    clearTimeout(timer);
+    problem = seconds > 0 ? trBackend(`Too many wrong passwords. Try again in ${seconds} s`) : null;
+    if (seconds > 0) timer = setTimeout(() => countDown(seconds - 1), 1000);
+  }
+
+  function focusUntilAnswered(el: HTMLElement): () => void {
+    el.focus();
+    return () => input?.focus();
+  }
+
   async function unlock(e: SubmitEvent): Promise<void> {
     e.preventDefault();
     if (busy || !password) return;
     busy = true;
+    clearTimeout(timer);
     problem = null;
     try {
       if (!(await appLock.unlock(password))) problem = tr("Wrong password");
     } catch (err) {
-      problem = err instanceof Error ? err.message : String(err);
+      const wait = err instanceof BackendError ? /Try again in (\d+) s/.exec(err.source) : null;
+      if (wait) countDown(Number(wait[1]));
+      else problem = err instanceof Error ? err.message : String(err);
     } finally {
       busy = false;
       password = "";
@@ -57,10 +74,10 @@
     </button>
     <p class="problem" role="alert">{problem ?? ""}</p>
     {#if appLock.askingToQuit}
-      <div class="quit">
-        <span>{tr("Quit Nook? The open sessions will be closed.")}</span>
+      <div class="quit" role="alertdialog" aria-labelledby="lock-quit">
+        <span id="lock-quit">{tr("Quit Nook? The open sessions will be closed.")}</span>
         <button type="button" onclick={() => void quitApp()}>{tr("Quit")}</button>
-        <button type="button" onclick={() => (appLock.askingToQuit = false)}>{tr("Cancel")}</button>
+        <button type="button" {@attach focusUntilAnswered} onclick={() => (appLock.askingToQuit = false)}>{tr("Cancel")}</button>
       </div>
     {/if}
   </form>
@@ -113,6 +130,12 @@
     background: var(--bg-surface);
     color: var(--text-primary);
     font-size: 13px;
+  }
+
+  input:focus {
+    outline: none;
+    border-color: var(--accent-blue);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue) 35%, transparent);
   }
 
   button {

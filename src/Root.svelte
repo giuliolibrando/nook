@@ -34,6 +34,7 @@
       return;
     }
     e.stopImmediatePropagation();
+    if (e.key === "Escape") appLock.askingToQuit = false;
     const editing = (e.ctrlKey || e.metaKey) && "acvxz".includes(e.key.toLowerCase());
     if (!editing && (e.ctrlKey || e.metaKey || /^F\d+$/.test(e.key))) e.preventDefault();
   }

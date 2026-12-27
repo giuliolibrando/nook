@@ -1,3 +1,12 @@
+Nook
+Copyright (C) 2026 Giulio Librando
+
+Nook is a modified version of RustConn, made and distributed as a separate
+project by Giulio Librando. Its interface is new, and its engine has been
+changed since. It is under the same license. The notice of RustConn follows.
+
+---------------------------------------------------------------------------
+
 RustConn
 Copyright (C) 2024-2026 Anton Isaiev, Ukraine
 

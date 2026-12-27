@@ -382,7 +382,7 @@ describe("Svelte 5 Component UI Tests", () => {
   it("ImportModal shows what a file has, and imports only what is chosen", async () => {
     const inventory = { config_dir: "/tmp", platform: "macos", groups: [], connections: [], warnings: [] };
     const none = { imported_count: 0, skipped_duplicates: 0, passwords_not_imported: 0, skipped_entries: 0, warning_count: 0, error_count: 0, issues: [], waiting: [], inventory };
-    const key = (name: string) => ({ name, host: `${name}.lan`, port: 22, protocol: "ssh", folder: "Lab" });
+    const key = (name: string) => ({ name, host: `${name}.lan`, port: 22, protocol: "ssh", folder: "Lab", nth: 0 });
     const planned = { username: null, via: null, existing: null, refused: null };
     vi.mocked(runImportSource).mockResolvedValueOnce({
       ...none,

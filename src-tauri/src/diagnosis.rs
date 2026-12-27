@@ -167,14 +167,15 @@ fn key_finding(path: &Path) -> Finding {
     Finding::ok("key_found", shown)
 }
 
+/// Reports the key, and returns what is wrong with the agent, which matters only for the login.
 fn check_ssh_keys(
     conn: &Connection,
     groups: &[ConnectionGroup],
     report: &(impl Fn(Finding) + Sync),
-) {
+) -> Option<Finding> {
     let method = match &conn.protocol_config {
         ProtocolConfig::Ssh(config) | ProtocolConfig::Sftp(config) => &config.auth_method,
-        _ => return,
+        _ => return None,
     };
     let key: Option<PathBuf> = resolve_ssh_key_path(conn, groups);
     if let Some(path) = &key {
@@ -184,14 +185,15 @@ fn check_ssh_keys(
     if uses_agent || (*method == SshAuthMethod::PublicKey && key.is_none()) {
         let agent = crate::settings_ext::get_ssh_agent_info();
         let count = agent.loaded_keys.len();
-        report(if !agent.running {
-            Finding::note("agent_off", "")
-        } else if count == 0 {
-            Finding::note("agent_empty", "")
-        } else {
-            Finding::ok("agent_keys", "").value(count.to_string())
-        });
+        if !agent.running {
+            return Some(Finding::note("agent_off", ""));
+        }
+        if count == 0 {
+            return Some(Finding::note("agent_empty", ""));
+        }
+        report(Finding::ok("agent_keys", "").value(count.to_string()));
     }
+    None
 }
 
 /// Whether there is a saved password for the connection.
@@ -287,7 +289,7 @@ async fn diagnose_ssh(
     if let Some(hop) = first_hop {
         report(Finding::ok("through_jump_host", hop.clone()));
     }
-    check_ssh_keys(&conn, &groups, report);
+    let agent = check_ssh_keys(&conn, &groups, report);
     let has_password = check_password(vault, &conn, &groups, &settings, report).await;
     match entry {
         Entry::To { host, port } => {
@@ -323,6 +325,9 @@ async fn diagnose_ssh(
         }
     }
 
+    if let Some(agent) = agent {
+        report(agent);
+    }
     let connections = cm.load_connections().unwrap_or_default();
     let login = Box::pin(crate::ops::background_ssh(
         vault,

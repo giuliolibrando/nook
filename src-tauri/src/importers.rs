@@ -937,6 +937,7 @@ fn import_key(conn: &Connection, groups: &[ConnectionGroup]) -> ImportKey {
         port: conn.port,
         protocol: crate::cloud::protocol_name(conn).to_string(),
         folder: folders.join(" / "),
+        nth: 0,
     }
 }
 
@@ -1049,6 +1050,7 @@ fn merge_source(
     let mut planned = Vec::new();
     let mut leaves_out = false;
     let mut seen = HashSet::new();
+    let mut like_it: HashMap<ImportKey, usize> = HashMap::new();
     let names: HashMap<Uuid, String> = existing_conns
         .iter()
         .chain(&result.connections)
@@ -1060,8 +1062,12 @@ fn merge_source(
             skipped_duplicates += 1;
             continue;
         }
+        let mut import_key = import_key(&conn, &result.groups);
+        let nth = like_it.entry(import_key.clone()).or_insert(0);
+        import_key.nth = *nth;
+        *nth += 1;
         let mut plan = PlannedConnection {
-            key: import_key(&conn, &result.groups),
+            key: import_key,
             username: conn.username.clone(),
             via: jump_host_of(&conn, &result.groups, &names),
             existing: None,
@@ -1233,6 +1239,31 @@ mod tests {
     }
 
     #[test]
+    fn one_of_two_equal_entries_can_be_chosen() {
+        let tmp = TempConfigDir::new("import-twins");
+        let mut export = NativeExport::new();
+        for user in ["first", "second"] {
+            let mut twin = ssh("Twin", "192.0.2.1");
+            twin.username = Some(user.into());
+            export.connections.push(twin);
+        }
+        let file = tmp.path.join("export.rcn");
+        export.to_file(&file).expect("export");
+        let import = |wanted: super::Wanted| {
+            let path = file.to_str();
+            super::merge_source(&tmp.cm, "rustconn_native", path, None, &wanted, &[])
+                .expect("import")
+                .0
+        };
+        let plan = import(super::Wanted::Preview).preview.expect("a preview");
+        let second = plan.connections[1].key.clone();
+        let done = import(super::Wanted::Only(vec![second]));
+        assert_eq!(done.imported_count, 1);
+        let user = done.inventory.connections[0].username.as_deref();
+        assert_eq!(user, Some("second"));
+    }
+
+    #[test]
     fn what_the_preview_does_not_show_is_never_imported() {
         let tmp = TempConfigDir::new("import-hidden");
         let gate = ssh("Gate", "192.0.2.9");
@@ -1261,6 +1292,7 @@ mod tests {
         keys.push(super::ImportKey {
             name: "Hidden".into(),
             host: "192.0.2.2".into(),
+            nth: 0,
             ..plan.connections[1].key.clone()
         });
         assert_eq!(import(super::Wanted::Only(keys)).imported_count, 1);

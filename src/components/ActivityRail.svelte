@@ -250,6 +250,15 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    flex-shrink: 0;
+  }
+
+  /* In a low window these scroll, and the page does not. */
+  .rail-group:first-child {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
   }
 
   .rail-item {

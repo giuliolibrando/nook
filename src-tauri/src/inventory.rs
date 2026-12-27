@@ -622,23 +622,13 @@ pub(crate) fn set_group_expanded(group_id: &str, expanded: bool) -> Result<(), S
     Ok(())
 }
 
-/// Updates an existing group's name, parent (cycle-checked), description, and icon.
+/// Updates the fields of an existing group, and its parent if that makes no circle.
 pub(crate) fn update_group_with_cm(
     cm: &ConfigManager,
     group_id: &str,
-    name: &str,
-    parent_id: Option<String>,
-    description: Option<String>,
-    icon: Option<String>,
+    edit: GroupEdit,
     login: Option<&GroupLoginDto>,
 ) -> Result<InventorySnapshot, String> {
-    let edit = GroupEdit {
-        name: name.to_string(),
-        parent_id,
-        description,
-        icon,
-        environment: None,
-    };
     let _lock = config_write_lock();
     let mut groups = cm
         .load_groups()

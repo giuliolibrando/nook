@@ -125,7 +125,7 @@
   );
 
   const pendingPasteLines = $derived(
-    pendingPasteText ? pendingPasteText.replace(/\r\n/g, "\n").split(/\r|\n/).length : 0,
+    pendingPasteText ? pendingPasteText.replace(/\r\n/g, "\n").replace(/[\r\n]$/, "").split(/\r|\n/).length : 0,
   );
   const compiledHighlights = $derived(
     compileHighlightRules(store.settings.highlight_builtin_enabled, [
@@ -1324,7 +1324,7 @@
         <pre class="paste-preview">{pendingPasteText}</pre>
         <div class="paste-actions">
           <button type="button" class="paste-btn" onclick={cancelPendingPaste}>{tr("Cancel")}</button>
-          <button type="button" class="paste-btn primary" onclick={confirmPendingPaste}>
+          <button type="button" class={["paste-btn primary", store.productionAmong(tab.id).length > 0 && "danger"]} onclick={confirmPendingPaste}>
             {tr("Paste")}
           </button>
         </div>
@@ -1619,6 +1619,11 @@
     background: var(--accent-blue);
     border-color: var(--accent-blue);
     color: #fff;
+  }
+
+  .paste-btn.danger {
+    background: var(--status-red);
+    border-color: var(--status-red);
   }
 
   .drop-hint {

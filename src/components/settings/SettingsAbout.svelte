@@ -213,6 +213,10 @@
       <span class="credit-key">{tr("Open Source Acknowledgements:")}</span>
       <strong>RustConn, Svelte, Tauri 2</strong>
     </p>
+    <p class="credit-line">
+      {tr("Nook is a modified version of RustConn, changed by {who}.", { who: "Giulio Librando" })}
+      RustConn © 2024-2026 Anton Isaiev, Ukraine.
+    </p>
     <div class="credits-links">
       <button
         type="button"

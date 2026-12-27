@@ -43,12 +43,23 @@ it("says that the password is wrong, and forgets it", async () => {
   expect(await screen.findByText("Wrong password")).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("unlock_app_cmd", { password: "guess" });
   expect(field.value).toBe("");
+
+  // How long to wait counts down.
+  vi.useFakeTimers();
+  invoke.mockRejectedValueOnce("Too many wrong passwords. Try again in 2 s");
+  await fireEvent.input(field, { target: { value: "guess" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(screen.getByRole("alert").textContent).toContain("in 1 s");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(screen.getByRole("alert").textContent).toBe("");
+  vi.useRealTimers();
 });
 
 it("is off until a password is typed twice", async () => {
   render(SettingsAppLock);
   expect(screen.queryByLabelText("New password")).toBeNull();
-  await fireEvent.click(screen.getByLabelText("Lock Nook with a password"));
+  await fireEvent.click(screen.getByRole("button", { name: "Turn On…" }));
   const type = (label: string, value: string) => fireEvent.input(screen.getByLabelText(label), { target: { value } });
   const confirm = () => fireEvent.click(screen.getByRole("button", { name: "Turn On" }));
   await type("New password", "short");
@@ -64,4 +75,9 @@ it("is off until a password is typed twice", async () => {
   await confirm();
   expect(invoke).toHaveBeenCalledWith("set_app_lock_cmd", { current: null, password: "long enough", idleMinutes: 5 });
   expect(await screen.findByRole("button", { name: "Lock Now" })).toBeTruthy();
+
+  // Turning it off and thinking again leaves it on.
+  await fireEvent.click(screen.getByRole("button", { name: "Turn Off…" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Turn Off…" })).toBeTruthy();
 });
