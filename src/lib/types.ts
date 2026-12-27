@@ -597,6 +597,11 @@ export interface CommandMacroDto {
   send_newline: boolean;
 }
 
+/** SSH options that several connections get at once. */
+export type SshFlags = Partial<
+  Pick<ConnectionDetailDto, "ssh_agent_forwarding" | "ssh_x11_forwarding" | "ssh_compression">
+>;
+
 export interface ConnectionDetailDto {
   id: string | null;
   name: string;

@@ -2,8 +2,8 @@
   import { groupChoices } from "../lib/groupPaths";
   import { rich, tr, trn } from "../lib/i18n.svelte";
   import { getSshAgentInfo, readConnectionSessionLogs } from "../lib/api";
-  import { store } from "../lib/stores.svelte";
-  import type { AvailableKeyFileDto, SessionLogsDto } from "../lib/types";
+  import { hasSshOptions, store } from "../lib/stores.svelte";
+  import type { AvailableKeyFileDto, SessionLogsDto, SshFlags } from "../lib/types";
   import { modalFocus } from "../lib/modalFocus";
 
   const modal = $derived(store.connectionActionModal);
@@ -24,9 +24,25 @@
   let newPort = $state<number | null>(null);
   let newTags = $state("");
   let removedTags = $state<string[]>([]);
+  const SSH_FLAGS = [
+    ["ssh_agent_forwarding", "Agent Forwarding"],
+    ["ssh_x11_forwarding", "X11 Forwarding"],
+    ["ssh_compression", "Compression"],
+  ] as const;
+  let newSshFlags = $state<SshFlags>({});
+  const withSsh = $derived(several.filter(hasSshOptions).length);
   const nothingToChange = $derived(
-    !newUsername.trim() && !newPort && !newTags.trim() && removedTags.length === 0,
+    !newUsername.trim() &&
+      !newPort &&
+      !newTags.trim() &&
+      removedTags.length === 0 &&
+      Object.keys(newSshFlags).length === 0,
   );
+
+  function setSshFlag(name: keyof SshFlags, value: string): void {
+    const { [name]: _, ...others } = newSshFlags;
+    newSshFlags = value ? { ...others, [name]: value === "on" } : others;
+  }
 
   // Duplicate as Range state
   let rangeNameTpl = $state("");
@@ -74,6 +90,7 @@
     } else if (modal.kind === "change_several") {
       newUsername = "";
       newPort = null;
+      newSshFlags = {};
       newTags = "";
       removedTags = [];
     } else if (modal.kind === "duplicate_range") {
@@ -156,6 +173,7 @@
       port: newPort || null,
       addTags: newTags.split(",").map((t) => t.trim()).filter(Boolean),
       removeTags: removedTags,
+      ssh: newSshFlags,
     });
     busy = false;
     if (ok) close();
@@ -252,6 +270,26 @@
             <span>{tr("Add tags, separated by commas")}</span>
             <input type="text" bind:value={newTags} />
           </label>
+          {#if withSsh > 0}
+            <div class="three-col">
+              {#each SSH_FLAGS as [name, label] (name)}
+                <label class="fld">
+                  <span>{tr(label)}</span>
+                  <select
+                    value={newSshFlags[name] === undefined ? "" : newSshFlags[name] ? "on" : "off"}
+                    onchange={(e) => setSshFlag(name, e.currentTarget.value)}
+                  >
+                    <option value="">{tr("Leave as it is")}</option>
+                    <option value="on">{tr("On")}</option>
+                    <option value="off">{tr("Off")}</option>
+                  </select>
+                </label>
+              {/each}
+            </div>
+            {#if withSsh < several.length}
+              <p class="hint">{tr("Only the SSH and SFTP connections get these options.")}</p>
+            {/if}
+          {/if}
           {#if sharedTags.length > 0}
             <div class="fld">
               <span>{tr("Remove tags")}</span>
@@ -615,6 +653,13 @@
     color: var(--status-red);
     border-color: var(--status-red);
     text-decoration: line-through;
+  }
+
+  .three-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    align-items: end;
+    gap: 10px;
   }
 
   .two-col {

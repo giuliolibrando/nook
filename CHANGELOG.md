@@ -4,7 +4,11 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ## Unreleased
 
+### Added
+- Agent forwarding, X11 forwarding and compression can be changed for several SSH connections at once.
+
 ### Fixed
+- Closing an RDP tab that is still connecting ends the attempt at once. Before, it went on in the background and could open the session on the server.
 - A device of a private network that you do not let use the login of its folder still asks for its own when it was away from the network and is listed again.
 
 ## [0.9.0](https://github.com/giuliolibrando/nook/releases/tag/v0.9.0) – 2026-12-27

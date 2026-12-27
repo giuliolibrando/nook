@@ -1152,6 +1152,32 @@ describe("NookStore — several connections at once", () => {
     expect(store.toast?.message).toContain("b: read-only");
   });
 
+  it("changes SSH options only where there are any", async () => {
+    const api = await import("./api");
+    vi.mocked(api.getConnectionDetail).mockImplementation(async (id) => ({
+      ...api.createEmptyConnectionDetail(),
+      id,
+      name: id,
+      ssh_x11_forwarding: true,
+      ssh_compression: true,
+    }));
+    const [ssh, rdp] = store.connections;
+    const both = [{ ...ssh, protocol: "ssh" }, { ...rdp, protocol: "rdp" }];
+    const save = vi.mocked(api.saveConnectionDetail);
+    save.mockReset().mockImplementation(async (input) => ({
+      connection_id: input.id!,
+      inventory: inventory(store.connections),
+    }));
+    const change = { username: null, port: null, addTags: [], removeTags: [], ssh: { ssh_x11_forwarding: false } };
+    expect(await store.changeConnections(both, change)).toBe(true);
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0][0]).toMatchObject({ id: ssh.id, ssh_x11_forwarding: false, ssh_compression: true });
+
+    save.mockClear();
+    await store.changeConnections(both, { ...change, addTags: ["new"] });
+    expect(save.mock.calls.map((c) => [c[0].id, c[0].ssh_x11_forwarding])).toEqual([[ssh.id, false], [rdp.id, true]]);
+  });
+
   it("asks once before deleting several", async () => {
     const api = await import("./api");
     store.selectConnection("a", plain);

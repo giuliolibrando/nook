@@ -94,6 +94,7 @@ import type {
   ContainerDto,
   AppTab,
   ConnectionDetailDto,
+  SshFlags,
   ConnectionDto,
   ConnectionSecretInfoDto,
   ExpandedScript,
@@ -245,6 +246,11 @@ function loadStoredWorkspaces(): WorkspaceDto[] {
 /** Whether a connection logs in with SSH, and so has host keys and jump hosts. */
 function usesSsh(conn: ConnectionDto): boolean {
   return ["ssh", "sftp", "mosh"].includes(conn.protocol);
+}
+
+/** Whether a connection has the options of an SSH session, such as forwarding. */
+export function hasSshOptions(conn: ConnectionDto): boolean {
+  return conn.protocol === "ssh" || conn.protocol === "sftp";
 }
 
 class NookStore {
@@ -1595,10 +1601,18 @@ class NookStore {
   /** Changes the same fields of several connections; `null` leaves a field as it is. */
   async changeConnections(
     connections: ConnectionDto[],
-    change: { username: string | null; port: number | null; addTags: string[]; removeTags: string[] },
+    change: {
+      username: string | null;
+      port: number | null;
+      addTags: string[];
+      removeTags: string[];
+      /** For the SSH and SFTP connections among them. */
+      ssh?: SshFlags;
+    },
   ): Promise<boolean> {
+    const isForAll = Boolean(change.username || change.port || change.addTags.length || change.removeTags.length);
     return this.editSeveral(
-      connections,
+      isForAll ? connections : connections.filter(hasSshOptions),
       async (conn) => {
         const detail = await getConnectionDetail(conn.id);
         const kept = detail.tags.filter((t) => !change.removeTags.includes(t));
@@ -1607,6 +1621,7 @@ class NookStore {
           username: change.username ?? detail.username,
           port: change.port ?? detail.port,
           tags: [...kept, ...change.addTags.filter((t) => !kept.includes(t))],
+          ...(hasSshOptions(conn) ? change.ssh : {}),
         };
         return this.editWithPasswords((...force) => saveConnectionDetail(input, null, ...force));
       },
