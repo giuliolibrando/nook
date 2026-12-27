@@ -2,7 +2,7 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
-## Unreleased
+## [0.8.1](https://github.com/giuliolibrando/nook/releases/tag/v0.8.1) – 2026-12-27
 
 ### Added
 - **Sync automatically** in the settings of the sync: turned off, Nook syncs only when you press **Sync Now**.
@@ -15,6 +15,8 @@ What users notice in each version. The complete notes are on the [releases page]
 ### Fixed
 - The monitor of a Proxmox VE or Docker container shows what the container uses, not its host. What only the host knows, such as the load, is left out.
 - When the monitor cannot start, the bar says why.
+- The monitor asks `sudo` only once when it refuses the saved password, so that it does not lock your account.
+- The menu of a connection stays inside a small window.
 
 ## [0.8.0](https://github.com/giuliolibrando/nook/releases/tag/v0.8.0) – 2026-12-26
 
