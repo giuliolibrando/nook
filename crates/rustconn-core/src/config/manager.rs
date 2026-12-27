@@ -1611,7 +1611,7 @@ impl ConfigManager {
     ///
     /// Acquires an exclusive advisory lock before writing to prevent
     /// concurrent modifications from other processes (GUI + CLI).
-    fn save_toml_file<T>(&self, path: &Path, data: &T) -> ConfigResult<()>
+    pub(super) fn save_toml_file<T>(&self, path: &Path, data: &T) -> ConfigResult<()>
     where
         T: serde::Serialize,
     {

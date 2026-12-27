@@ -25,6 +25,7 @@
   import FolderModal from "./components/FolderModal.svelte";
   import GroupModal from "./components/GroupModal.svelte";
   import ExportModal from "./components/ExportModal.svelte";
+  import { appLock } from "./lib/appLock.svelte";
   import DiagnosisModal from "./components/DiagnosisModal.svelte";
   import ImportModal from "./components/ImportModal.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
@@ -261,7 +262,7 @@
   }
 
   /** What the shortcuts do in a window that only has moved tabs. */
-  const TAB_WINDOW_ACTIONS = new Set(["win.find-in-terminal", "win.reconnect-pane", "win.close-tab"]);
+  const TAB_WINDOW_ACTIONS = new Set(["win.lock", "win.find-in-terminal", "win.reconnect-pane", "win.close-tab"]);
 
   /** The session the user is working in. */
   function focusedSession(): AppTab | null | undefined {
@@ -309,6 +310,10 @@
         return true;
       case "win.quick-connect":
         store.quickConnectOpen = true;
+        return true;
+      case "win.lock":
+        if (!appLock.status.enabled) return false;
+        void appLock.lock();
         return true;
       case "win.local-shell":
         void store.openLocalShell();
@@ -418,6 +423,10 @@
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const appWindow = getCurrentWindow();
         const quitIfConfirmed = async () => {
+          if (appLock.locked) {
+            appLock.askingToQuit = true;
+            return;
+          }
           if (!(await store.confirmQuit())) return;
           await quitApp().catch(() => appWindow.destroy());
         };
@@ -427,7 +436,7 @@
           unlisteners.push(
             await appWindow.onCloseRequested((event) => {
               event.preventDefault();
-              void store.endTabWindow();
+              if (!appLock.locked) void store.endTabWindow();
             }),
             await onMenuAction(handleMenuAction),
           );

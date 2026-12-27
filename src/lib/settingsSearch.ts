@@ -152,6 +152,11 @@ export const SETTING_ENTRIES: SettingEntry[] = [
   ...card("secrets", "Available Key Files (found in ~/.ssh/)", [
     ["Available Key Files (found in ~/.ssh/)", "id_ed25519 id_rsa private keys"],
   ]),
+  ...card("secrets", "App Lock", [
+    ["Lock Nook with a password", "security protect screen privacy unlock"],
+    ["Lock after", "timeout inactivity idle minutes automatically"],
+    ["Password", "app lock change"],
+  ]),
 
   ...card("monitoring", "General", [
     ["Enable monitoring", "global switch for all connections metrics"],

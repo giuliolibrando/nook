@@ -9,6 +9,7 @@
 )]
 
 #[cfg(target_os = "macos")]
+mod app_lock;
 mod app_menu;
 mod auto_reply;
 mod clipboard;
@@ -2604,38 +2605,8 @@ pub fn run() {
     let pty = PtyManager::new();
     let pty_for_share = pty.clone();
 
-    let builder = tauri::Builder::default();
-    #[cfg(target_os = "macos")]
-    let builder = builder
-        .menu(app_menu::build)
-        .on_menu_event(|app, event| app_menu::handle_event(app, &event));
-
-    builder
-        .manage(server_browser::ServerBrowsers::default())
-        .manage(pty)
-        .manage(FrontendReady::default())
-        .manage(screenshots::Screenshots::default())
-        .manage(tab_windows::TabWindows::default())
-        .manage(PendingHostKeys::default())
-        .manage(PendingLaunches::default())
-        .manage(StartupProblem(startup_problem))
-        .setup(move |app| {
-            #[cfg(target_os = "linux")]
-            remote_display::calm();
-            let share_bridge = TerminalShareBridge::new(app.handle().clone(), pty_for_share);
-            share_bridge.set_enabled(load_settings().is_ok_and(|s| s.shares_with_ai()));
-            app.manage(share_bridge);
-            cloud_sync::commands::watch(app.handle());
-            Ok(())
-        })
-        .manage(DesktopManager::new())
-        .manage(SpiceViewers::default())
-        .manage(VaultState::new())
-        .manage(cloud_sync::CloudSync::default())
-        .manage(session_share::Shares::default())
-        .manage(SftpSessions::default())
-        .manage(MonitoringManager::new())
-        .invoke_handler(tauri::generate_handler![
+    let commands: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> =
+        Box::new(tauri::generate_handler![
             get_inventory,
             save_connection_cmd,
             delete_connection_cmd,
@@ -2822,7 +2793,57 @@ pub fn run() {
             server_browser::server_browser_tunnel_cmd,
             server_browser::focus_server_browser_cmd,
             server_browser::close_server_browser_cmd,
-        ])
+            app_lock::app_lock_state_cmd,
+            app_lock::note_activity_cmd,
+            app_lock::lock_app_cmd,
+            app_lock::unlock_app_cmd,
+            app_lock::set_app_lock_cmd,
+            app_lock::set_app_lock_idle_cmd,
+            app_lock::remove_app_lock_cmd,
+        ]);
+
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(app_menu::build)
+        .on_menu_event(|app, event| app_menu::handle_event(app, &event));
+
+    builder
+        .manage(server_browser::ServerBrowsers::default())
+        .manage(pty)
+        .manage(FrontendReady::default())
+        .manage(screenshots::Screenshots::default())
+        .manage(tab_windows::TabWindows::default())
+        .manage(PendingHostKeys::default())
+        .manage(PendingLaunches::default())
+        .manage(StartupProblem(startup_problem))
+        .manage(app_lock::AppLockState::at_startup())
+        .setup(move |app| {
+            #[cfg(target_os = "linux")]
+            remote_display::calm();
+            let share_bridge = TerminalShareBridge::new(app.handle().clone(), pty_for_share);
+            share_bridge.set_enabled(load_settings().is_ok_and(|s| s.shares_with_ai()));
+            app.manage(share_bridge);
+            cloud_sync::commands::watch(app.handle());
+            app_lock::watch(app.handle());
+            Ok(())
+        })
+        .manage(DesktopManager::new())
+        .manage(SpiceViewers::default())
+        .manage(VaultState::new())
+        .manage(cloud_sync::CloudSync::default())
+        .manage(session_share::Shares::default())
+        .manage(SftpSessions::default())
+        .manage(MonitoringManager::new())
+        .invoke_handler(move |invoke| {
+            let message = &invoke.message;
+            let lock = message.webview_ref().state::<app_lock::AppLockState>();
+            if lock.allows(message.command()) {
+                return commands(invoke);
+            }
+            invoke.resolver.reject(app_lock::LOCKED);
+            true
+        })
         .build(tauri::generate_context!())
         .expect("error while building Nook")
         .run(|app_handle, event| match event {

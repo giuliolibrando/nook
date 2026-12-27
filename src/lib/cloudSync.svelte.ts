@@ -1,5 +1,5 @@
 /** Sync with the user's other computers through a shared folder. The work is in `cloud_sync`. */
-import { invoke } from "@tauri-apps/api/core";
+import { invokeWhenOpen } from "./appLock.svelte";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriRuntime } from "./api";
 import { BackendError, tr, trBackend } from "./i18n.svelte";
@@ -57,7 +57,7 @@ export interface FolderPreview {
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    return await invokeWhenOpen<T>(command, args);
   } catch (err) {
     throw typeof err === "string" ? new BackendError(trBackend(err), err) : err;
   }

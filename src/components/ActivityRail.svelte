@@ -1,6 +1,7 @@
 <script lang="ts">
   import { keepInside } from "../lib/keepInside";
   import { tr } from "../lib/i18n.svelte";
+  import { appLock } from "../lib/appLock.svelte";
   import { store } from "../lib/stores.svelte";
   import type { RailSection } from "../lib/types";
 
@@ -177,6 +178,15 @@
   </div>
 
   <div class="rail-group">
+    {#if appLock.status.enabled}
+      <button class="rail-item" onclick={() => void appLock.lock()} title={store.withShortcut(tr("Lock Now"), "win.lock")}>
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="9" width="12" height="8" rx="1.6" />
+          <path d="M6.8 9V6.4a3.2 3.2 0 0 1 6.4 0V9" />
+        </svg>
+        <span>{tr("Lock")}</span>
+      </button>
+    {/if}
     <button
       class={["rail-item", settingsActive && "active"]}
       onclick={() => handleRailClick("settings")}

@@ -19,6 +19,7 @@
   import FontFamilySelect from "./settings/FontFamilySelect.svelte";
   import NumberStepper from "./settings/NumberStepper.svelte";
   import SegmentedControl from "./settings/SegmentedControl.svelte";
+  import SettingsAppLock from "./settings/SettingsAppLock.svelte";
   import SettingsAbout from "./settings/SettingsAbout.svelte";
   import SettingsClientsTools from "./settings/SettingsClientsTools.svelte";
   import SettingsNavIcon from "./settings/SettingsNavIcon.svelte";
@@ -1084,6 +1085,7 @@
         <SettingsClientsTools embedded />
       {:else if activeSection === "secrets"}
         <SettingsSecretsAgent bind:draft oncommit={() => void commitSettings()} />
+        <SettingsAppLock />
       {:else if activeSection === "monitoring"}
         <SettingsOps section="monitoring" bind:draft oncommit={() => void commitSettings()} />
       {:else if activeSection === "shortcuts"}

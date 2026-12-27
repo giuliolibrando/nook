@@ -913,6 +913,15 @@ pub(crate) async fn close_server_browser_cmd(
     Ok(())
 }
 
+/// Hides these windows while the app is locked, and shows them again.
+pub(crate) fn hide_all(app: &AppHandle, hide: bool) {
+    for (label, window) in app.windows() {
+        if label.starts_with(WINDOW) {
+            let _ = if hide { window.hide() } else { window.show() };
+        }
+    }
+}
+
 /// Closes the focused window, for the menu shared by all windows, when it is one of these.
 #[cfg(target_os = "macos")]
 pub(crate) fn close_focused(app: &AppHandle) -> bool {

@@ -7,7 +7,8 @@
       { "action": "win.settings", "label": "Settings", "accels": "<Control>comma" },
       { "action": "win.command-palette", "label": "Command Palette", "accels": "<Control>p" },
       { "action": "win.search", "label": "Search Connections", "accels": "<Control>f" },
-      { "action": "win.toggle-sidebar", "label": "Toggle Sidebar", "accels": "F9" }
+      { "action": "win.toggle-sidebar", "label": "Toggle Sidebar", "accels": "F9" },
+      { "action": "win.lock", "label": "Lock Now", "accels": "<Control><Shift>l" }
     ]
   },
   {

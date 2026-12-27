@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appLock } from "../lib/appLock.svelte";
   import { tr } from "../lib/i18n.svelte";
   import { addressOf, protocolLabel } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
@@ -79,6 +80,17 @@
         badge: tr("Action"),
         run: () => store.openSettingsTab(),
       },
+      ...(appLock.status.enabled
+        ? [
+            {
+              id: "cmd-lock",
+              label: tr("Lock Now"),
+              detail: tr("Ask for the password of Nook before it is used again"),
+              badge: tr("Action"),
+              run: () => void appLock.lock(),
+            },
+          ]
+        : []),
       {
         id: "cmd-split-r",
         label: tr("Toggle Split Right"),

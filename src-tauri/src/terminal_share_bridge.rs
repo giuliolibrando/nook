@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager as _};
 
 use crate::pty::PtyManager;
 
@@ -172,6 +172,11 @@ impl TerminalShareBridge {
             if !enabled.load(Ordering::SeqCst) {
                 return Response::Error {
                     message: TURNED_OFF.to_string(),
+                };
+            }
+            if app.state::<crate::app_lock::AppLockState>().is_locked() {
+                return Response::Error {
+                    message: "Nook is locked. The user has to unlock it first".to_string(),
                 };
             }
             handle_mcp_request(&app, &pty, &pending, &allow_all, peer, req)

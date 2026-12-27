@@ -1,4 +1,5 @@
-import { Channel, invoke as invokeBackend } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { invokeWhenOpen } from "./appLock.svelte";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
@@ -84,7 +85,7 @@ async function invoke<T>(
   options?: { headers: Record<string, string> },
 ): Promise<T> {
   try {
-    return await invokeBackend<T>(command, args, options);
+    return await invokeWhenOpen<T>(command, args, options);
   } catch (err) {
     throw typeof err === "string" ? new BackendError(trBackend(err), err) : err;
   }
