@@ -31,8 +31,8 @@ use crate::cloud::CloudDto;
 use crate::config_write::config_write_lock;
 use crate::extras::HighlightRuleDto;
 use crate::inventory::{
-    InventorySnapshot, copy_of_connection, environment_from, load_inventory_with_cm,
-    refuse_option_as_destination, stored_environment,
+    InventorySnapshot, check_may_move, copy_of_connection, environment_from,
+    load_inventory_with_cm, refuse_option_as_destination, stored_environment,
 };
 use crate::port_knock::KnockDto;
 use crate::settings_ext::HostOnlineCheckDto;
@@ -1524,6 +1524,7 @@ pub(crate) fn save_connection_copy_with_cm(
             .iter_mut()
             .find(|c| c.id == target_id)
             .ok_or_else(|| format!("Connection not found: {raw_id}"))?;
+        check_may_move(existing, group_uuid)?;
 
         existing.name = name;
         existing.icon = non_empty(input.icon.clone());

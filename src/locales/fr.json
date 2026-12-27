@@ -1138,6 +1138,7 @@
     "Namespace: {namespace}": "Namespace : {namespace}",
     "Namespaces": "Namespaces",
     "ncat --proxy …": "ncat --proxy …",
+    "NetBird does not say whose a device is: each one opened with SSH gets this login.": "NetBird n'indique pas à qui appartient un appareil : chacun de ceux ouverts avec SSH reçoit ces identifiants.",
     "Network": "Réseau",
     "Network & Clients": "Réseau et clients",
     "Network address": "Adresse réseau",

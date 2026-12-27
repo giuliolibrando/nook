@@ -434,6 +434,7 @@ fn edit_device(
     if let Some(given) = given
         && device.protocol != before
     {
+        given.protocol = device.protocol.as_str().to_string();
         given.port = device.port;
         given.username.clone_from(&device.username);
     }

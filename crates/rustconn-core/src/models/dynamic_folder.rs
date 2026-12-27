@@ -238,6 +238,8 @@ pub struct AppliedDevice {
     pub name: String,
     /// Its address
     pub host: String,
+    /// What it was opened with
+    pub protocol: String,
     /// Its port
     pub port: u16,
     /// The user of the folder
@@ -255,6 +257,7 @@ impl AppliedDevice {
         Self {
             name: connection.name.clone(),
             host: connection.host.clone(),
+            protocol: connection.protocol.as_str().to_string(),
             port: connection.port,
             username: connection.username.clone(),
             own,

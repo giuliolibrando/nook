@@ -39,7 +39,9 @@
     <div class="cm-card-title">{tr("Login")}</div>
     <p class="cm-card-sub">
       {tr("A Windows computer opens with RDP, any other with SSH. You can choose another protocol, such as VNC, in the menu of a device.")}
-      {tr("A device of somebody else gets this login only if you choose so in its menu.")}
+      {folder.network === "netbird"
+        ? tr("NetBird does not say whose a device is: each one opened with SSH gets this login.")
+        : tr("A device of somebody else gets this login only if you choose so in its menu.")}
     </p>
     <SshLoginRows bind:login={folder} bind:password {keepsPassword} withHost={false} />
     <div class="cm-row">

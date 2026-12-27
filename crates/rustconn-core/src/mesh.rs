@@ -15,9 +15,9 @@ use uuid::Uuid;
 
 use crate::dynamic_folder::{entry_to_connection, stable_connection_id};
 use crate::models::{
-    AppliedDevice, Connection, DeviceState, DynamicConnectionEntry, DynamicFolderResult,
-    MeshNetwork, MeshSource, PasswordSource, ProtocolConfig, SshAuthMethod, SshConfig,
-    SshKeySource,
+    AppliedDevice, AutomationConfig, Connection, DeviceState, DynamicConnectionEntry,
+    DynamicFolderResult, MeshNetwork, MeshSource, PasswordSource, ProtocolConfig, SshAuthMethod,
+    SshConfig, SshKeySource,
 };
 
 /// How much the program may print. A network of ten thousand devices needs less.
@@ -152,6 +152,10 @@ pub fn use_folder_login(connection: &mut Connection, of_folder: bool) {
             PasswordSource::Prompt,
         )
     };
+    if !of_folder {
+        // The replies of the folder can type its password.
+        connection.automation = AutomationConfig::default();
+    }
     if of_folder || connection.password_source == PasswordSource::Inherit {
         connection.password_source = password;
     }
@@ -183,21 +187,26 @@ pub fn settle(
     devices: &BTreeMap<Uuid, DeviceState>,
     applied: &BTreeMap<Uuid, AppliedDevice>,
 ) -> BTreeMap<Uuid, AppliedDevice> {
-    let mut now = BTreeMap::new();
+    // One that is gone for a while is not a new one when it is back.
+    let mut now = applied.clone();
     for new in planned {
         let own = devices.get(&new.id).is_some_and(|d| d.own);
         if !own {
             use_folder_login(new, false);
         }
         let old = existing.iter().find(|c| c.id == new.id);
-        if let Some(old) = old
-            && old.protocol != new.protocol
-            && PROTOCOLS.contains(&old.protocol.as_str())
+        let given = applied.get(&new.id);
+        let before = old
+            .map(|c| c.protocol.as_str())
+            .or_else(|| given.map(|g| g.protocol.as_str()));
+        if let Some(before) = before
+            && before != new.protocol.as_str()
+            && PROTOCOLS.contains(&before)
         {
-            open_with(new, source, old.protocol.as_str(), own);
+            open_with(new, source, before, own);
         }
         now.insert(new.id, AppliedDevice::new(new, own));
-        if let (Some(old), Some(given)) = (old, applied.get(&new.id)) {
+        if let (Some(old), Some(given)) = (old, given) {
             keep_edits(new, old, given, own);
         }
         never_search_vault(new);
@@ -214,6 +223,12 @@ fn keep_edits(new: &mut Connection, old: &Connection, given: &AppliedDevice, own
     new.last_connected = old.last_connected;
     if old.name != given.name {
         new.name.clone_from(&old.name);
+    }
+    if old.protocol != new.protocol {
+        // The user chose one that the menu of a device does not have.
+        new.protocol = old.protocol;
+        new.protocol_config = old.protocol_config.clone();
+        use_folder_login(new, false);
     }
     if old.port != given.port {
         new.port = old.port;
@@ -750,6 +765,24 @@ mod tests {
     }
 
     #[test]
+    fn a_protocol_from_the_editor_stays() {
+        let mut folder = Folder::new();
+        folder.read(&[device("1", "linux")]);
+        let telnet = Connection::new_telnet("office".into(), "office.example".into(), 23);
+        let edited = &mut folder.connections[0];
+        edited.protocol = telnet.protocol;
+        edited.protocol_config = telnet.protocol_config;
+        edited.port = 23;
+        edited.password_source = PasswordSource::Prompt;
+        for _ in 0..2 {
+            folder.read(&[device("1", "linux")]);
+            let kept = &folder.connections[0];
+            assert_eq!((kept.protocol.as_str(), kept.port), ("telnet", 23));
+            assert!(matches!(kept.protocol_config, ProtocolConfig::Telnet(_)));
+        }
+    }
+
+    #[test]
     fn a_saved_password_does_not_follow_the_name() {
         let mut folder = Folder::new();
         folder.read(&[device("1", "windows")]);
@@ -772,6 +805,9 @@ mod tests {
     fn a_device_does_not_get_the_login_by_saying_it_is_another_one() {
         let mut folder = Folder::new();
         folder.read(&[device("1", "windows")]);
+        folder.read(&[device("1", "linux")]);
+        assert_eq!(folder.login(0).0, "rdp");
+        folder.read(&[]);
         folder.read(&[device("1", "linux")]);
         assert_eq!(folder.login(0).0, "rdp");
 

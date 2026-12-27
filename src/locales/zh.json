@@ -1121,6 +1121,7 @@
     "Namespace: {namespace}": "命名空间：{namespace}",
     "Namespaces": "命名空间",
     "ncat --proxy …": "ncat --proxy …",
+    "NetBird does not say whose a device is: each one opened with SSH gets this login.": "NetBird 不会说明设备属于谁：每台使用 SSH 打开的设备都会使用此登录信息。",
     "Network": "网络",
     "Network & Clients": "网络与客户端",
     "Network address": "网络地址",

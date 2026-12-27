@@ -477,6 +477,7 @@ pub(crate) fn save_connection_with_cm(
             .iter_mut()
             .find(|c| c.id == target_id)
             .ok_or_else(|| format!("Connection not found: {raw_id}"))?;
+        check_may_move(existing, group_uuid)?;
 
         existing.name = name;
         existing.port = input.port;
