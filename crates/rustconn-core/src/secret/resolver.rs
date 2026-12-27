@@ -1085,6 +1085,7 @@ mod tests {
             protocol_config: ProtocolConfig::Ssh(SshConfig::default()),
             sort_order: 0,
             last_connected: None,
+            environment: crate::models::Environment::default(),
             password_source: PasswordSource::None,
             kdbx_path_override: None,
             network_mode: crate::models::NetworkMode::default(),

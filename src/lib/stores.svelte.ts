@@ -152,6 +152,7 @@ import {
 import { shellIntegration } from "./recording";
 import type { FileTransfer } from "./fileTransfers.svelte";
 import { dialogs } from "./dialogs.svelte";
+import { environmentFrom, groupEnvironments } from "./environment";
 import { isDesktopProtocol, isProxyTab } from "./protocol";
 import {
   closeServerBrowser,
@@ -261,6 +262,10 @@ class NookStore {
   groups = $state<GroupDto[]>([]);
   connections = $state<ConnectionDto[]>([]);
   expandedGroups = $state<Record<string, boolean>>({});
+  private readonly environmentsOfGroups = $derived(groupEnvironments(this.groups));
+  private readonly environmentsOfConnections = $derived(
+    new Map(this.connections.map((c) => [c.id, environmentFrom(c.environment) ?? this.environmentOfGroup(c.group_id)])),
+  );
   refreshingGroups = $state<Record<string, boolean>>({});
 
   snippets = $state<SnippetDto[]>([]);
@@ -1642,12 +1647,13 @@ class NookStore {
   private async confirmSnippetRun(
     snippet: SnippetDto,
     command: string,
-    targetName: string,
+    target: { title: string; connectionId?: string | null },
   ): Promise<boolean> {
+    if (this.isProduction(target)) return this.confirmProductionRun(snippet.name, target.title, command);
     if (!snippet.confirm_before_run) return true;
     return dialogs.confirm({
       title: tr("Run snippet \"{name}\"?", { name: snippet.name }),
-      message: tr("This will run on {targetName}:", { targetName }),
+      message: tr("This will run on {targetName}:", { targetName: target.title }),
       detail: command,
       confirmLabel: tr("Run"),
     });
@@ -1663,7 +1669,7 @@ class NookStore {
 
     const resolvedCommand = await this.resolveSnippetCommand(snippet);
     if (resolvedCommand === null) return;
-    if (execute && !(await this.confirmSnippetRun(snippet, resolvedCommand, target.title))) return;
+    if (execute && !(await this.confirmSnippetRun(snippet, resolvedCommand, target))) return;
     const marksPaste = this.marksPaste(target.id);
     if (
       !execute &&
@@ -1708,6 +1714,9 @@ class NookStore {
         session?.connectionId && session.protocol !== "local"
           ? this.connections.find((c) => c.id === session.connectionId)
           : undefined;
+      if (activeConn && this.isProduction({ connectionId: activeConn.id })) {
+        if (!(await this.confirmProductionRun(script.id, activeConn.name))) return;
+      }
 
       let localTab =
         target && target.protocol === "local"
@@ -1769,6 +1778,7 @@ class NookStore {
       this.showToast(tr("Open a terminal or SSH session first to run scripts"), "error");
       return;
     }
+    if (this.isProduction(target) && !(await this.confirmProductionRun(script.id, target.title))) return;
 
     try {
       const isLocal = target.protocol === "local" || !target.connectionId;
@@ -1965,6 +1975,53 @@ class NookStore {
   }
 
   /** What a connection in `groupId` inherits: each value from the nearest group that has it. */
+  environmentOfGroup(groupId: string | null | undefined): string | null {
+    return this.environmentsOfGroups.get(groupId ?? "") ?? null;
+  }
+
+  /** The environment of a connection, its own or that of its group. */
+  environmentOf(connectionId: string | null | undefined): string | null {
+    return this.environmentsOfConnections.get(connectionId ?? "") ?? null;
+  }
+
+  private isProduction(tab: { connectionId?: string | null } | null | undefined): boolean {
+    return this.environmentOf(tab?.connectionId) === "production";
+  }
+
+  /** Whether text of several lines has to be confirmed before it goes to a terminal, and to those it broadcasts to. */
+  asksBeforePaste(tabId: string): boolean {
+    return this.settings.terminal_confirm_multiline_paste || this.productionAmong(tabId).length > 0;
+  }
+
+  /** The production systems among a terminal and those it broadcasts to. */
+  productionAmong(tabId: string): string[] {
+    const own = this.findTab(tabId);
+    return [...(own ? [own] : []), ...this.broadcastTargets(tabId)].filter((t) => this.isProduction(t)).map((t) => t.title);
+  }
+
+  private confirmProductionRun(name: string, target: string, command?: string): Promise<boolean> {
+    return dialogs.confirm({
+      title: tr("Run \"{name}\" in production?", { name }),
+      message: tr("{target} is a production system.", { target }),
+      detail: command,
+      confirmLabel: tr("Run"),
+      danger: true,
+    });
+  }
+
+  /** Asks before typing goes to several terminals at once with a production system among them. */
+  private async confirmBroadcast(terminals: AppTab[]): Promise<boolean> {
+    const production = terminals.filter((t) => this.isProduction(t));
+    if (terminals.length < 2 || production.length === 0) return true;
+    return dialogs.confirm({
+      title: tr("Broadcast to production?"),
+      message: trn(terminals.length, "What you type will go to {n} terminal at once, also to these production systems:", "What you type will go to {n} terminals at once, also to these production systems:"),
+      detail: production.map((t) => t.title).join("\n"),
+      confirmLabel: tr("Broadcast"),
+      danger: true,
+    });
+  }
+
   inheritedLogin(groupId: string | null): GroupLoginDto {
     const found: GroupLoginDto = {
       username: null,
@@ -2491,7 +2548,7 @@ class NookStore {
   async executeSnippetOnConnection(conn: ConnectionDto, snippet: SnippetDto): Promise<void> {
     const resolvedCommand = await this.resolveSnippetCommand(snippet);
     if (resolvedCommand === null) return;
-    if (!(await this.confirmSnippetRun(snippet, resolvedCommand, conn.name))) return;
+    if (!(await this.confirmSnippetRun(snippet, resolvedCommand, { title: conn.name, connectionId: conn.id }))) return;
 
     const existing = this.sessionTabs().find(
       (t) =>
@@ -4632,10 +4689,15 @@ class NookStore {
     this.showToast(group ? tr("Assigned tab to group \"{name}\"", { name: group.name }) : tr("Removed tab group"));
   }
 
-  toggleTabBroadcast(tabId: string): void {
+  async toggleTabBroadcast(tabId: string): Promise<void> {
     const target = this.tabs.find((t) => t.id === tabId);
     if (!target) return;
     const next = !target.broadcast;
+    const joined =
+      target.kind === "workspace"
+        ? this.terminalPanes(target)
+        : this.tabs.filter((t) => t.kind === "terminal" && (t.broadcast || t.id === tabId));
+    if (next && !(await this.confirmBroadcast(joined))) return;
     if (target.kind === "workspace") {
       this.tabs = this.tabs.map((t) => {
         if (t.id !== tabId) return t;
@@ -4665,7 +4727,11 @@ class NookStore {
     );
   }
 
-  toggleWorkspacePaneBroadcast(workspaceTabId: string, paneId: string): void {
+  async toggleWorkspacePaneBroadcast(workspaceTabId: string, paneId: string): Promise<void> {
+    const panes = this.tabs.find((t) => t.id === workspaceTabId)?.workspacePanes ?? [];
+    const joins = panes.some((p) => p.paneId === paneId && !p.tab.broadcast);
+    const joined = panes.filter((p) => p.tab.kind === "terminal" && (p.tab.broadcast || p.paneId === paneId));
+    if (joins && !(await this.confirmBroadcast(joined.map((p) => p.tab)))) return;
     this.tabs = this.tabs.map((t) => {
       if (t.id !== workspaceTabId || !t.workspacePanes) return t;
       const nextPanes = t.workspacePanes.map((p) =>

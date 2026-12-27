@@ -48,6 +48,7 @@ fn make_connection(
 ) -> Connection {
     let now = Utc::now();
     Connection {
+        environment: rustconn_core::models::Environment::default(),
         vault_entry: None,
         vault_entry_off: false,
         secret_backend: None,

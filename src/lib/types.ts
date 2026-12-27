@@ -7,6 +7,8 @@ export interface GroupDto {
   sort_order: number;
   icon: string | null;
   description: string | null;
+  /** Its own environment label. Without one it has that of the group above. */
+  environment?: string | null;
   is_dynamic: boolean;
   is_proxmox: boolean;
   is_docker?: boolean;
@@ -73,6 +75,8 @@ export interface GroupInput {
   name: string;
   parent_id: string | null;
   description: string | null;
+  /** Its own environment label. Without one it has that of the group above. */
+  environment?: string | null;
   icon: string | null;
 }
 
@@ -129,6 +133,8 @@ export interface FolderDto {
   icon: string | null;
   parent_id: string | null;
   description: string | null;
+  /** Its own environment label. Without one it has that of the group above. */
+  environment?: string | null;
   timeout_secs: number;
   host: string;
   port: number;
@@ -182,6 +188,8 @@ export interface ConnectionDto {
   sort_order: number;
   icon: string | null;
   description: string | null;
+  /** Its own environment label. Without one it has that of the group above. */
+  environment?: string | null;
   is_dynamic: boolean;
   ssh_key_path: string | null;
   ssh_proxy_jump: string | null;
@@ -596,6 +604,8 @@ export interface ConnectionDetailDto {
   tags: string[];
   group_id: string | null;
   description: string | null;
+  /** Its own environment label. Without one it has that of the group above. */
+  environment?: string | null;
   ssh_auth_method: string;
   ssh_key_path: string | null;
   ssh_jump_host_id: string | null;

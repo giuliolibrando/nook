@@ -72,6 +72,7 @@ impl Drop for TempConfigDir {
 )]
 fn sample_full_ssh_detail(name: &str, host: &str, group_id: Option<String>) -> ConnectionDetailDto {
     ConnectionDetailDto {
+        environment: None,
         id: None,
         name: name.to_string(),
         icon: Some("server".to_string()),
@@ -340,6 +341,35 @@ fn group_hierarchy_cycle_guard_and_delete_promotion() {
         .find(|c| c.id == conn.connection_id)
         .expect("conn preserved");
     assert_eq!(moved_conn.group_id.as_deref(), Some(root_id.as_str()));
+}
+
+#[test]
+fn a_production_connection_stays_one_when_its_group_is_deleted() {
+    use rustconn_core::models::Environment;
+    let tmp = TempConfigDir::new("environment");
+    let mut root = ConnectionGroup::new("Servers".into());
+    let mut inner = ConnectionGroup::with_parent("Live".into(), root.id);
+    root.environment = Environment::Staging;
+    inner.environment = Environment::Production;
+    let id = inner.id.to_string();
+    tmp.cm.save_groups(&[root, inner]).expect("groups");
+    let save = |name: &str, environment: Option<&str>| {
+        let mut detail = sample_full_ssh_detail(name, "10.0.2.1", Some(id.clone()));
+        detail.environment = environment.map(Into::into);
+        save_connection_detail_with_cm(&tmp.cm, detail).expect("saved");
+    };
+    save("follows", None);
+    save("own", Some("DEV"));
+    let of = |snapshot: &crate::inventory::InventorySnapshot, name: &str| {
+        let mut all = snapshot.connections.iter();
+        all.find(|c| c.name == name).unwrap().environment.clone()
+    };
+    let before = crate::inventory::load_inventory_with_cm(&tmp.cm).expect("inventory");
+    assert_eq!(of(&before, "follows"), None);
+    assert_eq!(of(&before, "own").as_deref(), Some("development"));
+    let after = delete_group_with_cm(&tmp.cm, &id).expect("deleted");
+    assert_eq!(of(&after, "follows").as_deref(), Some("production"));
+    assert_eq!(of(&after, "own").as_deref(), Some("development"));
 }
 
 #[test]

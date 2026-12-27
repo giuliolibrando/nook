@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnvironmentField from "./EnvironmentField.svelte";
   import ManagedNote from "./ManagedNote.svelte";
   import { untrack } from "svelte";
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
@@ -1372,6 +1373,14 @@
                 <option value={id}>{path}</option>
               {/each}
             </select>
+          </div>
+
+          <div class="cm-row">
+            <div class="cm-meta">
+              <strong>{tr("Environment")}</strong>
+              <span>{tr("In production Nook asks before it pastes several lines, runs scripts or broadcasts")}</span>
+            </div>
+            <EnvironmentField bind:value={draft.environment} groupId={draft.group_id} />
           </div>
         </div>
         {/if}

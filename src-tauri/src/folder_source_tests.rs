@@ -22,6 +22,7 @@ fn folder(kind: SourceKind, name: &str) -> FolderDto {
         icon: None,
         parent_id: None,
         description: None,
+        environment: None,
         timeout_secs: 30,
         host: String::new(),
         port: 22,

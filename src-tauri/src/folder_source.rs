@@ -17,7 +17,8 @@ use uuid::Uuid;
 use crate::config_write::config_write_lock;
 use crate::conn_detail::{ConnectionDetailDto, connection_to_detail, session_settings};
 use crate::inventory::{
-    InventorySnapshot, LaunchCommand, load_inventory_with_cm, resolve_ssh_target_launch,
+    InventorySnapshot, LaunchCommand, environment_from, load_inventory_with_cm,
+    resolve_ssh_target_launch, stored_environment,
 };
 use crate::vault::{VaultState, load_config};
 use crate::vault_move::{self, Edited};
@@ -39,6 +40,8 @@ pub(crate) struct FolderDto {
     pub(crate) icon: Option<String>,
     pub(crate) parent_id: Option<String>,
     pub(crate) description: Option<String>,
+    #[serde(default)]
+    pub(crate) environment: Option<String>,
     pub(crate) timeout_secs: u64,
     // Proxmox VE and Docker
     pub(crate) host: String,
@@ -274,6 +277,7 @@ fn apply_folder(group: &mut ConnectionGroup, input: &FolderDto) -> Result<(), St
     group.icon = icon;
     group.parent_id = parent_id;
     group.description = non_empty(input.description.as_deref());
+    group.environment = environment_from(input.environment.as_ref());
     let mut folder = group
         .dynamic_folder
         .take()
@@ -327,6 +331,7 @@ pub(crate) fn get_folder(cm: &ConfigManager, group_id: &str) -> Result<FolderDto
         icon: group.icon.clone(),
         parent_id: group.parent_id.map(|id| id.to_string()),
         description: group.description.clone(),
+        environment: stored_environment(&group.environment),
         timeout_secs: folder.timeout_secs,
         host: server.as_ref().map(|s| s.host.clone()).unwrap_or_default(),
         port: server

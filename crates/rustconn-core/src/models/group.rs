@@ -75,6 +75,9 @@ pub struct ConnectionGroup {
     /// Examples: `"🇺🇦"`, `"🏢"`, `"starred-symbolic"`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Production, staging and the like. Unset, it is that of the group above.
+    #[serde(default, skip_serializing_if = "super::Environment::is_inherit")]
+    pub environment: super::Environment,
     /// SSH authentication method for inheritance by child connections
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_auth_method: Option<SshAuthMethod>,
@@ -191,6 +194,7 @@ impl ConnectionGroup {
             secret_backend_off: false,
             description: None,
             icon: None,
+            environment: super::Environment::default(),
             ssh_auth_method: None,
             ssh_key_path: None,
             ssh_proxy_jump: None,
@@ -232,6 +236,7 @@ impl ConnectionGroup {
             secret_backend_off: false,
             description: None,
             icon: None,
+            environment: super::Environment::default(),
             ssh_auth_method: None,
             ssh_key_path: None,
             ssh_proxy_jump: None,

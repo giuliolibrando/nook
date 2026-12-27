@@ -518,6 +518,9 @@ pub struct Connection {
     /// Optional description for the connection
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Production, staging and the like. Unset, it is that of the group above.
+    #[serde(default, skip_serializing_if = "super::Environment::is_inherit")]
+    pub environment: super::Environment,
     /// Protocol type (SSH, RDP, VNC)
     pub protocol: ProtocolType,
     /// Remote host address (hostname or IP)
@@ -850,6 +853,7 @@ impl Connection {
             offer_as_jump_host: true,
             domain: None,
             custom_properties: Vec::new(),
+            environment: super::Environment::default(),
             pre_connect_task: None,
             post_disconnect_task: None,
             wol_config: None,

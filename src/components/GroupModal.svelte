@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnvironmentField from "./EnvironmentField.svelte";
   import { groupChoices } from "../lib/groupPaths";
   import { tr } from "../lib/i18n.svelte";
   import { resolveFaClass } from "../lib/iconCatalog";
@@ -14,6 +15,7 @@
   let iconPickerOpen = $state(false);
   let parentId = $state("");
   let description = $state("");
+  let environment = $state<string | null>(null);
   let busy = $state(false);
   let login = $state<GroupLoginDto>(emptyLogin());
   let password = $state("");
@@ -56,7 +58,7 @@
   /** The groups that this one can go in: not itself, nor one inside it. */
   const parentCandidates = $derived(groupChoices(store.groups, store.editingGroup?.id));
 
-  const guard = new FormGuard(() => [name, icon, parentId, description, login, password]);
+  const guard = new FormGuard(() => [name, icon, parentId, description, environment, login, password]);
   let formId = 0;
 
   $effect(() => {
@@ -70,11 +72,13 @@
         icon = editing.icon ?? "";
         parentId = editing.parent_id ?? "";
         description = editing.description ?? "";
+        environment = editing.environment ?? null;
       } else {
         name = "";
         icon = "";
         parentId = store.groupModalInitialParentId ?? "";
         description = "";
+        environment = null;
       }
       const saved = editing?.login ?? emptyLogin();
       login = { ...saved };
@@ -99,6 +103,7 @@
       parent_id: parentId || null,
       description: description.trim() || null,
       icon: icon.trim() || null,
+      environment,
     };
     const typed = login.has_password && password ? password : null;
     const savedLogin = $state.snapshot(login);
@@ -215,6 +220,12 @@
           {/each}
         </select>
       </label>
+
+      <div class="field environment">
+        <span>{tr("Environment")}</span>
+        <EnvironmentField bind:value={environment} groupId={parentId || null} />
+        <small>{tr("In production Nook asks before it pastes several lines, runs scripts or broadcasts")}</small>
+      </div>
 
       <label class="field">
         <span>{tr("Description")}</span>
@@ -400,7 +411,9 @@
   }
 
   .field input,
-  .field select {
+  .field select,
+  .field.environment :global(input),
+  .field.environment :global(select) {
     height: 34px;
     padding: 0 10px;
     border-radius: 7px;

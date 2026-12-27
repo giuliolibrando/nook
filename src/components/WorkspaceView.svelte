@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnvironmentBadge from "./EnvironmentBadge.svelte";
   import { tr } from "../lib/i18n.svelte";
   import { protocolLabel } from "../lib/protocol";
   import TerminalSession from "./TerminalSession.svelte";
@@ -125,6 +126,9 @@
       >
         <span class="ws-pane-title">
           <span class={["ws-pane-dot", dotClass(pane.tab.status)]}></span>
+          {#if store.environmentOf(pane.tab.connectionId)}
+            <EnvironmentBadge environment={store.environmentOf(pane.tab.connectionId)!} />
+          {/if}
           <span>
             {(pane.tab.shareMode ?? "none") === "none" ? pane.tab.title : store.sharedName(pane.tab)}{pane.tab.protocol ? ` (${protocolLabel(pane.tab.protocol)})` : ""}
           </span>

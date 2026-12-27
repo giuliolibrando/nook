@@ -7,6 +7,7 @@ mod connection;
 mod credentials;
 mod custom_property;
 mod dynamic_folder;
+mod environment;
 mod group;
 mod highlight;
 mod history;
@@ -27,6 +28,7 @@ pub use dynamic_folder::{
     DockerSource, DynamicConnectionEntry, DynamicFolderConfig, DynamicFolderResult,
     KubernetesSource, ProxmoxSource, ProxmoxSourceError,
 };
+pub use environment::{Environment, MAX_ENVIRONMENT_LABEL_CHARS, effective_group_environment};
 pub use group::{ConnectionGroup, collect_descendant_group_ids};
 pub use highlight::HighlightRule;
 pub use history::{ConnectionHistoryEntry, ConnectionStatistics, HistorySettings};

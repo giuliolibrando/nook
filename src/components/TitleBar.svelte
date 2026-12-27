@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnvironmentBadge from "./EnvironmentBadge.svelte";
   import { tr, trn } from "../lib/i18n.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { sessionShares } from "../lib/sessionShares.svelte";
@@ -218,6 +219,9 @@
           ></span>
         {/if}
 
+        {#if store.environmentOf(tab.connectionId)}
+          <EnvironmentBadge environment={store.environmentOf(tab.connectionId)!} />
+        {/if}
         <span class="tab-title">{tab.title}</span>
 
         {#if tab.activityAlert}

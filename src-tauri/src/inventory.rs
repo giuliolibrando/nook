@@ -13,9 +13,10 @@ use rustconn_core::connection::ssh_inheritance::{
 };
 use rustconn_core::connection::{JumpChain, resolve_jump_chain, resolve_proxy_jump_value};
 use rustconn_core::models::{
-    Connection, ConnectionGroup, ConnectionHistoryEntry, KubernetesConfig, MoshConfig,
+    Connection, ConnectionGroup, ConnectionHistoryEntry, Environment, KubernetesConfig, MoshConfig,
     PasswordSource, ProtocolConfig, ProtocolType, RdpConfig, SerialConfig, SpiceConfig, SshConfig,
     SshKeySource, TelnetConfig, VncConfig, WebConfig, WinRmConfig, ZeroTrustConfig,
+    effective_group_environment,
 };
 use rustconn_core::protocol::{
     KubernetesProtocol, MoshProtocol, Protocol, SerialProtocol, SshProtocol, TelnetProtocol,
@@ -44,6 +45,8 @@ pub(crate) struct GroupDto {
     pub(crate) sort_order: i32,
     pub(crate) icon: Option<String>,
     pub(crate) description: Option<String>,
+    /// Its own environment label, not the one of the group above.
+    pub(crate) environment: Option<String>,
     pub(crate) is_dynamic: bool,
     pub(crate) is_proxmox: bool,
     pub(crate) is_docker: bool,
@@ -86,6 +89,8 @@ pub(crate) struct ConnectionDto {
     pub(crate) sort_order: i32,
     pub(crate) icon: Option<String>,
     pub(crate) description: Option<String>,
+    /// Its own environment label, not the one of the group above.
+    pub(crate) environment: Option<String>,
     pub(crate) is_dynamic: bool,
     pub(crate) ssh_key_path: Option<String>,
     pub(crate) ssh_proxy_jump: Option<String>,
@@ -228,6 +233,14 @@ fn non_empty(value: Option<String>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+pub(crate) fn stored_environment(environment: &Environment) -> Option<String> {
+    (!environment.is_inherit()).then(|| environment.as_stored().to_string())
+}
+
+pub(crate) fn environment_from(input: Option<&String>) -> Environment {
+    Environment::from_label(input.map_or("", String::as_str))
+}
+
 fn connection_to_dto(c: Connection) -> ConnectionDto {
     let protocol = crate::cloud::protocol_name(&c).to_string();
     let (ssh_key_path, ssh_proxy_jump, ssh_startup_command) = match &c.protocol_config {
@@ -264,6 +277,7 @@ fn connection_to_dto(c: Connection) -> ConnectionDto {
         sort_order: c.sort_order,
         icon: c.icon,
         description: c.description,
+        environment: stored_environment(&c.environment),
         is_dynamic: c.is_dynamic,
         ssh_key_path,
         ssh_proxy_jump,
@@ -329,6 +343,10 @@ pub(crate) fn load_inventory_with_cm(
             sort_order: g.sort_order,
             icon: g.icon,
             description: g.description,
+            environment: stored_environment(&g.environment).or_else(|| {
+                let source = g.dynamic_folder.as_ref()?.kubernetes.as_ref()?;
+                non_empty(source.environment.clone())
+            }),
             is_dynamic: g.dynamic_folder.is_some(),
             uses_vault: g.password_source == Some(PasswordSource::Vault),
             is_docker: g
@@ -543,7 +561,7 @@ pub(crate) fn create_group_with_cm(
 ) -> Result<InventorySnapshot, String> {
     add_group(
         config_manager,
-        new_group(name, parent_id, description, icon)?,
+        new_group(name, parent_id, description, icon, None)?,
     )
 }
 
@@ -553,6 +571,7 @@ pub(crate) fn new_group(
     parent_id: Option<String>,
     description: Option<String>,
     icon: Option<String>,
+    environment: Option<&String>,
 ) -> Result<ConnectionGroup, String> {
     let clean_name = name.trim().to_string();
     if clean_name.is_empty() {
@@ -566,6 +585,7 @@ pub(crate) fn new_group(
     group.expanded = true;
     group.description = non_empty(description);
     group.icon = non_empty(icon);
+    group.environment = environment_from(environment);
     Ok(group)
 }
 
@@ -617,6 +637,7 @@ pub(crate) fn update_group_with_cm(
         parent_id,
         description,
         icon,
+        environment: None,
     };
     let _lock = config_write_lock();
     let mut groups = cm
@@ -673,6 +694,7 @@ pub(crate) fn edit_group<'a>(
     group.parent_id = parent_uuid;
     group.description = non_empty(edit.description);
     group.icon = non_empty(edit.icon);
+    group.environment = environment_from(edit.environment.as_ref());
     if let Some(login) = login {
         login.apply(group)?;
     }
@@ -717,6 +739,7 @@ pub(crate) fn delete_group_with_cm(
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
 
+    let environment = effective_group_environment(target_id, &groups);
     let promoted_parent = groups
         .iter()
         .find(|g| g.id == target_id)
@@ -726,14 +749,25 @@ pub(crate) fn delete_group_with_cm(
     remove_refreshed(target_id, &mut groups, &mut connections);
 
     groups.retain(|g| g.id != target_id);
+    // A production system stays one without the group that said so, unless the group above does.
+    let above = promoted_parent.map_or_else(Environment::default, |id| {
+        effective_group_environment(id, &groups)
+    });
+    let keep_environment = |own: &mut Environment| {
+        if own.is_inherit() && environment != above {
+            own.clone_from(&environment);
+        }
+    };
     for g in &mut groups {
         if g.parent_id == Some(target_id) {
             g.parent_id = promoted_parent;
+            keep_environment(&mut g.environment);
         }
     }
     for c in &mut connections {
         if c.group_id == Some(target_id) {
             c.group_id = promoted_parent;
+            keep_environment(&mut c.environment);
         }
     }
 

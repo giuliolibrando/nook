@@ -1311,7 +1311,7 @@ fn every_field_of_a_connection_is_known_to_be_harmless_or_is_shown() {
     const SHOWN: &str = "protocol_config automation password_source pre_connect_task \
         post_disconnect_task local_variables log_config key_sequence dynamic_folder expect_rules \
         post_login_scripts auto_scripts postpend host port";
-    const HARMLESS: &str = "id name description protocol username group_id tags created_at updated_at \
+    const HARMLESS: &str = "id name description environment protocol username group_id tags created_at updated_at \
         sort_order last_connected kdbx_path_override secret_backend secret_backend_off vault_entry \
         vault_entry_off network_mode fallback_jump_host_ids offer_as_jump_host domain \
         custom_properties wol_config window_mode remember_window_position window_geometry \

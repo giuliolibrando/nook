@@ -362,6 +362,7 @@ proptest! {
 /// Creates a test connection with the given name and host
 fn create_test_connection(name: &str, host: &str) -> Connection {
     Connection {
+        environment: rustconn_core::models::Environment::default(),
         vault_entry: None,
         vault_entry_off: false,
         secret_backend: None,
@@ -764,6 +765,7 @@ mod hierarchy_tests {
     /// Creates a test connection with the given name and host
     fn create_test_connection(name: &str, host: &str, group_id: Option<Uuid>) -> Connection {
         Connection {
+            environment: rustconn_core::models::Environment::default(),
             vault_entry: None,
             vault_entry_off: false,
             secret_backend: None,

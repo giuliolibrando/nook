@@ -100,7 +100,13 @@ pub(crate) async fn create_group(
     login: &GroupLoginDto,
     password: Option<SecretString>,
 ) -> Result<InventorySnapshot, String> {
-    let mut group = new_group(&input.name, input.parent_id, input.description, input.icon)?;
+    let mut group = new_group(
+        &input.name,
+        input.parent_id,
+        input.description,
+        input.icon,
+        input.environment.as_ref(),
+    )?;
     prepare(vault, cm, &mut group, login, password).await?;
     add_group(cm, group)
 }

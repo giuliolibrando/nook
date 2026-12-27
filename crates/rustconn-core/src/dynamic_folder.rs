@@ -316,6 +316,7 @@ pub fn keep_user_credentials(
         planned.is_pinned = old.is_pinned;
         planned.pin_order = old.pin_order;
         planned.sort_order = old.sort_order;
+        planned.environment = old.environment.clone();
         planned.last_connected = old.last_connected;
         if old.host != planned.host || old.port != planned.port || old.protocol != planned.protocol
         {

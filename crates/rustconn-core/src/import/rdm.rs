@@ -944,6 +944,7 @@ impl RdmImporter {
             automation: AutomationConfig::default(),
             sort_order: 0,
             last_connected: None,
+            environment: crate::models::Environment::default(),
             password_source,
             kdbx_path_override: None,
             secret_backend: None,

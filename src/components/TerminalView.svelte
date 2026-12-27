@@ -292,7 +292,7 @@
 
   function requestPaste(text: string): void {
     if (!text) return;
-    if (store.settings.terminal_confirm_multiline_paste && /[\r\n]/.test(text)) {
+    if (store.asksBeforePaste(tab.id) && /[\r\n]/.test(text)) {
       pendingPasteText = text;
       return;
     }
@@ -580,7 +580,7 @@
     void applyTerminalColorTheme(s.terminal_color_theme);
 
     const onHostPaste = (e: ClipboardEvent): void => {
-      if (!store.settings.terminal_confirm_multiline_paste || tab.status === "exited") return;
+      if (tab.status === "exited" || !store.asksBeforePaste(tab.id)) return;
       const text = e.clipboardData?.getData("text/plain") ?? "";
       if (text && /[\r\n]/.test(text)) {
         e.preventDefault();
@@ -1312,6 +1312,9 @@
         <div class="paste-head">
           <strong>{tr("Paste {pendingPasteLines} lines into {title}?", { pendingPasteLines, title: tab.title })}</strong>
           <span>{tr("Multi-line text may immediately execute commands in the active shell.")}</span>
+          {#each store.productionAmong(tab.id) as target}
+            <span class="paste-production">{tr("{target} is a production system.", { target })}</span>
+          {/each}
         </div>
         <pre class="paste-preview">{pendingPasteText}</pre>
         <div class="paste-actions">
@@ -1480,6 +1483,11 @@
     color: var(--text-primary);
     white-space: pre-wrap;
     word-break: break-all;
+  }
+
+  .paste-head .paste-production {
+    color: var(--status-red);
+    font-weight: 600;
   }
 
   .paste-actions {

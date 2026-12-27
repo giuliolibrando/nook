@@ -31,7 +31,8 @@ use crate::cloud::CloudDto;
 use crate::config_write::config_write_lock;
 use crate::extras::HighlightRuleDto;
 use crate::inventory::{
-    InventorySnapshot, copy_of_connection, load_inventory_with_cm, refuse_option_as_destination,
+    InventorySnapshot, copy_of_connection, environment_from, load_inventory_with_cm,
+    refuse_option_as_destination, stored_environment,
 };
 use crate::port_knock::KnockDto;
 use crate::settings_ext::HostOnlineCheckDto;
@@ -310,6 +311,8 @@ pub(crate) struct ConnectionDetailDto {
     pub(crate) group_id: Option<String>,
     #[serde(default)]
     pub(crate) description: Option<String>,
+    #[serde(default)]
+    pub(crate) environment: Option<String>,
 
     // 2. Protocol (SSH / RDP / VNC)
     #[serde(default = "default_ssh_auth")]
@@ -716,6 +719,7 @@ pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
         tags: conn.tags.clone(),
         group_id: conn.group_id.map(|g| g.to_string()),
         description: conn.description.clone(),
+        environment: stored_environment(&conn.environment),
         ssh_auth_method: ssh
             .map_or("password", |s| ssh_auth_to_str(&s.auth_method))
             .to_string(),
@@ -1535,6 +1539,7 @@ pub(crate) fn save_connection_copy_with_cm(
         existing.group_id = group_uuid;
         existing.tags = tags;
         apply_text(&mut existing.description, input.description.as_ref());
+        existing.environment = environment_from(input.environment.as_ref());
         existing.updated_at = Utc::now();
 
         apply_protocol_config(existing, &input)?;
@@ -1561,6 +1566,7 @@ pub(crate) fn save_connection_copy_with_cm(
         conn.group_id = group_uuid;
         conn.tags = tags;
         conn.description = non_empty(input.description.clone());
+        conn.environment = environment_from(input.environment.as_ref());
         apply_automation_and_advanced(&mut conn, &input)?;
         let id = conn.id;
         connections.push(conn);

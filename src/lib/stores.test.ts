@@ -493,6 +493,47 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(api.writePty).toHaveBeenCalledWith("s-a", "sudo reboot\r");
   });
 
+  it("asks before scripts, broadcasts and pastes that reach a production system", async () => {
+    const api = await import("./api");
+    vi.clearAllMocks();
+    const { groups, connections, tabs, activeTabId, settings } = store;
+    const group = { expanded: true, sort_order: 0, icon: null, description: null, is_dynamic: false, is_proxmox: false, dynamic_last_error: null };
+    store.groups = [
+      { ...group, id: "g-live", name: "Live", parent_id: null, environment: "PROD" },
+      { ...group, id: "g-inner", name: "Inner", parent_id: "g-live" },
+    ];
+    store.connections = [
+      makeConn({ id: "c-prod", name: "db", protocol: "ssh", group_id: "g-inner" }),
+      makeConn({ id: "c-dev", name: "dev", protocol: "ssh", group_id: "g-inner", environment: "development" }),
+    ];
+    expect([store.environmentOf("c-prod"), store.environmentOf("c-dev"), store.environmentOf(null)]).toEqual(["production", "development", null]);
+    store.tabs = [
+      makeTab({ id: "t-prod", title: "db", connectionId: "c-prod", sessionId: "s-prod", protocol: "ssh" }),
+      makeTab({ id: "t-dev", title: "dev", connectionId: "c-dev", sessionId: "s-dev", protocol: "ssh", broadcast: true }),
+    ];
+    store.settings = { ...settings, terminal_confirm_multiline_paste: false };
+    const snippet = { id: "s", name: "Up", command: "uptime", description: null, category: null, tags: [], confirm_before_run: false };
+    const script = { id: "a.sh", kind: "bash" as const, path: "/tmp/a.sh", content: "ls" };
+
+    store.activeTabId = "t-dev";
+    expect(await answering(() => store.runSnippetInActiveTerminal(snippet, true), true)).toHaveLength(0);
+    store.activeTabId = "t-prod";
+    vi.mocked(api.writePty).mockClear();
+    expect(await answering(() => store.runSnippetInActiveTerminal(snippet, true), false)).toHaveLength(1);
+    expect(await answering(() => store.runScriptInActiveTerminal(script), false)).toHaveLength(1);
+    expect(api.writePty).not.toHaveBeenCalled();
+
+    expect([store.asksBeforePaste("t-prod"), store.asksBeforePaste("t-dev")]).toEqual([true, false]);
+    expect(await answering(() => store.toggleTabBroadcast("t-prod"), false)).toHaveLength(1);
+    expect(store.tabs[0].broadcast).toBeFalsy();
+    expect(await answering(() => store.toggleTabBroadcast("t-prod"), true)).toHaveLength(1);
+    expect(store.tabs[0].broadcast).toBe(true);
+    expect(store.asksBeforePaste("t-dev")).toBe(true);
+    // Turning it off never asks.
+    expect(await answering(() => store.toggleTabBroadcast("t-prod"), false)).toHaveLength(0);
+    Object.assign(store, { groups, connections, tabs, activeTabId, settings });
+  });
+
   it("asks confirmation before deleting connections or groups and aborts when declined", async () => {
     const api = await import("./api");
     vi.clearAllMocks();

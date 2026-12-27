@@ -60,7 +60,7 @@ it("saves the login of a group and leaves an untouched password alone", async ()
   await waitFor(() => expect(update).toHaveBeenCalled());
   expect(update.mock.calls[0].slice(0, 4)).toEqual([
     "g",
-    { name: "Prod", parent_id: null, description: null, icon: null },
+    { name: "Prod", parent_id: null, description: null, icon: null, environment: null },
     { ...GROUP.login, username: "ops" },
     null,
   ]);

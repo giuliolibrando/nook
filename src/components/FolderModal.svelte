@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnvironmentField from "./EnvironmentField.svelte";
   import { groupChoices } from "../lib/groupPaths";
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
@@ -230,6 +231,13 @@
               <option value={id}>{path}</option>
             {/each}
           </select>
+        </div>
+        <div class="cm-row">
+          <div class="cm-meta">
+            <strong>{tr("Environment")}</strong>
+            <span>{tr("In production Nook asks before it pastes several lines, runs scripts or broadcasts")}</span>
+          </div>
+          <EnvironmentField bind:value={folder.environment} groupId={folder.parent_id} />
         </div>
         <div class="cm-row">
           <div class="cm-meta"><strong>{tr("Description")}</strong></div>

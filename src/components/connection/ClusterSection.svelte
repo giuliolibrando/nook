@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnvironmentField from "../EnvironmentField.svelte";
   import { tr, trBackend, trn } from "../../lib/i18n.svelte";
   import { store } from "../../lib/stores.svelte";
   import type { ClusterDto, ClusterProbeDto, ConnectionDetailDto } from "../../lib/types";
@@ -297,20 +298,7 @@
         <strong>{tr("Environment")}</strong>
         <span>{tr("Shown before entering a pod")}</span>
       </div>
-      <input
-        type="text"
-        class="cm-input lg"
-        aria-label={tr("Environment")}
-        placeholder="none"
-        list="cluster-environments"
-        value={cluster.environment ?? ""}
-        oninput={(e) => (cluster.environment = e.currentTarget.value)}
-      />
-      <datalist id="cluster-environments">
-        {#each [tr("Production"), tr("Staging"), tr("Testing"), tr("Development")] as name (name)}
-          <option value={name}></option>
-        {/each}
-      </datalist>
+      <EnvironmentField bind:value={cluster.environment} groupId={draft.group_id} />
     </div>
     <div class="cm-row top">
       <div class="cm-meta">

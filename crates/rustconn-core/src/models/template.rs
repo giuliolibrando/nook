@@ -259,6 +259,7 @@ impl ConnectionTemplate {
             automation: AutomationConfig::default(),
             sort_order: 0,
             last_connected: None,
+            environment: crate::models::Environment::default(),
             password_source: self.password_source.clone(),
             // A template does not carry a per-connection KDBX override; a new
             // connection starts with none and inherits from its group chain.

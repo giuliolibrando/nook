@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EnvironmentBadge from "./EnvironmentBadge.svelte";
+  import { environmentFrom } from "../lib/environment";
   import { tr, trBackend } from "../lib/i18n.svelte";
   import { addressOf, protocolLabel } from "../lib/protocol";
   import TreeNode from "./TreeNode.svelte";
@@ -147,9 +149,7 @@
       onclick={() => store.toggleGroup(node.group.id)}
       title={node.group.dynamic_last_error
         ? tr("{name} — Last refresh error: {dynamic_last_error}", { name: node.group.name, dynamic_last_error: trBackend(node.group.dynamic_last_error) })
-        : node.group.cluster?.environment
-          ? `${node.group.name} — ${node.group.cluster.environment}`
-          : (node.group.description ?? node.group.name)}
+        : (node.group.description ?? node.group.name)}
     >
       <span class={["chevron", isExpanded && "open"]}>
         <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -192,6 +192,9 @@
       </span>
 
       <span class="row-label">{node.group.name}</span>
+      {#if environmentFrom(node.group.environment)}
+        <EnvironmentBadge environment={environmentFrom(node.group.environment)!} />
+      {/if}
 
       {#if node.group.is_dynamic}
         <span class={["dyn-tag", node.group.dynamic_last_error && "err"]}>
@@ -267,6 +270,9 @@
         </span>
 
         <span class="row-label">{conn.name}</span>
+        {#if environmentFrom(conn.environment)}
+          <EnvironmentBadge environment={environmentFrom(conn.environment)!} />
+        {/if}
         {#if isPod(conn) && conn.description}
           <span class="pod-status">({conn.description})</span>
         {/if}

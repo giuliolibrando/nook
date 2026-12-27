@@ -444,6 +444,8 @@ pub(crate) struct GroupEdit {
     pub(crate) parent_id: Option<String>,
     pub(crate) description: Option<String>,
     pub(crate) icon: Option<String>,
+    #[serde(default)]
+    pub(crate) environment: Option<String>,
 }
 
 pub(crate) async fn update_group(
