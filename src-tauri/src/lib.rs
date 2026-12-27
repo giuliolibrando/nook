@@ -1982,6 +1982,16 @@ fn connection_command_preview_cmd(connection_id: String) -> Result<String, Strin
     connection_command_preview(&connection_id)
 }
 
+/// Starts, stops or restarts the Docker container that a connection opens.
+#[tauri::command]
+async fn container_action_cmd(
+    vault: State<'_, VaultState>,
+    connection_id: String,
+    action: rustconn_core::docker::ContainerAction,
+) -> Result<(), String> {
+    Box::pin(ops::container_action(&vault, &connection_id, action)).await
+}
+
 /// Turns on the computer of a connection over the network.
 #[tauri::command]
 async fn wake_connection_cmd(connection_id: String) -> Result<(), String> {
@@ -2030,6 +2040,14 @@ async fn spawn_connection_tool_cmd(
     withhold_password_from_host_key_question(&launch, &mut secret_env).await;
     send_password_once(&mut launch, &secret_env);
 
+    // The log of a container goes through the same `sudo` as its shell.
+    let (login, replies) = if tool_kind == "docker_logs" {
+        let login = LoginCheck::for_program(&launch.program);
+        let replies = Box::pin(auto_replies(&launch, &vault, login)).await;
+        (login, replies)
+    } else {
+        (LoginCheck::default(), None)
+    };
     let log = build_session_log_config(&launch.title);
     pty.spawn(
         &app,
@@ -2041,6 +2059,8 @@ async fn spawn_connection_tool_cmd(
             env: launch.env,
             secret_env,
             cleanup_paths,
+            login,
+            replies,
             ..PtyCommand::default()
         },
         cols,
@@ -2748,6 +2768,7 @@ pub fn run() {
             connection_command_preview_cmd,
             check_connection_online_cmd,
             wake_connection_cmd,
+            container_action_cmd,
             read_connection_session_logs_cmd,
             spawn_connection_tool_cmd,
             cloud_sign_in_cmd,

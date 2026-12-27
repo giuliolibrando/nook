@@ -5,18 +5,22 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::Utc;
 use rustconn_core::config::{AppSettings, ConfigManager};
 use rustconn_core::connection::ssh_inheritance::resolve_ssh_agent_socket;
+use rustconn_core::docker::{ContainerAction, OpenedContainer, container_of, read_action};
 use rustconn_core::dynamic_folder::{
     self, descendant_group_ids, empty_dynamic_subgroup_ids, keep_user_credentials,
     plan_dynamic_refresh, settle_standalone, stable_subgroup_id, subgroup_icon_update,
 };
-use rustconn_core::models::{Connection, ConnectionGroup, DynamicFolderConfig, ProtocolType};
+use rustconn_core::models::{
+    Connection, ConnectionGroup, DynamicFolderConfig, ProtocolConfig, ProtocolType,
+};
 use rustconn_core::monitoring::{
-    CollectorHandle, ExecTarget, JumpProxy, MetricsEvent, MonitoringSettings, RemoteOsType,
-    SshExecSession, start_collector,
+    CollectorHandle, ExecTarget, Guest, GuestKind, JumpProxy, MetricsEvent, MonitoringSettings,
+    RemoteOsType, SshExecSession, background_sudo, start_collector,
 };
 use rustconn_core::proxmox;
 use serde::Serialize;
@@ -51,6 +55,8 @@ pub(crate) enum MonitoringEventDto {
         load_1: f32,
         load_5: f32,
         load_15: f32,
+        /// The load is not known in a container, nor on RouterOS.
+        has_load: bool,
         os_type: String,
     },
     SystemInfo {
@@ -90,6 +96,82 @@ fn monitoring_proxy(jump: JumpHops) -> Option<JumpProxy> {
         command: nested_proxy_command(&hops, 0, hops.len(), true),
         passwords,
     })
+}
+
+/// What the terminal of a connection runs after the login.
+fn startup_command(conn: &Connection) -> Option<&str> {
+    match &conn.protocol_config {
+        ProtocolConfig::Ssh(ssh) => ssh.startup_command.as_deref(),
+        _ => None,
+    }
+}
+
+/// The Docker container that a connection opens on its host.
+pub(crate) fn docker_container(conn: &Connection) -> Option<OpenedContainer> {
+    container_of(startup_command(conn)?.trim())
+}
+
+/// Runs a command of the monitor on the host, or in the guest that the connection opens there.
+async fn run_for_monitor(
+    ssh: &SshExecSession,
+    guest: Option<&Guest>,
+    command: &str,
+) -> Result<String, String> {
+    let Some(guest) = guest else {
+        return ssh.exec(command.to_string()).await;
+    };
+    let inside = guest
+        .command(command, ssh.has_password())
+        .ok_or("The container does not tell how much it uses")?;
+    let output = if guest.sudo {
+        ssh.exec_with_sudo(inside, GUEST_TIMEOUT).await
+    } else {
+        ssh.exec_within(inside, GUEST_TIMEOUT).await
+    }?;
+    guest.read(command, &output)
+}
+
+/// Entering a container takes longer than a command on its host.
+const GUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Docker waits ten seconds before it kills a container, or what the container says.
+const ACTION_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Starts, stops or restarts the Docker container that a connection opens.
+pub(crate) async fn container_action(
+    vault: &VaultState,
+    connection_id: &str,
+    action: ContainerAction,
+) -> Result<(), String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let conn = crate::inventory::find_connection(&cm, connection_id)?;
+    let container =
+        docker_container(&conn).ok_or("This connection does not open a Docker container")?;
+    let connections = cm
+        .load_connections()
+        .map_err(|e| format!("Failed to load connections: {e}"))?;
+    let groups = cm.load_groups().unwrap_or_default();
+    let settings = cm.load_settings().unwrap_or_default();
+    let ssh = background_ssh(vault, &conn, &connections, &groups, &settings, None).await?;
+    let sudo = background_sudo(container.sudo.is_some(), ssh.has_password());
+    let command = container.action_command(action, sudo);
+    let result = if container.sudo.is_some() {
+        ssh.exec_with_sudo(command, ACTION_TIMEOUT).await
+    } else {
+        ssh.exec_within(command, ACTION_TIMEOUT).await
+    };
+    ssh.close().await;
+    result
+        .map_err(|e| proxmox::explain_ssh_failure(&conn.host, &e))
+        .and_then(|output| read_action(&output))
+        .map_err(|e| {
+            let name = &container.name;
+            match action {
+                ContainerAction::Start => format!("{name} was not started: {e}"),
+                ContainerAction::Stop => format!("{name} was not stopped: {e}"),
+                ContainerAction::Restart => format!("{name} was not restarted: {e}"),
+            }
+        })
 }
 
 /// What the registry holds for a terminal session.
@@ -162,7 +244,7 @@ impl MonitoringManager {
         if !guard.get(&session_id).is_some_and(is_own) {
             return Ok(());
         }
-        let (ssh, door, mon_settings) = match prepared {
+        let (ssh, door, guest, mon_settings) = match prepared {
             Ok(prepared) => prepared,
             Err(err) => {
                 guard.remove(&session_id);
@@ -172,14 +254,15 @@ impl MonitoringManager {
         let exec = {
             let ssh = ssh.clone();
             move |command: String| {
-                let (ssh, door) = (ssh.clone(), door.clone());
+                let (ssh, door, guest) = (ssh.clone(), door.clone(), guest.clone());
                 async move {
-                    let result = ssh.exec(command.clone()).await;
+                    let guest = guest.as_ref();
+                    let result = run_for_monitor(&ssh, guest, &command).await;
                     match &door {
                         // The server may have closed its port again since the last login.
                         Some(door) if result.is_err() => {
                             door.knock().await;
-                            ssh.exec(command).await
+                            run_for_monitor(&ssh, guest, &command).await
                         }
                         _ => result,
                     }
@@ -220,7 +303,15 @@ impl MonitoringManager {
         cm: &ConfigManager,
         vault: &VaultState,
         connection_id: &str,
-    ) -> Result<(SshExecSession, Option<Door>, MonitoringSettings), String> {
+    ) -> Result<
+        (
+            SshExecSession,
+            Option<Door>,
+            Option<Guest>,
+            MonitoringSettings,
+        ),
+        String,
+    > {
         let target_id =
             Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
         let connections = cm
@@ -243,6 +334,13 @@ impl MonitoringManager {
         if conn.monitoring_config.as_ref().and_then(|mc| mc.enabled) == Some(false) {
             return Err("Host monitoring is disabled for this connection".to_string());
         }
+        let guest = startup_command(&conn).and_then(Guest::of);
+        if guest
+            .as_ref()
+            .is_some_and(|guest| guest.kind == GuestKind::SerialConsole)
+        {
+            return Err("A virtual machine cannot be monitored through its serial console".into());
+        }
 
         let ssh = background_ssh(vault, &conn, &connections, &groups, &settings, None).await?;
         let jump = build_jump_launch_context(&conn, &connections, &groups, &settings.network)?;
@@ -259,7 +357,7 @@ impl MonitoringManager {
             ..MonitoringSettings::default()
         };
 
-        Ok((ssh, door, mon_settings))
+        Ok((ssh, door, guest, mon_settings))
     }
 
     /// Stops an active host metrics collector for `session_id`.
@@ -312,6 +410,7 @@ fn metrics_event_to_dto(ev: MetricsEvent) -> MonitoringEventDto {
             load_1: m.load_average.one,
             load_5: m.load_average.five,
             load_15: m.load_average.fifteen,
+            has_load: m.load_average.total_procs > 0,
             os_type: os_type_label(m.os_type).to_string(),
         },
         MetricsEvent::SystemInfoReady(info) => MonitoringEventDto::SystemInfo {
@@ -779,9 +878,10 @@ mod monitoring_tests {
                 .await
                 .expect("sftp")
                 .join(" ");
-            let (monitor, _, _) = super::MonitoringManager::prepare(&cm, &vault, &id)
+            let (monitor, _, guest, _) = super::MonitoringManager::prepare(&cm, &vault, &id)
                 .await
                 .expect("monitor");
+            assert_eq!(guest, None);
             let monitor = monitor.login_args().join(" ");
             for option in expected {
                 for (name, args) in [("T", &terminal), ("S", &sftp), ("M", &monitor)] {
@@ -792,6 +892,22 @@ mod monitoring_tests {
             assert!(!sftp.contains("jump.example.com") && !terminal.contains("-J"));
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_container_is_not_taken_for_its_host() {
+        let opens = |command: Option<String>| {
+            let mut conn = Connection::new_ssh("c".into(), "host.example.com".into(), 22);
+            if let ProtocolConfig::Ssh(ssh) = &mut conn.protocol_config {
+                ssh.startup_command = command;
+            }
+            let guest = super::startup_command(&conn).and_then(super::Guest::of);
+            (guest.is_some(), super::docker_container(&conn).is_some())
+        };
+        assert_eq!(opens(None), (false, false));
+        assert_eq!(opens(Some("exec pct enter 101".into())), (true, false));
+        let docker = rustconn_core::docker::shell_command("web", None);
+        assert_eq!(opens(Some(docker)), (true, true));
     }
 
     #[tokio::test]

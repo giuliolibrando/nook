@@ -193,6 +193,8 @@ export interface ConnectionDto {
   password_source: string;
   /** Whether its computer can be woken up over the network. */
   can_wake?: boolean;
+  /** It opens a Docker container of its host. */
+  is_docker_container?: boolean;
 }
 
 export interface SaveConnectionInput {
@@ -771,12 +773,16 @@ export interface RecordingDto {
   size_bytes: number;
 }
 
+/** What can be done to a Docker container from its menu. */
+export type ContainerAction = "start" | "stop" | "restart";
+
 export type ConnectionToolKind =
   | "edit_remote_file"
   | "setup_key_auth"
   | "browser_tunnel"
   | "run_local_script"
-  | "cloud_sign_in";
+  | "cloud_sign_in"
+  | "docker_logs";
 
 /** A machine behind AWS Session Manager, Azure Bastion or Google Cloud IAP. */
 export interface CloudDto {
@@ -948,6 +954,7 @@ export type MonitoringEventDto =
       load_1: number;
       load_5: number;
       load_15: number;
+      has_load: boolean;
       os_type: string;
     }
   | {

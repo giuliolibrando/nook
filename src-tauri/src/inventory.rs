@@ -97,6 +97,8 @@ pub(crate) struct ConnectionDto {
     pub(crate) password_source: String,
     /// Whether its computer can be woken up over the network.
     pub(crate) can_wake: bool,
+    /// Whether it opens a Docker container of its host.
+    pub(crate) is_docker_container: bool,
 }
 
 /// Snapshot of the user's RustConn inventory for the Nook UI.
@@ -247,6 +249,7 @@ fn connection_to_dto(c: Connection) -> ConnectionDto {
         _ => (false, false, false, true),
     };
 
+    let is_docker_container = crate::ops::docker_container(&c).is_some();
     ConnectionDto {
         id: c.id.to_string(),
         name: c.name,
@@ -271,6 +274,7 @@ fn connection_to_dto(c: Connection) -> ConnectionDto {
         vnc_scaling,
         password_source: password_source_to_str(&c.password_source).to_string(),
         can_wake: c.wol_config.is_some(),
+        is_docker_container,
     }
 }
 
@@ -1149,6 +1153,19 @@ pub(crate) fn find_connection(
         .ok_or_else(|| format!("Connection not found: {connection_id}"))
 }
 
+/// Shows the log of the Docker container that `conn` opens, with the login of `launch`.
+fn docker_logs_launch(
+    mut launch: LaunchCommand,
+    conn: &Connection,
+) -> Result<LaunchCommand, String> {
+    let container = crate::ops::docker_container(conn)
+        .ok_or("This connection does not open a Docker container")?;
+    launch.args.insert(0, "-t".to_string());
+    launch.args.push(container.logs_command());
+    launch.title = format!("Logs: {}", launch.title);
+    Ok(launch)
+}
+
 pub(crate) fn resolve_connection_tool_launch_with_cm(
     cm: &ConfigManager,
     connection_id: &str,
@@ -1165,6 +1182,7 @@ pub(crate) fn resolve_connection_tool_launch_with_cm(
     }
 
     match tool_kind {
+        "docker_logs" => docker_logs_launch(launch, &find_connection(cm, connection_id)?),
         "edit_remote_file" => {
             let path = arg
                 .map(str::trim)

@@ -158,6 +158,7 @@ commands.allow = [
   "connection_command_preview_cmd",
   "check_connection_online_cmd",
   "wake_connection_cmd",
+  "container_action_cmd",
   "read_connection_session_logs_cmd",
   "spawn_connection_tool_cmd",
   "cloud_sign_in_cmd",

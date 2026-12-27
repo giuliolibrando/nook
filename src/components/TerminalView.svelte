@@ -1088,7 +1088,7 @@
             </span>
           {/if}
 
-          {#if store.settings.monitoring_show_load}
+          {#if store.settings.monitoring_show_load && metrics.has_load}
             <span class="mon-item">
               <span class="mon-k">LOAD</span>
               <span class="mon-v">
@@ -1123,6 +1123,8 @@
         <span class="mon-note err">{monitoringError}</span>
       {:else if monitoringActive}
         <span class="mon-note">{tr("Collecting host metrics…")}</span>
+      {:else if monitoringError}
+        <span class="mon-note err">{monitoringError}</span>
       {:else}
         <span class="mon-note">{tr("Click Monitor for live CPU / RAM / Load / Disk / Net")}</span>
       {/if}

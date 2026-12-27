@@ -21,6 +21,7 @@ import type {
   ConnectionSecretInfoDto,
   CloudSignIn,
   ConnectionToolKind,
+  ContainerAction,
   CopyPasswordResultDto,
   DesktopEvent,
   DesktopStartInput,
@@ -1196,6 +1197,11 @@ export async function getConnectionCommandPreview(connectionId: string): Promise
 
 export async function checkConnectionOnline(connectionId: string): Promise<HostOnlineCheckDto> {
   return invoke<HostOnlineCheckDto>("check_connection_online_cmd", { connectionId });
+}
+
+/** Starts, stops or restarts the Docker container that a connection opens. */
+export async function containerAction(connectionId: string, action: ContainerAction): Promise<void> {
+  await invoke("container_action_cmd", { connectionId, action });
 }
 
 export async function wakeConnection(connectionId: string): Promise<void> {

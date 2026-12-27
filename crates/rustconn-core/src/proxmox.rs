@@ -696,6 +696,15 @@ impl Default for SudoPrompt {
 }
 
 impl SudoPrompt {
+    /// The prompt that a command made before was given.
+    pub(crate) fn of(command: &str) -> Option<Self> {
+        static PROMPT: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^exec sudo -p 'sudo password \[([0-9a-f]{32})\]: ' ")
+                .expect("valid pattern")
+        });
+        Some(Self(PROMPT.captures(command)?[1].to_string()))
+    }
+
     /// `sudo` with this prompt, up to the command that it runs.
     pub(crate) fn command(&self) -> String {
         format!("sudo -p 'sudo password [{}]: ' ", self.0)

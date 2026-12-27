@@ -13,12 +13,14 @@
 //! shell command generation. The GTK widget lives in `rustconn/src/monitoring.rs`.
 
 pub mod collector;
+mod guest;
 mod metrics;
 mod parser;
 mod settings;
 pub mod ssh_exec;
 
 pub use collector::{CollectorHandle, MetricsComputer, MetricsEvent, start_collector};
+pub use guest::{Guest, GuestKind, background_sudo};
 pub use metrics::{
     CpuSnapshot, DiskMetrics, LoadAverage, MemoryMetrics, NetworkMetrics, NetworkSnapshot,
     RemoteMetrics, RemoteOsType, SystemInfo,

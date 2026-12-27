@@ -721,7 +721,7 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
       net_tx_bps: 2048,
       load_1: 0.45,
       load_5: 0.3,
-      load_15: 0.2,
+      load_15: 0.2, has_load: true,
       os_type: "Linux",
     });
 

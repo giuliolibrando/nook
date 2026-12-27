@@ -7,7 +7,10 @@
 //! A user who may not use Docker reaches it through `sudo`, as in [`crate::proxmox`].
 
 use std::fmt::Write as _;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+
+use regex::Regex;
 
 use crate::dynamic_folder::DynamicFolderError;
 use crate::models::{
@@ -26,6 +29,7 @@ const LIST_MARKER: &str = "@@list";
 const MISSING_MARKER: &str = "@@missing";
 const ERROR_MARKER: &str = "@@error ";
 const SUDO_MARKER: &str = "@@sudo ";
+const DONE_MARKER: &str = "@@done";
 
 /// Icon of a container that is running or not.
 const CONTAINER_ICON: &str = "package-x-generic-symbolic";
@@ -34,7 +38,7 @@ const CONTAINER_ICON: &str = "package-x-generic-symbolic";
 ///
 /// csh allows no newline between quotes, and fish reads a backslash in them. So the script goes
 /// with those characters, and the ones that `sh` would read too early, as octal codes.
-fn portable_command(sudo: &str, script: &str) -> String {
+pub(crate) fn portable_command(sudo: &str, script: &str) -> String {
     let mut coded = String::with_capacity(script.len() * 2);
     for c in script.chars() {
         if matches!(c, '\n' | '\'' | '"' | '\\' | '$' | '`' | '%' | '!') {
@@ -152,28 +156,134 @@ pub fn parse_discovery_output(host: &str, output: &str) -> Result<Discovery, Str
     Ok(found)
 }
 
-/// The command that opens a shell in a container, through `sudo` with the prompt given.
-///
-/// It looks at the container again, because the list may be old: one that is stopped or paused can
-/// be started, one without a shell shows its log, and one that is gone is not taken for another
-/// whose ID begins like its name.
-#[must_use]
-pub fn shell_command(name: &str, sudo: Option<&SudoPrompt>) -> String {
-    let script = format!(
+/// The script that looks for a container again, because the list may be old: one that is gone is
+/// not taken for another whose ID begins like its name. What follows it finds the ID in `$1`,
+/// whether the container is running in `$3`, and whether it is paused in `$4`.
+fn find_script(name: &str) -> String {
+    format!(
         "{SET_PATH}; c={name}\n\
          i=$(docker container inspect -f '{{{{.Id}}}} {{{{.Name}}}} {{{{.State.Running}}}} {{{{.State.Paused}}}}' \"$c\") || exit 1\n\
          set -- $i\n\
-         if [ \"${{2#/}}\" != \"$c\" ]; then echo \"There is no container $c any more. Refresh the folder.\"; exit 1; fi\n\
+         if [ \"${{2#/}}\" != \"$c\" ]; then echo \"There is no container $c any more. Refresh the folder.\"; exit 1; fi\n"
+    )
+}
+
+/// The command that opens a shell in a container, through `sudo` with the prompt given.
+///
+/// One that is stopped or paused can be started, and one without a shell shows its log.
+#[must_use]
+pub fn shell_command(name: &str, sudo: Option<&SudoPrompt>) -> String {
+    let script = format!(
+        "{}\
          i=$1; s=; if [ \"$4\" = true ]; then s=paused; d=unpause; elif [ \"$3\" != true ]; then s='not running'; d=start; fi\n\
          if [ -n \"$s\" ]; then printf '%s is %s. Start it? [y/N] ' \"$c\" \"$s\"; read -r a; \
          case $a in [yY]*) docker $d \"$i\" >/dev/null || exit 1;; *) exit 0;; esac; fi\n\
          if docker exec \"$i\" sh -c : >/dev/null 2>&1; then \
          exec docker exec -it \"$i\" sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; fi; exec sh'; fi\n\
          echo \"$c has no shell. Its log follows, until Ctrl+C.\"\n\
-         exec docker logs -f --tail 200 \"$i\""
+         exec docker logs -f --tail 200 \"$i\"",
+        find_script(name)
     );
     let sudo = sudo.map(SudoPrompt::command).unwrap_or_default();
     portable_command(&sudo, &script)
+}
+
+/// What can be done to a container from its menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerAction {
+    /// Start it, or let it go on when it is paused
+    Start,
+    /// Stop it
+    Stop,
+    /// Stop it, if it is running, and start it
+    Restart,
+}
+
+/// A container that a connection opens, as its startup command says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedContainer {
+    /// Its name
+    pub name: String,
+    /// The prompt of the `sudo` that Docker needs there
+    pub sudo: Option<SudoPrompt>,
+}
+
+/// The container that a command of [`shell_command`] opens.
+#[must_use]
+pub fn container_of(startup_command: &str) -> Option<OpenedContainer> {
+    static SHELL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^exec (?:sudo -p '[^']*' )?sh -c 'eval .*; c=([A-Za-z0-9][A-Za-z0-9_.-]*)\\012i=\\044\(docker container inspect .*docker exec -it ")
+            .expect("valid pattern")
+    });
+    let name = SHELL.captures(startup_command)?[1].to_string();
+    let sudo = SudoPrompt::of(startup_command);
+    if sudo.is_none() && startup_command.starts_with("exec sudo ") {
+        return None;
+    }
+    Some(OpenedContainer { name, sudo })
+}
+
+impl OpenedContainer {
+    /// The command that shows the end of its log, and what is added to it.
+    #[must_use]
+    pub fn logs_command(&self) -> String {
+        let script = format!(
+            "{}exec docker logs -f --tail 500 \"$1\"",
+            find_script(&self.name)
+        );
+        let sudo = self.sudo.as_ref().map(SudoPrompt::command);
+        portable_command(&sudo.unwrap_or_default(), &script)
+    }
+
+    /// The command that does `action` to it, for [`read_action`]. `sudo` is what goes before it.
+    ///
+    /// Docker does not start one that is paused, but lets it go on.
+    #[must_use]
+    pub fn action_command(&self, action: ContainerAction, sudo: &str) -> String {
+        let verb = match action {
+            ContainerAction::Start => {
+                "$(if [ \"$4\" = true ]; then echo unpause; else echo start; fi)"
+            }
+            ContainerAction::Stop => "stop",
+            ContainerAction::Restart => "restart",
+        };
+        let script = format!(
+            "exec </dev/null\n{}\
+             if e=$(docker {verb} \"$1\" 2>&1 >/dev/null); then echo '{DONE_MARKER}'; \
+             else printf '{ERROR_MARKER}%s\\n' \"$(printf '%s' \"$e\" | tr '\\n' ' ')\"; fi",
+            find_script(&self.name)
+        );
+        portable_command(sudo, &script)
+    }
+
+    /// The command that runs `script` in it with `sh`. `sudo` is what goes before it.
+    pub(crate) fn exec_command(&self, sudo: &str, script: &str) -> String {
+        let script = format!(
+            "exec </dev/null\n{}exec docker exec \"$1\" sh -c {}",
+            find_script(&self.name),
+            shell_words::quote(script)
+        );
+        portable_command(sudo, &script)
+    }
+}
+
+/// Reads the output of [`OpenedContainer::action_command`].
+///
+/// # Errors
+///
+/// Says why Docker did not do it.
+pub fn read_action(output: &str) -> Result<(), String> {
+    let line = output.lines().map(str::trim).rfind(|l| l.starts_with("@@"));
+    match line {
+        Some(DONE_MARKER) => Ok(()),
+        Some(error) => Err(error
+            .strip_prefix(ERROR_MARKER)
+            .unwrap_or(error)
+            .trim()
+            .to_string()),
+        None => Err(output.trim().to_string()),
+    }
 }
 
 /// Turns the containers into connections, after one to the host itself.
@@ -349,6 +459,39 @@ mod tests {
         assert_eq!(discovery_to_entries(&found, &source).len(), 3);
     }
 
+    #[test]
+    fn a_container_is_known_by_the_command_that_opens_it() {
+        let plain = container_of(&shell_command("web-1.x", None)).expect("container");
+        assert_eq!((plain.name.as_str(), &plain.sudo), ("web-1.x", &None));
+        let prompt = SudoPrompt::default();
+        let found = container_of(&shell_command("web", Some(&prompt))).expect("container");
+        assert_eq!(found.sudo.as_ref(), Some(&prompt));
+        // The automatic reply of the connection answers the `sudo` of the log too.
+        assert!(
+            found
+                .logs_command()
+                .starts_with(&format!("exec {}", prompt.command()))
+        );
+        for other in [
+            "",
+            "exec pct enter 101",
+            "docker exec -it web sh",
+            &discovery_command(),
+        ] {
+            assert_eq!(container_of(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn the_answer_to_an_action_is_read() {
+        assert_eq!(read_action("Welcome\n@@done\n"), Ok(()));
+        assert_eq!(
+            read_action("@@error No space left \n"),
+            Err("No space left".to_string())
+        );
+        assert!(read_action("").is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_commands_run_in_every_shell() {
@@ -360,6 +503,8 @@ mod tests {
             'ps -q') exit 0;;\n'ps -a') printf '%s\\n' '[\"web\",\"nginx\",\"Up 1 hour\",\"a\\n@@sudo password\"]';;\n\
             'container inspect') case $5 in db) echo 'db01 /other true false';; \
             paused) echo 'id-paused /paused true true';; *) echo \"id-$5 /$5 true false\";; esac;;\n\
+            'restart id-bare') echo 'no luck' >&2; exit 1;;\n'restart id-web') echo web;;\n\
+            'start '*|'stop '*|'unpause '*) echo \"got $*\" >&2; exit 1;;\n\
             'exec id-bare') exit 126;;\n'exec id-web') exit 0;;\n\
             *) echo \"ran $*\";;\nesac\n";
         std::fs::write(&docker, fake).expect("fake");
@@ -398,6 +543,34 @@ mod tests {
             assert!(bare.contains("ran logs -f --tail 200 id-bare"), "{shell}");
             let gone = run(&shell_command("db", None));
             assert!(gone.contains("no container db any more") && !gone.contains("ran"));
+            let named = |name: &str| OpenedContainer {
+                name: name.to_string(),
+                sudo: None,
+            };
+            let logs = run(&named("web").logs_command());
+            assert_eq!(logs, "ran logs -f --tail 500 id-web\n", "{shell}");
+            assert_eq!(
+                read_action(&run(
+                    &named("web").action_command(ContainerAction::Restart, "")
+                )),
+                Ok(())
+            );
+            assert_eq!(
+                read_action(&run(
+                    &named("bare").action_command(ContainerAction::Restart, "")
+                )),
+                Err("no luck".to_string()),
+                "{shell}"
+            );
+            for (name, action, runs) in [
+                ("web", ContainerAction::Start, "start id-web"),
+                ("web", ContainerAction::Stop, "stop id-web"),
+                ("paused", ContainerAction::Start, "unpause id-paused"),
+            ] {
+                // The stand-in fails with the arguments that it got.
+                let said = read_action(&run(&named(name).action_command(action, "")));
+                assert_eq!(said, Err(format!("got {runs}")), "{shell}");
+            }
             assert!(run(&shell_command("paused", None)).contains("paused is paused. Start it?"));
         }
     }

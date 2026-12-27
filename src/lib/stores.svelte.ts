@@ -6,6 +6,7 @@ import {
   cancelLaunch,
   checkAppUpdate,
   checkConnectionOnline,
+  containerAction,
   wakeConnection,
   checkConnectionSecret,
   checkGroupVault,
@@ -96,6 +97,7 @@ import type {
   ExpandedScript,
   LibraryDraft,
   ConnectionToolKind,
+  ContainerAction,
   FolderDto,
   FolderProbeDto,
   CustomLayoutNode,
@@ -2186,6 +2188,36 @@ class NookStore {
       }
     }, 15_000);
     this.onlineCheckTimers.set(conn.id, timer);
+  }
+
+  /** Starts, stops or restarts the Docker container of a connection. Asks before what ends its sessions. */
+  async containerAction(conn: ConnectionDto, action: ContainerAction): Promise<void> {
+    const name = conn.name;
+    if (action !== "start") {
+      const stop = action === "stop";
+      const ok = await dialogs.confirm({
+        title: stop ? tr("Stop the container \"{name}\"?", { name }) : tr("Restart the container \"{name}\"?", { name }),
+        message: stop
+          ? tr("What runs in it stops, and its open sessions end.")
+          : tr("What runs in it stops for a moment, and its open sessions end."),
+        confirmLabel: stop ? tr("Stop") : tr("Restart"),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    const texts = {
+      start: [tr("Starting {name}…", { name }), tr("{name} was started", { name })],
+      stop: [tr("Stopping {name}…", { name }), tr("{name} was stopped", { name })],
+      restart: [tr("Restarting {name}…", { name }), tr("{name} was restarted", { name })],
+    }[action];
+    try {
+      if (!(await this.prepareConnection(conn, tr("connect to \"{name}\"", { name })))) return;
+      this.showToast(texts[0], "info");
+      await containerAction(conn.id, action);
+      this.showToast(texts[1], "info");
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+    }
   }
 
   async wake(conn: ConnectionDto): Promise<void> {

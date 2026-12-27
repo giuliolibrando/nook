@@ -6,9 +6,14 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Added
 - **Sync automatically** in the settings of the sync: turned off, Nook syncs only when you press **Sync Now**.
+- The menu of a Docker container shows its logs, and starts, stops or restarts it.
 
 ### Changed
 - The page of the sync says whether it is on, and what can be chosen, also before a folder is.
+
+### Fixed
+- The monitor of a Proxmox VE or Docker container shows what the container uses, not its host. What only the host knows, such as the load, is left out.
+- When the monitor cannot start, the bar says why.
 
 ## [0.8.0](https://github.com/giuliolibrando/nook/releases/tag/v0.8.0) – 2026-12-26
 

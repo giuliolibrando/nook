@@ -1014,6 +1014,31 @@ impl SshExecSession {
     ///
     /// As [`Self::exec`].
     pub async fn exec_within(&self, command: String, limit: Duration) -> Result<String, String> {
+        self.run(command, limit, None).await
+    }
+
+    /// Like [`Self::exec_within`], for a command with a `sudo -S`: it gets the password of the
+    /// login on its input.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::exec`].
+    pub async fn exec_with_sudo(&self, command: String, limit: Duration) -> Result<String, String> {
+        self.run(command, limit, self.0.password.as_ref()).await
+    }
+
+    /// Whether there is a password for [`Self::exec_with_sudo`].
+    #[must_use]
+    pub fn has_password(&self) -> bool {
+        self.0.password.is_some()
+    }
+
+    async fn run(
+        &self,
+        command: String,
+        limit: Duration,
+        input: Option<&SecretString>,
+    ) -> Result<String, String> {
         let inner = &*self.0;
         let link = Link {
             control_path: &inner.control_path,
@@ -1038,7 +1063,7 @@ impl SshExecSession {
                 has_password: false,
                 hop_env: &[],
             };
-            match run_ssh_command(&inner.target, auth, link, &command, timeout, None).await {
+            match run_ssh_command(&inner.target, auth, link, &command, timeout, input).await {
                 // 255 is ssh's own failure, such as a socket whose master is gone.
                 Err(err) if err.contains("status: 255") => {}
                 result => return result,
@@ -1053,7 +1078,7 @@ impl SshExecSession {
             has_password: inner.password.is_some(),
             hop_env: &hop_env,
         };
-        run_ssh_command(&inner.target, auth, link, &command, timeout, None).await
+        run_ssh_command(&inner.target, auth, link, &command, timeout, input).await
     }
 
     /// Ends the running command and the shared connection, with the `ssh` processes of the jump
