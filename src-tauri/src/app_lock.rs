@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use rustconn_core::config::{AppLock, ConfigManager};
+use rustconn_core::error::ConfigResult;
 use secrecy::SecretString;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -62,7 +63,11 @@ impl Attempts {
     }
 
     fn note(&mut self, right: bool) {
-        self.wrong = if right { 0 } else { self.wrong + 1 };
+        self.wrong = if right {
+            0
+        } else {
+            self.wrong.saturating_add(1)
+        };
         self.last = Some(Instant::now());
     }
 }
@@ -80,13 +85,18 @@ impl AppLockState {
     pub(crate) fn at_startup() -> Self {
         let lock = ConfigManager::new().and_then(|cm| cm.load_app_lock());
         let enabled = !matches!(lock, Ok(None));
-        let minutes = lock.ok().flatten().map_or(0, |l| l.idle_minutes);
+        let lock = lock.ok().flatten();
+        let minutes = lock.as_ref().map_or(0, |l| l.idle_minutes);
+        let wrong = lock.map_or(0, |l| l.wrong_attempts);
         Self {
             enabled: AtomicBool::new(enabled),
             locked: AtomicBool::new(enabled),
             idle_minutes: AtomicU32::new(minutes),
             last_activity: Mutex::new(SystemTime::now()),
-            attempts: tokio::sync::Mutex::default(),
+            attempts: tokio::sync::Mutex::new(Attempts {
+                wrong,
+                last: (wrong > 0).then(Instant::now),
+            }),
         }
     }
 
@@ -144,11 +154,25 @@ impl AppLockState {
             ));
         }
         let password = SecretString::from(password);
-        let checked = tokio::task::spawn_blocking(move || {
+        let checked = tokio::task::spawn_blocking(move || -> ConfigResult<bool> {
             let cm = ConfigManager::new()?;
             // Without its file there is no lock left to open.
-            cm.load_app_lock()?
-                .map_or(Ok(true), |lock| lock.verify(&password))
+            let Some(mut lock) = cm.load_app_lock()? else {
+                return Ok(true);
+            };
+            let right = lock.verify(&password)?;
+            let wrong = if right {
+                0
+            } else {
+                lock.wrong_attempts.saturating_add(1)
+            };
+            if wrong != lock.wrong_attempts {
+                lock.wrong_attempts = wrong;
+                if let Err(err) = cm.save_app_lock(&lock) {
+                    tracing::warn!(%err, "The wrong passwords were not counted");
+                }
+            }
+            Ok(right)
         })
         .await
         .map_err(|e| format!("The password could not be checked: {e}"))?;
@@ -199,8 +223,13 @@ pub(crate) fn app_lock_state_cmd(state: State<'_, AppLockState>) -> AppLockDto {
 }
 
 #[tauri::command]
-pub(crate) fn note_activity_cmd(state: State<'_, AppLockState>) {
-    state.touch();
+pub(crate) fn note_activity_cmd(app: AppHandle, state: State<'_, AppLockState>) {
+    // After the computer slept the mouse moves before the time is looked at.
+    if state.is_idle(SystemTime::now()) {
+        set_locked(&app, true);
+    } else {
+        state.touch();
+    }
 }
 
 #[tauri::command]
@@ -337,6 +366,9 @@ mod tests {
         assert!(first > Duration::from_secs(4));
         attempts.note(false);
         assert!(attempts.wait() > first);
+        // As after a restart, which reads how many there were.
+        attempts.last = Some(Instant::now());
+        assert!(!attempts.wait().is_zero());
         attempts.wrong = u32::MAX - 1;
         assert!(attempts.wait() <= Duration::from_secs(320));
         attempts.note(true);

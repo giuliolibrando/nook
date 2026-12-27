@@ -38,6 +38,9 @@ pub struct AppLock {
     /// Minutes without input before the app locks by itself; 0 never does.
     #[serde(default)]
     pub idle_minutes: u32,
+    /// Wrong passwords since the last right one, so that a restart does not start over.
+    #[serde(default)]
+    pub wrong_attempts: u32,
     salt: String,
     /// Nothing, sealed under the derived key: it opens only with the right password.
     verifier: String,
@@ -69,6 +72,7 @@ impl AppLock {
         let verifier = seal_with_key(&key, VERIFIER_AAD, &[]).map_err(invalid)?;
         Ok(Self {
             idle_minutes,
+            wrong_attempts: 0,
             salt: BASE64.encode(&salt),
             verifier: BASE64.encode(&verifier),
             kdf_params,

@@ -298,7 +298,7 @@
                 <span class="plan-text">
                   <strong>{visibleText(item.key.name)}</strong>
                   <small>
-                    {protocolLabel(item.key.protocol)} · {visibleText(plannedAddress(item))}{item.key.folder ? ` · ${visibleText(item.key.folder)}` : ""}
+                    {protocolLabel(item.key.protocol)} · {visibleText(plannedAddress(item))}{item.key.folder ? ` · ${visibleText(item.key.folder)}` : ""}{item.via ? ` · ${tr("through {host}", { host: visibleText(item.via) })}` : ""}
                   </small>
                 </span>
                 {#if item.existing}

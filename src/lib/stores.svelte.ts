@@ -577,8 +577,10 @@ class NookStore {
   private applyInventory(snap: InventorySnapshot): void {
     this.configDir = snap.config_dir;
     this.platform = snap.platform;
+    const typesTo = this.sessionTabs().filter((t) => t.broadcast && !this.isProduction(t));
     this.groups = snap.groups;
     this.connections = snap.connections;
+    this.stopBroadcastTo(typesTo.filter((t) => this.isProduction(t)));
 
     const expanded: Record<string, boolean> = { ...this.expandedGroups };
     for (const g of snap.groups) {
@@ -588,6 +590,19 @@ class NookStore {
     }
     this.expandedGroups = expanded;
     for (const g of snap.groups) this.scheduleClusterRefresh(g);
+  }
+
+  /** Terminals that have become production ones while they were part of a broadcast nobody confirmed. */
+  private stopBroadcastTo(terminals: AppTab[]): void {
+    if (terminals.length === 0) return;
+    const ids = new Set(terminals.map((t) => t.id));
+    const off = (t: AppTab): AppTab => (ids.has(t.id) ? { ...t, broadcast: false } : t);
+    this.tabs = this.tabs.map((t) => {
+      if (!t.workspacePanes) return off(t);
+      const panes = t.workspacePanes.map((p) => ({ ...p, tab: off(p.tab) }));
+      return { ...t, broadcast: panes.some((p) => p.tab.broadcast), workspacePanes: panes };
+    });
+    this.showToast(tr("Now in production, and no longer part of the broadcast: {names}", { names: terminals.map((t) => t.title).join(", ") }));
   }
 
   /** The cluster that a pod of the inventory, or a namespace, belongs to. */
@@ -1676,11 +1691,13 @@ class NookStore {
     const marksPaste = this.marksPaste(target.id);
     if (
       !execute &&
-      !marksPaste &&
+      (!marksPaste || this.isProduction(target)) &&
       /[\r\n]/.test(resolvedCommand) &&
       !(await dialogs.confirm({
         title: tr("Insert \"{name}\"?", { name: snippet.name }),
-        message: tr("The program in this terminal cannot tell inserted text from typing: it would run every line except the last."),
+        message: marksPaste
+          ? tr("{target} is a production system.", { target: target.title })
+          : tr("The program in this terminal cannot tell inserted text from typing: it would run every line except the last."),
         detail: resolvedCommand,
         confirmLabel: tr("Insert Anyway"),
         danger: true,
@@ -1989,7 +2006,7 @@ class NookStore {
     return this.environmentsOfConnections.get(connectionId ?? "") ?? null;
   }
 
-  private isProduction(tab: { connectionId?: string | null } | null | undefined): boolean {
+  isProduction(tab: { connectionId?: string | null } | null | undefined): boolean {
     return this.environmentOf(tab?.connectionId) === "production";
   }
 

@@ -851,6 +851,8 @@ async fn run_ssh_command(
         if std::env::var("DISPLAY").is_err() {
             cmd.env("DISPLAY", "");
         }
+        // A wrong password sent again and again can lock the account.
+        cmd.arg("-o").arg("NumberOfPasswordPrompts=1");
     } else if !auth.has_password {
         // Batch mode only when NOT using password auth
         cmd.arg("-o").arg("BatchMode=yes");

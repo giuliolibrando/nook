@@ -735,6 +735,10 @@ pub(crate) async fn open_server_browser_cmd(
         forget(&app);
         format!("Could not open a new window: {e}")
     })?;
+    // It may have locked while the tunnel was opening.
+    if app.state::<crate::app_lock::AppLockState>().is_locked() {
+        let _ = window.hide();
+    }
     if let Err(err) = browser.attach().await {
         forget(&app);
         let _ = window.destroy();

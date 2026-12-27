@@ -531,6 +531,17 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(store.asksBeforePaste("t-dev")).toBe(true);
     // Turning it off never asks.
     expect(await answering(() => store.toggleTabBroadcast("t-prod"), false)).toHaveLength(0);
+
+    // Inserting several lines asks too, where the program marks a paste or not.
+    const lines = { ...snippet, command: "one\ntwo" };
+    expect(await answering(() => store.runSnippetInActiveTerminal(lines, false), false)).toHaveLength(1);
+
+    // A terminal that becomes a production one leaves a broadcast that nobody confirmed.
+    expect(store.tabs[1].broadcast).toBe(true);
+    const live = store.connections.map((c) => ({ ...c, environment: "production" }));
+    const inside = store as unknown as { applyInventory(snap: unknown): void };
+    inside.applyInventory({ config_dir: "", platform: "macos", groups: store.groups, connections: live, warnings: [] });
+    expect(store.tabs[1].broadcast).toBe(false);
     Object.assign(store, { groups, connections, tabs, activeTabId, settings });
   });
 

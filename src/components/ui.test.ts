@@ -383,11 +383,11 @@ describe("Svelte 5 Component UI Tests", () => {
     const inventory = { config_dir: "/tmp", platform: "macos", groups: [], connections: [], warnings: [] };
     const none = { imported_count: 0, skipped_duplicates: 0, passwords_not_imported: 0, skipped_entries: 0, warning_count: 0, error_count: 0, issues: [], waiting: [], inventory };
     const key = (name: string) => ({ name, host: `${name}.lan`, port: 22, protocol: "ssh", folder: "Lab" });
-    const planned = { username: null, existing: null, refused: null };
+    const planned = { username: null, via: null, existing: null, refused: null };
     vi.mocked(runImportSource).mockResolvedValueOnce({
       ...none,
       preview: {
-        connections: [{ ...planned, key: key("web") }, { ...planned, key: key("db") }, { ...planned, key: key("old"), existing: "old" }],
+        connections: [{ ...planned, key: key("web") }, { ...planned, key: key("db"), via: "gate (gate.lan)" }, { ...planned, key: key("old"), existing: "old" }],
         new_folders: 1,
         issues: ["Skipped line 4: Invalid syntax"],
       },
@@ -399,6 +399,7 @@ describe("Svelte 5 Component UI Tests", () => {
 
     expect(await screen.findByText("Already here")).toBeTruthy();
     expect(screen.getByText("Skipped line 4: Invalid syntax")).toBeTruthy();
+    expect(screen.getByText(/through gate \(gate\.lan\)/)).toBeTruthy();
     expect(runImportSource).toHaveBeenLastCalledWith("csv_file", "/tmp/hosts.csv", null, null, []);
     await fireEvent.click(screen.getByRole("checkbox", { name: /db/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Import 1 Connection" }));

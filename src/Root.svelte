@@ -14,6 +14,19 @@
     if (known && !appLock.locked) started = true;
   });
 
+  // A page in full screen is drawn over everything else, the lock too.
+  $effect(() => {
+    if (appLock.locked && document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+  });
+
+  /** A file dropped on the lock would open in its place. */
+  function refuseFiles(e: DragEvent): void {
+    if (started && !appLock.locked) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+  }
+
   /** Before anything else hears it: no key may reach what is behind the lock. */
   function guardKeys(e: KeyboardEvent): void {
     if (!appLock.locked) {
@@ -30,6 +43,8 @@
   onMount(() => {
     let stop: (() => void) | undefined;
     window.addEventListener("keydown", guardKeys, true);
+    window.addEventListener("dragover", refuseFiles, true);
+    window.addEventListener("drop", refuseFiles, true);
     window.addEventListener("pointermove", noteActivity, true);
     window.addEventListener("pointerdown", noteActivity, true);
     window.addEventListener("wheel", noteActivity, { capture: true, passive: true });
@@ -48,6 +63,8 @@
     return () => {
       stop?.();
       window.removeEventListener("keydown", guardKeys, true);
+      window.removeEventListener("dragover", refuseFiles, true);
+      window.removeEventListener("drop", refuseFiles, true);
       window.removeEventListener("pointermove", noteActivity, true);
       window.removeEventListener("pointerdown", noteActivity, true);
       window.removeEventListener("wheel", noteActivity, true);
@@ -68,7 +85,8 @@
   }
 
   /* Not `visibility`, which the panes set for themselves. */
-  .hidden {
+  .hidden,
+  .hidden :global(:fullscreen) {
     opacity: 0;
   }
 </style>

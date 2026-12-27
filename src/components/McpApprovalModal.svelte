@@ -22,12 +22,12 @@
     active?.kind === "open" ? tr("CONNECTION DETAILS") : tr("COMMAND TO SEND"),
   );
 
-  /** The workspace the terminal is in, as several of its windows may ask at once. */
-  const workspace = $derived.by(() => {
+  const terminal = $derived.by(() => {
     const sessionId = active?.session_id;
-    const tab = sessionId ? store.sessionTabs().find((t) => t.sessionId === sessionId) : undefined;
-    return tab ? store.workspaceOf(tab.id) : undefined;
+    return sessionId ? store.sessionTabs().find((t) => t.sessionId === sessionId) : undefined;
   });
+  /** The workspace the terminal is in, as several of its windows may ask at once. */
+  const workspace = $derived(terminal ? store.workspaceOf(terminal.id) : undefined);
 
   onMount(async () => {
     unlisten = await Promise.all([
@@ -131,6 +131,10 @@
         </div>
         <pre class="cmd-body">{#if active.kind !== "open"}<span class="cmd-prompt">$ </span>{/if}{cleanedDetail}</pre>
       </div>
+
+      {#if terminal && store.isProduction(terminal)}
+        <p class="mcp-note production">{tr("{target} is a production system.", { target: terminal.title })}</p>
+      {/if}
 
       {#if active.allow_all_supported}
         <p id="mcp-allow-all-note" class="mcp-note">
@@ -282,6 +286,11 @@
   .cmd-prompt {
     color: var(--status-green);
     user-select: none;
+  }
+
+  .mcp-note.production {
+    color: var(--status-red);
+    font-weight: 600;
   }
 
   .mcp-note {

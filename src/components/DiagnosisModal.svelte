@@ -48,9 +48,11 @@
       connection?.name ?? "",
       ...findings.flatMap((f) => {
         const { text, advice } = explainFinding(f);
-        return [`${marks[f.status]} ${text}`, ...[advice, f.output].filter(Boolean).map((line) => `    ${line}`)];
+        return [`${marks[f.status]} ${text}`, ...[advice, trBackend(f.output)].filter(Boolean).map((line) => `    ${line}`)];
       }),
-    ].join("\n");
+    ]
+      .map((line) => visibleText(line))
+      .join("\n");
   }
 </script>
 

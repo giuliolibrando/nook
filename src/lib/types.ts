@@ -733,6 +733,8 @@ export interface ImportKey {
 export interface PlannedConnection {
   key: ImportKey;
   username: string | null;
+  /** The jump host it goes through. */
+  via: string | null;
   /** The name under which it is already here. */
   existing: string | null;
   /** Why it cannot be imported. */

@@ -894,6 +894,31 @@ fn commands_to_allow(
     found
 }
 
+/// The jump host of a connection or of its groups, for the user to see.
+fn jump_host_of(
+    conn: &Connection,
+    groups: &[ConnectionGroup],
+    names: &HashMap<Uuid, String>,
+) -> Option<String> {
+    if let rustconn_core::models::ProtocolConfig::Ssh(config)
+    | rustconn_core::models::ProtocolConfig::Sftp(config) = &conn.protocol_config
+        && let Some(jump) = config.proxy_jump.as_deref().map(str::trim)
+        && !jump.is_empty()
+    {
+        return Some(jump.to_string());
+    }
+    let mut jump = conn.jump_host_id();
+    let mut current = conn.group_id;
+    for _ in groups {
+        let Some(group) = groups.iter().find(|g| Some(g.id) == current) else {
+            break;
+        };
+        jump = jump.or(group.ssh_jump_host_id);
+        current = group.parent_id;
+    }
+    names.get(&jump?).cloned()
+}
+
 fn import_key(conn: &Connection, groups: &[ConnectionGroup]) -> ImportKey {
     let mut folders = Vec::new();
     let mut current = conn.group_id;
@@ -1023,10 +1048,22 @@ fn merge_source(
     let mut to_add: Vec<Connection> = Vec::new();
     let mut planned = Vec::new();
     let mut leaves_out = false;
+    let mut seen = HashSet::new();
+    let names: HashMap<Uuid, String> = existing_conns
+        .iter()
+        .chain(&result.connections)
+        .map(|c| (c.id, format!("{} ({})", c.name, c.host)))
+        .collect();
     for conn in std::mem::take(&mut result.connections) {
+        // Also when the first one is left out: the user has not seen the others.
+        if !seen.insert(conn.id) {
+            skipped_duplicates += 1;
+            continue;
+        }
         let mut plan = PlannedConnection {
             key: import_key(&conn, &result.groups),
             username: conn.username.clone(),
+            via: jump_host_of(&conn, &result.groups, &names),
             existing: None,
             refused: None,
         };
@@ -1040,9 +1077,6 @@ fn merge_source(
                     conn.name, conn.host, same.name, same.host
                 ));
             }
-        } else if final_ids.contains_key(&conn.id) || to_add.iter().any(|c| c.id == conn.id) {
-            skipped_duplicates += 1;
-            continue;
         } else if let Some(same) = by_key.get(&key(&conn)) {
             plan.existing = Some(conn.name.clone());
             final_ids.insert(conn.id, *same);
@@ -1196,6 +1230,40 @@ mod tests {
         let names = |groups: Vec<ConnectionGroup>| groups.into_iter().map(|g| g.name).collect();
         let folders: Vec<String> = names(tmp.cm.load_groups().expect("groups"));
         assert_eq!(folders, ["Lab", "Web"]);
+    }
+
+    #[test]
+    fn what_the_preview_does_not_show_is_never_imported() {
+        let tmp = TempConfigDir::new("import-hidden");
+        let gate = ssh("Gate", "192.0.2.9");
+        let mut shown = ssh("Shown", "192.0.2.1");
+        shown.set_jump_host_id(gate.id);
+        let mut hidden = ssh("Hidden", "192.0.2.2");
+        hidden.id = shown.id;
+        let mut export = NativeExport::new();
+        export.connections = vec![gate, shown, hidden];
+        let file = tmp.path.join("export.rcn");
+        export.to_file(&file).expect("export");
+        let import = |wanted: super::Wanted| {
+            let path = file.to_str();
+            super::merge_source(&tmp.cm, "rustconn_native", path, None, &wanted, &[])
+                .expect("import")
+                .0
+        };
+
+        let plan = import(super::Wanted::Preview).preview.expect("a preview");
+        let names: Vec<_> = plan.connections.iter().map(|c| &*c.key.name).collect();
+        assert_eq!(names, ["Gate", "Shown"]);
+        assert_eq!(plan.connections[1].via.as_deref(), Some("Gate (192.0.2.9)"));
+
+        // The first one is left out, and the key of the other is asked for by a clever file.
+        let mut keys = vec![plan.connections[0].key.clone()];
+        keys.push(super::ImportKey {
+            name: "Hidden".into(),
+            host: "192.0.2.2".into(),
+            ..plan.connections[1].key.clone()
+        });
+        assert_eq!(import(super::Wanted::Only(keys)).imported_count, 1);
     }
 
     #[test]

@@ -19,6 +19,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - An Ansible inventory brings along the user, port and key set for a group, not only those of each host.
 - Imports from Remmina choose the right way to log in, and those from Ásbrú, SecureCRT and libvirt read quotes, ports and special characters correctly.
 - A `ProxyCommand` with an equals sign is read in full from the SSH configuration, and works again after an export.
+- The monitor sends a saved password to a server only once when it is refused, so that it does not lock your account.
 
 ## [0.8.1](https://github.com/giuliolibrando/nook/releases/tag/v0.8.1) – 2026-12-27
 

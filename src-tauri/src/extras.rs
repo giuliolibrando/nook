@@ -407,6 +407,8 @@ pub(crate) struct ImportKey {
 pub(crate) struct PlannedConnection {
     pub(crate) key: ImportKey,
     pub(crate) username: Option<String>,
+    /// The jump host it goes through.
+    pub(crate) via: Option<String>,
     /// The name under which it is already here.
     pub(crate) existing: Option<String>,
     /// Why it cannot be imported.
