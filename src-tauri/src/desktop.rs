@@ -139,11 +139,28 @@ enum DesktopSender {
         tx: RdpCommandSender,
         view_only: AtomicBool,
         files: Arc<RdpFiles>,
+        /// Ends it also while it is connecting, when no command is read.
+        stop: Arc<AtomicBool>,
     },
     Vnc {
         tx: VncCommandSender,
         view_only: AtomicBool,
     },
+}
+
+impl DesktopSender {
+    /// Ends the session, or the attempt to connect.
+    fn disconnect(&self) {
+        match self {
+            Self::Rdp { tx, stop, .. } => {
+                stop.store(true, Ordering::SeqCst);
+                let _ = tx.send(RdpClientCommand::Disconnect);
+            }
+            Self::Vnc { tx, .. } => {
+                let _ = tx.try_send(VncClientCommand::Disconnect);
+            }
+        }
+    }
 }
 
 /// Sends a VNC command on the fast path via `try_send`, falling back to an async task
@@ -233,6 +250,7 @@ impl DesktopManager {
                         tx: cmd_tx.clone(),
                         view_only: AtomicBool::new(initial_view_only),
                         files: Arc::clone(&files),
+                        stop: client.stop_signal(),
                     },
                     record: record.clone(),
                 },
@@ -569,6 +587,7 @@ impl DesktopManager {
                 tx,
                 view_only,
                 files,
+                ..
             } if !view_only.load(Ordering::Relaxed) => Ok((tx.clone(), Arc::clone(files))),
             DesktopSender::Rdp { .. } => Err("This session is view only".to_string()),
             DesktopSender::Vnc { .. } => Err("Only RDP sessions can copy files".to_string()),
@@ -648,14 +667,7 @@ impl DesktopManager {
             guard.remove(session_id)
         };
         if let Some(session) = handle {
-            match session.sender {
-                DesktopSender::Rdp { tx, .. } => {
-                    let _ = tx.send(RdpClientCommand::Disconnect);
-                }
-                DesktopSender::Vnc { tx, .. } => {
-                    let _ = tx.try_send(VncClientCommand::Disconnect);
-                }
-            }
+            session.sender.disconnect();
         }
         Ok(())
     }
@@ -670,14 +682,7 @@ impl DesktopManager {
         };
         for session in handles {
             session.record.finish(None, None);
-            match session.sender {
-                DesktopSender::Rdp { tx, .. } => {
-                    let _ = tx.send(RdpClientCommand::Disconnect);
-                }
-                DesktopSender::Vnc { tx, .. } => {
-                    let _ = tx.try_send(VncClientCommand::Disconnect);
-                }
-            }
+            session.sender.disconnect();
         }
     }
 }

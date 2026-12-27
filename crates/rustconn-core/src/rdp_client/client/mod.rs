@@ -146,6 +146,13 @@ impl RdpClient {
         Ok(())
     }
 
+    /// What ends the session, or the attempt to connect, once it is set. A command is read only
+    /// when the session runs.
+    #[must_use]
+    pub fn stop_signal(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.shutdown_signal)
+    }
+
     /// Tries to receive an event from the RDP client without blocking
     #[must_use]
     pub fn try_recv_event(&self) -> Option<RdpClientEvent> {
@@ -274,6 +281,20 @@ impl Drop for RdpClient {
     }
 }
 
+/// Runs `connect` until `stop` is set, which gives `None`. The connection it was making is dropped.
+async fn unless_stopped<T>(stop: &AtomicBool, connect: impl Future<Output = T>) -> Option<T> {
+    let stopped = async {
+        while !stop.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = stopped => None,
+        result = connect => Some(result),
+    }
+}
+
 /// Runs the RDP client protocol loop using `IronRDP`
 async fn run_rdp_client(
     config: RdpClientConfig,
@@ -287,8 +308,11 @@ async fn run_rdp_client(
     const MAX_SESSION_REDIRECTIONS: u32 = 8;
 
     // Phase 1-3: Establish connection
-    let (mut setup, mut current) =
-        connection::establish_connection(&config, event_tx.clone()).await?;
+    let connect = Box::pin(connection::establish_connection(&config, event_tx.clone()));
+    let Some(connected) = unless_stopped(&shutdown_signal, connect).await else {
+        return Ok(());
+    };
+    let (mut setup, mut current) = connected?;
     let mut redirections = 0;
 
     loop {
@@ -325,18 +349,43 @@ async fn run_rdp_client(
         // A failed hop is reported as a redirection failure rather than a
         // dropped connection, so it does not start automatic reconnection,
         // which would only meet the same redirection again.
-        (setup, current) = connection::follow_session_redirection(&current, *pdu, event_tx.clone())
-            .await
-            .map_err(|error| match error {
-                certificate @ RdpClientError::CertificateChanged { .. } => certificate,
+        let follow = Box::pin(connection::follow_session_redirection(
+            &current,
+            *pdu,
+            event_tx.clone(),
+        ));
+        let Some(followed) = unless_stopped(&shutdown_signal, follow).await else {
+            return Ok(());
+        };
+        (setup, current) = followed.map_err(|error| match error {
+            certificate @ RdpClientError::CertificateChanged { .. } => certificate,
+            RdpClientError::ProtocolError(message) if message.starts_with("Server redirection") => {
                 RdpClientError::ProtocolError(message)
-                    if message.starts_with("Server redirection") =>
-                {
-                    RdpClientError::ProtocolError(message)
-                }
-                other => {
-                    RdpClientError::ProtocolError(format!("Server redirection failed: {other}"))
-                }
-            })?;
+            }
+            other => RdpClientError::ProtocolError(format!("Server redirection failed: {other}")),
+        })?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stop_ends_a_connection_that_is_still_being_made() {
+        // It accepts the connection and never answers.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let port = silent.local_addr().expect("address").port();
+        let mut client = RdpClient::new(RdpClientConfig::new("127.0.0.1").with_port(port));
+        client.connect().expect("connect");
+        let (server, _) = silent.accept().expect("client");
+        client.stop_signal().store(true, Ordering::SeqCst);
+
+        let events = client.event_receiver().expect("events");
+        let limit = std::time::Duration::from_secs(5);
+        let ended = std::iter::from_fn(|| events.recv_timeout(limit).ok())
+            .any(|event| matches!(event, RdpClientEvent::Disconnected));
+        assert!(ended);
+        drop(server);
     }
 }
