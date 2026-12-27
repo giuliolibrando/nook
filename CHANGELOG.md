@@ -7,6 +7,13 @@ What users notice in each version. The complete notes are on the [releases page]
 ### Changed
 - The tools for AI assistants say in full what they do: whether they only read, and whether they reach a server.
 
+### Fixed
+- Several jump hosts written in one line, such as `gateway,inner`, are passed in the order in which they are written.
+- IPv6 addresses work behind a jump host, in port forwards, with external RDP, VNC and SPICE programs, and in imported files.
+- An Ansible inventory brings along the user, port and key set for a group, not only those of each host.
+- Imports from Remmina choose the right way to log in, and those from Ásbrú, SecureCRT and libvirt read quotes, ports and special characters correctly.
+- A `ProxyCommand` with an equals sign is read in full from the SSH configuration, and works again after an export.
+
 ## [0.8.1](https://github.com/giuliolibrando/nook/releases/tag/v0.8.1) – 2026-12-27
 
 ### Added

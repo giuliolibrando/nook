@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use rustconn_core::ssh_tunnel::{
-    askpass_disabled_proxy_prefix, askpass_proxy_prefix, jump_host_pw_env_name, shell_single_quote,
-    shell_word,
+    PROXY_STDIO_FORWARD, askpass_disabled_proxy_prefix, askpass_proxy_prefix,
+    jump_host_pw_env_name, shell_single_quote, shell_word,
 };
 
 /// One jump host of a chain, with only the credentials that belong to it.
@@ -71,7 +71,7 @@ pub(crate) fn nested_proxy_command(
         let cleared = format!("{}=", jump_host_pw_env_name(offset + 1 + index));
         parts.retain(|part| *part != cleared);
     }
-    parts.extend(["ssh", "-W", "%h:%p"].map(String::from));
+    parts.extend(["ssh", "-W", PROXY_STDIO_FORWARD].map(String::from));
     // The askpass helper would answer the question about an unknown key with the password. The
     // key was already shown to the user, see `host_key`.
     if probe || hop.askpass.is_some() {
@@ -131,9 +131,9 @@ mod tests {
         assert!(near.contains("/k/near") && !near.contains("/k/far"));
         assert!(!middle.contains("/k/"));
         assert!(far.contains("/k/far") && !far.contains("/k/near"));
-        assert!(near.contains("-W %h:%p"));
-        assert!(middle.contains("-W %%h:%%p"));
-        assert!(far.contains("-W %%%%h:%%%%p"));
+        assert!(near.contains("-W \"[%h]:%p\""));
+        assert!(middle.contains("-W \"[%%h]:%%p\""));
+        assert!(far.contains("-W \"[%%%%h]:%%%%p\""));
     }
     #[test]
     fn the_password_file_of_a_deeper_hop_is_passed_on() {

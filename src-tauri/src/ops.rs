@@ -834,8 +834,8 @@ mod monitoring_tests {
         // The command that reaches the target runs on `second`, and is itself reached through
         // `first`. The `%` tokens of the inner one are for the next `ssh`.
         let (outer, inner) = command.split_once("ProxyCommand=").expect("nested");
-        assert!(outer.contains("-W %h:%p") && outer.contains("-i /keys/second"));
-        assert!(inner.contains("-W %%h:%%p") && inner.contains("-i /keys/first"));
+        assert!(outer.contains("-W \"[%h]:%p\"") && outer.contains("-i /keys/second"));
+        assert!(inner.contains("-W \"[%%h]:%%p\"") && inner.contains("-i /keys/first"));
         assert!(inner.ends_with("first' second"), "{inner}");
         // Nothing can be asked, or accepted, in the background.
         for part in [outer, inner] {
