@@ -2,7 +2,7 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
-## Unreleased
+## [0.9.0](https://github.com/giuliolibrando/nook/releases/tag/v0.9.0) – 2026-12-27
 
 ### Added
 - **Private Network**: a folder with the devices of your Tailscale or NetBird network, and which of them are online. A double click opens a Windows computer with RDP and any other with SSH; the menu of a device chooses another protocol. Nook asks the program on your computer, and needs no token. What you change in a device stays, and one that Tailscale says belongs to somebody else gets the login of the folder only if you choose so in its menu.
