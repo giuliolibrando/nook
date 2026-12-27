@@ -8,8 +8,8 @@
     reason = "Tauri command handlers take State and AppHandle by value per the macro signature"
 )]
 
-#[cfg(target_os = "macos")]
 mod app_lock;
+#[cfg(target_os = "macos")]
 mod app_menu;
 mod auto_reply;
 mod clipboard;

@@ -419,7 +419,7 @@ pub(crate) async fn diagnose_with_cm(
         return Ok(());
     }
     if launch.supports_ssh_askpass {
-        diagnose_ssh(cm, vault, launch, report).await;
+        Box::pin(diagnose_ssh(cm, vault, launch, report)).await;
     } else {
         report(Finding::note("rest_not_checked", ""));
     }
