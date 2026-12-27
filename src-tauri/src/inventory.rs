@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::config_write::config_write_lock;
 use crate::group_login::GroupLoginDto;
-use crate::kubernetes::{PodSession, find_target, pod_session};
+use crate::kubernetes::{PodSession, PodView, find_target, pod_session};
 use crate::vault::{parse_password_source, password_source_to_str};
 use crate::vault_move::GroupEdit;
 
@@ -1378,10 +1378,16 @@ pub(crate) fn resolve_connection_launch(
     connection_id: &str,
     as_ssh: bool,
     container: Option<&str>,
+    logs: bool,
 ) -> Result<LaunchCommand, String> {
     let config_manager = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     if let Some(container) = container {
-        return resolve_pod_launch(&config_manager, connection_id, container);
+        let view = if logs {
+            PodView::Logs(container)
+        } else {
+            PodView::Shell(Some(container))
+        };
+        return resolve_pod_launch(&config_manager, connection_id, view);
     }
     resolve_connection_launch_internal(&config_manager, connection_id, true, as_ssh)
 }
@@ -1411,7 +1417,8 @@ pub(crate) fn resolve_connection_launch_internal(
         .unwrap_or_else(|_| AppSettings::default());
 
     if let Some(pod) = connections.iter().find(|c| c.id == target_uuid)
-        && let Some(PodSession::Local(program, args)) = pod_session(pod, &groups, None)
+        && let Some(PodSession::Local(program, args)) =
+            pod_session(pod, &groups, PodView::Shell(None))
     {
         return Ok(local_pod_launch(pod, program, args, groups, settings));
     }
@@ -1528,8 +1535,12 @@ fn pod_history(pod: &Connection) -> ConnectionHistoryEntry {
 pub(crate) fn resolve_pod_launch(
     cm: &ConfigManager,
     connection_id: &str,
-    container: &str,
+    view: PodView<'_>,
 ) -> Result<LaunchCommand, String> {
+    let container = match view {
+        PodView::Shell(container) => container.unwrap_or_default(),
+        PodView::Logs(container) => container,
+    };
     if !rustconn_core::kubernetes::is_resource_name(container) {
         return Err("Invalid container name".to_string());
     }
@@ -1539,7 +1550,7 @@ pub(crate) fn resolve_pod_launch(
         .iter()
         .find(|c| c.id == id)
         .ok_or_else(|| "This pod is no longer listed. Refresh the cluster".to_string())?;
-    let mut launch = match pod_session(pod, &groups, Some(container)) {
+    let mut launch = match pod_session(pod, &groups, view) {
         Some(PodSession::Local(program, args)) => {
             local_pod_launch(pod, program, args, groups, settings)
         }
@@ -1553,6 +1564,10 @@ pub(crate) fn resolve_pod_launch(
         None => return Err(format!("\"{}\" is not a pod of a cluster", pod.name)),
     };
     launch.title = format!("{} · {container}", pod.name);
+    if matches!(view, PodView::Logs(_)) {
+        launch.title = format!("Logs: {}", launch.title);
+        launch.history_entry = None;
+    }
     Ok(launch)
 }
 

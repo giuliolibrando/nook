@@ -298,12 +298,14 @@ export async function spawnConnection(
   launchId: string,
   asSsh = false,
   container: string | null = null,
+  logs = false,
 ): Promise<SpawnedSession> {
   return invoke<SpawnedSession>("spawn_connection", {
     connectionId,
     launchId,
     asSsh,
     container,
+    logs,
     cols,
     rows,
   });

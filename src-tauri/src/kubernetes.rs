@@ -159,6 +159,15 @@ fn session_variables(connection: &Connection) -> impl Iterator<Item = (&str, &st
         .map(|v| (v.name.trim(), v.value.as_str()))
 }
 
+/// What a session in a pod is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PodView<'a> {
+    /// A shell, in this container or in the default one.
+    Shell(Option<&'a str>),
+    /// The log of this container.
+    Logs(&'a str),
+}
+
 /// What a session in `pod` runs, when the pod is one of a cluster.
 pub(crate) enum PodSession {
     /// `ssh` to the server, with this connection.
@@ -170,18 +179,18 @@ pub(crate) enum PodSession {
 pub(crate) fn pod_session(
     pod: &Connection,
     groups: &[ConnectionGroup],
-    container: Option<&str>,
+    view: PodView<'_>,
 ) -> Option<PodSession> {
     let (group, source) = cluster_of(pod, groups)?;
     let ProtocolConfig::Kubernetes(config) = &pod.protocol_config else {
         return None;
     };
-    let args = kube::exec_args(
-        source,
-        config.namespace.as_deref().unwrap_or("default"),
-        config.pod.as_deref().unwrap_or(&pod.name),
-        container,
-    );
+    let namespace = config.namespace.as_deref().unwrap_or("default");
+    let name = config.pod.as_deref().unwrap_or(&pod.name);
+    let args = match view {
+        PodView::Shell(container) => kube::exec_args(source, namespace, name, container),
+        PodView::Logs(container) => kube::logs_args(namespace, name, container),
+    };
     if source.host.is_none() {
         let (program, args) = kube::local_command(source, &args);
         return Some(PodSession::Local(resolve_program(&program), args));
@@ -199,10 +208,12 @@ pub(crate) fn find_target(
     groups: &[ConnectionGroup],
 ) -> Option<Connection> {
     if let Some(connection) = connections.iter().find(|c| c.id == id) {
-        return Some(match pod_session(connection, groups, None) {
-            Some(PodSession::Remote(login)) => *login,
-            _ => connection.clone(),
-        });
+        return Some(
+            match pod_session(connection, groups, PodView::Shell(None)) {
+                Some(PodSession::Remote(login)) => *login,
+                _ => connection.clone(),
+            },
+        );
     }
     groups.iter().find(|g| g.id == id).and_then(login)
 }

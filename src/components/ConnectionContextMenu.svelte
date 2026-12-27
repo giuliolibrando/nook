@@ -13,6 +13,9 @@
 
   const menu = $derived(store.contextMenu);
   const conn = $derived<ConnectionDto | null>(menu?.connection ?? null);
+  const hasLogs = $derived(
+    conn !== null && (conn.is_docker_container || store.clusterOfPod(conn) !== null),
+  );
   const several = $derived(menu ? store.selectedConnections() : []);
   const activeTab = $derived(
     conn
@@ -46,7 +49,7 @@
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
     const menuW = 228;
     const menuH =
-      several.length > 1 ? 170 : (activeTab ? 468 : 408) + (conn?.is_docker_container ? 126 : 0);
+      several.length > 1 ? 170 : (activeTab ? 468 : 408) + (conn?.is_docker_container ? 126 : hasLogs ? 38 : 0);
     const left = Math.min(Math.max(8, menu.x), Math.max(8, vw - menuW - 8));
     const top = Math.min(Math.max(8, menu.y), Math.max(8, vh - menuH - 8));
     const flipLeft = left + menuW + 236 > vw;
@@ -263,7 +266,7 @@
       {/if}
     {/if}
 
-    {#if conn.is_docker_container}
+    {#if hasLogs}
       <div class="ctx-sep"></div>
 
       <button
@@ -273,7 +276,7 @@
         onclick={() => {
           const target = conn;
           close();
-          void store.openConnectionTool(target, "docker_logs");
+          void store.openContainerLogs(target);
         }}
       >
         <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
@@ -281,27 +284,29 @@
         </svg>
         <span class="lbl">{tr("Container Logs")}</span>
       </button>
-      {#each [
-        { id: "start", label: tr("Start Container"), path: "M4.5 3.3 12.2 8l-7.7 4.7V3.3Z" },
-        { id: "stop", label: tr("Stop Container…"), path: "M4 4h8v8H4z" },
-        { id: "restart", label: tr("Restart Container…"), path: "M13 8a5 5 0 1 1-1.6-3.7M13 2.6v2.6h-2.6" },
-      ] as const as action (action.id)}
-        <button
-          type="button"
-          class="ctx-item"
-          onmouseenter={() => openSub(null)}
-          onclick={() => {
-            const target = conn;
-            close();
-            void store.containerAction(target, action.id);
-          }}
-        >
-          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-            <path d={action.path} stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-          <span class="lbl">{action.label}</span>
-        </button>
-      {/each}
+      {#if conn.is_docker_container}
+        {#each [
+          { id: "start", label: tr("Start Container"), path: "M4.5 3.3 12.2 8l-7.7 4.7V3.3Z" },
+          { id: "stop", label: tr("Stop Container…"), path: "M4 4h8v8H4z" },
+          { id: "restart", label: tr("Restart Container…"), path: "M13 8a5 5 0 1 1-1.6-3.7M13 2.6v2.6h-2.6" },
+        ] as const as action (action.id)}
+          <button
+            type="button"
+            class="ctx-item"
+            onmouseenter={() => openSub(null)}
+            onclick={() => {
+              const target = conn;
+              close();
+              void store.containerAction(target, action.id);
+            }}
+          >
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+              <path d={action.path} stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="lbl">{action.label}</span>
+          </button>
+        {/each}
+      {/if}
     {/if}
 
     <div class="ctx-sep"></div>

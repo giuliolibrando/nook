@@ -768,10 +768,11 @@ async fn check_port(
 /// wiring vault credentials through `SSH_ASKPASS` when available.
 ///
 /// `launch_id` names this launch for `cancel_launch_cmd`. `as_ssh` opens a shell on the server of
-/// an SFTP connection. `container` is the one to enter in a pod of a cluster.
+/// an SFTP connection. `container` is the one to enter in a pod of a cluster, or whose log to show
+/// with `logs`.
 #[expect(
     clippy::too_many_arguments,
-    reason = "Tauri command handler receives AppHandle, three States, and six RPC parameters"
+    reason = "Tauri command handler receives AppHandle, three States, and seven RPC parameters"
 )]
 #[tauri::command]
 async fn spawn_connection(
@@ -783,6 +784,7 @@ async fn spawn_connection(
     launch_id: String,
     as_ssh: Option<bool>,
     container: Option<String>,
+    logs: Option<bool>,
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedSession, String> {
@@ -791,6 +793,7 @@ async fn spawn_connection(
         &connection_id,
         as_ssh.unwrap_or(false),
         container.as_deref(),
+        logs.unwrap_or(false),
     );
     let spawned = async {
         Box::pin(launch_connection(

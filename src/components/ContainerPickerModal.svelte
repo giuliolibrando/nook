@@ -7,9 +7,10 @@
   let dialogEl = $state<HTMLDivElement | null>(null);
 
   const prompt = $derived(store.containerPrompt);
-  const running = $derived((prompt?.containers ?? []).filter((c) => c.running));
+  /** One that has stopped cannot be entered, but has a log. */
+  const usable = $derived((prompt?.containers ?? []).filter((c) => prompt?.logs || c.running));
   const selected = $derived(
-    running.find((c) => c.name === chosen)?.name ?? running[0]?.name ?? null,
+    usable.find((c) => c.name === chosen)?.name ?? usable[0]?.name ?? null,
   );
 
   $effect(() => {
@@ -32,11 +33,11 @@
     } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement && e.target.dataset.cancel)) {
       e.preventDefault();
       connect();
-    } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && running.length > 0) {
+    } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && usable.length > 0) {
       e.preventDefault();
-      const step = e.key === "ArrowDown" ? 1 : running.length - 1;
-      const index = running.findIndex((c) => c.name === selected);
-      chosen = running[(index + step) % running.length].name;
+      const step = e.key === "ArrowDown" ? 1 : usable.length - 1;
+      const index = usable.findIndex((c) => c.name === selected);
+      chosen = usable[(index + step) % usable.length].name;
     }
   }
 </script>
@@ -55,7 +56,7 @@
       <header>
         <span class="cp-badge">{@render cube()}</span>
         <div>
-          <h2 id="cp-title">{tr("Connection to pod: {pod}", { pod: prompt.pod })}</h2>
+          <h2 id="cp-title">{prompt.logs ? tr("Logs of pod: {pod}", { pod: prompt.pod }) : tr("Connection to pod: {pod}", { pod: prompt.pod })}</h2>
           <p>
             {tr("Namespace: {namespace}", { namespace: prompt.namespace })}{prompt.environment ? ` · ${prompt.environment}` : ""}
           </p>
@@ -68,7 +69,7 @@
         {:else if !prompt.containers}
           <p class="cp-note" role="status">{tr("Reading containers…")}</p>
         {:else}
-          <p class="cp-label">{tr("Select container to access:")}</p>
+          <p class="cp-label">{prompt.logs ? tr("Select a container:") : tr("Select container to access:")}</p>
           <div class="cp-list" role="listbox" aria-label={tr("Containers")}>
             {#each prompt.containers as container (container.name)}
               <button
@@ -76,7 +77,7 @@
                 role="option"
                 aria-selected={container.name === selected}
                 class={["cp-item", container.name === selected && "on"]}
-                disabled={!container.running}
+                disabled={!usable.includes(container)}
                 title={container.image}
                 onclick={() => (chosen = container.name)}
                 ondblclick={() => connect(container.name)}
@@ -87,7 +88,7 @@
               </button>
             {/each}
           </div>
-          {#if running.length === 0}
+          {#if usable.length === 0}
             <p class="cp-note">{tr("No container of this pod is running.")}</p>
           {/if}
         {/if}
@@ -103,7 +104,7 @@
           {tr("Cancel")}
         </button>
         <button type="button" class="cp-connect" disabled={!selected} onclick={() => connect()}>
-          {tr("Connect")}
+          {prompt.logs ? tr("Show Logs") : tr("Connect")}
         </button>
       </footer>
     </div>

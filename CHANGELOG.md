@@ -7,6 +7,7 @@ What users notice in each version. The complete notes are on the [releases page]
 ### Added
 - **Sync automatically** in the settings of the sync: turned off, Nook syncs only when you press **Sync Now**.
 - The menu of a Docker container shows its logs, and starts, stops or restarts it.
+- **Container Logs** in the menu of a pod shows the log of a container, also of one that has stopped.
 
 ### Changed
 - The page of the sync says whether it is on, and what can be chosen, also before a folder is.

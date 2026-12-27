@@ -748,9 +748,10 @@ class NookStore {
     this.connectionModalOpen = true;
   }
 
-  /** The question which container of a pod to enter. */
+  /** The question which container of a pod to enter, or whose log to show. */
   containerPrompt = $state<{
     connectionId: string;
+    logs: boolean;
     pod: string;
     namespace: string;
     environment: string | null;
@@ -766,8 +767,8 @@ class NookStore {
     resolve?.(container);
   }
 
-  /** Asks which container of a pod to enter; with only one there is nothing to ask. */
-  private async chooseContainer(conn: ConnectionDto, cluster: GroupDto): Promise<string | null> {
+  /** Asks which container of a pod to use; with only one there is nothing to ask. One that has stopped still has a log. */
+  private async chooseContainer(conn: ConnectionDto, cluster: GroupDto, logs = false): Promise<string | null> {
     this.resolveContainerPrompt(null);
     const answer = new Promise<string | null>((resolve) => {
       this.containerPromptResolve = resolve;
@@ -776,6 +777,7 @@ class NookStore {
     const isCurrent = (): boolean => this.containerPromptResolve === mine;
     this.containerPrompt = {
       connectionId: conn.id,
+      logs,
       pod: conn.name,
       namespace: this.groups.find((g) => g.id === conn.group_id)?.name ?? "",
       environment: cluster.cluster?.environment ?? null,
@@ -789,7 +791,7 @@ class NookStore {
       }
       const containers = isCurrent() ? await listPodContainers(conn.id) : [];
       if (isCurrent()) {
-        if (containers.length === 1 && containers[0].running) {
+        if (containers.length === 1 && (logs || containers[0].running)) {
           this.resolveContainerPrompt(containers[0].name);
         } else if (this.containerPrompt) {
           this.containerPrompt.containers = containers;
@@ -2961,6 +2963,7 @@ class NookStore {
           launchId,
           launch.asSsh,
           launch.container,
+          launch.logs,
         );
       case "quick":
         return spawnQuickConnect(launch.target, 100, 30, launch.protocol, password);
@@ -3799,7 +3802,7 @@ class NookStore {
       !this.settings.ui_double_click_opens_new_session &&
       this.tabs.find(
         (t) => t.launch?.kind === "connection" && t.connectionId === conn.id &&
-          t.launch.container === container &&
+          t.launch.container === container && !t.launch.logs &&
           t.status !== "exited",
       );
     if (existing) {
@@ -3809,6 +3812,19 @@ class NookStore {
     const opened = await this.openTerminalTab(
       { kind: "connection", connectionId: conn.id, container },
       { title: `${conn.name} · ${container}`, protocol: conn.protocol },
+    );
+    return opened.tabId;
+  }
+
+  /** Shows the log of a Docker container, or of one in a pod, in a tab. */
+  async openContainerLogs(conn: ConnectionDto): Promise<string | null> {
+    const cluster = this.clusterOfPod(conn);
+    if (!cluster) return this.openToolTab(conn, "docker_logs", null);
+    const container = await this.chooseContainer(conn, cluster, true);
+    if (!container) return null;
+    const opened = await this.openTerminalTab(
+      { kind: "connection", connectionId: conn.id, container, logs: true },
+      { title: `Logs: ${conn.name} · ${container}`, protocol: conn.protocol },
     );
     return opened.tabId;
   }

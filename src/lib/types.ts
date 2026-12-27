@@ -808,8 +808,8 @@ export type SessionLaunch =
   /** The sign-in of the Bitwarden CLI, for the default vault or a profile. */
   | { kind: "bitwarden_login"; profileId: string | null }
   /** `asSsh`: a shell on the server of an SFTP connection. */
-  /** `container`: the one to enter, in a pod of a cluster. */
-  | { kind: "connection"; connectionId: string; asSsh?: boolean; container?: string }
+  /** `container`: the one to enter, in a pod of a cluster. `logs`: to show its log instead. */
+  | { kind: "connection"; connectionId: string; asSsh?: boolean; container?: string; logs?: boolean }
   | { kind: "quick"; target: string; protocol: string; usesPassword: boolean }
   | { kind: "tool"; connectionId: string; toolKind: ConnectionToolKind; arg: string | null };
 

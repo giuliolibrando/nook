@@ -263,6 +263,23 @@ describe("Container picker", () => {
     expect(store.tabs.find((t) => t.id === tabId)?.launch).toMatchObject({ container: "proxy" });
   });
 
+  it("shows the log of a container that has stopped", async () => {
+    vi.spyOn(api, "listPodContainers").mockResolvedValue([container("app"), container("broken", false)]);
+    const spawn = vi.spyOn(api, "spawnConnection").mockResolvedValue(session as never);
+    render(ContainerPickerModal);
+    const opened = store.openContainerLogs(POD);
+    expect(await screen.findByText("Logs of pod: web-0")).toBeTruthy();
+    await fireEvent.click(await screen.findByRole("option", { name: /broken/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Show Logs" }));
+    const tabId = await opened;
+    expect(spawn.mock.calls[0].slice(5)).toEqual(["broken", true]);
+    // The shell of the same container is another tab.
+    const shell = store.openConnection(POD);
+    await screen.findByRole("option", { name: /app/ });
+    await fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+    expect(await shell).not.toBe(tabId);
+  });
+
   it("does not ask when there is one container, and can be cancelled", async () => {
     const list = vi.spyOn(api, "listPodContainers").mockResolvedValue([container("app")]);
     const spawn = vi.spyOn(api, "spawnConnection").mockResolvedValue(session as never);

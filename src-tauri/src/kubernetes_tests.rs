@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::conn_detail::{LocalVarDto, blank_session, connection_to_detail};
 use crate::inventory::{delete_group_with_cm, resolve_pod_launch};
 use crate::kubernetes::{
-    ClusterDto, find_target, get_cluster, list_containers, probe_cluster, save_cluster,
+    ClusterDto, PodView, find_target, get_cluster, list_containers, probe_cluster, save_cluster,
 };
 use crate::ops::refresh_dynamic_folder_with_cm;
 use crate::vault::VaultState;
@@ -210,14 +210,22 @@ async fn a_session_enters_the_chosen_container() {
         .collect();
     assert_eq!(seen, [("app", true), ("proxy", false)]);
 
-    let launch = resolve_pod_launch(&lab.cm, &pod, "app").unwrap();
+    let launch = resolve_pod_launch(&lab.cm, &pod, PodView::Shell(Some("app"))).unwrap();
     assert!(launch.program.ends_with("/kubectl"));
     let line = launch.args.join(" ");
     assert!(
         line.starts_with("--context=prod exec -i -t --namespace=default --container=app api-1 -- "),
         "{line}"
     );
-    assert!(resolve_pod_launch(&lab.cm, &pod, "--app").is_err());
+    let logs = resolve_pod_launch(&lab.cm, &pod, PodView::Logs("proxy")).unwrap();
+    assert_eq!(
+        logs.args.join(" "),
+        "--context=prod logs --follow --tail=500 --namespace=default --container=proxy -- api-1"
+    );
+    assert_eq!(logs.title, "Logs: api-1 · proxy");
+    for view in [PodView::Shell(Some("--app")), PodView::Logs("--app")] {
+        assert!(resolve_pod_launch(&lab.cm, &pod, view).is_err());
+    }
 
     // The same through a server.
     let mut remote = get_cluster(&lab.cm, &id).unwrap();
@@ -227,7 +235,7 @@ async fn a_session_enters_the_chosen_container() {
     remote.username = Some("ops".to_string());
     remote.key_path = Some("/keys/id".to_string());
     lab.save(remote).await;
-    let launch = resolve_pod_launch(&lab.cm, &pod, "app").unwrap();
+    let launch = resolve_pod_launch(&lab.cm, &pod, PodView::Shell(Some("app"))).unwrap();
     assert_eq!(launch.program, "ssh");
     let line = launch.args.join(" ");
     for part in [
@@ -244,6 +252,10 @@ async fn a_session_enters_the_chosen_container() {
         "{line}"
     );
     assert!(launch.supports_ssh_askpass);
+    let logs = resolve_pod_launch(&lab.cm, &pod, PodView::Logs("app")).unwrap();
+    let line = logs.args.join(" ");
+    assert!(line.contains("PROFILE='blue'") && line.contains(" logs --follow "));
+    assert!(line.ends_with("--container=app -- api-1"), "{line}");
 
     let groups = lab.cm.load_groups().unwrap();
     let login = find_target(id.parse().unwrap(), &[], &groups).unwrap();

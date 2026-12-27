@@ -28,7 +28,7 @@
 ### Connections
 
 - **Protocols:** SSH, SFTP, Mosh, RDP, VNC, SPICE, Telnet, Serial (macOS and Linux), WinRM, web pages, and any command-line tool as a Custom Command.
-- **Kubernetes:** browse the namespaces and pods of a cluster through `kubectl`, on this computer or on an SSH server, and open a shell in the container you choose.
+- **Kubernetes:** browse the namespaces and pods of a cluster through `kubectl`, on this computer or on an SSH server, and open a shell or the logs of the container you choose.
 - **Proxmox VE:** list the VMs and containers of a server over SSH, with a wizard that tests the connection before saving it. Variables, logging, automation and the like are set once and hold for all of them.
 - **Docker:** list the containers of a host over SSH, open a shell in the one you choose, read its logs, start, stop or restart it.
 - **Cloud machines:** AWS Session Manager, Azure Bastion and Google Cloud IAP, through `aws`, `az` and `gcloud`, which you install yourself.

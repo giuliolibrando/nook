@@ -106,6 +106,16 @@ pub fn exec_args(
     args
 }
 
+/// The arguments that show the end of the log of a container, and what is added to it.
+#[must_use]
+pub fn logs_args(namespace: &str, pod: &str, container: &str) -> Vec<String> {
+    let mut args = words(&["logs", "--follow", "--tail=500"]);
+    args.push(format!("--namespace={namespace}"));
+    args.push(format!("--container={container}"));
+    args.extend(["--".to_string(), pod.to_string()]);
+    args
+}
+
 fn words(list: &[&str]) -> Vec<String> {
     list.iter().map(|word| (*word).to_string()).collect()
 }
