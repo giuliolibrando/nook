@@ -2,7 +2,7 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
-## Unreleased
+## [0.9.1](https://github.com/giuliolibrando/nook/releases/tag/v0.9.1) – 2026-12-27
 
 ### Added
 - Agent forwarding, X11 forwarding and compression can be changed for several SSH connections at once.
