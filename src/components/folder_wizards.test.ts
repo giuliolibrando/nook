@@ -221,6 +221,39 @@ describe("Private network wizard", () => {
   });
 });
 
+describe("An open folder of a private network", () => {
+  it("is read again every minute, and a closed one is not", async () => {
+    vi.useFakeTimers();
+    try {
+      const mesh: GroupDto = { ...FOLDER, id: "net", is_proxmox: false, mesh: "tailscale" };
+      const listed = { ...inventory(), groups: [mesh] };
+      // The store may have the timer of another test.
+      const read = vi.spyOn(api, "getInventory").mockResolvedValue({ ...inventory(), groups: [] });
+      await store.loadInventory();
+      read.mockResolvedValue(listed);
+      const refresh = vi.spyOn(api, "refreshDynamicFolder").mockResolvedValue({
+        group_name: "Devices",
+        discovered_count: 0,
+        removed_count: 0,
+        duration_ms: 5,
+        warnings: [],
+        online: {},
+        inventory: listed,
+      });
+      await store.loadInventory();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      store.expandedGroups = { net: false };
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("Dynamic script wizard", () => {
   it("has nothing of Proxmox, and shows why a script failed", async () => {
     const probe = vi.spyOn(api, "probeFolder").mockRejectedValue(new Error("exit code 3"));

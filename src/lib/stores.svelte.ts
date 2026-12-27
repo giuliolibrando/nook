@@ -596,6 +596,13 @@ class NookStore {
       this.scheduleClusterRefresh(g);
       if (g.mesh && this.expandedGroups[g.id]) this.readDevices(g, Infinity);
     }
+    const hasDevices = snap.groups.some((g) => g.mesh);
+    if (hasDevices && !this.devicesTimer) {
+      this.devicesTimer = setInterval(() => this.readOpenDevices(), 60_000);
+    } else if (!hasDevices) {
+      clearInterval(this.devicesTimer);
+      this.devicesTimer = undefined;
+    }
   }
 
   /** Terminals that have become production ones while they were part of a broadcast nobody confirmed. */
@@ -639,6 +646,15 @@ class NookStore {
   }
 
   private deviceReads = new Map<string, number>();
+  private devicesTimer: ReturnType<typeof setInterval> | undefined;
+
+  /** Keeps what the open folders say of their devices true while somebody can see it. */
+  private readOpenDevices(): void {
+    if (document.hidden) return;
+    for (const g of this.groups) {
+      if (g.mesh && this.expandedGroups[g.id]) this.readDevices(g, 30_000);
+    }
+  }
 
   /** Asks a private network again for its devices when the last answer is older than `maxAge`. */
   private readDevices(folder: GroupDto, maxAge: number): void {
