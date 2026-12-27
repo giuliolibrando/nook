@@ -34,6 +34,9 @@ const FACTS: &str = concat!(
     "echo '@@nproc'; nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo;",
 );
 
+/// Printed on the host once `sudo`, if there is one, has let the command run.
+pub(crate) const STARTED: &str = "@@started";
+
 /// Clock ticks in a second, in what `/proc` shows. The same on every system in use.
 const TICKS_PER_SEC: f64 = 100.0;
 
@@ -96,7 +99,10 @@ impl Guest {
             });
         }
         let inner = if sudo {
-            shell_words::split(command).ok()?.pop()?
+            match shell_words::split(command).ok()?.as_slice() {
+                [.., sh, option, script] if sh == "sh" && option == "-c" => script.clone(),
+                _ => return None,
+            }
         } else {
             command.to_string()
         };
@@ -128,10 +134,17 @@ impl Guest {
             GuestKind::Docker(container) => Some(container.exec_command(sudo, &script)),
             GuestKind::Lxc { vmid, node } => {
                 let exec = format!("pct exec {vmid} -- sh -c {}", shell_words::quote(&script));
-                Some(portable_command(sudo, &on_node(node.as_ref(), &exec)))
+                let script = format!("echo '{STARTED}'\n{}", on_node(node.as_ref(), &exec));
+                Some(portable_command(sudo, &script))
             }
             GuestKind::SerialConsole => None,
         }
+    }
+
+    /// Whether `sudo` did not let the command of [`Self::command`] run, from the error it gave.
+    #[must_use]
+    pub fn is_refused_by_sudo(&self, error: &str) -> bool {
+        self.sudo && error.contains("exit status: 1)") && !error.contains(STARTED)
     }
 
     /// The output of [`Self::command`] as the host itself would have given it, with the numbers of
@@ -346,7 +359,13 @@ mod tests {
         );
         assert_eq!(kind(HOP), Some(lxc(102, Some(("pve2", Some("10.0.0.2"))))));
         assert_eq!(kind("exec qm terminal 9"), Some(GuestKind::SerialConsole));
-        for other in ["", "htop", "exec pct enter 101; id", "pct enter $(id)"] {
+        for other in [
+            "exec sudo ssh other 'pct enter 101'",
+            "",
+            "htop",
+            "exec pct enter 101; id",
+            "pct enter $(id)",
+        ] {
             assert_eq!(kind(other), None, "{other}");
         }
         for sudo in ["sudo ".to_string(), SudoPrompt::default().command()] {
@@ -371,6 +390,10 @@ mod tests {
         let with = |password| sudo.command(METRICS_COMMAND, password).expect("command");
         assert!(with(true).starts_with("exec sudo -S -p '' sh -c "));
         assert!(with(false).starts_with("exec sudo -n sh -c "));
+        let failed = "SSH command failed (exit status: 1): Sorry, try again.";
+        assert!(sudo.is_refused_by_sudo(failed));
+        assert!(!sudo.is_refused_by_sudo(&format!("{failed} {STARTED}")));
+        assert!(!sudo.is_refused_by_sudo("SSH command failed (exit status: 255): refused"));
     }
 
     /// The host has 8 GiB, a load, and its own counters.
@@ -475,7 +498,11 @@ mod tests {
                     .output()
                     .expect("shell");
                 let text = String::from_utf8_lossy(&out.stdout);
-                assert_eq!(text.starts_with("to -o BatchMode=yes"), hop, "{text}");
+                assert_eq!(
+                    text.starts_with("@@started\nto -o BatchMode=yes"),
+                    hop,
+                    "{text}"
+                );
                 assert!(text.contains("pct exec 102 --\n"), "{text}");
                 assert!(text.contains("@@nproc\n"), "{text}");
                 assert!(text.contains("---RUSTCONN_END---"), "{text}");

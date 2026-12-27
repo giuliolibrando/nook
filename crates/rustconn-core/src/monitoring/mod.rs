@@ -20,6 +20,7 @@ mod settings;
 pub mod ssh_exec;
 
 pub use collector::{CollectorHandle, MetricsComputer, MetricsEvent, start_collector};
+pub(crate) use guest::STARTED;
 pub use guest::{Guest, GuestKind, background_sudo};
 pub use metrics::{
     CpuSnapshot, DiskMetrics, LoadAverage, MemoryMetrics, NetworkMetrics, NetworkSnapshot,
@@ -33,6 +34,7 @@ pub use settings::{
     effective_monitoring_interval,
 };
 pub use ssh_exec::{
-    ExecTarget, JumpProxy, SshExecSession, close_all_control_sockets, close_control_socket,
-    close_dead_control_sockets, control_socket_present, ssh_control_path, ssh_exec_once,
+    ExecTarget, JumpProxy, SshExecSession, TOO_MUCH_OUTPUT, close_all_control_sockets,
+    close_control_socket, close_dead_control_sockets, control_socket_present, ssh_control_path,
+    ssh_exec_once,
 };

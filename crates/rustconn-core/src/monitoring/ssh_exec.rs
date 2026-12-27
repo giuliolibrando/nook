@@ -731,6 +731,60 @@ struct Link<'a> {
     /// in the background depends on come before these.
     login_args: &'a [String],
     running: &'a RunningCommands,
+    /// The most output that the command may have. More of it ends the command.
+    max_output: usize,
+}
+
+/// The most output of a command that lists something.
+const MAX_OUTPUT: usize = 256 * 1024 * 1024;
+
+/// The most output of a command that runs in a container, which may print anything.
+const MAX_GUEST_OUTPUT: usize = 1024 * 1024;
+
+/// The error of a command that printed more than it may.
+pub const TOO_MUCH_OUTPUT: &str = "The command printed too much";
+
+/// How much of the output of a command that failed goes in the error.
+const MAX_ERROR_OUTPUT: usize = 4096;
+
+/// Reads `from` to its end, or to one byte over `max`.
+async fn read_up_to(
+    from: Option<impl tokio::io::AsyncRead + Unpin>,
+    max: usize,
+) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut read = Vec::new();
+    if let Some(from) = from {
+        let max = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
+        from.take(max).read_to_end(&mut read).await?;
+    }
+    if read.len() > max {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            TOO_MUCH_OUTPUT,
+        ));
+    }
+    Ok(read)
+}
+
+/// Waits for the end of `child`, which may print up to `max` bytes.
+async fn output_of(
+    child: &mut tokio::process::Child,
+    max: usize,
+) -> std::io::Result<std::process::Output> {
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (stdout, stderr) = tokio::try_join!(read_up_to(stdout, max), read_up_to(stderr, max))?;
+    Ok(std::process::Output {
+        status: child.wait().await?,
+        stdout,
+        stderr,
+    })
+}
+
+/// The start of what a command that failed printed.
+fn start_of(output: &[u8]) -> String {
+    let start = &output[..output.len().min(MAX_ERROR_OUTPUT)];
+    String::from_utf8_lossy(start).trim().to_string()
 }
 
 /// Whether the arguments of a connection send it through a command of the user.
@@ -866,7 +920,7 @@ async fn run_ssh_command(
             let _ = stdin.write_all(secret.expose_secret().as_bytes()).await;
             let _ = stdin.write_all(b"\n").await;
         }
-        let output = child.wait_with_output().await?;
+        let output = output_of(&mut child, link.max_output).await?;
         group.finished = output.status.success();
         Ok::<_, std::io::Error>(output)
     };
@@ -884,16 +938,15 @@ async fn run_ssh_command(
                 // the collector can detect RouterOS from the error, and a
                 // real Linux failure is easier to read. (See
                 // `looks_like_routeros` and the collector's OS detection.)
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let stdout = String::from_utf8_lossy(&output.stdout);
                 Err(format!(
                     "SSH command failed ({}): {} {}",
                     output.status,
-                    stderr.trim(),
-                    stdout.trim()
+                    start_of(&output.stderr),
+                    start_of(&output.stdout)
                 ))
             }
         }
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => Err(e.to_string()),
         Ok(Err(e)) => Err(format!("Failed to spawn SSH process: {e}")),
         Err(_) => Err(format!(
             "SSH command timed out after {}s",
@@ -934,6 +987,7 @@ pub async fn ssh_exec_once(
         proxy: None,
         login_args: &[],
         running: &RunningCommands::default(),
+        max_output: MAX_OUTPUT,
     };
     run_ssh_command(target, auth, link, command, timeout, input).await
 }
@@ -1014,20 +1068,26 @@ impl SshExecSession {
     ///
     /// As [`Self::exec`].
     pub async fn exec_within(&self, command: String, limit: Duration) -> Result<String, String> {
-        self.run(command, limit, None).await
+        self.run(command, limit, None, MAX_OUTPUT).await
     }
 
-    /// Like [`Self::exec_within`], for a command with a `sudo -S`: it gets the password of the
-    /// login on its input.
+    /// Like [`Self::exec_within`], for a command about a container, which may print anything. One
+    /// with a `sudo -S` gets the password of the login on its input.
     ///
     /// # Errors
     ///
     /// As [`Self::exec`].
-    pub async fn exec_with_sudo(&self, command: String, limit: Duration) -> Result<String, String> {
-        self.run(command, limit, self.0.password.as_ref()).await
+    pub async fn exec_for_guest(
+        &self,
+        command: String,
+        limit: Duration,
+        sudo: bool,
+    ) -> Result<String, String> {
+        let input = self.0.password.as_ref().filter(|_| sudo);
+        self.run(command, limit, input, MAX_GUEST_OUTPUT).await
     }
 
-    /// Whether there is a password for [`Self::exec_with_sudo`].
+    /// Whether there is a password for [`Self::exec_for_guest`].
     #[must_use]
     pub fn has_password(&self) -> bool {
         self.0.password.is_some()
@@ -1038,6 +1098,7 @@ impl SshExecSession {
         command: String,
         limit: Duration,
         input: Option<&SecretString>,
+        max_output: usize,
     ) -> Result<String, String> {
         let inner = &*self.0;
         let link = Link {
@@ -1045,6 +1106,7 @@ impl SshExecSession {
             proxy: inner.proxy.as_ref(),
             login_args: &inner.login_args,
             running: &inner.running,
+            max_output,
         };
         let connect = if inner.proxy.is_some() || has_own_proxy(&inner.login_args) {
             PROXY_CONNECT_TIMEOUT_SECS
@@ -1131,6 +1193,8 @@ fn private_control_path(dir: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::AsyncReadExt;
+
     use super::{
         AskpassSlot, ExecTarget, JumpProxy, MUX_TEMP_SUFFIX_LEN, SOCKET_PATH_MAX, SshExecSession,
         USERNAME_RESERVE, control_path_in, private_control_path, push_destination,
@@ -1151,6 +1215,16 @@ mod tests {
                     && std::fs::read_to_string(e.path()).is_ok_and(|s| s.contains(password))
             })
             .count()
+    }
+
+    #[tokio::test]
+    async fn output_without_an_end_is_not_kept() {
+        let read = |max| super::read_up_to(Some(tokio::io::repeat(b'x').take(100)), max);
+        assert_eq!(read(100).await.unwrap().len(), 100);
+        assert!(read(99).await.is_err());
+        let endless = super::read_up_to(Some(tokio::io::repeat(b'x')), 5000).await;
+        assert!(endless.unwrap_err().to_string().contains("too much"));
+        assert_eq!(super::start_of(&[b'x'; 5000]).len(), 4096);
     }
 
     #[tokio::test]

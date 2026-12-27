@@ -37,7 +37,10 @@
       e.preventDefault();
       const step = e.key === "ArrowDown" ? 1 : usable.length - 1;
       const index = usable.findIndex((c) => c.name === selected);
-      chosen = usable[(index + step) % usable.length].name;
+      const next = (index + step) % usable.length;
+      chosen = usable[next].name;
+      // Those that cannot be chosen are disabled. The focus also brings it into view.
+      dialogEl?.querySelectorAll<HTMLElement>("[role=option]:enabled")[next]?.focus();
     }
   }
 </script>
@@ -79,6 +82,7 @@
                 class={["cp-item", container.name === selected && "on"]}
                 disabled={!usable.includes(container)}
                 title={container.image}
+                onfocus={() => (chosen = container.name)}
                 onclick={() => (chosen = container.name)}
                 ondblclick={() => connect(container.name)}
               >

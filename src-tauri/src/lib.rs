@@ -2044,14 +2044,18 @@ async fn spawn_connection_tool_cmd(
     send_password_once(&mut launch, &secret_env);
 
     // The log of a container goes through the same `sudo` as its shell.
-    let (login, replies) = if tool_kind == "docker_logs" {
+    let (login, replies, log) = if tool_kind == "docker_logs" {
         let login = LoginCheck::for_program(&launch.program);
         let replies = Box::pin(auto_replies(&launch, &vault, login)).await;
-        (login, replies)
+        let conn = launch.vault_context.as_ref().map(|(conn, _, _)| conn);
+        let log = ConfigManager::new()
+            .ok()
+            .and_then(|cm| build_session_log_config_for_connection(&cm, conn, &launch.title));
+        (login, replies, log)
     } else {
-        (LoginCheck::default(), None)
+        let log = build_session_log_config(&launch.title);
+        (LoginCheck::default(), None, log)
     };
-    let log = build_session_log_config(&launch.title);
     pty.spawn(
         &app,
         PtyCommand {

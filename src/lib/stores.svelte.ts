@@ -2194,7 +2194,9 @@ class NookStore {
 
   /** Starts, stops or restarts the Docker container of a connection. Asks before what ends its sessions. */
   async containerAction(conn: ConnectionDto, action: ContainerAction): Promise<void> {
-    const name = conn.name;
+    // The connection may have been given another name than the container that stops.
+    const container = conn.docker_container ?? conn.name;
+    const name = container === conn.name ? container : `${conn.name} (${container})`;
     if (action !== "start") {
       const stop = action === "stop";
       const ok = await dialogs.confirm({
@@ -2202,7 +2204,7 @@ class NookStore {
         message: stop
           ? tr("What runs in it stops, and its open sessions end.")
           : tr("What runs in it stops for a moment, and its open sessions end."),
-        confirmLabel: stop ? tr("Stop") : tr("Restart"),
+        confirmLabel: stop ? tr("Stop Container") : tr("Restart"),
         danger: true,
       });
       if (!ok) return;
@@ -2998,7 +3000,7 @@ class NookStore {
         status: spawned.connecting ? "connecting" : "connected",
         startedAt: new Date().toISOString(),
         recording: spawned.recording ?? false,
-        ...(takesTitle ? { title: spawned.title } : {}),
+        ...(takesTitle ? { title: trBackend(spawned.title) } : {}),
       });
       if (spawned.warning) this.showToast(spawned.warning, "error");
       if ((this.findTab(tabId)?.shareMode ?? "none") !== "none") {
@@ -3824,7 +3826,7 @@ class NookStore {
     if (!container) return null;
     const opened = await this.openTerminalTab(
       { kind: "connection", connectionId: conn.id, container, logs: true },
-      { title: `Logs: ${conn.name} · ${container}`, protocol: conn.protocol },
+      { title: trBackend(`Logs: ${conn.name} · ${container}`), protocol: conn.protocol },
     );
     return opened.tabId;
   }

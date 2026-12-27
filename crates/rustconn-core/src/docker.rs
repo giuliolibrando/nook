@@ -260,7 +260,8 @@ impl OpenedContainer {
     /// The command that runs `script` in it with `sh`. `sudo` is what goes before it.
     pub(crate) fn exec_command(&self, sudo: &str, script: &str) -> String {
         let script = format!(
-            "exec </dev/null\n{}exec docker exec \"$1\" sh -c {}",
+            "exec </dev/null; echo '{}'\n{}exec docker exec \"$1\" sh -c {}",
+            crate::monitoring::STARTED,
             find_script(&self.name),
             shell_words::quote(script)
         );
@@ -448,6 +449,9 @@ mod tests {
         assert!(command.starts_with("exec sudo -p "), "{command}");
         // The rule answers the prompt of this command, and no other.
         let rule = &all[1].automation.as_ref().expect("rule").expect_rules[0];
+        assert!(crate::proxmox::is_sudo_rule(rule));
+        let own = crate::automation::ExpectRule::new(r"\[sudo\] password", &rule.response);
+        assert!(!crate::proxmox::is_sudo_rule(&own));
         let pattern = regex::Regex::new(&rule.pattern).expect("pattern");
         let prompt = shell_words::split(command).expect("words")[3].clone();
         assert!(pattern.is_match(&prompt));

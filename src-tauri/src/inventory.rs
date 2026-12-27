@@ -97,8 +97,8 @@ pub(crate) struct ConnectionDto {
     pub(crate) password_source: String,
     /// Whether its computer can be woken up over the network.
     pub(crate) can_wake: bool,
-    /// Whether it opens a Docker container of its host.
-    pub(crate) is_docker_container: bool,
+    /// The Docker container of its host that it opens.
+    pub(crate) docker_container: Option<String>,
 }
 
 /// Snapshot of the user's RustConn inventory for the Nook UI.
@@ -249,7 +249,7 @@ fn connection_to_dto(c: Connection) -> ConnectionDto {
         _ => (false, false, false, true),
     };
 
-    let is_docker_container = crate::ops::docker_container(&c).is_some();
+    let docker_container = crate::ops::docker_container(&c).map(|container| container.name);
     ConnectionDto {
         id: c.id.to_string(),
         name: c.name,
@@ -274,7 +274,7 @@ fn connection_to_dto(c: Connection) -> ConnectionDto {
         vnc_scaling,
         password_source: password_source_to_str(&c.password_source).to_string(),
         can_wake: c.wol_config.is_some(),
-        is_docker_container,
+        docker_container,
     }
 }
 
@@ -1162,6 +1162,11 @@ fn docker_logs_launch(
         .ok_or("This connection does not open a Docker container")?;
     launch.args.insert(0, "-t".to_string());
     launch.args.push(container.logs_command());
+    // Whoever writes in the log must not get an answer.
+    if let Some((conn, _, _)) = &mut launch.vault_context {
+        let rules = &mut conn.automation.expect_rules;
+        rules.retain(rustconn_core::proxmox::is_sudo_rule);
+    }
     launch.title = format!("Logs: {}", launch.title);
     Ok(launch)
 }
@@ -1567,6 +1572,10 @@ pub(crate) fn resolve_pod_launch(
     if matches!(view, PodView::Logs(_)) {
         launch.title = format!("Logs: {}", launch.title);
         launch.history_entry = None;
+        // Whoever writes in the log must not get an answer.
+        if let Some((conn, _, _)) = &mut launch.vault_context {
+            conn.automation.expect_rules.clear();
+        }
     }
     Ok(launch)
 }

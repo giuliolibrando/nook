@@ -194,7 +194,7 @@ export interface ConnectionDto {
   /** Whether its computer can be woken up over the network. */
   can_wake?: boolean;
   /** It opens a Docker container of its host. */
-  is_docker_container?: boolean;
+  docker_container?: string | null;
 }
 
 export interface SaveConnectionInput {

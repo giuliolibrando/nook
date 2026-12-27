@@ -473,8 +473,8 @@ impl MetricsParser {
             if let Some((_iface, stats)) = line.split_once(':') {
                 let parts: Vec<&str> = stats.split_whitespace().collect();
                 if parts.len() >= 9 {
-                    rx_bytes += parts[0].parse::<u64>().unwrap_or(0);
-                    tx_bytes += parts[8].parse::<u64>().unwrap_or(0);
+                    rx_bytes = rx_bytes.saturating_add(parts[0].parse().unwrap_or(0));
+                    tx_bytes = tx_bytes.saturating_add(parts[8].parse().unwrap_or(0));
                 }
             }
         }

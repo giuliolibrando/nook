@@ -280,6 +280,23 @@ describe("Container picker", () => {
     expect(await shell).not.toBe(tabId);
   });
 
+  it("opens the container that has the focus", async () => {
+    vi.spyOn(api, "listPodContainers").mockResolvedValue(
+      [container("app"), container("broken", false), container("proxy")],
+    );
+    const spawn = vi.spyOn(api, "spawnConnection").mockResolvedValue(session as never);
+    render(ContainerPickerModal);
+    const opened = store.openConnection(POD);
+    const proxy = await screen.findByRole("option", { name: "proxy" });
+    // One that has stopped cannot be entered.
+    await fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(proxy);
+    screen.getByRole("option", { name: "app" }).focus();
+    await fireEvent.keyDown(window, { key: "Enter" });
+    await opened;
+    expect(spawn.mock.calls[0][5]).toBe("app");
+  });
+
   it("does not ask when there is one container, and can be cancelled", async () => {
     const list = vi.spyOn(api, "listPodContainers").mockResolvedValue([container("app")]);
     const spawn = vi.spyOn(api, "spawnConnection").mockResolvedValue(session as never);

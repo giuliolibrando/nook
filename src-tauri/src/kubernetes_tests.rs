@@ -69,6 +69,11 @@ impl Lab {
             description: None,
         });
         session.log_enabled = true;
+        session
+            .expect_rules
+            .push(crate::conn_detail::ExpectRuleDto::from(
+                &rustconn_core::automation::ExpectRule::new("word:", "${password}"),
+            ));
         ClusterDto {
             id: None,
             name: "Prod".to_string(),
@@ -223,6 +228,8 @@ async fn a_session_enters_the_chosen_container() {
         "--context=prod logs --follow --tail=500 --namespace=default --container=proxy -- api-1"
     );
     assert_eq!(logs.title, "Logs: api-1 · proxy");
+    let (conn, _, _) = logs.vault_context.unwrap();
+    assert!(conn.automation.expect_rules.is_empty());
     for view in [PodView::Shell(Some("--app")), PodView::Logs("--app")] {
         assert!(resolve_pod_launch(&lab.cm, &pod, view).is_err());
     }

@@ -1120,11 +1120,11 @@
           </span>
         {/if}
       {:else if monitoringActive && monitoringError}
-        <span class="mon-note err">{monitoringError}</span>
+        <span class="mon-note err" title={monitoringError}>{monitoringError}</span>
       {:else if monitoringActive}
         <span class="mon-note">{tr("Collecting host metrics…")}</span>
       {:else if monitoringError}
-        <span class="mon-note err">{monitoringError}</span>
+        <span class="mon-note err" title={monitoringError}>{monitoringError}</span>
       {:else}
         <span class="mon-note">{tr("Click Monitor for live CPU / RAM / Load / Disk / Net")}</span>
       {/if}
@@ -1796,6 +1796,9 @@
   }
 
   .mon-note.err {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--status-red);
   }
 </style>

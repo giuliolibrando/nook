@@ -14,7 +14,7 @@
   const menu = $derived(store.contextMenu);
   const conn = $derived<ConnectionDto | null>(menu?.connection ?? null);
   const hasLogs = $derived(
-    conn !== null && (conn.is_docker_container || store.clusterOfPod(conn) !== null),
+    conn !== null && (conn.docker_container || store.clusterOfPod(conn) !== null),
   );
   const several = $derived(menu ? store.selectedConnections() : []);
   const activeTab = $derived(
@@ -49,7 +49,7 @@
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
     const menuW = 228;
     const menuH =
-      several.length > 1 ? 170 : (activeTab ? 468 : 408) + (conn?.is_docker_container ? 126 : hasLogs ? 38 : 0);
+      several.length > 1 ? 170 : (activeTab ? 468 : 408) + (conn?.docker_container ? 126 : hasLogs ? 38 : 0);
     const left = Math.min(Math.max(8, menu.x), Math.max(8, vw - menuW - 8));
     const top = Math.min(Math.max(8, menu.y), Math.max(8, vh - menuH - 8));
     const flipLeft = left + menuW + 236 > vw;
@@ -61,6 +61,12 @@
       activeSubmenu = null;
     }
   });
+
+  /** Its real height depends on the entries. Measured again for each opening. */
+  function placed(node: HTMLElement): () => void {
+    void menu;
+    return keepInside(node);
+  }
 
   function close(): void {
     activeSubmenu = null;
@@ -98,6 +104,7 @@
   <div
     class="ctx-menu"
     style="left: {position.left}px; top: {position.top}px"
+    {@attach placed}
     onclick={(e) => e.stopPropagation()}
     oncontextmenu={(e) => e.preventDefault()}
   >
@@ -181,6 +188,7 @@
   <div
     class="ctx-menu"
     style="left: {position.left}px; top: {position.top}px"
+    {@attach placed}
     onclick={(e) => e.stopPropagation()}
     oncontextmenu={(e) => e.preventDefault()}
   >
@@ -284,7 +292,7 @@
         </svg>
         <span class="lbl">{tr("Container Logs")}</span>
       </button>
-      {#if conn.is_docker_container}
+      {#if conn.docker_container}
         {#each [
           { id: "start", label: tr("Start Container"), path: "M4.5 3.3 12.2 8l-7.7 4.7V3.3Z" },
           { id: "stop", label: tr("Stop Container…"), path: "M4 4h8v8H4z" },
@@ -911,6 +919,19 @@
   .ctx-menu {
     position: fixed;
     z-index: 90;
+  }
+
+  /* The longest menu has to fit in the smallest window. */
+  @media (max-height: 640px) {
+    .ctx-menu > .ctx-item,
+    .ctx-menu > .sub-anchor > .ctx-item {
+      height: 25px;
+    }
+
+    .ctx-menu > .ctx-sep {
+      margin-top: 2px;
+      margin-bottom: 2px;
+    }
   }
 
   .sub-anchor {

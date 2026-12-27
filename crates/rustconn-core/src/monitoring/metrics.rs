@@ -132,20 +132,24 @@ impl CpuSnapshot {
     /// Total jiffies across all states
     #[must_use]
     pub fn total(&self) -> u64 {
-        self.user
-            + self.nice
-            + self.system
-            + self.idle
-            + self.iowait
-            + self.irq
-            + self.softirq
-            + self.steal
+        [
+            self.user,
+            self.nice,
+            self.system,
+            self.idle,
+            self.iowait,
+            self.irq,
+            self.softirq,
+            self.steal,
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add)
     }
 
     /// Total idle jiffies (idle + iowait)
     #[must_use]
     pub(crate) fn idle_total(&self) -> u64 {
-        self.idle + self.iowait
+        self.idle.saturating_add(self.iowait)
     }
 
     /// Calculates CPU usage percentage between two snapshots

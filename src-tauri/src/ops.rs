@@ -4,6 +4,7 @@
 //! RouterOS) and `rustconn_core::dynamic_folder` + `rustconn_core::proxmox`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ use rustconn_core::models::{
 };
 use rustconn_core::monitoring::{
     CollectorHandle, ExecTarget, Guest, GuestKind, JumpProxy, MetricsEvent, MonitoringSettings,
-    RemoteOsType, SshExecSession, background_sudo, start_collector,
+    RemoteOsType, SshExecSession, TOO_MUCH_OUTPUT, background_sudo, start_collector,
 };
 use rustconn_core::proxmox;
 use serde::Serialize;
@@ -123,13 +124,21 @@ async fn run_for_monitor(
     let inside = guest
         .command(command, ssh.has_password())
         .ok_or("The container does not tell how much it uses")?;
-    let output = if guest.sudo {
-        ssh.exec_with_sudo(inside, GUEST_TIMEOUT).await
-    } else {
-        ssh.exec_within(inside, GUEST_TIMEOUT).await
-    }?;
+    let output = ssh
+        .exec_for_guest(inside, GUEST_TIMEOUT, guest.sudo)
+        .await
+        .map_err(|e| {
+            if e == TOO_MUCH_OUTPUT {
+                "The container printed too much".to_string()
+            } else {
+                e
+            }
+        })?;
     guest.read(command, &output)
 }
+
+/// `sudo` wants a password that is not the one of the login, or there is none.
+const SUDO_REFUSED: &str = "sudo on the host does not accept the saved password";
 
 /// Entering a container takes longer than a command on its host.
 const GUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -155,23 +164,18 @@ pub(crate) async fn container_action(
     let ssh = background_ssh(vault, &conn, &connections, &groups, &settings, None).await?;
     let sudo = background_sudo(container.sudo.is_some(), ssh.has_password());
     let command = container.action_command(action, sudo);
-    let result = if container.sudo.is_some() {
-        ssh.exec_with_sudo(command, ACTION_TIMEOUT).await
-    } else {
-        ssh.exec_within(command, ACTION_TIMEOUT).await
-    };
+    let result = ssh
+        .exec_for_guest(command, ACTION_TIMEOUT, container.sudo.is_some())
+        .await;
     ssh.close().await;
-    result
-        .map_err(|e| proxmox::explain_ssh_failure(&conn.host, &e))
-        .and_then(|output| read_action(&output))
-        .map_err(|e| {
-            let name = &container.name;
-            match action {
-                ContainerAction::Start => format!("{name} was not started: {e}"),
-                ContainerAction::Stop => format!("{name} was not stopped: {e}"),
-                ContainerAction::Restart => format!("{name} was not restarted: {e}"),
-            }
-        })
+    result.and_then(|output| read_action(&output)).map_err(|e| {
+        let name = &container.name;
+        match action {
+            ContainerAction::Start => format!("{name} was not started: {e}"),
+            ContainerAction::Stop => format!("{name} was not stopped: {e}"),
+            ContainerAction::Restart => format!("{name} was not restarted: {e}"),
+        }
+    })
 }
 
 /// What the registry holds for a terminal session.
@@ -253,11 +257,23 @@ impl MonitoringManager {
         };
         let exec = {
             let ssh = ssh.clone();
+            let refused = Arc::new(AtomicBool::new(false));
             move |command: String| {
                 let (ssh, door, guest) = (ssh.clone(), door.clone(), guest.clone());
+                let refused = Arc::clone(&refused);
                 async move {
                     let guest = guest.as_ref();
+                    // Every try with a wrong password may bring a lock of the account closer.
+                    if refused.load(Ordering::SeqCst) {
+                        return Err(SUDO_REFUSED.to_string());
+                    }
                     let result = run_for_monitor(&ssh, guest, &command).await;
+                    if let (Some(guest), Err(err)) = (guest, &result)
+                        && guest.is_refused_by_sudo(err)
+                    {
+                        refused.store(true, Ordering::SeqCst);
+                        return Err(SUDO_REFUSED.to_string());
+                    }
                     match &door {
                         // The server may have closed its port again since the last login.
                         Some(door) if result.is_err() => {

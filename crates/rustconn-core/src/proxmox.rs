@@ -736,6 +736,12 @@ pub fn is_old_sudo_rule(rule: &ExpectRule) -> bool {
         && !rule.pattern.starts_with(r"sudo password \[")
 }
 
+/// Whether `rule` answers a [`SudoPrompt`], which nothing but the host's `sudo` prints.
+#[must_use]
+pub fn is_sudo_rule(rule: &ExpectRule) -> bool {
+    rule.response == ELEVATED_RESPONSE_TEMPLATE && rule.pattern.starts_with(r"sudo password \[")
+}
+
 const SUDO_RULE_PRIORITY: i32 = 40;
 
 /// How long the rule that answers the host's `sudo` stays armed: long enough
