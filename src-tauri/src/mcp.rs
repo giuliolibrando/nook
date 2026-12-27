@@ -139,7 +139,12 @@ fn tools() -> Value {
             "name": "list_shared_terminals",
             "description": "Lists the terminals that the user shared from Nook, and whether each accepts input.",
             "inputSchema": { "type": "object", "properties": {} },
-            "annotations": { "readOnlyHint": true },
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+            },
         },
         {
             "name": "read_terminal",
@@ -157,7 +162,13 @@ fn tools() -> Value {
                 },
                 "required": ["terminal"],
             },
-            "annotations": { "readOnlyHint": true },
+            // What a terminal shows comes from the server it is on.
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": true,
+            },
         },
         {
             "name": "send_input",
@@ -178,7 +189,12 @@ fn tools() -> Value {
                 },
                 "required": ["terminal", "text"],
             },
-            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": true,
+                "idempotentHint": false,
+                "openWorldHint": true,
+            },
         },
     ])
 }
@@ -316,6 +332,13 @@ mod tests {
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let tools = exchange(list).expect("answer")["result"]["tools"].clone();
         assert_eq!(tools.as_array().map(Vec::len), Some(3));
+        // An assistant takes one that is missing for its default, which may be wrong.
+        for tool in tools.as_array().expect("tools") {
+            for hint in ["readOnly", "destructive", "idempotent", "openWorld"] {
+                let value = &tool["annotations"][format!("{hint}Hint")];
+                assert!(value.is_boolean(), "{hint} of {}", tool["name"]);
+            }
+        }
         let other = json!({ "jsonrpc": "2.0", "id": 1, "method": "resources/list" });
         assert_eq!(exchange(other).expect("answer")["error"]["code"], -32601);
     }

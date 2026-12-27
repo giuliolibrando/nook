@@ -2,6 +2,11 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
+## Unreleased
+
+### Changed
+- The tools for AI assistants say in full what they do: whether they only read, and whether they reach a server.
+
 ## [0.8.1](https://github.com/giuliolibrando/nook/releases/tag/v0.8.1) – 2026-12-27
 
 ### Added
