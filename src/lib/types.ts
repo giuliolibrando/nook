@@ -715,7 +715,36 @@ export interface ImportAppliedDto {
   issues: string[];
   /** What runs commands by itself. Unless empty, nothing was imported: the user has to allow them. */
   waiting: ImportedCommands[];
+  /** What the source has, when only that was asked for. Then nothing was imported. */
+  preview?: SourcePreviewDto | null;
   inventory: InventorySnapshot;
+}
+
+/** Tells a connection of a source from the others, each time the source is read. */
+export interface ImportKey {
+  name: string;
+  host: string;
+  port: number;
+  protocol: string;
+  /** The folders it is in, from the top. */
+  folder: string;
+}
+
+export interface PlannedConnection {
+  key: ImportKey;
+  username: string | null;
+  /** The name under which it is already here. */
+  existing: string | null;
+  /** Why it cannot be imported. */
+  refused: string | null;
+}
+
+export interface SourcePreviewDto {
+  connections: PlannedConnection[];
+  /** The folders of the source that are not here yet. */
+  new_folders: number;
+  /** What cannot be read in the source, or is not imported from it. */
+  issues: string[];
 }
 
 /** A connection or a folder of an import, with the commands that it runs by itself. */

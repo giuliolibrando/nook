@@ -386,7 +386,38 @@ pub(crate) struct ImportAppliedDto {
     /// What would run commands by itself. Unless empty, nothing was imported: the user has to
     /// allow them first.
     pub(crate) waiting: Vec<ImportedCommands>,
+    /// What the source has, when only that was asked for. Then nothing was imported.
+    pub(crate) preview: Option<SourcePreviewDto>,
     pub(crate) inventory: InventorySnapshot,
+}
+
+/// Tells a connection of a source from the others. Most sources have no ids of their own, and
+/// each reading makes new ones.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ImportKey {
+    pub(crate) name: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) protocol: String,
+    /// The folders it is in, from the top.
+    pub(crate) folder: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct PlannedConnection {
+    pub(crate) key: ImportKey,
+    pub(crate) username: Option<String>,
+    /// The name under which it is already here.
+    pub(crate) existing: Option<String>,
+    /// Why it cannot be imported.
+    pub(crate) refused: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct SourcePreviewDto {
+    pub(crate) connections: Vec<PlannedConnection>,
+    pub(crate) new_folders: usize,
+    pub(crate) issues: Vec<String>,
 }
 
 /// A connection or a folder in a source, with the commands that it runs by itself.

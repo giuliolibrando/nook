@@ -379,6 +379,33 @@ describe("Svelte 5 Component UI Tests", () => {
     });
   });
 
+  it("ImportModal shows what a file has, and imports only what is chosen", async () => {
+    const inventory = { config_dir: "/tmp", platform: "macos", groups: [], connections: [], warnings: [] };
+    const none = { imported_count: 0, skipped_duplicates: 0, passwords_not_imported: 0, skipped_entries: 0, warning_count: 0, error_count: 0, issues: [], waiting: [], inventory };
+    const key = (name: string) => ({ name, host: `${name}.lan`, port: 22, protocol: "ssh", folder: "Lab" });
+    const planned = { username: null, existing: null, refused: null };
+    vi.mocked(runImportSource).mockResolvedValueOnce({
+      ...none,
+      preview: {
+        connections: [{ ...planned, key: key("web") }, { ...planned, key: key("db") }, { ...planned, key: key("old"), existing: "old" }],
+        new_folders: 1,
+        issues: ["Skipped line 4: Invalid syntax"],
+      },
+    });
+    store.importModalOpen = true;
+    render(ImportModal);
+    await fireEvent.click(await screen.findByText("CSV"));
+    await fireEvent.click(screen.getByRole("button", { name: /Import File/ }));
+
+    expect(await screen.findByText("Already here")).toBeTruthy();
+    expect(screen.getByText("Skipped line 4: Invalid syntax")).toBeTruthy();
+    expect(runImportSource).toHaveBeenLastCalledWith("csv_file", "/tmp/hosts.csv", null, null, []);
+    await fireEvent.click(screen.getByRole("checkbox", { name: /db/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Import 1 Connection" }));
+    await vi.waitFor(() => expect(store.importModalOpen).toBe(false));
+    expect(runImportSource).toHaveBeenLastCalledWith("csv_file", "/tmp/hosts.csv", null, [key("web")], []);
+  });
+
   it("ImportModal shows what an import left out before it closes", async () => {
     vi.mocked(runImportSource).mockResolvedValueOnce({
       imported_count: 3,
@@ -416,7 +443,7 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(store.importModalOpen).toBe(true);
     await fireEvent.click(screen.getByRole("button", { name: "Allow and Import" }));
     await vi.waitFor(() => expect(store.importModalOpen).toBe(false));
-    expect(runImportSource).toHaveBeenLastCalledWith("csv_file", "/tmp/hosts.csv", null, waiting);
+    expect(runImportSource).toHaveBeenLastCalledWith("csv_file", "/tmp/hosts.csv", null, null, waiting);
   });
 
   it("GroupModal creates and edits plain groups only", async () => {

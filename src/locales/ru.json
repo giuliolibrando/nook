@@ -261,6 +261,7 @@
     "Choose the layout of your keyboard, as set on the remote computer": "Выберите раскладку клавиатуры, как на удалённом компьютере",
     "Choose the service or storage provider you want to configure as a secrets backend.": "Выберите сервис или поставщика, который станет хранилищем секретов.",
     "Choose the source from which to import connections": "Выберите источник для импорта подключений",
+    "Choose What to Import": "Выберите, что импортировать",
     "Choose where to save the files": "Выберите, куда сохранить файлы",
     "Clear": "Очистить",
     "Clear filter": "Сбросить фильтр",
@@ -752,6 +753,7 @@
     "Filter snippets…": "Фильтр сниппетов…",
     "Filter: {next}": "Фильтр: {next}",
     "Filters: All Groups": "Фильтры: все группы",
+    "Filter…": "Фильтр…",
     "Find in Terminal": "Найти в терминале",
     "Find…": "Найти…",
     "Fingerprint:": "Отпечаток:",
@@ -881,7 +883,14 @@
     "Import Layout": "Импорт раскладки",
     "Import Now": "Импортировать сейчас",
     "Import Result": "Результат импорта",
+    "Import the Folders": "Импортировать папки",
     "Import Workspace Layout": "Импорт раскладки рабочего пространства",
+    "Import {n} Connection": {
+      "one": "Импортировать {n} подключение",
+      "few": "Импортировать {n} подключения",
+      "many": "Импортировать {n} подключений",
+      "other": "Импортировать {n} подключения"
+    },
     "Imported Workspace": "Импортированное рабочее пространство",
     "Imported {imported_count} hosts from ~/.ssh/config": "Импортировано хостов из ~/.ssh/config: {imported_count}",
     "Imported {n} connection from {sourceName}{dupText}": {
@@ -1220,6 +1229,7 @@
     "Norwegian": "Норвежская",
     "Not completed": "Не завершено",
     "Not Found": "Не найдено",
+    "Not in this list": "Не вошло в список",
     "Not installed": "Не установлено",
     "Not Now": "Не сейчас",
     "Not saved": "Не сохранено",
@@ -1227,6 +1237,7 @@
     "Not signed in on this computer yet, or signed out?": "Ещё не выполнен вход на этом компьютере или вы вышли?",
     "Not specified": "Не указано",
     "Not used with a jump host: the knocks would come from this computer. Set them in the connection of the jump host.": "Не используется с промежуточным хостом: стук шёл бы с этого компьютера. Настройте его в подключении промежуточного хоста.",
+    "Not valid": "Неверно",
     "Not yet since Nook started": "Ещё нет с момента запуска Nook",
     "Nothing has been imported yet": "Пока ничего не импортировано",
     "Nothing has been restored yet. This backup has commands or scripts that are not here now, or sends saved passwords to other servers. Allow this only if the backup is yours.": "Пока ничего не восстановлено. В этой резервной копии есть команды или скрипты, которых здесь сейчас нет, либо она отправляет сохранённые пароли на другие серверы. Разрешайте это, только если копия ваша.",
@@ -2098,6 +2109,7 @@
     "theme terminal shortcuts same on every computer": "тема терминал сочетания клавиш одинаковы на всех компьютерах",
     "Theme, sidebar layout, startup behavior, workspaces, and sharing": "Тема, боковая панель, запуск, рабочие пространства и общий доступ",
     "Theme, terminal behavior, shortcuts, highlight rules, and monitoring": "Тема, поведение терминала, сочетания клавиш, правила подсветки и мониторинг",
+    "There are no connections in this source": "В этом источнике нет подключений",
     "These are already {where}. Files are replaced; folders keep what else they hold.": "Они уже есть {where}. Файлы заменяются; остальное содержимое папок сохраняется.",
     "These settings are for every container of the folder, and reach them at its next refresh.": "Эти настройки действуют для всех контейнеров папки и применяются при следующем обновлении.",
     "These settings are for every VM and container of the folder, and reach them at its next refresh.": "Эти настройки действуют для всех ВМ и контейнеров папки и применяются к ним при следующем обновлении.",
@@ -2406,6 +2418,12 @@
       "few": "{n} подключения",
       "many": "{n} подключений",
       "other": "{n} подключения"
+    },
+    "{n} connection chosen": {
+      "one": "Выбрано {n} подключение",
+      "few": "Выбрано {n} подключения",
+      "many": "Выбрано {n} подключений",
+      "other": "Выбрано {n} подключения"
     },
     "{n} connection found": {
       "one": "Найдено {n} подключение",

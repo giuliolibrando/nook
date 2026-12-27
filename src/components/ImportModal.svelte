@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { tr, trBackend } from "../lib/i18n.svelte";
+  import { tr, trBackend, trn } from "../lib/i18n.svelte";
   import { listImportSources, pickImportFile } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import { whenText } from "../lib/automaticCommands";
   import { visibleText } from "../lib/visibleText";
-  import type { ImportAppliedDto, ImportedCommands, ImportSourceDto } from "../lib/types";
+  import { protocolLabel } from "../lib/protocol";
+  import type { ImportAppliedDto, ImportedCommands, ImportKey, SourcePreviewDto, ImportSourceDto, PlannedConnection } from "../lib/types";
   import { modalFocus } from "../lib/modalFocus";
 
   let sources = $state<ImportSourceDto[]>([]);
@@ -15,13 +16,39 @@
   let manualPathOpen = $state(false);
   let manualPath = $state("");
   let searchEl = $state<HTMLInputElement | null>(null);
-  /** Shown instead of the sources when an import left something out. */
   /** The encrypted file that waits for its passphrase. */
   let locked = $state<string | null>(null);
   let passphrase = $state("");
   /** The file whose commands wait for the user to allow them. */
   let asked = $state<{ path: string | null; commands: ImportedCommands[] } | null>(null);
+  /** Shown instead of the sources when an import left something out. */
   let report = $state<ImportAppliedDto | null>(null);
+  /** What the source has, for the user to choose from. */
+  let plan = $state<{ path: string | null; preview: SourcePreviewDto } | null>(null);
+  let leftOut = $state<string[]>([]);
+  let planQuery = $state("");
+
+  const idOf = (key: ImportKey): string => JSON.stringify([key.name, key.host, key.port, key.protocol, key.folder]);
+  const importable = $derived((plan?.preview.connections ?? []).filter((c) => !c.existing && !c.refused));
+  const chosen = $derived(importable.filter((c) => !leftOut.includes(idOf(c.key))).map((c) => c.key));
+  const shownPlan = $derived.by(() => {
+    const q = planQuery.trim().toLowerCase();
+    return (plan?.preview.connections ?? []).filter((c) =>
+      [c.key.name, c.key.host, c.key.folder, c.key.protocol].some((text) => text.toLowerCase().includes(q)),
+    );
+  });
+  const shownImportable = $derived(shownPlan.filter((c) => !c.existing && !c.refused).map((c) => idOf(c.key)));
+  const allShownChosen = $derived(shownImportable.every((id) => !leftOut.includes(id)));
+
+  function plannedAddress({ key, username }: PlannedConnection): string {
+    const host = key.host.includes(":") ? `[${key.host}]` : key.host;
+    return `${username ? `${username}@` : ""}${host}${key.port ? `:${key.port}` : ""}`;
+  }
+
+  function choose(ids: string[], on: boolean): void {
+    const others = leftOut.filter((id) => !ids.includes(id));
+    leftOut = on ? others : [...others, ...ids];
+  }
 
   const reportCounts = $derived<[string, number][]>(
     report
@@ -59,6 +86,7 @@
     report = null;
     locked = null;
     asked = null;
+    plan = null;
     passphrase = "";
     loading = true;
     void listImportSources()
@@ -93,8 +121,8 @@
     try {
       let chosenPath: string | null = null;
       if (src.requires_file) {
-        if (asked) {
-          chosenPath = asked.path;
+        if (asked ?? plan) {
+          chosenPath = (asked ?? plan)!.path;
         } else if (locked) {
           chosenPath = locked;
         } else if (manualPathOpen && manualPath.trim()) {
@@ -108,9 +136,13 @@
         }
       }
 
-      const done = await store.runConnectionImport(src.id, src.name, chosenPath, locked ? passphrase : null, asked?.commands);
+      const done = await store.runConnectionImport(src.id, src.name, chosenPath, locked ? passphrase : null, plan ? chosen : null, asked?.commands);
       if (done === "needs_passphrase") {
         locked = chosenPath;
+      } else if (done?.preview) {
+        plan = { path: chosenPath, preview: done.preview };
+        leftOut = [];
+        planQuery = "";
       } else if (done && done.waiting.length > 0) {
         asked = { path: chosenPath, commands: done.waiting };
       } else if (done && (done.passwords_not_imported > 0 || done.issues.length > 0)) {
@@ -133,7 +165,7 @@
       close();
       return;
     }
-    if (report || locked || asked || filteredSources.length === 0) return;
+    if (report || locked || asked || plan || filteredSources.length === 0) return;
     // Enter on a button presses that button, unless it is a source to import from.
     if (e.key === "Enter" && e.target instanceof HTMLButtonElement && !e.target.dataset.source) return;
 
@@ -167,14 +199,14 @@
       if (e.target === e.currentTarget) close();
     }}
   >
-    <div class="imp-modal" onclick={(e) => e.stopPropagation()}>
+    <div class="imp-modal" role="dialog" aria-modal="true" aria-labelledby="import-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
       <header class="imp-header">
         <div>
-          <h2>{report ? tr("Import Result") : asked ? tr("Allow These Commands?") : tr("Import Connections")}</h2>
+          <h2 id="import-title">{report ? tr("Import Result") : asked ? tr("Allow These Commands?") : plan ? tr("Choose What to Import") : tr("Import Connections")}</h2>
           <p>
             {report
               ? tr("Some of the data in the source was not imported or needs attention")
-              : asked
+              : asked || plan
                 ? tr("Nothing has been imported yet")
                 : tr("Choose the source from which to import connections")}
           </p>
@@ -235,6 +267,72 @@
             <button type="button" class="btn-cancel" onclick={close}>{tr("Cancel")}</button>
             <button type="button" class="btn-import" disabled={busy} onclick={() => void executeSelected()}>
               {busy ? tr("Importing…") : tr("Allow and Import")}
+            </button>
+          </div>
+        </footer>
+      {:else if plan}
+        <div class="search-wrap">
+          <input type="text" placeholder={tr("Filter…")} aria-label={tr("Filter…")} bind:value={planQuery} />
+        </div>
+        <div class="imp-body">
+          {#if plan.preview.connections.length === 0}
+            <div class="empty-msg">{tr("There are no connections in this source")}</div>
+          {:else}
+            <label class="plan-row plan-all">
+              <input
+                type="checkbox"
+                disabled={shownImportable.length === 0}
+                checked={shownImportable.length > 0 && allShownChosen}
+                onchange={(e) => choose(shownImportable, e.currentTarget.checked)}
+              />
+              <span>{trn(chosen.length, "{n} connection chosen", "{n} connections chosen")}</span>
+            </label>
+            {#each shownPlan as item, index (index)}
+              <label class={["plan-row", (item.existing || item.refused) && "off"]}>
+                <input
+                  type="checkbox"
+                  disabled={Boolean(item.existing || item.refused)}
+                  checked={!item.existing && !item.refused && !leftOut.includes(idOf(item.key))}
+                  onchange={(e) => choose([idOf(item.key)], e.currentTarget.checked)}
+                />
+                <span class="plan-text">
+                  <strong>{visibleText(item.key.name)}</strong>
+                  <small>
+                    {protocolLabel(item.key.protocol)} · {visibleText(plannedAddress(item))}{item.key.folder ? ` · ${visibleText(item.key.folder)}` : ""}
+                  </small>
+                </span>
+                {#if item.existing}
+                  <span class="plan-why" title={item.existing}>{tr("Already here")}</span>
+                {:else if item.refused}
+                  <span class="plan-why problem" title={trBackend(item.refused)}>{tr("Not valid")}</span>
+                {/if}
+              </label>
+            {/each}
+          {/if}
+          {#if plan.preview.issues.length > 0}
+            <div class="section-caption plan-issues">{tr("Not in this list")}</div>
+            <ul class="report-issues">
+              {#each plan.preview.issues as issue, index (index)}
+                <li>{trBackend(issue)}</li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+        <footer class="imp-footer">
+          <div class="foot-left"></div>
+          <div class="foot-right">
+            <button type="button" class="btn-cancel" onclick={() => ((plan = null), (locked = null), (passphrase = ""))}>{tr("Back")}</button>
+            <button
+              type="button"
+              class="btn-import"
+              disabled={busy || (chosen.length === 0 && plan.preview.new_folders === 0)}
+              onclick={() => void executeSelected()}
+            >
+              {busy
+                ? tr("Importing…")
+                : chosen.length === 0 && plan.preview.new_folders > 0
+                  ? tr("Import the Folders")
+                  : trn(chosen.length, "Import {n} Connection", "Import {n} Connections")}
             </button>
           </div>
         </footer>
@@ -565,6 +663,67 @@
   .report-counts dd {
     margin: 0;
     color: var(--text-primary);
+  }
+
+  .plan-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 2px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 12.5px;
+    color: var(--text-primary);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 44px;
+  }
+
+  .plan-all {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--bg-sidebar);
+    color: var(--text-secondary);
+  }
+
+  .plan-row.off .plan-text {
+    opacity: 0.55;
+  }
+
+  .plan-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .plan-text strong,
+  .plan-text small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .plan-text strong {
+    font-weight: 500;
+  }
+
+  .plan-text small,
+  .plan-why {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .plan-why {
+    flex-shrink: 0;
+  }
+
+  .plan-why.problem {
+    color: var(--status-red);
+  }
+
+  .plan-issues {
+    margin-top: 16px;
   }
 
   .report-note,

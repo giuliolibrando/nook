@@ -20,7 +20,9 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::config_write::config_write_lock;
-use crate::extras::{ImportAppliedDto, ImportedCommands};
+use crate::extras::{
+    ImportAppliedDto, ImportKey, ImportedCommands, PlannedConnection, SourcePreviewDto,
+};
 use crate::folder_source::store_password;
 use crate::inventory::{InventorySnapshot, load_inventory_with_cm, refuse_option_as_destination};
 use crate::settings_ext::commands_by_name;
@@ -590,7 +592,15 @@ pub(crate) fn run_import_source_with_cm(
     source_id: &str,
     file_path: Option<&str>,
 ) -> Result<ImportAppliedDto, String> {
-    merge_source(cm, source_id, file_path, None, &[]).map(|(applied, _)| applied)
+    merge_source(cm, source_id, file_path, None, &Wanted::All, &[]).map(|(applied, _)| applied)
+}
+
+/// Which connections of a source to import.
+pub(crate) enum Wanted {
+    All,
+    /// None yet: only tell what there is.
+    Preview,
+    Only(Vec<ImportKey>),
 }
 
 /// Imports a source and puts the passwords of an encrypted export in the vault.
@@ -600,6 +610,7 @@ pub(crate) async fn import_source(
     source_id: String,
     file_path: Option<String>,
     passphrase: Option<SecretString>,
+    wanted: Wanted,
     allowed: Vec<ImportedCommands>,
 ) -> Result<ImportAppliedDto, String> {
     let reader = cm.clone();
@@ -609,6 +620,7 @@ pub(crate) async fn import_source(
             &source_id,
             file_path.as_deref(),
             passphrase.as_ref(),
+            &wanted,
             &allowed,
         )
     })
@@ -882,6 +894,27 @@ fn commands_to_allow(
     found
 }
 
+fn import_key(conn: &Connection, groups: &[ConnectionGroup]) -> ImportKey {
+    let mut folders = Vec::new();
+    let mut current = conn.group_id;
+    // As many steps as there are groups, which also ends a circle in a damaged file.
+    for _ in groups {
+        let Some(group) = groups.iter().find(|g| Some(g.id) == current) else {
+            break;
+        };
+        folders.push(group.name.as_str());
+        current = group.parent_id;
+    }
+    folders.reverse();
+    ImportKey {
+        name: conn.name.clone(),
+        host: conn.host.clone(),
+        port: conn.port,
+        protocol: crate::cloud::protocol_name(conn).to_string(),
+        folder: folders.join(" / "),
+    }
+}
+
 /// The answer to an import that waits for the user to allow what is in `waiting`.
 const fn nothing_imported(
     waiting: Vec<ImportedCommands>,
@@ -896,6 +929,7 @@ const fn nothing_imported(
         error_count: 0,
         issues: Vec::new(),
         waiting,
+        preview: None,
         inventory,
     }
 }
@@ -946,11 +980,16 @@ fn split_passwords(
 /// The passwords that still have to go to the vault, by the connection or group they are of.
 type LeftPasswords = Vec<(Uuid, Credentials)>;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over what was read, and every step needs what the one before found"
+)]
 fn merge_source(
     cm: &ConfigManager,
     source_id: &str,
     file_path: Option<&str>,
     passphrase: Option<&SecretString>,
+    wanted: &Wanted,
     allowed: &[ImportedCommands],
 ) -> Result<(ImportAppliedDto, LeftPasswords), String> {
     let path_opt = file_path
@@ -965,6 +1004,7 @@ fn merge_source(
     let mut issues = left_out;
     let mut error_count = result.errors.len();
     issues.extend(problems_of(&result));
+    let unread = issues.clone();
 
     let _lock = config_write_lock();
     let mut existing_conns = cm
@@ -981,8 +1021,17 @@ fn merge_source(
     let mut final_ids = HashMap::new();
     let mut skipped_duplicates = 0usize;
     let mut to_add: Vec<Connection> = Vec::new();
+    let mut planned = Vec::new();
+    let mut leaves_out = false;
     for conn in std::mem::take(&mut result.connections) {
+        let mut plan = PlannedConnection {
+            key: import_key(&conn, &result.groups),
+            username: conn.username.clone(),
+            existing: None,
+            refused: None,
+        };
         if let Some(same) = by_id.remove(&conn.id) {
+            plan.existing = Some(same.name.clone());
             final_ids.insert(conn.id, conn.id);
             skipped_duplicates += 1;
             if key(same) != key(&conn) {
@@ -993,7 +1042,9 @@ fn merge_source(
             }
         } else if final_ids.contains_key(&conn.id) || to_add.iter().any(|c| c.id == conn.id) {
             skipped_duplicates += 1;
+            continue;
         } else if let Some(same) = by_key.get(&key(&conn)) {
+            plan.existing = Some(conn.name.clone());
             final_ids.insert(conn.id, *same);
             skipped_duplicates += 1;
         } else if let Err(reason) =
@@ -1001,9 +1052,13 @@ fn merge_source(
         {
             error_count += 1;
             issues.push(format!("\"{}\" not imported: {reason}", conn.name));
+            plan.refused = Some(reason);
+        } else if matches!(wanted, Wanted::Only(keys) if !keys.contains(&plan.key)) {
+            leaves_out = true;
         } else {
             to_add.push(conn);
         }
+        planned.push(plan);
     }
     result.connections = to_add;
 
@@ -1016,14 +1071,23 @@ fn merge_source(
         });
     }
     result.groups = new_groups;
+    // Only the native format has ids to recognise an empty folder the next time.
+    if source_id != "rustconn_native" || leaves_out {
+        keep_used_groups(&mut result.groups, &result.connections);
+    }
+    if matches!(wanted, Wanted::Preview) {
+        let mut answer = nothing_imported(Vec::new(), load_inventory_with_cm(cm)?);
+        answer.preview = Some(SourcePreviewDto {
+            connections: planned,
+            new_folders: result.groups.len(),
+            issues: unread,
+        });
+        return Ok((answer, Vec::new()));
+    }
     let waiting = commands_to_allow(source_id, &result, allowed);
     if !waiting.is_empty() {
         let asked = nothing_imported(waiting, load_inventory_with_cm(cm)?);
         return Ok((asked, Vec::new()));
-    }
-    // Only the native format has ids to recognise an empty folder the next time.
-    if source_id != "rustconn_native" {
-        keep_used_groups(&mut result.groups, &result.connections);
     }
 
     link_jump_hosts(&mut result, &final_ids, &existing_conns);
@@ -1059,6 +1123,7 @@ fn merge_source(
         error_count,
         issues,
         waiting: Vec::new(),
+        preview: None,
         inventory: load_inventory_with_cm(cm)?,
     };
     Ok((applied, passwords))
@@ -1088,6 +1153,49 @@ mod tests {
 
     fn ssh(name: &str, host: &str) -> Connection {
         Connection::new_ssh(name.into(), host.into(), 22)
+    }
+
+    #[test]
+    fn a_source_is_shown_first_and_only_what_is_chosen_is_imported() {
+        use super::{Wanted, merge_source};
+        let tmp = TempConfigDir::new("import-preview");
+        tmp.cm
+            .save_connections(&[ssh("old", "192.0.2.9")])
+            .expect("saved");
+        let mut outer = ConnectionGroup::new("Lab".into());
+        let inner = ConnectionGroup::with_parent("Web".into(), outer.id);
+        outer.expanded = false;
+        let empty = ConnectionGroup::new("Empty".into());
+        let (mut first, mut second) = (ssh("first", "192.0.2.1"), ssh("second", "192.0.2.2"));
+        first.group_id = Some(inner.id);
+        second.group_id = Some(empty.id);
+        let mut export = NativeExport::new();
+        export.connections = vec![first, second, ssh("old", "192.0.2.9"), ssh("bad", "-oX=1")];
+        export.groups = vec![outer, inner, empty];
+        let file = tmp.path.join("lab.rcn");
+        export.to_file(&file).expect("written");
+        let run = |wanted: &Wanted| {
+            let path = file.to_str();
+            let (applied, _) =
+                merge_source(&tmp.cm, "rustconn_native", path, None, wanted, &[]).expect("read");
+            applied
+        };
+
+        let preview = run(&Wanted::Preview).preview.expect("a preview");
+        assert_eq!(tmp.cm.load_connections().expect("connections").len(), 1);
+        assert!(tmp.cm.load_groups().expect("groups").is_empty());
+        assert_eq!(preview.new_folders, 3);
+        let seen: Vec<_> = preview.connections.iter().collect();
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[0].key.folder, "Lab / Web");
+        assert_eq!(seen[2].existing.as_deref(), Some("old"));
+        assert!(seen[3].refused.is_some());
+
+        let done = run(&Wanted::Only(vec![seen[0].key.clone()]));
+        assert_eq!((done.imported_count, done.preview.is_none()), (1, true));
+        let names = |groups: Vec<ConnectionGroup>| groups.into_iter().map(|g| g.name).collect();
+        let folders: Vec<String> = names(tmp.cm.load_groups().expect("groups"));
+        assert_eq!(folders, ["Lab", "Web"]);
     }
 
     #[test]
@@ -1207,8 +1315,16 @@ mod tests {
             export.to_file(&file).expect("export");
         };
         write("touch two");
-        let import =
-            |allowed: &[_]| merge_source(&tmp.cm, "rustconn_native", file.to_str(), None, allowed);
+        let import = |allowed: &[_]| {
+            merge_source(
+                &tmp.cm,
+                "rustconn_native",
+                file.to_str(),
+                None,
+                &super::Wanted::All,
+                allowed,
+            )
+        };
 
         let (asked, _) = import(&[]).expect("import");
         assert_eq!(asked.imported_count, 0);

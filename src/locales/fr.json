@@ -255,6 +255,7 @@
     "Choose the layout of your keyboard, as set on the remote computer": "Choisissez la disposition de votre clavier, la même que sur l'ordinateur distant",
     "Choose the service or storage provider you want to configure as a secrets backend.": "Choisissez le service ou le fournisseur à configurer comme backend de secrets.",
     "Choose the source from which to import connections": "Choisissez la source des connexions à importer",
+    "Choose What to Import": "Choisir ce qu'il faut importer",
     "Choose where to save the files": "Choisissez où enregistrer les fichiers",
     "Clear": "Effacer",
     "Clear filter": "Effacer le filtre",
@@ -732,6 +733,7 @@
     "Filter snippets…": "Filtrer les extraits…",
     "Filter: {next}": "Filtre : {next}",
     "Filters: All Groups": "Filtres : tous les groupes",
+    "Filter…": "Filtrer…",
     "Find in Terminal": "Rechercher dans le terminal",
     "Find…": "Rechercher…",
     "Fingerprint:": "Empreinte :",
@@ -857,7 +859,12 @@
     "Import Layout": "Importer une disposition",
     "Import Now": "Importer maintenant",
     "Import Result": "Résultat de l'importation",
+    "Import the Folders": "Importer les dossiers",
     "Import Workspace Layout": "Importer une disposition d'espace de travail",
+    "Import {n} Connection": {
+      "one": "Importer {n} connexion",
+      "other": "Importer {n} connexions"
+    },
     "Imported Workspace": "Espace de travail importé",
     "Imported {imported_count} hosts from ~/.ssh/config": "{imported_count} hôtes importés depuis ~/.ssh/config",
     "Imported {n} connection from {sourceName}{dupText}": {
@@ -1188,6 +1195,7 @@
     "Norwegian": "Norvégien",
     "Not completed": "Non terminé",
     "Not Found": "Introuvable",
+    "Not in this list": "Absent de cette liste",
     "Not installed": "Non installé",
     "Not Now": "Pas maintenant",
     "Not saved": "Non enregistré",
@@ -1195,6 +1203,7 @@
     "Not signed in on this computer yet, or signed out?": "Pas encore connecté sur cet ordinateur, ou déconnecté ?",
     "Not specified": "Non précisé",
     "Not used with a jump host: the knocks would come from this computer. Set them in the connection of the jump host.": "Non utilisé avec un hôte de rebond : les frappes viendraient de cet ordinateur. Configurez-les dans la connexion de l'hôte de rebond.",
+    "Not valid": "Non valide",
     "Not yet since Nook started": "Pas encore depuis le démarrage de Nook",
     "Nothing has been imported yet": "Rien n'a encore été importé",
     "Nothing has been restored yet. This backup has commands or scripts that are not here now, or sends saved passwords to other servers. Allow this only if the backup is yours.": "Rien n’a encore été restauré. Cette sauvegarde contient des commandes ou des scripts absents d’ici, ou envoie des mots de passe enregistrés à d’autres serveurs. N’autorisez cela que si la sauvegarde est la vôtre.",
@@ -2044,6 +2053,7 @@
     "theme terminal shortcuts same on every computer": "thème terminal raccourcis identiques sur chaque ordinateur",
     "Theme, sidebar layout, startup behavior, workspaces, and sharing": "Thème, barre latérale, démarrage, espaces de travail et partage",
     "Theme, terminal behavior, shortcuts, highlight rules, and monitoring": "Thème, comportement du terminal, raccourcis, règles de surlignage et surveillance",
+    "There are no connections in this source": "Cette source ne contient aucune connexion",
     "These are already {where}. Files are replaced; folders keep what else they hold.": "Ils sont déjà {where}. Les fichiers sont remplacés ; les dossiers gardent le reste de leur contenu.",
     "These settings are for every container of the folder, and reach them at its next refresh.": "Ces réglages valent pour chaque conteneur du dossier et s'appliquent à la prochaine actualisation.",
     "These settings are for every VM and container of the folder, and reach them at its next refresh.": "Ces réglages valent pour toutes les VM et tous les conteneurs du dossier, et leur parviennent à la prochaine actualisation.",
@@ -2340,6 +2350,10 @@
     "{n} connection": {
       "one": "{n} connexion",
       "other": "{n} connexions"
+    },
+    "{n} connection chosen": {
+      "one": "{n} connexion choisie",
+      "other": "{n} connexions choisies"
     },
     "{n} connection found": {
       "one": "{n} connexion trouvée",

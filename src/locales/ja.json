@@ -252,6 +252,7 @@
     "Choose the layout of your keyboard, as set on the remote computer": "リモートコンピューターの設定と同じキーボードレイアウトを選んでください",
     "Choose the service or storage provider you want to configure as a secrets backend.": "シークレットバックエンドとして設定するサービスまたは保存先を選んでください。",
     "Choose the source from which to import connections": "接続のインポート元を選んでください",
+    "Choose What to Import": "インポートするものを選ぶ",
     "Choose where to save the files": "ファイルの保存先を選択",
     "Clear": "消去",
     "Clear filter": "フィルターを解除",
@@ -722,6 +723,7 @@
     "Filter snippets…": "スニペットを絞り込み…",
     "Filter: {next}": "フィルター: {next}",
     "Filters: All Groups": "フィルター: すべてのグループ",
+    "Filter…": "絞り込み…",
     "Find in Terminal": "ターミナル内を検索",
     "Find…": "検索…",
     "Fingerprint:": "フィンガープリント:",
@@ -845,7 +847,11 @@
     "Import Layout": "レイアウトをインポート",
     "Import Now": "今すぐインポート",
     "Import Result": "インポート結果",
+    "Import the Folders": "フォルダーをインポート",
     "Import Workspace Layout": "ワークスペースのレイアウトをインポート",
+    "Import {n} Connection": {
+      "other": "{n} 件の接続をインポート"
+    },
     "Imported Workspace": "インポートしたワークスペース",
     "Imported {imported_count} hosts from ~/.ssh/config": "~/.ssh/config から {imported_count} 件のホストをインポートしました",
     "Imported {n} connection from {sourceName}{dupText}": {
@@ -1172,6 +1178,7 @@
     "Norwegian": "ノルウェー語",
     "Not completed": "未完了",
     "Not Found": "見つかりません",
+    "Not in this list": "この一覧にないもの",
     "Not installed": "未インストール",
     "Not Now": "後で",
     "Not saved": "未保存",
@@ -1179,6 +1186,7 @@
     "Not signed in on this computer yet, or signed out?": "このコンピューターでまだサインインしていない、またはサインアウトしましたか？",
     "Not specified": "指定なし",
     "Not used with a jump host: the knocks would come from this computer. Set them in the connection of the jump host.": "踏み台ホストとは併用できません。ノックがこのコンピューターから送られるためです。踏み台ホストの接続で設定してください。",
+    "Not valid": "無効",
     "Not yet since Nook started": "Nook の起動後はまだありません",
     "Nothing has been imported yet": "まだ何もインポートされていません",
     "Nothing has been restored yet. This backup has commands or scripts that are not here now, or sends saved passwords to other servers. Allow this only if the backup is yours.": "まだ何も復元されていません。このバックアップには、現在ここにないコマンドやスクリプトが含まれているか、保存済みのパスワードを別のサーバーに送る設定があります。自分のバックアップである場合にのみ許可してください。",
@@ -2017,6 +2025,7 @@
     "theme terminal shortcuts same on every computer": "テーマ ターミナル ショートカット すべてのコンピューターで同じ",
     "Theme, sidebar layout, startup behavior, workspaces, and sharing": "テーマ、サイドバーのレイアウト、起動時の動作、ワークスペース、共有",
     "Theme, terminal behavior, shortcuts, highlight rules, and monitoring": "テーマ、ターミナルの動作、ショートカット、ハイライトルール、監視",
+    "There are no connections in this source": "このソースには接続がありません",
     "These are already {where}. Files are replaced; folders keep what else they hold.": "これらは{where}にすでにあります。ファイルは置き換えられ、フォルダー内のほかのものは残ります。",
     "These settings are for every container of the folder, and reach them at its next refresh.": "この設定はフォルダー内のすべてのコンテナーに適用され、次回の更新時に反映されます。",
     "These settings are for every VM and container of the folder, and reach them at its next refresh.": "これらの設定はフォルダー内のすべての VM とコンテナーに適用され、次回の更新時に反映されます。",
@@ -2307,6 +2316,9 @@
     },
     "{n} connection": {
       "other": "{n} 件の接続"
+    },
+    "{n} connection chosen": {
+      "other": "{n} 件の接続を選択中"
     },
     "{n} connection found": {
       "other": "{n} 件の接続が見つかりました"

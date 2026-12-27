@@ -255,6 +255,7 @@
     "Choose the layout of your keyboard, as set on the remote computer": "Scegli la disposizione della tua tastiera, come è impostata sul computer remoto",
     "Choose the service or storage provider you want to configure as a secrets backend.": "Scegli il servizio o l'archivio da usare come backend dei segreti.",
     "Choose the source from which to import connections": "Scegli da dove importare le connessioni",
+    "Choose What to Import": "Scegli cosa importare",
     "Choose where to save the files": "Scegli dove salvare i file",
     "Clear": "Svuota",
     "Clear filter": "Azzera filtro",
@@ -732,6 +733,7 @@
     "Filter snippets…": "Filtra gli snippet…",
     "Filter: {next}": "Filtro: {next}",
     "Filters: All Groups": "Filtri: tutti i gruppi",
+    "Filter…": "Filtra…",
     "Find in Terminal": "Cerca nel terminale",
     "Find…": "Cerca…",
     "Fingerprint:": "Impronta:",
@@ -857,7 +859,12 @@
     "Import Layout": "Importa disposizione",
     "Import Now": "Importa ora",
     "Import Result": "Risultato dell'importazione",
+    "Import the Folders": "Importa le cartelle",
     "Import Workspace Layout": "Importa la disposizione di un workspace",
+    "Import {n} Connection": {
+      "one": "Importa {n} connessione",
+      "other": "Importa {n} connessioni"
+    },
     "Imported Workspace": "Workspace importato",
     "Imported {imported_count} hosts from ~/.ssh/config": "Importati {imported_count} host da ~/.ssh/config",
     "Imported {n} connection from {sourceName}{dupText}": {
@@ -1188,6 +1195,7 @@
     "Norwegian": "Norvegese",
     "Not completed": "Non completato",
     "Not Found": "Non trovato",
+    "Not in this list": "Non in questo elenco",
     "Not installed": "Non installato",
     "Not Now": "Non ora",
     "Not saved": "Non salvata",
@@ -1195,6 +1203,7 @@
     "Not signed in on this computer yet, or signed out?": "Non hai ancora eseguito l'accesso su questo computer, o ne sei uscito?",
     "Not specified": "Non specificato",
     "Not used with a jump host: the knocks would come from this computer. Set them in the connection of the jump host.": "Con un jump host non si usa: i colpi partirebbero da questo computer. Impostali nella connessione del jump host.",
+    "Not valid": "Non valida",
     "Not yet since Nook started": "Non ancora da quando Nook è aperto",
     "Nothing has been imported yet": "Non è stato ancora importato nulla",
     "Nothing has been restored yet. This backup has commands or scripts that are not here now, or sends saved passwords to other servers. Allow this only if the backup is yours.": "Non è stato ancora ripristinato nulla. Questo backup contiene comandi o script che ora non sono qui, oppure manda password salvate ad altri server. Consentilo solo se il backup è tuo.",
@@ -2044,6 +2053,7 @@
     "theme terminal shortcuts same on every computer": "tema terminale scorciatoie uguali su ogni computer",
     "Theme, sidebar layout, startup behavior, workspaces, and sharing": "Tema, barra laterale, avvio, workspace e condivisione",
     "Theme, terminal behavior, shortcuts, highlight rules, and monitoring": "Tema, comportamento del terminale, scorciatoie, regole di evidenziazione e monitoraggio",
+    "There are no connections in this source": "In questa origine non ci sono connessioni",
     "These are already {where}. Files are replaced; folders keep what else they hold.": "Questi sono già {where}. I file vengono sostituiti; le cartelle mantengono il resto del contenuto.",
     "These settings are for every container of the folder, and reach them at its next refresh.": "Queste impostazioni valgono per ogni container della cartella e arrivano al prossimo aggiornamento.",
     "These settings are for every VM and container of the folder, and reach them at its next refresh.": "Queste impostazioni valgono per tutte le VM e i container della cartella, e vi arrivano al prossimo aggiornamento.",
@@ -2340,6 +2350,10 @@
     "{n} connection": {
       "one": "{n} connessione",
       "other": "{n} connessioni"
+    },
+    "{n} connection chosen": {
+      "one": "{n} connessione scelta",
+      "other": "{n} connessioni scelte"
     },
     "{n} connection found": {
       "one": "{n} connessione trovata",

@@ -110,6 +110,7 @@ import type {
   HistoryDto,
   ImportAppliedDto,
   ImportedCommands,
+  ImportKey,
   InventorySnapshot,
   KeybindingGroupDto,
   VaultWarning,
@@ -1853,16 +1854,18 @@ class NookStore {
     }
   }
 
+  /** Imports the `chosen` connections of a source. Without them, only tells what the source has. */
   async runConnectionImport(
     sourceId: string,
     sourceName: string,
     filePath: string | null = null,
     passphrase: string | null = null,
+    chosen: ImportKey[] | null = null,
     allowed: ImportedCommands[] = [],
   ): Promise<ImportAppliedDto | "needs_passphrase" | null> {
     try {
-      const res = await runImportSource(sourceId, filePath, passphrase, allowed);
-      if (res.waiting.length > 0) return res;
+      const res = await runImportSource(sourceId, filePath, passphrase, chosen, allowed);
+      if (res.preview || res.waiting.length > 0) return res;
       this.applyInventory(res.inventory);
       const dupText =
         res.skipped_duplicates > 0 ? tr(" ({skipped_duplicates} duplicates skipped)", { skipped_duplicates: res.skipped_duplicates }) : "";

@@ -252,6 +252,7 @@
     "Choose the layout of your keyboard, as set on the remote computer": "选择与远程计算机设置一致的键盘布局",
     "Choose the service or storage provider you want to configure as a secrets backend.": "选择要配置为密钥后端的服务或存储提供商。",
     "Choose the source from which to import connections": "选择要导入连接的来源",
+    "Choose What to Import": "选择要导入的内容",
     "Choose where to save the files": "选择文件的保存位置",
     "Clear": "清除",
     "Clear filter": "清除筛选",
@@ -722,6 +723,7 @@
     "Filter snippets…": "筛选片段…",
     "Filter: {next}": "筛选：{next}",
     "Filters: All Groups": "筛选：所有分组",
+    "Filter…": "筛选…",
     "Find in Terminal": "在终端中查找",
     "Find…": "查找…",
     "Fingerprint:": "指纹：",
@@ -845,7 +847,11 @@
     "Import Layout": "导入布局",
     "Import Now": "立即导入",
     "Import Result": "导入结果",
+    "Import the Folders": "导入文件夹",
     "Import Workspace Layout": "导入工作区布局",
+    "Import {n} Connection": {
+      "other": "导入 {n} 个连接"
+    },
     "Imported Workspace": "导入的工作区",
     "Imported {imported_count} hosts from ~/.ssh/config": "已从 ~/.ssh/config 导入 {imported_count} 台主机",
     "Imported {n} connection from {sourceName}{dupText}": {
@@ -1172,6 +1178,7 @@
     "Norwegian": "挪威语",
     "Not completed": "未完成",
     "Not Found": "未找到",
+    "Not in this list": "不在此列表中",
     "Not installed": "未安装",
     "Not Now": "暂不",
     "Not saved": "未保存",
@@ -1179,6 +1186,7 @@
     "Not signed in on this computer yet, or signed out?": "尚未在此电脑上登录，或已退出登录？",
     "Not specified": "未指定",
     "Not used with a jump host: the knocks would come from this computer. Set them in the connection of the jump host.": "使用跳板主机时不可用：敲门会从此计算机发出。请在跳板主机的连接中设置。",
+    "Not valid": "无效",
     "Not yet since Nook started": "自 Nook 启动以来尚未进行",
     "Nothing has been imported yet": "尚未导入任何内容",
     "Nothing has been restored yet. This backup has commands or scripts that are not here now, or sends saved passwords to other servers. Allow this only if the backup is yours.": "尚未恢复任何内容。此备份包含这里目前没有的命令或脚本，或者会把已保存的密码发送到其他服务器。仅当备份是您自己的时才允许。",
@@ -2017,6 +2025,7 @@
     "theme terminal shortcuts same on every computer": "主题 终端 快捷键 在每台计算机上相同",
     "Theme, sidebar layout, startup behavior, workspaces, and sharing": "主题、侧边栏布局、启动行为、工作区和共享",
     "Theme, terminal behavior, shortcuts, highlight rules, and monitoring": "主题、终端行为、快捷键、高亮规则和监控",
+    "There are no connections in this source": "此来源中没有连接",
     "These are already {where}. Files are replaced; folders keep what else they hold.": "这些内容{where}已存在。文件会被替换；文件夹会保留其中的其他内容。",
     "These settings are for every container of the folder, and reach them at its next refresh.": "这些设置适用于该文件夹中的所有容器，并在下次刷新时生效。",
     "These settings are for every VM and container of the folder, and reach them at its next refresh.": "这些设置适用于该文件夹中的所有虚拟机和容器，并在下次刷新时生效。",
@@ -2307,6 +2316,9 @@
     },
     "{n} connection": {
       "other": "{n} 个连接"
+    },
+    "{n} connection chosen": {
+      "other": "已选择 {n} 个连接"
     },
     "{n} connection found": {
       "other": "找到 {n} 个连接"

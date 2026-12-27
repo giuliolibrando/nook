@@ -2349,18 +2349,20 @@ fn accept_ssh_host_key_cmd(
     pending.accept(&known_hosts_name, &fingerprint)
 }
 
-/// Executes the chosen import source (auto-detected or from a selected file) and merges connections.
+/// Imports the `chosen` connections of a source. Without them, only tells what the source has.
 #[tauri::command]
 async fn run_import_source_cmd(
     vault: State<'_, VaultState>,
     source_id: String,
     file_path: Option<String>,
     passphrase: Option<SecretString>,
+    chosen: Option<Vec<extras::ImportKey>>,
     allowed: Vec<extras::ImportedCommands>,
 ) -> Result<ImportAppliedDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    let wanted = chosen.map_or(importers::Wanted::Preview, importers::Wanted::Only);
     Box::pin(importers::import_source(
-        &vault, cm, source_id, file_path, passphrase, allowed,
+        &vault, cm, source_id, file_path, passphrase, wanted, allowed,
     ))
     .await
 }

@@ -764,6 +764,7 @@ async fn an_encrypted_export_carries_the_passwords() {
             "rustconn_native".to_string(),
             Some(file.display().to_string()),
             passphrase,
+            crate::importers::Wanted::All,
             Vec::new(),
         )
     };
@@ -826,6 +827,7 @@ async fn an_imported_password_does_not_replace_a_saved_one() {
         "rustconn_native".to_string(),
         Some(file.display().to_string()),
         secret(),
+        crate::importers::Wanted::All,
         Vec::new(),
     )
     .await
@@ -966,6 +968,7 @@ async fn an_exported_subgroup_keeps_its_login_and_a_plain_file_has_no_secrets() 
         source,
         file,
         secret(),
+        crate::importers::Wanted::All,
         Vec::new(),
     )
     .await
