@@ -2,6 +2,11 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
+## Unreleased
+
+### Fixed
+- A device of a private network that you do not let use the login of its folder still asks for its own when it was away from the network and is listed again.
+
 ## [0.9.0](https://github.com/giuliolibrando/nook/releases/tag/v0.9.0) – 2026-12-27
 
 ### Added

@@ -189,6 +189,12 @@ pub fn settle(
 ) -> BTreeMap<Uuid, AppliedDevice> {
     // One that is gone for a while is not a new one when it is back.
     let mut now = applied.clone();
+    for (id, given) in &mut now {
+        if let Some(last) = existing.iter().find(|c| c.id == *id) {
+            given.protocol = last.protocol.as_str().to_string();
+            given.own_login = last.password_source != PasswordSource::Inherit;
+        }
+    }
     for new in planned {
         let own = devices.get(&new.id).is_some_and(|d| d.own);
         if !own {
@@ -204,6 +210,9 @@ pub fn settle(
             && PROTOCOLS.contains(&before)
         {
             open_with(new, source, before, own);
+        }
+        if old.is_none() && given.is_some_and(|g| g.own_login) {
+            use_folder_login(new, false);
         }
         now.insert(new.id, AppliedDevice::new(new, own));
         if let (Some(old), Some(given)) = (old, given) {
@@ -762,6 +771,26 @@ mod tests {
             ("ssh", Some("grace"), &PasswordSource::Prompt)
         );
         assert_eq!(folder.connections[0].host, "other.example");
+    }
+
+    #[test]
+    fn a_device_that_comes_back_does_not_get_a_login_it_was_refused() {
+        let mut folder = Folder::new();
+        let both = [device("1", "linux"), device("2", "linux")];
+        folder.read(&both);
+        use_folder_login(&mut folder.connections[0], false);
+        // It is away for more than one refresh.
+        folder.read(&[]);
+        folder.read(&[]);
+        folder.read(&both);
+        assert_eq!(folder.login(0).2, &PasswordSource::Prompt);
+        assert_eq!(folder.login(1).2, &PasswordSource::Inherit);
+
+        // Allowed again, it has the login when it is back as well.
+        use_folder_login(&mut folder.connections[0], true);
+        folder.read(&[]);
+        folder.read(&both);
+        assert_eq!(folder.login(0).2, &PasswordSource::Inherit);
     }
 
     #[test]

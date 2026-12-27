@@ -248,6 +248,9 @@ pub struct AppliedDevice {
     /// Whether it belonged to the user or to the network
     #[serde(default)]
     pub own: bool,
+    /// Whether it had a login of its own when it was listed last, and not that of the folder
+    #[serde(default)]
+    pub own_login: bool,
 }
 
 impl AppliedDevice {
@@ -261,6 +264,7 @@ impl AppliedDevice {
             port: connection.port,
             username: connection.username.clone(),
             own,
+            own_login: connection.password_source != crate::models::PasswordSource::Inherit,
         }
     }
 }
