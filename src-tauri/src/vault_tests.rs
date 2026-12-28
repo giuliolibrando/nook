@@ -261,6 +261,7 @@ async fn a_changed_password_is_the_one_used() {
 /// Every edit that renames the entry of a connection: the password stays with it and no
 /// copy is left behind.
 #[tokio::test]
+#[cfg_attr(windows, ignore = "Windows has no such keyring")]
 async fn the_password_follows_renames_and_moves() {
     let prod = ConnectionGroup::new("Prod".to_string());
     let mut inner = ConnectionGroup::new("Inner".to_string());
@@ -353,6 +354,7 @@ async fn the_password_follows_renames_and_moves() {
 
 /// `web (ssh)`, as older releases wrote it, is read by every connection of that name.
 #[tokio::test]
+#[cfg_attr(windows, ignore = "Windows has no such keyring")]
 async fn an_entry_another_connection_reads_is_not_removed() {
     let group = ConnectionGroup::new("Prod".to_string());
     let (a, b, c) = (ssh("web", None), ssh("web", Some(&group)), ssh("web", None));

@@ -2166,7 +2166,7 @@ mod pty_utf8_tests {
 
     #[test]
     fn split_shell_words_preserves_quoted_paths_and_escapes() {
-        use super::split_shell_words;
+        let split_shell_words = |input| super::split_shell_words_for(input, false);
         assert_eq!(
             split_shell_words(r#""/Applications/My Shell/bin/zsh" -l --rc 'my config'"#),
             vec!["/Applications/My Shell/bin/zsh", "-l", "--rc", "my config",]

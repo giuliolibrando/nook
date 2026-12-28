@@ -1158,6 +1158,7 @@ async fn passwords_reach_the_other_computer_only_encrypted() {
 }
 
 #[tokio::test]
+#[cfg_attr(windows, ignore = "Windows has no such keyring")]
 async fn a_different_password_here_is_reported_and_stays_in_the_keyring() {
     let folder = Folder::new();
     let (a, b) = pair(&folder, &["one"]).await;

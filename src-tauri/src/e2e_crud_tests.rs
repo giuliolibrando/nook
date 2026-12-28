@@ -823,7 +823,16 @@ fn all_protocols_detail_roundtrip_group_username_inheritance_and_launch_matrix()
             (!cfg!(windows)).then_some("picocom"),
         ),
         ("zerotrust", "echo hello-zt", 0, Some("sh")),
-        ("winrm", "10.0.0.5", 5986, Some("evil-winrm")),
+        (
+            "winrm",
+            "10.0.0.5",
+            5986,
+            Some(if cfg!(windows) {
+                "powershell"
+            } else {
+                "evil-winrm"
+            }),
+        ),
         ("rdp", "10.0.0.6", 3389, None),
         ("vnc", "10.0.0.7", 5900, None),
         ("spice", "10.0.0.8", 5930, None),

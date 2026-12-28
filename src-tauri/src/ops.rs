@@ -853,6 +853,7 @@ mod monitoring_tests {
             .await
             .expect("hops");
         let command = monitoring_proxy(hops).expect("a proxy").command;
+        let command = rustconn_core::ssh_helper::readable_proxy_command(&command);
 
         // The command that reaches the target runs on `second`, and is itself reached through
         // `first`. The `%` tokens of the inner one are for the next `ssh`.
