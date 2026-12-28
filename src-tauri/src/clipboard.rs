@@ -99,8 +99,9 @@ mod windows_text {
         #[expect(unsafe_code, reason = "the clipboard has no safe interface")]
         // SAFETY: `memory` was allocated above and is not null.
         let place = unsafe { GlobalLock(memory) }.cast::<u16>();
-        let mut given = false;
-        if !place.is_null() {
+        let given = if place.is_null() {
+            false
+        } else {
             #[expect(unsafe_code, reason = "the clipboard has no safe interface")]
             // SAFETY: `place` has room for exactly `units.len()` units, and does not overlap them.
             unsafe {
@@ -114,8 +115,8 @@ mod windows_text {
             #[expect(unsafe_code, reason = "the clipboard has no safe interface")]
             // SAFETY: the clipboard is open and `memory` holds text that ends with a zero.
             let set = unsafe { SetClipboardData(UNICODE_TEXT, memory) };
-            given = !set.is_null();
-        }
+            !set.is_null()
+        };
         if given {
             // The memory belongs to the system now.
             return Ok(());
