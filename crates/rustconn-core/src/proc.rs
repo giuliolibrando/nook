@@ -80,6 +80,10 @@ pub fn is_running(pid: u32) -> bool {
 }
 
 /// Ends process `pid`. Only for a process that this program started and has not waited for.
+///
+/// # Errors
+///
+/// When there is no such process, or it is not of this user.
 #[cfg(windows)]
 pub fn terminate(pid: u32) -> io::Result<()> {
     use windows_sys::Win32::System::Threading::{PROCESS_TERMINATE, TerminateProcess};
