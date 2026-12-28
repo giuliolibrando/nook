@@ -1,7 +1,6 @@
 <script lang="ts">
   import EnvironmentBadge from "./EnvironmentBadge.svelte";
   import { tr, trn } from "../lib/i18n.svelte";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { sessionShares } from "../lib/sessionShares.svelte";
   import type { AppTab } from "../lib/types";
   import { store } from "../lib/stores.svelte";
@@ -44,18 +43,6 @@
     store.groupContextMenu = null;
     store.tabContextMenu = null;
     store.tabBarMenu = { x: e.clientX, y: e.clientY };
-  }
-
-  async function windowAction(action: "minimize" | "maximize" | "close"): Promise<void> {
-    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
-    const win = getCurrentWindow();
-    if (action === "minimize") {
-      await win.minimize();
-    } else if (action === "maximize") {
-      await win.toggleMaximize();
-    } else {
-      await win.close();
-    }
   }
 
   const typing = (tab: AppTab): boolean => sessionShares.of(tab)?.viewers.some((v) => v.can_type) ?? false;
@@ -396,40 +383,6 @@
       </svg>
     </button>
     {/if}
-
-    {#if store.platform !== "macos"}
-      <span class="win-sep" aria-hidden="true"></span>
-      <button
-        class="icon-btn win-btn"
-        title={tr("Minimize")}
-        aria-label={tr("Minimize window")}
-        onclick={() => void windowAction("minimize")}
-      >
-        <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path d="M2.5 7h9" stroke-linecap="round" />
-        </svg>
-      </button>
-      <button
-        class="icon-btn win-btn"
-        title={tr("Maximize / Restore")}
-        aria-label={tr("Maximize or restore window")}
-        onclick={() => void windowAction("maximize")}
-      >
-        <svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4">
-          <rect x="2.5" y="2.5" width="9" height="9" rx="1.2" />
-        </svg>
-      </button>
-      <button
-        class="icon-btn win-btn win-close"
-        title={tr("Close")}
-        aria-label={tr("Close window")}
-        onclick={() => void windowAction("close")}
-      >
-        <svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6">
-          <path d="M3 3l8 8M11 3l-8 8" stroke-linecap="round" />
-        </svg>
-      </button>
-    {/if}
   </div>
 </header>
 
@@ -742,17 +695,5 @@
     align-items: center;
     gap: 2px;
     flex-shrink: 0;
-  }
-
-  .win-sep {
-    width: 1px;
-    height: 16px;
-    background: var(--border-subtle);
-    margin: 0 4px;
-  }
-
-  .win-close:hover {
-    background: rgba(241, 92, 92, 0.22);
-    color: var(--status-red);
   }
 </style>

@@ -2,6 +2,11 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
+## Unreleased
+
+### Fixed
+- On Windows and Linux, the buttons to minimize, maximize and close the window are no longer shown twice.
+
 ## [0.9.1](https://github.com/giuliolibrando/nook/releases/tag/v0.9.1) – 2026-12-27
 
 ### Added

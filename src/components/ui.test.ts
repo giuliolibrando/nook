@@ -280,23 +280,25 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(scrolled[2].classList.contains("kb-item")).toBe(true);
   });
 
-  it("TitleBar renders macOS traffic spacer vs Linux window controls and toggles Split View", async () => {
+  it("TitleBar leaves the window buttons to the system and toggles Split View", async () => {
     store.platform = "macos";
-    render(TitleBar);
+    const mac = render(TitleBar);
 
     expect(screen.getByRole("tab", { name: /Welcome/ })).toBeTruthy();
-    expect(screen.queryByLabelText("Minimize window")).toBeNull();
+    expect(mac.container.querySelector(".traffic-spacer")).toBeTruthy();
 
     await fireEvent.click(screen.getByLabelText("Split Right"));
     expect(store.splitMode).toBe("right");
 
-    cleanup();
-    store.platform = "linux";
-    render(TitleBar);
-
-    expect(screen.getByLabelText("Minimize window")).toBeTruthy();
-    expect(screen.getByLabelText("Maximize or restore window")).toBeTruthy();
-    expect(screen.getByLabelText("Close window")).toBeTruthy();
+    // Windows and Linux put their own title bar above this one.
+    for (const platform of ["windows", "linux"]) {
+      cleanup();
+      store.platform = platform;
+      const { container } = render(TitleBar);
+      expect(container.querySelector(".traffic-spacer")).toBeNull();
+      const controls = [...container.querySelectorAll(".right-controls button")].map((b) => b.getAttribute("aria-label"));
+      expect(controls).toEqual(["Split Right", "Split Down"]);
+    }
   });
 
   it("Sidebar filters connections via search and Filter Popover multi-select checkboxes", async () => {
