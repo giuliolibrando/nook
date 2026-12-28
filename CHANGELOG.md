@@ -2,7 +2,7 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
-## Unreleased
+## [0.10.0](https://github.com/giuliolibrando/nook/releases/tag/v0.10.0) – 2026-12-29
 
 ### Added
 - Packages for Linux on `arm64`: `.deb`, `.rpm` and `.AppImage`.
