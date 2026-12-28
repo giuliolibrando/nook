@@ -366,6 +366,15 @@ fn public_key_fingerprint_matches_ssh_keygen() {
 }
 
 #[test]
+fn public_key_may_end_like_a_line_of_windows() {
+    let ed = fake_key(KeyAlgorithm::Ed25519, "c");
+    let line = ed.trim_end();
+    for text in [line.to_owned(), format!("{line}\n"), format!("{line}\r\n")] {
+        assert_eq!(PublicKeyLine::parse(&text).unwrap().as_str(), line);
+    }
+}
+
+#[test]
 fn public_key_parse_rejects() {
     let ed = fake_key(KeyAlgorithm::Ed25519, "c");
     let body = ed.split(' ').nth(1).unwrap().to_owned();
@@ -375,7 +384,12 @@ fn public_key_parse_rejects() {
             PublicKeyError::UnsupportedType,
         ),
         (format!("{ed}\n{ed}"), PublicKeyError::MultipleLines),
-        (format!("{ed}\r\n"), PublicKeyError::ControlCharacter),
+        (format!("{ed}\r"), PublicKeyError::ControlCharacter),
+        (format!("{ed}\r\r\n"), PublicKeyError::ControlCharacter),
+        (
+            fake_key(KeyAlgorithm::Ed25519, "a\rb"),
+            PublicKeyError::ControlCharacter,
+        ),
         (
             fake_key(KeyAlgorithm::Ed25519, "a\0b"),
             PublicKeyError::ControlCharacter,

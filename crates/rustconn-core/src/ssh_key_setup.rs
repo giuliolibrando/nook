@@ -833,7 +833,10 @@ fn parse_public_key(text: &str) -> Result<PublicKeyLine, PublicKeyError> {
     if text.len() > MAX_PUBLIC_KEY_LEN {
         return Err(PublicKeyError::TooLong);
     }
-    let line = text.strip_suffix('\n').unwrap_or(text);
+    // `ssh-keygen` on Windows ends the line with `\r\n`.
+    let line = text
+        .strip_suffix('\n')
+        .map_or(text, |line| line.strip_suffix('\r').unwrap_or(line));
     if line.contains('\n') {
         return Err(PublicKeyError::MultipleLines);
     }

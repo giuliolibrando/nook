@@ -120,11 +120,8 @@ pub(crate) fn create_key(
     create_key_in(&home.join(".ssh"), new, passphrase)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-    use std::process::Command;
-
     use super::*;
 
     fn new_key(name: &str) -> NewKey {
@@ -137,7 +134,20 @@ mod tests {
     }
 
     #[test]
+    fn makes_a_key_without_a_passphrase() {
+        let temp = crate::e2e_crud_tests::TempConfigDir::new("keygen-plain");
+        let key = create_key_in(&temp.path.join(".ssh"), &new_key("plain"), None).expect("key");
+        assert!(key.public_key.starts_with("ssh-ed25519 "));
+        assert!(key.public_key.ends_with(" me@here"));
+        assert!(Path::new(&key.path).is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn makes_a_key_that_only_its_passphrase_opens() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
         let temp = crate::e2e_crud_tests::TempConfigDir::new("keygen");
         let dir = temp.path.join(".ssh");
         let secret = SecretString::from("open sesame".to_string());

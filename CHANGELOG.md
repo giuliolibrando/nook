@@ -10,7 +10,7 @@ What users notice in each version. The complete notes are on the [releases page]
 ### Fixed
 - On Windows and Linux, the buttons to minimize, maximize and close the window are no longer shown twice.
 - On Windows, `ssh`, `kubectl`, `docker` and the other programs that are installed are found.
-- On Windows, monitoring, tunnels and jump hosts work with a saved password, and a new SSH key can have a passphrase.
+- On Windows, monitoring, tunnels and jump hosts work with a saved password, and new SSH keys can be made, also with a passphrase.
 - On Windows, files can be copied, opened and renamed in the SFTP browser, and new folders created.
 - On Windows, the local shell opens PowerShell, and the path of another shell can be set.
 - On Windows, copying and pasting keeps accents, emoji and line ends.
