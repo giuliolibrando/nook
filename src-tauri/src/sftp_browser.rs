@@ -263,11 +263,13 @@ fn open_in_os(target: &OsStr) -> Result<(), String> {
         } else {
             "xdg-open"
         };
-        std::process::Command::new(program)
+        let mut child = std::process::Command::new(program)
             .arg(target)
             .spawn()
-            .map(drop)
-            .map_err(|e| format!("Failed to launch system application: {e}"))
+            .map_err(|e| format!("Failed to launch system application: {e}"))?;
+        // Some systems keep it running as long as the application: only its end is waited for.
+        std::thread::spawn(move || child.wait());
+        Ok(())
     }
 }
 

@@ -48,6 +48,13 @@ jobs:
               target/release/bundle/rpm/*.rpm
               target/release/bundle/arch/*.pkg.tar.zst
               target/release/bundle/appimage/*.AppImage
+          - name: Linux-arm64
+            os: ubuntu-24.04-arm
+            bundles: "deb,rpm,appimage"
+            artifact_paths: |
+              target/release/bundle/deb/*.deb
+              target/release/bundle/rpm/*.rpm
+              target/release/bundle/appimage/*.AppImage
           - name: Windows-x86_64
             os: windows-latest
             bundles: "msi,nsis"
@@ -99,8 +106,9 @@ jobs:
         shell: bash
         env:
           BUNDLES: ${{ matrix.bundles }}
-          # The packages add the repositories to the system: only once these are there.
-          ADD_REPOSITORY: ${{ runner.os == 'Linux' && vars.LINUX_REPOSITORIES == 'true' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+          # The packages add the repositories to the system: only once these are there, and only
+          # for x86_64, the one they are for.
+          ADD_REPOSITORY: ${{ matrix.name == 'Linux-x86_64' && vars.LINUX_REPOSITORIES == 'true' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
         run: |
           CONFIG=()
           if [ "$ADD_REPOSITORY" = true ]; then
@@ -109,7 +117,7 @@ jobs:
           npm run tauri build -- --bundles "$BUNDLES" ${CONFIG[@]+"${CONFIG[@]}"}
 
       - name: Make the Arch package
-        if: runner.os == 'Linux'
+        if: matrix.name == 'Linux-x86_64'
         run: |
           sudo apt-get install -y --no-install-recommends \
             fakeroot libarchive-tools makepkg pacman-package-manager zstd
@@ -185,6 +193,7 @@ jobs:
           ### Included Bundles
           - **macOS (Apple Silicon):** \`.dmg\` installer (not signed by Apple — if Gatekeeper blocks it, run \`xattr -dr com.apple.quarantine /Applications/Nook.app\` after copying it to Applications)
           - **Linux (x86_64):** \`.deb\`, \`.rpm\` and Arch (\`.pkg.tar.zst\`) packages, and portable \`.AppImage\`
+          - **Linux (arm64):** \`.deb\`, \`.rpm\` and portable \`.AppImage\`
           - **Windows (x86_64):** \`.msi\` and NSIS \`.exe\` installers
           - **Windows domains:** \`Nook_policies.zip\`, the Group Policy templates
 

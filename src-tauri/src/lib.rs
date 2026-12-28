@@ -35,6 +35,8 @@ mod folder_source;
 #[cfg(test)]
 mod folder_source_tests;
 mod group_login;
+#[cfg(target_os = "linux")]
+mod gtk_desktop;
 mod host_key;
 mod importers;
 mod inventory;
@@ -226,7 +228,7 @@ fn client_env<'a>(
 pub(crate) fn leaves_log_folder(template: &str) -> bool {
     let template = template.trim();
     let is_default = template == rustconn_core::session::LogConfig::default().path_template
-        || template == rustconn_core::session::UNIX_LOG_TEMPLATE;
+        || template == rustconn_core::session::LEGACY_LOG_TEMPLATE;
     let path = expand_home(template);
     !is_default
         && (path != std::path::Path::new(template)
@@ -245,7 +247,8 @@ pub(crate) fn session_log_path(
 ) -> std::path::PathBuf {
     let safe_name = log_name(name);
     let template = template.map(str::trim).filter(|t| !t.is_empty());
-    match template.filter(|t| !(cfg!(windows) && *t == rustconn_core::session::UNIX_LOG_TEMPLATE)) {
+    // What older versions wrote for every connection: the logs belong where Nook shows them.
+    match template.filter(|t| *t != rustconn_core::session::LEGACY_LOG_TEMPLATE) {
         Some(template) => log_dir.join(expand_home(
             &template
                 .replace("${connection_name}", &safe_name)
@@ -1384,14 +1387,23 @@ async fn reveal_connection_secret_cmd(
 
 /// Copies arbitrary text to the native OS clipboard (fallback when WebView clipboard API blocks).
 #[tauri::command]
-fn copy_text_cmd(text: String) -> Result<(), String> {
-    clipboard::write_text(&text)
+async fn copy_text_cmd(text: String) -> Result<(), String> {
+    copy_text(text.into()).await
+}
+
+/// Copies away from the main thread, which the clipboard of Linux needs for itself.
+async fn copy_text(text: zeroize::Zeroizing<String>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || clipboard::write_text(&text))
+        .await
+        .map_err(|e| format!("Failed to write to the clipboard: {e}"))?
 }
 
 /// Reads plain text from the native OS clipboard (fallback for right-click paste).
 #[tauri::command]
-fn read_text_cmd() -> Result<String, String> {
-    clipboard::read_text()
+async fn read_text_cmd() -> Result<String, String> {
+    tokio::task::spawn_blocking(clipboard::read_text)
+        .await
+        .map_err(|e| format!("Failed to read the clipboard: {e}"))?
 }
 
 /// Resolves a connection's password inside Rust and copies it straight to the OS clipboard
@@ -1437,7 +1449,7 @@ async fn copy_connection_password_cmd(
     }
 
     if let Some(password) = revealed.password {
-        clipboard::write_text(password.as_str())?;
+        copy_text(password.as_str().to_string().into()).await?;
         return Ok(CopyPasswordResultDto {
             copied: true,
             needs_unlock: false,
@@ -2554,15 +2566,20 @@ fn cleanup_all_runtime_resources(app_handle: &AppHandle) {
     sftp_browser::cleanup_sftp_preview_dirs();
 }
 
+/// The configuration directory that the environment names instead of the usual one.
+pub(crate) fn chosen_config_dir() -> Option<std::path::PathBuf> {
+    ["NOOK_CONFIG_DIR", "RUSTCONN_CONFIG_DIR"]
+        .into_iter()
+        .find_map(|name| std::env::var_os(name).filter(|dir| !dir.is_empty()))
+        .map(std::path::PathBuf::from)
+}
+
 /// Initializes Nook's dedicated configuration directory (`<config_dir>/nook`), respecting
 /// `NOOK_CONFIG_DIR` and `RUSTCONN_CONFIG_DIR` overrides and performing a one-time import
 /// from `<config_dir>/rustconn` when starting fresh. Returns what went wrong with the import.
 fn init_nook_config_dir() -> Option<String> {
-    if let Some(dir) = std::env::var_os("NOOK_CONFIG_DIR").filter(|v| !v.is_empty()) {
-        rustconn_core::config::set_config_dir_override(std::path::PathBuf::from(dir));
-        return None;
-    }
-    if std::env::var_os("RUSTCONN_CONFIG_DIR").is_some_and(|v| !v.is_empty()) {
+    if let Some(dir) = chosen_config_dir() {
+        rustconn_core::config::set_config_dir_override(dir);
         return None;
     }
     let base = dirs::config_dir()?;
@@ -2609,7 +2626,7 @@ pub fn run() {
         std::process::exit(code);
     }
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "mcp") {
-        mcp::serve_stdio();
+        mcp::serve_stdio(std::env::args_os().skip(2));
         return;
     }
     #[cfg(target_os = "linux")]

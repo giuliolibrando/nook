@@ -14,7 +14,7 @@ use super::{
 };
 
 /// The id of RustConn's Flatpak, under which a Flatpak window serves.
-const FLATPAK_APP_ID: &str = "io.github.totoshko88.RustConn";
+const FLATPAK_APP_ID: &str = "io.github.giuliolibrando.nook";
 
 /// The socket of the RustConn instance that uses `config_dir_override` (the
 /// `--config-dir` of the window, the `--config` of the CLI), or the default
@@ -44,7 +44,7 @@ pub fn socket_path(config_dir_override: Option<&Path>) -> Result<PathBuf, ShareE
     Ok(dir.join(name))
 }
 
-/// `$XDG_RUNTIME_DIR/rustconn`, or `/tmp/rustconn-<uid>` without one (macOS):
+/// `$XDG_RUNTIME_DIR/nook`, or `/tmp/nook-<uid>` without one (macOS):
 /// a directory only this user can enter, checked before every use so that a
 /// directory someone else made in its place is never trusted.
 fn socket_dir() -> Result<PathBuf, ShareError> {
@@ -70,19 +70,19 @@ fn runtime_dir() -> Option<PathBuf> {
         .filter(|dir| dir.is_dir())
 }
 
-/// Where the socket goes: `<runtime>/rustconn`; in a Flatpak (`flatpak_id`),
-/// `<runtime>/app/<flatpak_id>/rustconn`, which Flatpak shares between the
+/// Where the socket goes: `<runtime>/nook`; in a Flatpak (`flatpak_id`),
+/// `<runtime>/app/<flatpak_id>/nook`, which Flatpak shares between the
 /// app's instances (the window and `flatpak run --command=rustconn-cli`); and
-/// without a runtime directory (macOS), `/tmp/rustconn-<uid>`.
+/// without a runtime directory (macOS), `/tmp/nook-<uid>`.
 fn choose_dir(runtime: Option<&Path>, flatpak_id: Option<&str>, uid: u32) -> PathBuf {
     match (runtime, flatpak_id.filter(|id| is_app_id(id))) {
-        (Some(runtime), Some(id)) => runtime.join("app").join(id).join("rustconn"),
-        (Some(runtime), None) => runtime.join("rustconn"),
-        (None, _) => PathBuf::from(format!("/tmp/rustconn-{uid}")),
+        (Some(runtime), Some(id)) => runtime.join("app").join(id).join("nook"),
+        (Some(runtime), None) => runtime.join("nook"),
+        (None, _) => PathBuf::from(format!("/tmp/nook-{uid}")),
     }
 }
 
-/// A Flatpak app id such as `io.github.totoshko88.RustConn`: dotted names of
+/// A Flatpak app id such as `io.github.giuliolibrando.nook`: dotted names of
 /// letters, digits, `_` and `-`, so it cannot step out of `app/`.
 fn is_app_id(id: &str) -> bool {
     id.split('.').count() >= 2
@@ -100,7 +100,7 @@ fn flatpak_dir_from_host(runtime: Option<&Path>, flatpak_id: Option<&str>) -> Op
     if flatpak_id.is_some() {
         return None;
     }
-    runtime.map(|runtime| runtime.join("app").join(FLATPAK_APP_ID).join("rustconn"))
+    runtime.map(|runtime| runtime.join("app").join(FLATPAK_APP_ID).join("nook"))
 }
 
 /// The socket a client should talk to: [`socket_path`], or, when nothing is
@@ -690,26 +690,23 @@ mod tests {
         let run = Path::new("/run/user/1000");
         assert_eq!(
             choose_dir(Some(run), None, 1000),
-            PathBuf::from("/run/user/1000/rustconn")
+            PathBuf::from("/run/user/1000/nook")
         );
         assert_eq!(
-            choose_dir(Some(run), Some("io.github.totoshko88.RustConn"), 1000),
-            PathBuf::from("/run/user/1000/app/io.github.totoshko88.RustConn/rustconn")
+            choose_dir(Some(run), Some("io.github.giuliolibrando.nook"), 1000),
+            PathBuf::from("/run/user/1000/app/io.github.giuliolibrando.nook/nook")
         );
         // A snap sets its own runtime directory, shared by its apps.
         assert_eq!(
             choose_dir(Some(Path::new("/run/user/1000/snap.rustconn")), None, 1000),
-            PathBuf::from("/run/user/1000/snap.rustconn/rustconn")
+            PathBuf::from("/run/user/1000/snap.rustconn/nook")
         );
-        assert_eq!(
-            choose_dir(None, None, 501),
-            PathBuf::from("/tmp/rustconn-501")
-        );
+        assert_eq!(choose_dir(None, None, 501), PathBuf::from("/tmp/nook-501"));
         // An id that could leave app/ is not used.
         for bad in ["../..", "a/b.c", "single", "a..b", ""] {
             assert_eq!(
                 choose_dir(Some(run), Some(bad), 1000),
-                PathBuf::from("/run/user/1000/rustconn"),
+                PathBuf::from("/run/user/1000/nook"),
                 "{bad}"
             );
         }
@@ -721,11 +718,11 @@ mod tests {
         assert_eq!(
             flatpak_dir_from_host(Some(run), None),
             Some(PathBuf::from(
-                "/run/user/1000/app/io.github.totoshko88.RustConn/rustconn"
+                "/run/user/1000/app/io.github.giuliolibrando.nook/nook"
             ))
         );
         assert_eq!(
-            flatpak_dir_from_host(Some(run), Some("io.github.totoshko88.RustConn")),
+            flatpak_dir_from_host(Some(run), Some("io.github.giuliolibrando.nook")),
             None
         );
         assert_eq!(flatpak_dir_from_host(None, None), None);

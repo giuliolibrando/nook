@@ -15,6 +15,8 @@
 //! wiped on drop. Functions are `pub(crate)` — this is an internal crate helper,
 //! not a public API.
 
+use std::path::{Path, PathBuf};
+
 use zeroize::Zeroizing;
 
 /// Magic bytes identifying AES-256-GCM encrypted credentials (v1)
@@ -53,6 +55,34 @@ pub(crate) fn get_machine_key() -> Zeroizing<Vec<u8>> {
     Zeroizing::new(CACHED_KEY.get_or_init(derive_machine_key_inner).clone())
 }
 
+/// The folder where earlier versions kept the key and the encrypted passwords, which is the one of
+/// `RustConn` too.
+pub(crate) fn shared_data_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|dir| dir.join("rustconn"))
+}
+
+/// The folder for the key and the encrypted passwords. It is not beside `config.toml` where the
+/// system has separate places for configuration and data: many people share the first with others.
+pub(crate) fn own_data_dir() -> Option<PathBuf> {
+    own_data_dir_for(
+        crate::config::rustconn_config_dir()?,
+        dirs::config_dir().as_deref(),
+        dirs::data_dir(),
+    )
+}
+
+fn own_data_dir_for(
+    config: PathBuf,
+    all_config: Option<&Path>,
+    all_data: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if all_config.is_none() || config.parent() != all_config {
+        // Chosen by the user, for everything.
+        return Some(config);
+    }
+    Some(all_data?.join(config.file_name()?))
+}
+
 /// Inner implementation of machine key derivation (called once per process).
 fn derive_machine_key_inner() -> Vec<u8> {
     /// Key length type for HKDF output (32 bytes = 256 bits)
@@ -63,32 +93,26 @@ fn derive_machine_key_inner() -> Vec<u8> {
         }
     }
 
-    let read = |dir: &std::path::Path| {
+    let read = |dir: &Path| {
         let key = Zeroizing::new(std::fs::read_to_string(dir.join(".machine-key")).ok()?);
         let key = key.trim();
         (!key.is_empty()).then(|| key.as_bytes().to_vec())
     };
-    // 1. Try app-specific key file in XDG data dir (works in Flatpak)
-    let shared_dir = dirs::data_dir().map(|dir| dir.join("rustconn"));
-    // On Windows that is a second folder beside the one of the configuration, so it is only read,
-    // for what earlier versions encrypted.
-    let own_dir = if cfg!(windows) {
-        crate::config::rustconn_config_dir()
-    } else {
-        shared_dir.clone()
-    };
-    if let Some(key) = [&own_dir, &shared_dir]
-        .into_iter()
-        .flatten()
-        .find_map(|dir| read(dir))
-    {
+    // 1. Try app-specific key file in the data dir (works in Flatpak)
+    let own_dir = own_data_dir();
+    if let Some(key) = own_dir.as_deref().and_then(read) {
         return key;
     }
+    // What earlier versions encrypted opens only with the key they had.
+    let earlier = shared_data_dir().as_deref().and_then(read);
     if let Some(dir) = own_dir {
         let key_file = dir.join(".machine-key");
         // Generate and persist a random key if it doesn't exist
         if std::fs::create_dir_all(&dir).is_ok() {
-            let key = uuid::Uuid::new_v4().to_string();
+            let key = earlier
+                .as_ref()
+                .and_then(|key| String::from_utf8(key.clone()).ok())
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create(true).truncate(true);
             // Only its owner can read it, from the start.
@@ -101,6 +125,9 @@ fn derive_machine_key_inner() -> Vec<u8> {
                 return key.into_bytes();
             }
         }
+    }
+    if let Some(key) = earlier {
+        return key;
     }
 
     // 2. Try /etc/machine-id with HKDF derivation (works outside Flatpak)
@@ -547,5 +574,19 @@ mod tests {
         let recovered = decrypt_credential(&blob, FIXTURE_MACHINE_KEY)
             .expect("pre-refactor fixture must still decrypt");
         assert_eq!(&recovered[..], FIXTURE_PLAINTEXT);
+    }
+
+    #[test]
+    fn the_folder_for_the_data_follows_the_one_of_the_configuration() {
+        let dir = |path: &str| Some(PathBuf::from(path));
+        let own = |config: &str| {
+            own_data_dir_for(
+                config.into(),
+                Some(Path::new("/u/.config")),
+                dir("/u/.local/share"),
+            )
+        };
+        assert_eq!(own("/u/.config/nook"), dir("/u/.local/share/nook"));
+        assert_eq!(own("/elsewhere/nook"), dir("/elsewhere/nook"));
     }
 }

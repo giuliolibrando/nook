@@ -66,13 +66,20 @@ pub(super) fn detach(id: &str) {
     }
 }
 
+/// Sends the traffic of the page, and of every other with the same store, through a SOCKS proxy of
+/// this computer. To be called on the main thread.
+pub(super) fn use_proxy(view: &PlatformWebview, port: u16) -> Result<(), String> {
+    // SAFETY: Tauri has just given the pointer of a live `WKWebView`, on the main thread.
+    unsafe { set_proxy(view.inner().cast(), port) }
+}
+
 /// Makes `webview` go through the proxy and report to `browser`. To be called on the main thread,
 /// before any page is loaded.
 pub(super) fn attach(view: &PlatformWebview, browser: &Arc<Browser>) -> Result<(), String> {
     let webview: *mut AnyObject = view.inner().cast();
     // SAFETY: Tauri has just given the pointer of a live `WKWebView`, on the main thread.
     unsafe {
-        use_proxy(webview, browser.proxy.port)?;
+        set_proxy(webview, browser.proxy.port)?;
         {
             let mut browsers = BROWSERS.lock().unwrap_or_else(PoisonError::into_inner);
             browsers
@@ -145,7 +152,7 @@ unsafe fn extend(
 
 /// Sends the traffic of the web view through a SOCKS proxy of this computer. The functions are
 /// looked up when needed: linked, they would keep Nook from starting before macOS 14.
-unsafe fn use_proxy(webview: *mut AnyObject, port: u16) -> Result<(), String> {
+unsafe fn set_proxy(webview: *mut AnyObject, port: u16) -> Result<(), String> {
     type NewEndpoint = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut AnyObject;
     type NewProxy = unsafe extern "C" fn(*mut AnyObject) -> *mut AnyObject;
 

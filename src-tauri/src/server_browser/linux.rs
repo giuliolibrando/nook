@@ -27,18 +27,25 @@ pub(super) const PROXIES_LOOPBACK: bool = true;
 /// Nothing is kept outside of the web view.
 pub(super) fn detach(_id: &str) {}
 
+/// Sends the traffic of the page, and of every other with the same store, through a SOCKS proxy of
+/// this computer.
+pub(super) fn use_proxy(view: &PlatformWebview, port: u16) -> Result<(), String> {
+    let store = view
+        .inner()
+        .web_context()
+        .and_then(|context| context.website_data_manager())
+        .ok_or("The web view of the system is not as expected")?;
+    let proxy = format!("socks5://127.0.0.1:{port}");
+    let mut settings = NetworkProxySettings::new(Some(&proxy), &[]);
+    store.set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut settings));
+    Ok(())
+}
+
 /// Makes the page go through the proxy and report to `browser`. To be called on the main thread,
 /// before any page is loaded.
 pub(super) fn attach(view: &PlatformWebview, browser: &Arc<Browser>) -> Result<(), String> {
-    let failed = || "The web view of the system is not as expected".to_string();
     let webview = view.inner();
-    let store = webview
-        .web_context()
-        .and_then(|context| context.website_data_manager())
-        .ok_or_else(failed)?;
-    let proxy = format!("socks5://127.0.0.1:{}", browser.proxy.port);
-    let mut settings = NetworkProxySettings::new(Some(&proxy), &[]);
-    store.set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut settings));
+    use_proxy(view, browser.proxy.port)?;
 
     // Weak, because the web view would otherwise keep alive what keeps it alive.
     let weak = Arc::downgrade(browser);
@@ -136,7 +143,12 @@ fn save_downloads(webview: &WebView, browser: &Weak<Browser>) {
                     return true;
                 };
                 let destination = free_name(&folder, Path::new(name));
-                download.set_destination(&destination.to_string_lossy());
+                // As an address: before 2.40 WebKitGTK takes nothing else.
+                let Ok(address) = Url::from_file_path(&destination) else {
+                    download.cancel();
+                    return true;
+                };
+                download.set_destination(address.as_str());
                 browser.download_started(&destination);
                 true
             }

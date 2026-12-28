@@ -4,6 +4,9 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ## Unreleased
 
+### Added
+- Packages for Linux on `arm64`: `.deb`, `.rpm` and `.AppImage`.
+
 ### Fixed
 - On Windows and Linux, the buttons to minimize, maximize and close the window are no longer shown twice.
 - On Windows, `ssh`, `kubectl`, `docker` and the other programs that are installed are found.
@@ -20,6 +23,15 @@ What users notice in each version. The complete notes are on the [releases page]
 - On Windows, no black windows flash while Nook works in the background, and the title bar follows the theme.
 - On Windows, host keys are kept in the right file when the name of the user has a space, and tunnels end with Nook.
 - On Windows, a missing Telnet or Mosh client is explained.
+- On Linux, copying and pasting text, passwords and screenshots needs no other program.
+- On Linux, the dialogs to open and save files are those of the desktop, need no other program, and show first the files that can be imported.
+- On Linux, the local shell opens also when the session does not say which one to use.
+- On Linux, lists of choices can be read in the dark themes, and the title bar follows the theme.
+- On Linux, GNOME Keyring and KDE Wallet are listed among the password managers without `secret-tool`.
+- On Linux, `ssh` gets a saved password also where the temporary folders cannot run programs.
+- Session logs go to the folder that Nook shows, and the key and the file of the encrypted passwords to a folder of Nook, no longer to those of RustConn. What was there is still found.
+- Sharing with AI works when RustConn is open too.
+- With two windows that browse through the same server, closing one no longer cuts the other off.
 
 ## [0.9.1](https://github.com/giuliolibrando/nook/releases/tag/v0.9.1) – 2026-12-27
 

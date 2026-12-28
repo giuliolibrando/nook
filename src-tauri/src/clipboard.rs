@@ -3,10 +3,12 @@
 //! Avoids WebView transient user-activation failures (`navigator.clipboard.writeText`
 //! rejecting after an async IPC call) and keeps secrets out of the WebView entirely.
 
+#[cfg(not(target_os = "linux"))]
 use std::io::Write;
+#[cfg(not(target_os = "linux"))]
 use std::process::{Command, Stdio};
 
-/// Copies UTF-8 `text` to the system clipboard via the platform's native utility.
+/// Copies UTF-8 `text` to the system clipboard. Not for the main thread, as the others here.
 pub(crate) fn write_text(text: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
@@ -18,29 +20,9 @@ pub(crate) fn write_text(text: &str) -> Result<(), String> {
         windows_text::write(text).map_err(|e| format!("Failed to write to the clipboard: {e}"))
     }
 
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    #[cfg(target_os = "linux")]
     {
-        let mut errors = Vec::new();
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            match pipe_to_command("wl-copy", &[], &[], text.as_bytes()) {
-                Ok(()) => return Ok(()),
-                Err(err) => errors.push(err),
-            }
-        }
-        for (prog, args) in [
-            ("xclip", &["-selection", "clipboard"][..]),
-            ("xsel", &["--clipboard", "--input"][..]),
-            ("wl-copy", &[][..]),
-        ] {
-            match pipe_to_command(prog, args, &[], text.as_bytes()) {
-                Ok(()) => return Ok(()),
-                Err(err) => errors.push(err),
-            }
-        }
-        Err(format!(
-            "No clipboard helper available ({})",
-            errors.join("; ")
-        ))
+        crate::gtk_desktop::write_text(text)
     }
 }
 
@@ -218,34 +200,13 @@ pub(crate) fn write_png(path: &std::path::Path) -> Result<(), String> {
         )
     }
 
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    #[cfg(target_os = "linux")]
     {
-        let picture =
-            std::fs::read(path).map_err(|e| format!("Failed to read the screenshot: {e}"))?;
-        let wayland = ("wl-copy", &["--type", "image/png"][..]);
-        let x11 = (
-            "xclip",
-            &["-selection", "clipboard", "-t", "image/png", "-i"][..],
-        );
-        let helpers = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            [wayland, x11]
-        } else {
-            [x11, wayland]
-        };
-        let mut errors = Vec::new();
-        for (program, args) in helpers {
-            match pipe_to_command(program, args, &[], &picture) {
-                Ok(()) => return Ok(()),
-                Err(err) => errors.push(err),
-            }
-        }
-        Err(format!(
-            "No clipboard helper available ({})",
-            errors.join("; ")
-        ))
+        crate::gtk_desktop::write_png(path)
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 fn pipe_to_command(
     program: &str,
     args: &[&str],
@@ -289,33 +250,13 @@ pub(crate) fn read_text() -> Result<String, String> {
         windows_text::read().map_err(|e| format!("Failed to read the clipboard: {e}"))
     }
 
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    #[cfg(target_os = "linux")]
     {
-        let mut errors = Vec::new();
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            match read_from_command("wl-paste", &["--no-newline"], &[]) {
-                Ok(text) => return Ok(text),
-                Err(err) => errors.push(err),
-            }
-        }
-        for (prog, args) in [
-            ("xclip", &["-selection", "clipboard", "-o"][..]),
-            ("xsel", &["--clipboard", "--output"][..]),
-            ("wl-paste", &["--no-newline"][..]),
-        ] {
-            match read_from_command(prog, args, &[]) {
-                Ok(text) => return Ok(text),
-                Err(err) => errors.push(err),
-            }
-        }
-        Err(format!(
-            "No clipboard helper available ({})",
-            errors.join("; ")
-        ))
+        crate::gtk_desktop::read_text()
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn read_from_command(
     program: &str,
     args: &[&str],

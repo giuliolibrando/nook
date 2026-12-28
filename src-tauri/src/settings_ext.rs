@@ -880,7 +880,14 @@ pub(crate) fn read_connection_session_logs_with_cm(
             &log_dir, own, &conn.name, LOG_DATE,
         )));
     }
-    matched.sort();
+    // The logs of older versions.
+    if let Some(home) = dirs::home_dir() {
+        let earlier = home.join(".local/share/rustconn/logs");
+        matched.extend(session_logs_of(&session_log_path(
+            &earlier, None, &conn.name, LOG_DATE,
+        )));
+    }
+    matched.sort_by(|a, b| a.file_name().cmp(&b.file_name()).then_with(|| a.cmp(b)));
     matched.dedup();
     matched.reverse();
     matched.truncate(15);

@@ -7,7 +7,7 @@
 //! blob per connection in a JSON map.
 //!
 //! Storage model (Req 6.1, 6.2, 6.4):
-//! - Location: `dirs::data_dir()/rustconn/credentials.enc` — under
+//! - Location: `dirs::data_dir()/nook/credentials.enc` — under
 //!   `$XDG_DATA_HOME`, writable inside Flatpak/Snap sandboxes and headless.
 //! - Shape: a JSON object `{ connection_id: base64(RCSC blob) }`. Each value is
 //!   an independently encrypted, serialized [`StoredCredentials`] so deleting one
@@ -29,7 +29,9 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::backend::SecretBackend;
-use super::local_crypto::{decrypt_credential, encrypt_credential, get_machine_key};
+use super::local_crypto::{
+    decrypt_credential, encrypt_credential, get_machine_key, own_data_dir, shared_data_dir,
+};
 use crate::error::{SecretError, SecretResult};
 use crate::models::Credentials;
 
@@ -43,9 +45,42 @@ const STORE_FILE_NAME: &str = "credentials.enc";
 /// drift from where the backend actually reads.
 #[must_use]
 pub fn default_encrypted_store_path() -> PathBuf {
-    dirs::data_dir()
-        .map(|dir| dir.join("rustconn").join(STORE_FILE_NAME))
-        .unwrap_or_else(|| PathBuf::from(STORE_FILE_NAME))
+    let shared = shared_data_dir().map(|dir| dir.join(STORE_FILE_NAME));
+    match own_data_dir().map(|dir| dir.join(STORE_FILE_NAME)) {
+        Some(own) => bring_over(own, shared),
+        None => shared.unwrap_or_else(|| PathBuf::from(STORE_FILE_NAME)),
+    }
+}
+
+/// Copies the store that earlier versions had in the folder of `RustConn`, and returns the one to
+/// use: `own`, unless the copy failed.
+fn bring_over(own: PathBuf, shared: Option<PathBuf>) -> PathBuf {
+    let Some(shared) = shared.filter(|shared| *shared != own && !own.exists() && shared.exists())
+    else {
+        return own;
+    };
+    // With another key it is not a store of Nook, and would not open.
+    let key_of_shared = std::fs::read_to_string(shared.with_file_name(".machine-key"))
+        .map(Zeroizing::new)
+        .unwrap_or_default();
+    let is_ours = key_of_shared.trim().is_empty()
+        || key_of_shared.trim().as_bytes() == get_machine_key().as_slice();
+    if !is_ours {
+        return own;
+    }
+    let copied = std::fs::read(&shared).and_then(|store| {
+        if let Some(parent) = own.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        crate::fs_atomic::atomic_write(&own, &store, STORE_FILE_MODE)
+    });
+    match copied {
+        Ok(()) => own,
+        Err(error) => {
+            tracing::warn!(%error, "The encrypted passwords stay in their earlier folder");
+            shared
+        }
+    }
 }
 
 /// Owner-only permission bits (`rw-------`) for the on-disk store (Req 8.4).
@@ -152,17 +187,16 @@ impl Default for EncryptedFileBackend {
 }
 
 impl EncryptedFileBackend {
-    /// Creates a backend storing into `dirs::data_dir()/rustconn/credentials.enc`.
+    /// Creates a backend storing into [`default_encrypted_store_path`].
     ///
     /// Falls back to a relative path when no data directory can be resolved; in
     /// that degenerate case store/retrieve still operate relative to the current
     /// directory rather than panicking.
     #[must_use]
     pub fn new() -> Self {
-        let path = dirs::data_dir()
-            .map(|dir| dir.join("rustconn").join(STORE_FILE_NAME))
-            .unwrap_or_else(|| PathBuf::from(STORE_FILE_NAME));
-        Self { path }
+        Self {
+            path: default_encrypted_store_path(),
+        }
     }
 
     /// Creates a backend storing into an explicit path (used by tests).
@@ -403,5 +437,31 @@ mod tests {
             serde_json::to_string(&StoredCredentials::from_credentials(&creds)).unwrap();
         assert!(!rewritten.contains("key_passphrase"), "{rewritten}");
         assert!(!rewritten.contains(SENTINEL_PASS), "{rewritten}");
+    }
+
+    #[test]
+    fn the_store_of_an_earlier_version_is_copied_once() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let shared = dir.path().join("rustconn").join(STORE_FILE_NAME);
+        let own = dir.path().join("nook").join(STORE_FILE_NAME);
+        // Nothing to copy.
+        assert_eq!(bring_over(own.clone(), Some(shared.clone())), own);
+        assert!(!own.exists());
+        std::fs::create_dir_all(shared.parent().expect("parent")).expect("folder");
+        std::fs::write(&shared, "{}").expect("store");
+        std::fs::write(shared.with_file_name(".machine-key"), "another key").expect("key");
+        assert_eq!(bring_over(own.clone(), Some(shared.clone())), own);
+        assert!(!own.exists(), "it opens with another key");
+        std::fs::write(
+            shared.with_file_name(".machine-key"),
+            get_machine_key().as_slice(),
+        )
+        .expect("key");
+        assert_eq!(bring_over(own.clone(), Some(shared.clone())), own);
+        assert_eq!(std::fs::read(&own).expect("copy"), b"{}");
+        // From then on they are two.
+        std::fs::write(&shared, "{\"a\":\"b\"}").expect("store");
+        assert_eq!(bring_over(own.clone(), Some(shared)), own);
+        assert_eq!(std::fs::read(&own).expect("copy"), b"{}");
     }
 }

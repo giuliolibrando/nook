@@ -398,7 +398,7 @@ pub(crate) fn create_one_shot_askpass_script() -> Result<std::path::PathBuf, Str
 pub(crate) fn write_askpass_script(script: &str) -> Result<std::path::PathBuf, String> {
     use std::io::Write;
 
-    let dir = std::env::temp_dir();
+    let dir = crate::runtime_dir::script_dir(std::env::temp_dir());
     let path = dir.join(format!(
         "rc-tun-askpass-{}",
         uuid::Uuid::new_v4().as_hyphenated()

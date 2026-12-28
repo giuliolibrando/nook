@@ -1758,7 +1758,7 @@ fn default_shell_command() -> (String, Vec<String>, String) {
         let shell = std::env::var("SHELL")
             .ok()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "/bin/zsh".to_string());
+            .unwrap_or_else(|| fallback_shell().to_string());
         let label = std::path::Path::new(&shell)
             .file_name()
             .and_then(|n| n.to_str())
@@ -1767,8 +1767,25 @@ fn default_shell_command() -> (String, Vec<String>, String) {
     }
 }
 
+/// The shell when the environment names none, as in some sessions of a desktop.
+#[cfg(not(target_os = "windows"))]
+fn fallback_shell() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "/bin/zsh"
+    } else if std::path::Path::new("/bin/bash").is_file() {
+        "/bin/bash"
+    } else {
+        "/bin/sh"
+    }
+}
+
 #[cfg(all(test, unix))]
 mod secret_reaper_tests {
+    #[test]
+    fn the_shell_without_one_in_the_environment_is_there() {
+        assert!(std::path::Path::new(super::fallback_shell()).is_file());
+    }
+
     use super::spawn_secret_reaper;
     use rustconn_core::ssh_askpass::{AskpassSlot, child_env, script_contents};
     use secrecy::SecretString;

@@ -40,8 +40,8 @@
     "shortDescription": "Remote connection manager",
     "longDescription": "Remote connection manager for SSH, RDP, VNC, SPICE, Kubernetes and more.",
     "linux": {
-      "deb": { "section": "net", "depends": ["openssh-client", "libssl3t64 | libssl3"] },
-      "rpm": { "depends": ["openssh-clients", "libssl.so.3()(64bit)"] }
+      "deb": { "section": "net", "depends": ["openssh-client", "libssl3t64 | libssl3", "xdg-utils"] },
+      "rpm": { "depends": ["openssh-clients", "libssl.so.3()(64bit)", "xdg-utils"] }
     },
     "icon": [
       "icons/32x32.png",

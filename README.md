@@ -121,6 +121,8 @@ Download the latest build from [GitHub Releases](https://github.com/giuliolibran
   - Arch: `sudo pacman -U ./nook-*-x86_64.pkg.tar.zst`
   - Any other: run the `.AppImage`.
   - On the display of another computer: `ssh -C -X host nook`. Nook then draws in a lighter way by itself, and `-C` makes it faster on a slow network.
+  - If the window stays empty or flickers, as with some NVIDIA cards and virtual machines, start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 nook`.
+- **Linux (`arm64`):** The `.deb`, `.rpm` and `.AppImage` with `arm64` or `aarch64` in the name. They do not add the repository.
 - **Windows (`x86_64`):** Run the `.msi` installer or `.exe` setup. The templates for Group Policy are in `Nook_policies.zip`.
 
 ### Updates on Linux

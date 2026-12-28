@@ -389,7 +389,9 @@
         {/if}
         <label>
           <input type="checkbox" bind:checked={remember} />
-          {tr("Remember it in the keychain of this computer")}
+          {store.platform === "macos"
+            ? tr("Remember it in the keychain of this computer")
+            : tr("Remember it on this computer, encrypted")}
         </label>
         <div class="btns">
           <button type="button" class="s-btn-subtle" disabled={busy} onclick={closePassphrase}>{tr("Cancel")}</button>

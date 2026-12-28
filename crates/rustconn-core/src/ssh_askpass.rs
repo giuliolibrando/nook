@@ -232,7 +232,8 @@ pub fn helper_script(slot: AskpassSlot) -> Result<PathBuf, AskpassError> {
     // reconnect reuses it; only when the resolver declines (a Linux box with no
     // runtime dir) do we fall back to a randomized `temp_dir()` path to avoid a
     // fixed name in world-writable `/tmp`.
-    let path = script_path_in(crate::secret_file_dir().as_deref(), slot);
+    let dir = crate::secret_file_dir().map(crate::runtime_dir::script_dir);
+    let path = script_path_in(dir.as_deref(), slot);
     write_script(&path, &script_contents(slot))?;
 
     map.insert(slot, path.clone());
@@ -349,7 +350,8 @@ fn script_path_in(dir: Option<&Path>, slot: AskpassSlot) -> PathBuf {
             // Unique file per hop index: rustconn-jh-askpass-1.sh, etc.
             AskpassSlot::JumpHost(index) => dir.join(format!("rustconn-jh-askpass-{index}.sh")),
         },
-        None => std::env::temp_dir().join(format!("rc-askpass-{}.sh", Uuid::new_v4())),
+        None => crate::runtime_dir::script_dir(std::env::temp_dir())
+            .join(format!("rc-askpass-{}.sh", Uuid::new_v4())),
     }
 }
 

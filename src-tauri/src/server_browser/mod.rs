@@ -756,7 +756,12 @@ pub(crate) async fn open_server_browser_cmd(
                 }
             }
             WindowEvent::Destroyed => {
-                app.state::<ServerBrowsers>().lock().remove(&id);
+                let closed = app.state::<ServerBrowsers>().lock().remove(&id);
+                #[cfg(not(windows))]
+                if let Some(closed) = &closed {
+                    give_back_proxy(&app, &closed.connection_id);
+                }
+                drop(closed);
                 native::detach(&id);
                 let _ = app.emit_to(MAIN, CLOSED_EVENT, &label);
             }
@@ -764,6 +769,30 @@ pub(crate) async fn open_server_browser_cmd(
         }
     });
     Ok(label)
+}
+
+/// Two windows of a connection share the store, which goes through the proxy of the last one
+/// opened: when that closes, another that is still open puts its own back.
+#[cfg(not(windows))]
+fn give_back_proxy(app: &AppHandle, connection_id: &str) {
+    let other = app
+        .state::<ServerBrowsers>()
+        .lock()
+        .values()
+        .find(|browser| browser.connection_id == connection_id)
+        .cloned();
+    let Some(other) = other else { return };
+    let port = other.proxy.port;
+    let changed = other.page().map(|page| {
+        page.with_webview(move |view| {
+            if let Err(error) = native::use_proxy(&view, port) {
+                tracing::warn!(%error, "The other window of the connection has no proxy");
+            }
+        })
+    });
+    if !matches!(changed, Ok(Ok(()))) {
+        tracing::warn!("The other window of the connection has no proxy");
+    }
 }
 
 #[tauri::command]

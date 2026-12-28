@@ -1078,7 +1078,7 @@ class NookStore {
       resolvedTheme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
     }
     root.dataset.theme = resolvedTheme;
-    if (this.platform === "windows") {
+    if (this.platform !== "macos") {
       // The bar with the title there belongs to the system, which has a dark one too.
       const bar = s.ui_color_scheme === "system" ? null : resolvedTheme === "light" ? "light" : "dark";
       void setTitleBarTheme(bar).catch((err) => console.warn("The title bar kept its colour", err));

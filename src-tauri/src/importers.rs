@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+#[cfg(not(target_os = "linux"))]
 use std::process::Command;
 
 use rustconn_core::config::ConfigManager;
@@ -237,29 +238,26 @@ pub(crate) fn list_import_sources() -> Vec<ImportSourceDto> {
     ]
 }
 
-/// Shows the first of these file dialogs that is installed, and returns the chosen path.
-#[cfg(any(target_os = "linux", all(test, unix)))]
-fn first_dialog(dialogs: &[(&str, &[&str])]) -> Result<Option<String>, String> {
-    for (program, args) in dialogs {
-        let Ok(output) = Command::new(program).args(*args).output() else {
-            continue;
-        };
-        if output.status.success() {
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            return Ok((!path.is_empty()).then_some(path));
-        }
-        // Cancelled by the user, who must not be asked again by the next one.
-        if output.status.code() == Some(1) {
-            return Ok(None);
-        }
-    }
-    Err("No file dialog could be opened. Install zenity or kdialog.".to_string())
+#[cfg(target_os = "linux")]
+fn choose_with_gtk(
+    title: &str,
+    dialog: crate::gtk_desktop::Dialog,
+) -> Result<Option<String>, String> {
+    let chosen = crate::gtk_desktop::choose(title, dialog)?;
+    Ok(chosen.map(|path| path.to_string_lossy().into_owned()))
 }
 
 /// Opens a native OS file picker dialog and returns the selected path (or `None` if cancelled).
 pub(crate) fn pick_import_file(
     title: &str,
-    _extensions: &[String],
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(
+            unused_variables,
+            reason = "the dialogs of the other systems show every file"
+        )
+    )]
+    extensions: &[String],
 ) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
@@ -278,10 +276,7 @@ pub(crate) fn pick_import_file(
 
     #[cfg(target_os = "linux")]
     {
-        first_dialog(&[
-            ("zenity", &["--file-selection", "--title", title]),
-            ("kdialog", &["--getopenfilename", ".", "--title", title]),
-        ])
+        choose_with_gtk(title, crate::gtk_desktop::Dialog::Open(extensions.to_vec()))
     }
 
     #[cfg(target_os = "windows")]
@@ -328,16 +323,7 @@ pub(crate) fn pick_directory(title: &str) -> Result<Option<String>, String> {
 
     #[cfg(target_os = "linux")]
     {
-        first_dialog(&[
-            (
-                "zenity",
-                &["--file-selection", "--directory", "--title", title],
-            ),
-            (
-                "kdialog",
-                &["--getexistingdirectory", ".", "--title", title],
-            ),
-        ])
+        choose_with_gtk(title, crate::gtk_desktop::Dialog::Folder)
     }
 
     #[cfg(target_os = "windows")]
@@ -386,24 +372,10 @@ pub(crate) fn pick_save_path(title: &str, default_name: &str) -> Result<Option<S
 
         #[cfg(target_os = "linux")]
         {
-            first_dialog(&[
-                (
-                    "zenity",
-                    &[
-                        "--file-selection",
-                        "--save",
-                        "--confirm-overwrite",
-                        "--title",
-                        title,
-                        "--filename",
-                        default_name,
-                    ],
-                ),
-                (
-                    "kdialog",
-                    &["--getsavefilename", default_name, "--title", title],
-                ),
-            ])?
+            choose_with_gtk(
+                title,
+                crate::gtk_desktop::Dialog::Save(default_name.to_string()),
+            )?
         }
 
         #[cfg(target_os = "windows")]
@@ -1179,19 +1151,6 @@ mod tests {
 
     use super::run_import_source_with_cm;
 
-    #[cfg(unix)]
-    #[test]
-    fn a_cancelled_file_dialog_is_not_followed_by_another() {
-        let choose: (&str, &[&str]) = ("echo", &["/tmp/a file"]);
-        let cancel: (&str, &[&str]) = ("sh", &["-c", "exit 1"]);
-        let broken: (&str, &[&str]) = ("sh", &["-c", "exit 5"]);
-        let missing: (&str, &[&str]) = ("nook-no-such-dialog", &[]);
-        assert_eq!(super::first_dialog(&[cancel, choose]), Ok(None));
-        let chosen = Ok(Some("/tmp/a file".to_string()));
-        assert_eq!(super::first_dialog(&[missing, choose]), chosen);
-        assert_eq!(super::first_dialog(&[broken, choose]), chosen);
-        assert!(super::first_dialog(&[missing]).is_err());
-    }
     use crate::e2e_crud_tests::TempConfigDir;
 
     fn ssh(name: &str, host: &str) -> Connection {

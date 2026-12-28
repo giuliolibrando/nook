@@ -38,6 +38,37 @@ pub fn secret_file_dir() -> Option<PathBuf> {
     resolve(std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from))
 }
 
+/// The folder for a script that `ssh` has to run: `dir`, unless the system runs nothing from
+/// there. Then it is one beside the configuration, only for this user.
+#[cfg(target_os = "linux")]
+pub(crate) fn script_dir(dir: PathBuf) -> PathBuf {
+    use nix::sys::statvfs::{FsFlags, statvfs};
+    use std::os::unix::fs::DirBuilderExt;
+
+    let runs_nothing = |dir: &std::path::Path| {
+        statvfs(dir).is_ok_and(|system| system.flags().contains(FsFlags::ST_NOEXEC))
+    };
+    if !runs_nothing(&dir) {
+        return dir;
+    }
+    let other = crate::config::rustconn_config_dir().map(|config| config.join("run"));
+    other
+        .filter(|other| {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(other)
+                .is_ok()
+                && !runs_nothing(other)
+        })
+        .unwrap_or(dir)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn script_dir(dir: PathBuf) -> PathBuf {
+    dir
+}
+
 /// Testable core of [`secret_file_dir`]: the runtime-dir value is an argument
 /// rather than read from the environment, so the per-platform fallback can be
 /// exercised without mutating process-global state (`set_var` is `unsafe` in

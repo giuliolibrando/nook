@@ -1,4 +1,7 @@
 :root {
+  /* What the system draws, such as lists of choices and scroll bars. */
+  color-scheme: dark;
+
   --bg-app: #111113;
   --bg-chrome: #151518;
   --bg-sidebar: #161619;
@@ -34,6 +37,8 @@
 }
 
 :root[data-theme="light"] {
+  color-scheme: light;
+
   --bg-app: #f5f5f7;
   --bg-chrome: #ececef;
   --bg-sidebar: #f0f0f3;
@@ -88,6 +93,12 @@
 :root[data-compact="true"] {
   --titlebar-height: 34px;
   --rail-width: 64px;
+}
+
+option,
+optgroup {
+  color: var(--text-primary);
+  background-color: var(--bg-surface);
 }
 
 *,

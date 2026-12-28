@@ -302,6 +302,13 @@ pub async fn detect_libsecret() -> PasswordManagerInfo {
         info.installed = true;
     }
 
+    // Nook speaks with the service itself and does not need `secret-tool`.
+    #[cfg(target_os = "linux")]
+    if super::keyring::is_secret_tool_available().await {
+        info.installed = true;
+        info.running = true;
+    }
+
     // Check if gnome-keyring-daemon is running
     if let Some(output) = probe(
         detection_command("pgrep").arg("gnome-keyring-d"),
@@ -315,7 +322,7 @@ pub async fn detect_libsecret() -> PasswordManagerInfo {
     }
 
     // Check if kwalletd is running (KDE)
-    if !info.running
+    if info.status_message.is_none()
         && let Some(output) =
             probe(detection_command("pgrep").arg("kwalletd"), "pgrep kwalletd").await
         && output.status.success()

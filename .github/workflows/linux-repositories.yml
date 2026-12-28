@@ -45,7 +45,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           gh release download "$TAG" --dir packages \
-            --pattern '*.deb' --pattern '*.rpm' --pattern '*.pkg.tar.zst'
+            --pattern '*_amd64.deb' --pattern '*.x86_64.rpm' --pattern '*.pkg.tar.zst'
 
       # What is signed here is installed by the updates of those who added the repositories.
       - name: Check that the release workflow made the packages

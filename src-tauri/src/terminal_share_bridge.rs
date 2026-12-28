@@ -155,7 +155,7 @@ impl TerminalShareBridge {
     }
 
     fn serve(&self) -> Option<Server> {
-        let path = match socket_path(None) {
+        let path = match socket_path(crate::chosen_config_dir().as_deref()) {
             Ok(path) => path,
             Err(err) => {
                 tracing::warn!(%err, "Could not resolve MCP terminal share socket path");
