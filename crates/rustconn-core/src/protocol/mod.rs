@@ -92,7 +92,7 @@ pub use web::{
 pub(crate) use winrm::account_name as winrm_account_name;
 pub use winrm::{
     WINRM_CLIENT, WINRM_PASSWORD_PROMPT, WinRmClient, WinRmHint, WinRmProtocol, launch_custom_args,
-    locate_winrm_client,
+    locate_winrm_client, powershell_command,
 };
 pub use zerotrust::ZeroTrustProtocol;
 

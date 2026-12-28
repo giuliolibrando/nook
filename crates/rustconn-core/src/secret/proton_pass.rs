@@ -230,7 +230,7 @@ impl ProtonPassBackend {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = crate::proc::quiet(Command::new(&self.program));
         cmd.env("PATH", crate::cli_download::get_extended_path());
         if let Some((key, value)) = pass_cli_sandbox_env() {
             cmd.env(key, value);

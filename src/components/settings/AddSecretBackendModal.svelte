@@ -96,7 +96,8 @@
       needsUnlock: false,
       keywords: "encrypted file local aes machine",
     },
-    {
+    // Windows has no keyring that Nook can use.
+    ...(store.platform === "windows" ? [] : [{
       id: isMac ? "macos_keychain" : "libsecret",
       name: isMac ? "macOS Keychain" : tr("Linux Secret Service"),
       description: isMac
@@ -105,7 +106,7 @@
       accent: "#60a5fa",
       needsUnlock: false,
       keywords: "macos keychain libsecret keyring kwallet gnome system native",
-    },
+    }]),
   ]);
 
   let step = $state<1 | 2 | 3>(1);

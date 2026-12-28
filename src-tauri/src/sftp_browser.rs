@@ -60,7 +60,7 @@ pub(crate) fn list_local_dir(path: Option<String>) -> Result<DirListingDto, Stri
         None => dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")),
     };
 
-    let canonical = std::fs::canonicalize(&target).unwrap_or(target);
+    let canonical = dunce::canonicalize(&target).unwrap_or(target);
     let read_dir = std::fs::read_dir(&canonical)
         .map_err(|e| format!("Cannot open local directory '{}': {e}", canonical.display()))?;
 
@@ -572,6 +572,7 @@ fn refuse_program(name: &str) -> Result<(), String> {
 
 /// Tells the system that a file comes from elsewhere, and makes sure that it is not a program.
 fn mark_as_downloaded(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(unix)]
     let failed = |e: String| format!("The file was not opened: {e}");
     #[cfg(unix)]
     {
@@ -598,8 +599,10 @@ fn mark_as_downloaded(path: &std::path::Path) -> Result<(), String> {
     {
         let mut zone = path.as_os_str().to_owned();
         zone.push(":Zone.Identifier");
-        std::fs::write(zone, "[ZoneTransfer]\r\nZoneId=3\r\n")
-            .map_err(|e| failed(e.to_string()))?;
+        // A disk that is not NTFS, as one in memory, has no place for the mark.
+        if let Err(err) = std::fs::write(zone, "[ZoneTransfer]\r\nZoneId=3\r\n") {
+            tracing::warn!(%err, "The file is not marked as downloaded");
+        }
     }
     Ok(())
 }
@@ -619,12 +622,15 @@ pub(crate) async fn open_remote_file(
     refuse_program(file_name)?;
     let preview_dir = new_preview_dir()?;
     let dest = preview_dir.join(file_name);
+    // `sftp` on Windows does not write every name as it is, so it gets a plain one.
+    let part = preview_dir.join("nook-download");
     let batch = format!(
         "get {} {}\n",
         quote_sftp_arg(&clean)?,
-        quote_sftp_arg(&dest.display().to_string())?
+        quote_sftp_arg(&part.display().to_string())?
     );
     session.run_batch(vault, &batch).await?;
+    std::fs::rename(&part, &dest).map_err(|e| format!("The file was not downloaded: {e}"))?;
     mark_as_downloaded(&dest)?;
     open_in_os(dest.as_os_str())?;
     Ok(dest.display().to_string())
@@ -752,15 +758,8 @@ pub(crate) fn resolve_effective_username(
 }
 
 pub(crate) fn expand_tilde_local(raw: &str) -> PathBuf {
-    if raw == "~" {
-        return dirs::home_dir().unwrap_or_else(|| PathBuf::from(raw));
-    }
-    if let Some(rest) = raw.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
-    {
-        return home.join(rest);
-    }
-    PathBuf::from(raw)
+    // Without the `\\?\` of Windows, which neither `sftp` nor a name with `/` works with.
+    dunce::simplified(&rustconn_core::home_path::expand_tilde(raw)).to_path_buf()
 }
 
 /// Removes slashes at the end. Blanks stay: they are part of the name.

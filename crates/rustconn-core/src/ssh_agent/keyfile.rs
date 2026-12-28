@@ -319,7 +319,7 @@ fn derived_public_blob(key_path: &std::path::Path) -> Option<Vec<u8>> {
 /// prompts. The host `SSH_ASKPASS` is stripped and `SSH_ASKPASS_REQUIRE=never`
 /// set as for RustConn's own `ssh-add`, so no askpass window opens either.
 fn derive_public_key_command(key_path: &std::path::Path) -> std::process::Command {
-    let mut cmd = std::process::Command::new("ssh-keygen");
+    let mut cmd = crate::proc::quiet(std::process::Command::new("ssh-keygen"));
     cmd.arg("-y")
         .arg("-P")
         .arg("")
@@ -807,7 +807,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_legacy_key_blob_is_derived_from_the_key_itself() {
-        let have_keygen = std::process::Command::new("ssh-keygen")
+        let have_keygen = crate::proc::quiet(std::process::Command::new("ssh-keygen"))
             .arg("-?")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -820,7 +820,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let generate = |name: &str, format: &str, passphrase: &str| {
             let path = dir.path().join(name);
-            let status = std::process::Command::new("ssh-keygen")
+            let status = crate::proc::quiet(std::process::Command::new("ssh-keygen"))
                 .args([
                     "-q", "-t", "rsa", "-b", "2048", "-m", format, "-N", passphrase,
                 ])

@@ -71,9 +71,8 @@ pub fn find_in_path(binary: &str) -> Option<PathBuf> {
         return None;
     }
 
-    if binary.contains('/') {
-        let path = PathBuf::from(binary);
-        return is_executable_file(&path).then_some(path);
+    if binary.contains('/') || (cfg!(windows) && binary.contains('\\')) {
+        return executable_at(PathBuf::from(binary));
     }
 
     // Bundled clients first: inside a sandbox they are the ones that will
@@ -148,8 +147,41 @@ fn find_in_path_with(
 /// The first executable file called `binary` in `dirs`, searched in order.
 fn find_in_dirs(binary: &str, dirs: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     dirs.into_iter()
-        .map(|dir| dir.join(binary))
-        .find(|candidate| is_executable_file(candidate))
+        .find_map(|dir| executable_at(dir.join(binary)))
+}
+
+/// The program at `path`, on Windows also with one of the endings in `PATHEXT`.
+fn executable_at(path: PathBuf) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return is_executable_file(&path).then_some(path);
+    }
+    let endings = std::env::var("PATHEXT").unwrap_or_default();
+    with_ending(&path, &endings)
+}
+
+/// `path` when it has one of `endings`, or the first file that `path` and one of them give.
+///
+/// A file without such an ending is no program for Windows: npm, for one, puts a `sh` script
+/// `tool` next to `tool.cmd`.
+fn with_ending(path: &Path, endings: &str) -> Option<PathBuf> {
+    let mut endings: Vec<&str> = endings.split(';').filter(|e| e.starts_with('.')).collect();
+    if endings.is_empty() {
+        endings = vec![".COM", ".EXE", ".BAT", ".CMD"];
+    }
+    let name = path.file_name()?.to_str()?;
+    let has_ending = endings.iter().any(|ending| {
+        name.len()
+            .checked_sub(ending.len())
+            .and_then(|at| name.get(at..))
+            .is_some_and(|end| end.eq_ignore_ascii_case(ending))
+    });
+    if has_ending && path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    endings
+        .iter()
+        .map(|ending| path.with_file_name(format!("{name}{}", ending.to_ascii_lowercase())))
+        .find(|candidate| candidate.is_file())
 }
 
 /// The per-user directories searched after `PATH`, in order.
@@ -349,6 +381,31 @@ mod tests {
         executable(&user_dirs[1], "plain");
         assert_eq!(chain("plain"), Some(user_dirs[1].join("plain")));
         assert_eq!(chain("absent"), None);
+    }
+
+    #[test]
+    fn a_program_of_windows_is_found_by_its_ending() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for name in [
+            "ssh-keygen.exe",
+            "bw",
+            "bw.cmd",
+            "python3.11.exe",
+            "notes.txt",
+        ] {
+            std::fs::write(dir.path().join(name), "x").expect("write");
+        }
+        let find = |name: &str| {
+            with_ending(&dir.path().join(name), ".COM;.EXE;.CMD")
+                .map(|p| p.file_name().expect("name").to_string_lossy().into_owned())
+        };
+        assert_eq!(find("ssh-keygen").as_deref(), Some("ssh-keygen.exe"));
+        assert_eq!(find("ssh-keygen.exe").as_deref(), Some("ssh-keygen.exe"));
+        assert_eq!(find("bw").as_deref(), Some("bw.cmd"));
+        assert_eq!(find("python3.11").as_deref(), Some("python3.11.exe"));
+        assert_eq!(find("notes.txt"), None);
+        assert_eq!(find("absent"), None);
+        assert!(with_ending(&dir.path().join("ssh-keygen"), "").is_some());
     }
 
     fn executable(dir: &Path, name: &str) -> PathBuf {

@@ -1263,7 +1263,8 @@ impl SshConfig {
         self.push_login_args(&mut args);
 
         // Add control master options if enabled
-        if self.use_control_master {
+        // OpenSSH for Windows cannot share a connection.
+        if self.use_control_master && !cfg!(windows) {
             args.push("-o".to_string());
             args.push("ControlMaster=auto".to_string());
             args.push("-o".to_string());

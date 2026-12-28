@@ -291,6 +291,62 @@ impl Protocol for WinRmProtocol {
     }
 }
 
+/// The command that opens the session with the PowerShell that comes with Windows, where
+/// [`WINRM_CLIENT`] is seldom installed. It asks for the password as that client does
+/// ([`WINRM_PASSWORD_PROMPT`]).
+#[must_use]
+pub fn powershell_command(connection: &Connection) -> Option<Vec<String>> {
+    let ProtocolConfig::WinRm(config) = &connection.protocol_config else {
+        return None;
+    };
+    let mut session = format!(
+        "Enter-PSSession -ErrorAction Stop -ComputerName {} -Port {}",
+        powershell_quote(&connection.host),
+        connection.port
+    );
+    if config.use_ssl {
+        session.push_str(" -UseSSL");
+        if config.accept_invalid_certs {
+            session.push_str(
+                " -SessionOption (New-PSSessionOption -SkipCACheck -SkipCNCheck -SkipRevocationCheck)",
+            );
+        }
+    }
+    let (ask, login) = account_name(connection).map_or_else(Default::default, |account| {
+        (
+            "$p = Read-Host 'Enter Password' -AsSecureString; ",
+            format!(
+                " -Credential (New-Object System.Management.Automation.PSCredential({}, $p))",
+                powershell_quote(&account)
+            ),
+        )
+    });
+    // After a failure the prompt would be the one of this computer.
+    let script = format!(
+        "{ask}try {{ {session}{login} }} catch {{ Write-Host $_ -ForegroundColor Red; exit 1 }}"
+    );
+    Some(
+        ["powershell", "-NoLogo", "-NoExit", "-Command"]
+            .into_iter()
+            .map(str::to_string)
+            .chain([script])
+            .collect(),
+    )
+}
+
+/// `value` as one word of PowerShell, which takes typographic quotes for quotes too.
+fn powershell_quote(value: &str) -> String {
+    let mut quoted = String::from("'");
+    for c in value.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
+}
+
 /// The custom arguments the client is given: `config.custom_args` without a
 /// password or hash option (and its value) and without an argument holding a
 /// NUL or a newline.
@@ -336,6 +392,33 @@ mod tests {
         assert!(WinRmHint::Native.text().contains("--user-install"));
         assert!(WinRmHint::Native.text().contains("macOS"));
         assert!(!WinRmHint::Snap.text().contains("gem install"));
+    }
+
+    #[test]
+    fn powershell_gets_every_value_as_one_word() {
+        let mut conn = connection(WinRmConfig {
+            use_ssl: true,
+            ..WinRmConfig::default()
+        });
+        conn.host = "win'; calc; \u{2019}".to_string();
+        let command = powershell_command(&conn).expect("command");
+        assert_eq!(command[0], "powershell");
+        let script = command.last().expect("script");
+        assert!(
+            script.contains("-ComputerName 'win''; calc; \u{2019}\u{2019}' -Port 5985 -UseSSL")
+        );
+        assert!(script.contains("PSCredential('alice', $p)"));
+        assert!(!script.contains("Skip") && !script.contains('"'));
+        assert!(script.starts_with(&format!(
+            "$p = Read-Host '{}'",
+            WINRM_PASSWORD_PROMPT.trim_end_matches(':')
+        )));
+        conn.username = None;
+        let script = powershell_command(&conn)
+            .expect("command")
+            .pop()
+            .expect("script");
+        assert!(!script.contains("Credential"));
     }
 
     #[test]

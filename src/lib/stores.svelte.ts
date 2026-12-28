@@ -85,6 +85,7 @@ import {
   startRecording,
   stopRecording,
   writePty,
+  setTitleBarTheme,
   translateMenu,
 } from "./api";
 import { BackendError, currentLanguage, menuTexts, setLanguage, tr, trBackend, trn } from "./i18n.svelte";
@@ -164,7 +165,7 @@ import {
   openServerBrowser,
   setServerBrowserTunnel,
 } from "./serverBrowser";
-import { remoteScriptCommand } from "./remoteScript";
+import { remoteScriptCommand, windowsScriptCommand } from "./remoteScript";
 import { pasted } from "./terminalInput";
 import {
   DEFAULT_KEYBINDINGS,
@@ -1077,6 +1078,11 @@ class NookStore {
       resolvedTheme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
     }
     root.dataset.theme = resolvedTheme;
+    if (this.platform === "windows") {
+      // The bar with the title there belongs to the system, which has a dark one too.
+      const bar = s.ui_color_scheme === "system" ? null : resolvedTheme === "light" ? "light" : "dark";
+      void setTitleBarTheme(bar).catch((err) => console.warn("The title bar kept its colour", err));
+    }
     this.applyLanguage(s.ui_language);
     root.dataset.compact = s.ui_compact_ui ? "true" : "false";
     const accent = /^#[0-9a-fA-F]{6}$/.test(s.ui_accent_color ?? "")
@@ -1823,6 +1829,10 @@ class NookStore {
     // When invoked while a remote connection tab is active, target that host automatically
     // via inline inventory (`-i <host>,`) plus its username, port, key, and ProxyJump.
     if (script.kind === "ansible") {
+      if (this.platform === "windows") {
+        this.showToast(tr("Ansible does not run on Windows. Run the playbook from a Linux server."), "error");
+        return;
+      }
       const session = active?.kind === "workspace" ? this.activePane(active) : active;
       const activeConn =
         session?.connectionId && session.protocol !== "local"
@@ -1897,7 +1907,17 @@ class NookStore {
     try {
       const isLocal = target.protocol === "local" || !target.connectionId;
       let payload: string;
-      if (isLocal) {
+      if (isLocal && this.platform === "windows") {
+        const command = windowsScriptCommand(script);
+        if (!command) {
+          this.showToast(
+            tr("Windows cannot run \"{id}\". Open a session with a Linux server and run it there.", { id: script.id }),
+            "error",
+          );
+          return;
+        }
+        payload = `${command}\r`;
+      } else if (isLocal) {
         if (script.kind === "python") {
           payload = `python3 ${quotePosix(script.path)}\r`;
         } else if (script.kind === "bash") {

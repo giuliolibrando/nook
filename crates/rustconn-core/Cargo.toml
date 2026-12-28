@@ -175,6 +175,14 @@ nix = { workspace = true, features = ["fs", "net", "signal", "process", "user", 
 # descriptors, so the workspace's `unsafe_code = "deny"` holds.
 rustix = { version = "1.1", features = ["net"] }
 
+[target.'cfg(windows)'.dependencies]
+# Consoles and processes of Windows.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = { version = "3.3", optional = true }
 

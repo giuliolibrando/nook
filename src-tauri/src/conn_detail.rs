@@ -876,12 +876,19 @@ pub(crate) fn apply_key_path(cfg: &mut SshConfig, input: Option<String>) {
 
 /// The inverse of `split_shell_words` for one word.
 fn quote_shell_word(word: &str) -> String {
+    quote_shell_word_for(word, cfg!(windows))
+}
+
+fn quote_shell_word_for(word: &str, windows: bool) -> String {
     let plain = !word.is_empty()
         && !word
             .chars()
-            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\'));
+            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"') || (c == '\\' && !windows));
     if plain {
         word.to_string()
+    } else if windows {
+        // Outside quotes a backslash is a plain character there, so it cannot escape the `'`.
+        format!("'{}'", word.replace('\'', "'\"'\"'"))
     } else {
         format!("'{}'", word.replace('\'', r"'\''"))
     }
@@ -1698,7 +1705,7 @@ mod tests {
     use rustconn_core::wol::{MacAddress, WolConfig};
     use uuid::Uuid;
 
-    use super::{get_connection_detail_with_cm, quote_shell_word, save_connection_detail_with_cm};
+    use super::{get_connection_detail_with_cm, save_connection_detail_with_cm};
     use crate::e2e_crud_tests::TempConfigDir;
     use crate::inventory::resolve_connection_launch_with_cm;
 
@@ -2061,10 +2068,10 @@ mod tests {
     #[test]
     fn quoted_words_split_back() {
         for word in ["grep", "foo bar", "it's", r"C:\x", "", "\"q\"", "$HOME"] {
-            assert_eq!(
-                crate::pty::split_shell_words(&quote_shell_word(word)),
-                [word]
-            );
+            for windows in [false, true] {
+                let quoted = super::quote_shell_word_for(word, windows);
+                assert_eq!(crate::pty::split_shell_words_for(&quoted, windows), [word]);
+            }
         }
     }
 }

@@ -325,7 +325,10 @@ pub(super) fn shorten_home(path: &str) -> Option<String> {
 }
 
 fn expand_home(path: &str) -> Option<String> {
-    let rest = path.strip_prefix("~/")?;
+    // Another computer may have written it, so both separators count here.
+    let rest = path
+        .strip_prefix("~/")
+        .or_else(|| path.strip_prefix("~\\"))?;
     Some(dirs::home_dir()?.join(rest).to_string_lossy().into_owned())
 }
 

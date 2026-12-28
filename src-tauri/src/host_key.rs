@@ -17,7 +17,6 @@ use ring::digest;
 use serde::Serialize;
 use tokio::process::Command;
 
-#[cfg(not(windows))]
 use rustconn_core::{
     ssh_askpass,
     ssh_tunnel::{askpass_disabled_proxy_prefix, shell_single_quote, shell_word},
@@ -143,6 +142,42 @@ struct EffectiveConfig {
     proxy_command: Option<String>,
 }
 
+/// The files of a line of `ssh -G`, which does not quote a path with blanks in it.
+fn split_paths(line: &str) -> Vec<String> {
+    let starts_path = |word: &str| {
+        let bytes = word.as_bytes();
+        word.starts_with(['/', '~', '\\', '"', '%'])
+            || word.starts_with("__PROGRAMDATA__")
+            || (bytes.first().is_some_and(u8::is_ascii_alphabetic) && bytes.get(1) == Some(&b':'))
+    };
+    let mut paths: Vec<String> = Vec::new();
+    for word in line.split(' ') {
+        match paths.last_mut() {
+            Some(path) if !starts_path(word) => {
+                path.push(' ');
+                path.push_str(word);
+            }
+            _ => paths.push(word.to_string()),
+        }
+    }
+    paths
+        .iter()
+        .map(|path| path.trim().trim_matches('"'))
+        .filter(|path| !path.is_empty())
+        .map(|path| expand_config_path(path).display().to_string())
+        .collect()
+}
+
+/// `~` and the folder for the data of all users, which `ssh` of Windows writes as a placeholder.
+fn expand_config_path(path: &str) -> PathBuf {
+    if let Some(rest) = path.strip_prefix("__PROGRAMDATA__")
+        && let Some(dir) = std::env::var_os("ProgramData")
+    {
+        return PathBuf::from(dir).join(rest.trim_start_matches(['/', '\\']));
+    }
+    rustconn_core::home_path::expand_tilde(path)
+}
+
 impl EffectiveConfig {
     fn parse(output: &str) -> Self {
         let get = |key: &str| {
@@ -151,11 +186,8 @@ impl EffectiveConfig {
                 (name == key && value != "none").then(|| value.trim().to_string())
             })
         };
-        let files = |key: &str| -> Vec<String> {
-            get(key)
-                .map(|v| v.split_whitespace().map(String::from).collect())
-                .unwrap_or_default()
-        };
+        let files =
+            |key: &str| -> Vec<String> { get(key).map(|v| split_paths(&v)).unwrap_or_default() };
         let host = get("hostname").unwrap_or_default();
         let port = get("port").and_then(|p| p.parse().ok()).unwrap_or(22);
         let name = get("hostkeyalias").unwrap_or_else(|| host.clone());
@@ -177,7 +209,7 @@ impl EffectiveConfig {
     }
 
     async fn resolve(ssh_args: &[String]) -> Result<Self, String> {
-        let output = Command::new("ssh")
+        let output = rustconn_core::proc::quiet(Command::new("ssh"))
             .arg("-G")
             .args(ssh_args)
             .stdin(Stdio::null())
@@ -197,7 +229,7 @@ impl EffectiveConfig {
     /// Whether any `known_hosts` file has an entry for the destination.
     async fn has_entry(&self) -> bool {
         for file in self.user_files.iter().chain(&self.global_files) {
-            let found = Command::new("ssh-keygen")
+            let found = rustconn_core::proc::quiet(Command::new("ssh-keygen"))
                 .args(["-F", &self.known_hosts_name, "-f", file])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -248,28 +280,21 @@ pub(crate) async fn direct_address(ssh_args: &[String]) -> Option<(String, u16)>
 /// The user's own `ProxyCommand` or `ProxyJump`, also from `~/.ssh/config`, often starts another
 /// `ssh`. That one would inherit the askpass helper and give the password to the jump host. `None`
 /// when there is no such route, or it is one of ours.
-#[cfg(not(windows))]
 pub(crate) async fn proxy_without_password(ssh_args: &[String]) -> Option<String> {
     let config = EffectiveConfig::resolve(ssh_args).await.ok()?;
     shielded_proxy(
         config.proxy_jump.as_deref(),
         config.proxy_command.as_deref(),
     )
+    .map(rustconn_core::ssh_helper::proxy_command)
 }
 
-/// Windows has no `env` command to take the password out of the environment.
-#[cfg(windows)]
-#[expect(clippy::unused_async, reason = "awaited on the other platforms")]
-pub(crate) async fn proxy_without_password(_ssh_args: &[String]) -> Option<String> {
-    None
-}
-
-#[cfg(not(windows))]
 fn shielded_proxy(jump: Option<&str>, command: Option<&str>) -> Option<String> {
     let prefix = askpass_disabled_proxy_prefix(0).join(" ");
     let Some(jump) = jump else {
         let command = command?;
-        let is_ours = command.starts_with(&format!("env {}=", ssh_askpass::TARGET_PASSWORD_ENV));
+        let is_ours = command.starts_with(&format!("env {}=", ssh_askpass::TARGET_PASSWORD_ENV))
+            || rustconn_core::ssh_helper::is_own_proxy_command(command);
         return (!is_ours).then(|| format!("{prefix} sh -c {}", shell_single_quote(command)));
     };
     // As `ssh` itself does it: the last host is the nearest to the target.
@@ -333,7 +358,7 @@ async fn probe(
 ) -> Result<SshHostKeyCheckDto, String> {
     let config = EffectiveConfig::resolve(ssh_args).await?;
     let scratch = std::env::temp_dir().join(format!("nook-host-key-{}", uuid::Uuid::new_v4()));
-    let child = Command::new("ssh")
+    let child = rustconn_core::proc::quiet(Command::new("ssh"))
         .args(probe_options(&scratch, &config))
         .args(ssh_args)
         .arg("exit")
@@ -454,6 +479,28 @@ pub(crate) async fn check_host_keys(
 mod tests {
     use super::*;
 
+    #[test]
+    fn known_hosts_files_with_blanks_stay_whole() {
+        assert_eq!(
+            super::split_paths("/Users/Mario Rossi/.ssh/known_hosts /etc/ssh/known_hosts2"),
+            [
+                "/Users/Mario Rossi/.ssh/known_hosts",
+                "/etc/ssh/known_hosts2"
+            ]
+        );
+        assert_eq!(
+            super::split_paths(
+                r"C:\Users\Mario Rossi/.ssh/known_hosts C:\Users\Mario Rossi/.ssh/known_hosts2"
+            ),
+            [
+                r"C:\Users\Mario Rossi/.ssh/known_hosts",
+                r"C:\Users\Mario Rossi/.ssh/known_hosts2"
+            ]
+        );
+        let home = dirs::home_dir().expect("home").join("x");
+        assert_eq!(super::split_paths("~/x"), [home.display().to_string()]);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_proxy_of_the_user_never_sees_the_password_of_the_target() {
@@ -463,7 +510,7 @@ mod tests {
         // What `ssh` starts, with quotes, a pipe and a token of the user.
         let command = format!("(echo host=%h; env) | cat > \"{}\"", seen.display());
         let proxy = shielded_proxy(None, Some(&command)).expect("shielded");
-        let _ = std::process::Command::new("ssh")
+        let _ = rustconn_core::proc::quiet(std::process::Command::new("ssh"))
             .args(["-F", "none", "-o", "BatchMode=yes", "-o"])
             .arg(format!("ProxyCommand={proxy}"))
             .arg("target.example")
@@ -511,7 +558,7 @@ mod tests {
         }
 
         fn keygen(&self, name: &str) {
-            let status = std::process::Command::new("ssh-keygen")
+            let status = rustconn_core::proc::quiet(std::process::Command::new("ssh-keygen"))
                 .args(["-q", "-t", "ed25519", "-N", "", "-f"])
                 .arg(self.dir.join(name))
                 .status()

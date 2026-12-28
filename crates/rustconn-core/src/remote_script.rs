@@ -623,7 +623,7 @@ const WINRM_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A probe that cannot be spawned, polled or finished in time passes: the
 /// real launch then reports what is wrong.
 fn probe_winrm(python: PathBuf) -> Result<PathBuf, LaunchError> {
-    let child = Command::new(&python)
+    let child = crate::proc::quiet(Command::new(&python))
         .args(["-c", "import winrm"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -864,7 +864,7 @@ fn run_host(
         Err(error) => return not_started(index, error, on_event),
     };
 
-    let mut child = match Command::new(&launch.program)
+    let mut child = match crate::proc::quiet(Command::new(&launch.program))
         .args(&launch.args)
         .envs(std::mem::take(&mut launch.env))
         .stdin(Stdio::piped())
@@ -1275,7 +1275,7 @@ fn run_session_host(
         Err(error) => return not_started(index, error, on_event),
     };
 
-    let mut child = match Command::new(&launch.program)
+    let mut child = match crate::proc::quiet(Command::new(&launch.program))
         .args(&launch.args)
         .envs(std::mem::take(&mut launch.env))
         .stdin(Stdio::piped())

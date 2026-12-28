@@ -614,7 +614,7 @@ pub fn get_bw_cmd() -> String {
 /// On macOS, GUI apps launched via `.app` bundle have minimal PATH.
 /// This helper ensures `bw` (and any tools it invokes) are discoverable.
 fn bw_command(bw_cmd: &str, dir: Option<&std::path::Path>) -> Command {
-    let mut cmd = Command::new(bw_cmd);
+    let mut cmd = crate::proc::quiet(Command::new(bw_cmd));
     cmd.env("PATH", crate::cli_download::get_extended_path());
     set_data_dir(&mut cmd, dir);
     // Every call here is wrapped in a timeout, and a timeout drops the `output()`
@@ -696,7 +696,7 @@ pub fn resolve_bw_cmd() -> String {
     for candidate in &candidates {
         // Bounded and with no stdin: a `bw` that hangs or waits for input is
         // not this candidate, and must not block the caller's thread forever.
-        let answered = std::process::Command::new(candidate)
+        let answered = crate::proc::quiet(std::process::Command::new(candidate))
             .env("PATH", crate::cli_download::get_extended_path())
             .arg("--version")
             .stdin(std::process::Stdio::null())
@@ -1248,7 +1248,7 @@ impl BitwardenBackend {
     /// root can read the child's environment, but whatever `bw` starts inherits
     /// the variable.
     fn build_command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(&self.bw_cmd);
+        let mut cmd = crate::proc::quiet(Command::new(&self.bw_cmd));
         cmd.env("PATH", crate::cli_download::get_extended_path());
         // See `bw_command`: a dropped timeout future does not signal the child
         // unless this is set.
@@ -2699,7 +2699,7 @@ fn unlock_attempt(
     raw: bool,
     dir: Option<&std::path::Path>,
 ) -> SecretResult<std::process::Output> {
-    let mut cmd = std::process::Command::new(bw_cmd);
+    let mut cmd = crate::proc::quiet(std::process::Command::new(bw_cmd));
     cmd.env("PATH", crate::cli_download::get_extended_path());
     set_data_dir_std(&mut cmd, dir);
     cmd.arg("--nointeraction");
@@ -2800,7 +2800,7 @@ fn unlock_vault_sync(password: &str, dir: Option<&std::path::Path>) -> SecretRes
     // exists for older CLI builds that have no `--passwordenv`, and it works by
     // answering the interactive prompt that `--nointeraction` suppresses.
     let mut child = {
-        let mut cmd = std::process::Command::new(&bw_cmd);
+        let mut cmd = crate::proc::quiet(std::process::Command::new(&bw_cmd));
         set_data_dir_std(&mut cmd, dir);
         cmd
     }

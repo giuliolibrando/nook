@@ -436,6 +436,9 @@ fn expand_leading_tilde(value: &str) -> String {
     let Some(rest) = value.strip_prefix('~') else {
         return value.to_string();
     };
+    if cfg!(windows) {
+        return crate::home_path::expand_tilde(value).display().to_string();
+    }
     if !rest.is_empty() && !rest.starts_with('/') {
         return value.to_string();
     }

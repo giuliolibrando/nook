@@ -1611,11 +1611,17 @@ fn pick_shared<'a>(
 
 /// Formats a concise, user-friendly spawn error instead of dumping the full `PATH`.
 fn format_spawn_error(program: &str, raw: &str) -> String {
+    format_spawn_error_for(program, raw, cfg!(windows))
+}
+
+fn format_spawn_error_for(program: &str, raw: &str, windows: bool) -> String {
     let lower = raw.to_ascii_lowercase();
     let missing = lower.contains("not found")
         || lower.contains("no such file")
         || lower.contains("unable to spawn")
-        || lower.contains("cannot find");
+        || lower.contains("cannot find")
+        // Windows writes the reason in its own language, but not the number.
+        || (windows && lower.contains("(os error 2)"));
     if missing && program == "picocom" {
         #[cfg(target_os = "macos")]
         return "picocom is not installed. Install it with: brew install picocom".to_string();
@@ -1623,6 +1629,17 @@ fn format_spawn_error(program: &str, raw: &str) -> String {
         return "picocom is not installed. Install it with: sudo apt install picocom".to_string();
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         return "picocom is not installed or not available on PATH.".to_string();
+    }
+    if missing && windows {
+        match program {
+            "telnet" => {
+                return "The Telnet client of Windows is turned off. Open \"Turn Windows features on or off\", tick \"Telnet Client\" and try again".to_string();
+            }
+            "mosh" => {
+                return "Mosh has no client for Windows. Use an SSH connection instead".to_string();
+            }
+            _ => {}
+        }
     }
     if missing {
         return format!("'{program}' is not installed or not found on PATH.");
@@ -1632,7 +1649,13 @@ fn format_spawn_error(program: &str, raw: &str) -> String {
 
 /// Splits a command string into argv tokens respecting single quotes, double quotes,
 /// and backslash escapes so paths with spaces work reliably.
+///
+/// On Windows a backslash is part of a path, except before a `"` inside double quotes.
 pub(crate) fn split_shell_words(input: &str) -> Vec<String> {
+    split_shell_words_for(input, cfg!(windows))
+}
+
+pub(crate) fn split_shell_words_for(input: &str, windows: bool) -> Vec<String> {
     let mut words = Vec::new();
     let mut current = String::new();
     let mut in_single = false;
@@ -1640,7 +1663,8 @@ pub(crate) fn split_shell_words(input: &str) -> Vec<String> {
     let mut escape = false;
     let mut has_token = false;
 
-    for ch in input.chars() {
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
         if escape {
             current.push(ch);
             escape = false;
@@ -1658,13 +1682,13 @@ pub(crate) fn split_shell_words(input: &str) -> Vec<String> {
         if in_double {
             match ch {
                 '"' => in_double = false,
-                '\\' => escape = true,
+                '\\' if !windows || chars.peek() == Some(&'"') => escape = true,
                 _ => current.push(ch),
             }
             continue;
         }
         match ch {
-            '\\' => {
+            '\\' if !windows => {
                 escape = true;
                 has_token = true;
             }
@@ -1715,8 +1739,11 @@ fn default_shell_command() -> (String, Vec<String>, String) {
 
     #[cfg(target_os = "windows")]
     {
-        if std::env::var_os("ComSpec").is_some() {
-            let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string());
+        let installed = ["pwsh.exe", "powershell.exe"]
+            .into_iter()
+            .find_map(rustconn_core::which::find_in_path)
+            .map(|path| path.display().to_string());
+        if let Some(shell) = installed.or_else(|| std::env::var("COMSPEC").ok()) {
             return (shell, Vec::new(), "Local Shell".to_string());
         }
         (
@@ -2131,6 +2158,40 @@ mod pty_utf8_tests {
             split_shell_words(r"/usr/local/bin/my\ shell -i"),
             vec!["/usr/local/bin/my shell", "-i"]
         );
+    }
+
+    #[test]
+    fn split_shell_words_keeps_the_backslashes_of_windows_paths() {
+        let split = |input| super::split_shell_words_for(input, true);
+        assert_eq!(
+            split(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo"),
+            [
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                "-NoLogo"
+            ]
+        );
+        assert_eq!(
+            split(r#""C:\Program Files\PowerShell\7\pwsh.exe" 'D:\my data' "say \"hi\"""#),
+            [
+                r"C:\Program Files\PowerShell\7\pwsh.exe",
+                r"D:\my data",
+                r#"say "hi""#
+            ]
+        );
+        assert_eq!(split(r"\\nas\tools\run.exe"), [r"\\nas\tools\run.exe"]);
+    }
+
+    #[test]
+    fn a_missing_program_is_told_whatever_the_language_of_windows() {
+        let raw =
+            "CreateProcessW \"x\" failed: Impossibile trovare il file specificato. (os error 2)";
+        let told = |program| super::format_spawn_error_for(program, raw, true);
+        assert_eq!(
+            told("kubectl"),
+            "'kubectl' is not installed or not found on PATH."
+        );
+        assert!(told("telnet").contains("Telnet Client"));
+        assert!(told("mosh").contains("SSH"));
     }
 }
 

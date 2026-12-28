@@ -54,6 +54,10 @@ pub(crate) fn nested_proxy_command(
     total: usize,
     probe: bool,
 ) -> String {
+    rustconn_core::ssh_helper::proxy_command(posix_proxy_command(hops, offset, total, probe))
+}
+
+fn posix_proxy_command(hops: &[JumpHop], offset: usize, total: usize, probe: bool) -> String {
     let Some((hop, deeper)) = hops.split_first() else {
         return String::new();
     };
@@ -89,7 +93,7 @@ pub(crate) fn nested_proxy_command(
         parts.extend(["-o", "IdentitiesOnly=yes"].map(String::from));
     }
     if !deeper.is_empty() {
-        let inner = nested_proxy_command(deeper, offset + 1, total, probe);
+        let inner = posix_proxy_command(deeper, offset + 1, total, probe);
         // This `ssh` expands the `%` tokens of the whole value, nested command included, so the
         // ones meant for the next `ssh` are escaped.
         let inner = inner.replace('%', "%%");
@@ -102,7 +106,7 @@ pub(crate) fn nested_proxy_command(
 
 #[cfg(test)]
 mod tests {
-    use super::{JumpHop, destination_args, nested_proxy_command};
+    use super::{JumpHop, destination_args, posix_proxy_command};
 
     #[test]
     fn destination_of_a_hop() {
@@ -125,7 +129,7 @@ mod tests {
             hop("middle", None),
             hop("far", Some("/k/far")),
         ];
-        let command = nested_proxy_command(&hops, 0, 3, false);
+        let command = posix_proxy_command(&hops, 0, 3, false);
         let (near, rest) = command.split_once("ProxyCommand=").expect("nested");
         let (middle, far) = rest.split_once("ProxyCommand=").expect("nested twice");
         assert!(near.contains("/k/near") && !near.contains("/k/far"));
@@ -144,7 +148,7 @@ mod tests {
         };
         for near in [None, Some("/ask-0")] {
             let hops = [hop("near", near), hop("far", Some("/ask-1"))];
-            let command = nested_proxy_command(&hops, 0, 2, true);
+            let command = posix_proxy_command(&hops, 0, 2, true);
             let (outer, inner) = command.split_once("ProxyCommand=").expect("nested");
             assert!(!command.contains("_RC_JH_PW_FILE_1="), "{command}");
             assert!(outer.contains("_RC_TGT_PW_FILE=") && inner.contains("_RC_TGT_PW_FILE="));

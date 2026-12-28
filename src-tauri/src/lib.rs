@@ -225,7 +225,8 @@ fn client_env<'a>(
 /// Whether a log at `template` can end up outside the folder of the logs.
 pub(crate) fn leaves_log_folder(template: &str) -> bool {
     let template = template.trim();
-    let is_default = template == rustconn_core::session::LogConfig::default().path_template;
+    let is_default = template == rustconn_core::session::LogConfig::default().path_template
+        || template == rustconn_core::session::UNIX_LOG_TEMPLATE;
     let path = expand_home(template);
     !is_default
         && (path != std::path::Path::new(template)
@@ -243,7 +244,8 @@ pub(crate) fn session_log_path(
     date: &str,
 ) -> std::path::PathBuf {
     let safe_name = log_name(name);
-    match template.map(str::trim).filter(|t| !t.is_empty()) {
+    let template = template.map(str::trim).filter(|t| !t.is_empty());
+    match template.filter(|t| !(cfg!(windows) && *t == rustconn_core::session::UNIX_LOG_TEMPLATE)) {
         Some(template) => log_dir.join(expand_home(
             &template
                 .replace("${connection_name}", &safe_name)
@@ -2603,6 +2605,9 @@ fn startup_problem_cmd(problem: State<'_, StartupProblem>) -> Option<String> {
 )]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if let Some(code) = rustconn_core::ssh_helper::run() {
+        std::process::exit(code);
+    }
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "mcp") {
         mcp::serve_stdio();
         return;

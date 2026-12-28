@@ -195,7 +195,7 @@ impl PassboltBackend {
 
     /// Builds a passbolt command with common flags
     fn build_command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new("passbolt");
+        let mut cmd = crate::proc::quiet(Command::new("passbolt"));
         cmd.env("PATH", crate::cli_download::get_extended_path());
         // `PASSBOLT_INVOCATION_TIMEOUT` drops the future when it fires, and
         // `tokio::process` does not kill the child on drop by default. A
@@ -694,7 +694,7 @@ impl SecretBackend for PassboltBackend {
 
 /// Gets Passbolt CLI version
 pub async fn get_passbolt_version() -> Option<PassboltVersion> {
-    let output = Command::new("passbolt")
+    let output = crate::proc::quiet(Command::new("passbolt"))
         .env("PATH", crate::cli_download::get_extended_path())
         .arg("--version")
         .output()
@@ -735,7 +735,7 @@ fn read_passbolt_server_address() -> Option<String> {
 /// Gets comprehensive Passbolt status
 pub async fn get_passbolt_status() -> PassboltStatus {
     // Check if installed
-    let version_output = Command::new("passbolt")
+    let version_output = crate::proc::quiet(Command::new("passbolt"))
         .env("PATH", crate::cli_download::get_extended_path())
         .arg("--version")
         .output()
@@ -767,7 +767,7 @@ pub async fn get_passbolt_status() -> PassboltStatus {
     // "not configured" — which is what the `Err` arm below already does.
     let list_output = match tokio::time::timeout(
         PASSBOLT_INVOCATION_TIMEOUT,
-        Command::new("passbolt")
+        crate::proc::quiet(Command::new("passbolt"))
             .env("PATH", crate::cli_download::get_extended_path())
             // Bounded below, so the child must not outlive the timeout.
             .kill_on_drop(true)

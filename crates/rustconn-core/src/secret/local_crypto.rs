@@ -63,17 +63,31 @@ fn derive_machine_key_inner() -> Vec<u8> {
         }
     }
 
+    let read = |dir: &std::path::Path| {
+        let key = Zeroizing::new(std::fs::read_to_string(dir.join(".machine-key")).ok()?);
+        let key = key.trim();
+        (!key.is_empty()).then(|| key.as_bytes().to_vec())
+    };
     // 1. Try app-specific key file in XDG data dir (works in Flatpak)
-    if let Some(data_dir) = dirs::data_dir() {
-        let key_file = data_dir.join("rustconn").join(".machine-key");
-        if let Ok(key) = std::fs::read_to_string(&key_file) {
-            let trimmed = key.trim();
-            if !trimmed.is_empty() {
-                return trimmed.as_bytes().to_vec();
-            }
-        }
+    let shared_dir = dirs::data_dir().map(|dir| dir.join("rustconn"));
+    // On Windows that is a second folder beside the one of the configuration, so it is only read,
+    // for what earlier versions encrypted.
+    let own_dir = if cfg!(windows) {
+        crate::config::rustconn_config_dir()
+    } else {
+        shared_dir.clone()
+    };
+    if let Some(key) = [&own_dir, &shared_dir]
+        .into_iter()
+        .flatten()
+        .find_map(|dir| read(dir))
+    {
+        return key;
+    }
+    if let Some(dir) = own_dir {
+        let key_file = dir.join(".machine-key");
         // Generate and persist a random key if it doesn't exist
-        if std::fs::create_dir_all(data_dir.join("rustconn")).is_ok() {
+        if std::fs::create_dir_all(&dir).is_ok() {
             let key = uuid::Uuid::new_v4().to_string();
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create(true).truncate(true);

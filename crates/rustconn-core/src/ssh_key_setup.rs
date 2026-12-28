@@ -115,6 +115,84 @@ pub(crate) const DEPLOY_SCRIPT: &str = concat!(
     "echo RUSTCONN-KEY-INSTALLED",
 );
 
+/// The command that adds `public_key`, the text of a `.pub` file, to the keys that a server
+/// accepts, or `None` if it is no public key. For where `ssh-copy-id` is missing.
+#[must_use]
+pub fn install_command(public_key: &str) -> Option<String> {
+    use crate::ssh_tunnel::shell_single_quote;
+    let line = public_key.trim();
+    let mut parts = line.splitn(3, ' ');
+    let kind = parts.next()?;
+    let blob = data_encoding::BASE64
+        .decode(parts.next()?.as_bytes())
+        .ok()?;
+    let known = ["ssh-", "ecdsa-", "sk-"]
+        .iter()
+        .any(|p| kind.starts_with(p));
+    // The key repeats its kind, after the length of it.
+    let repeats = blob.get(4..4 + kind.len()) == Some(kind.as_bytes());
+    if !known || !repeats || line.len() > MAX_PUBLIC_KEY_LEN || line.chars().any(char::is_control) {
+        return None;
+    }
+    let key = shell_single_quote(line);
+    let script = format!(
+        "umask 077; k={key}; f=\"$HOME/.ssh/authorized_keys\"; \
+         mkdir -p \"$HOME/.ssh\" && touch \"$f\" || exit 1; \
+         if grep -qxF -- \"$k\" \"$f\"; then echo \"The key was already there.\"; exit 0; fi; \
+         if [ -n \"$(tail -c 1 \"$f\")\" ]; then echo >> \"$f\"; fi; \
+         printf \"%s\\n\" \"$k\" >> \"$f\" && echo \"The key was added.\""
+    );
+    // The login shell may be one that does not read this script.
+    Some(format!("exec sh -c {}", shell_single_quote(&script)))
+}
+
+#[cfg(test)]
+mod install_command_tests {
+    /// A line with a key of zeros.
+    fn key() -> String {
+        let kind = b"ssh-ed25519";
+        let blob = [&[0, 0, 0, 11], &kind[..], &[0, 0, 0, 32], &[0; 32]].concat();
+        format!("ssh-ed25519 {}", data_encoding::BASE64.encode(&blob))
+    }
+
+    #[test]
+    fn only_a_public_key_is_installed() {
+        let key = key();
+        assert!(super::install_command(&format!("{key} it's me\r\n")).is_some());
+        for wrong in [
+            "",
+            "ssh-ed25519",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "ssh-rsa AAAA x",
+        ] {
+            assert!(super::install_command(wrong).is_none(), "{wrong}");
+        }
+        assert!(super::install_command(&format!("{key}\n{key}")).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_key_is_added_once() {
+        let key = key();
+        let home = tempfile::tempdir().expect("home");
+        let line = format!("{key} it's $(me)");
+        let command = super::install_command(&line).expect("command");
+        let file = home.path().join(".ssh/authorized_keys");
+        std::fs::create_dir(home.path().join(".ssh")).expect("folder");
+        std::fs::write(&file, "ssh-rsa other").expect("write");
+        for said in ["The key was added.\n", "The key was already there.\n"] {
+            let done = std::process::Command::new("sh")
+                .args(["-c", &command])
+                .env("HOME", home.path())
+                .output()
+                .expect("run");
+            assert_eq!(String::from_utf8_lossy(&done.stdout), said);
+        }
+        let keys = std::fs::read_to_string(&file).expect("read");
+        assert_eq!(keys, format!("ssh-rsa other\n{line}\n"));
+    }
+}
+
 /// Options forced in front of every control-channel `ssh` command, in order.
 ///
 /// OpenSSH uses the first value it sees for an option, so these win over any
@@ -913,7 +991,7 @@ fn generate_key_with(
         let secret =
             ssh_tunnel::create_tunnel_secret_file(passphrase).map_err(|e| askpass_failed(&e))?;
         files.track(secret.clone());
-        push_passphrase_env(&mut env, &script, &secret);
+        push_passphrase_env(&mut env, &script, &secret, crate::ssh_helper::KIND_TUNNEL);
     }
 
     let args = keygen_args(
@@ -1868,7 +1946,7 @@ fn run_verify_with(
         let secret =
             ssh_tunnel::create_tunnel_secret_file(passphrase).map_err(|e| askpass_failed(&e))?;
         files.track(secret.clone());
-        push_passphrase_env(&mut env, &script, &secret);
+        push_passphrase_env(&mut env, &script, &secret, crate::ssh_helper::KIND_KEY);
         // `verify_args` already refused a path that is not UTF-8.
         env.push((
             KEY_PATH_ENV_VAR.to_owned(),
@@ -1905,7 +1983,7 @@ fn run_child<S: AsRef<OsStr>>(
     if control.cancel.load(Ordering::Relaxed) {
         return Err(KeySetupError::Cancelled);
     }
-    let mut command = Command::new(program);
+    let mut command = crate::proc::quiet(Command::new(program));
     command
         .args(args)
         .stdin(if stdin_line.is_some() {
@@ -1998,7 +2076,7 @@ pub(crate) fn stage_password_env(
     // One entry per bastion, plus the file path, the helper and the "force"
     // switch for the target password.
     let expected = jump_host_passwords.len() + if password.is_some() { 3 } else { 0 };
-    if entries.len() != expected {
+    if entries.len() < expected {
         return Err(KeySetupError::AskpassSetup);
     }
     Ok(entries
@@ -2010,7 +2088,7 @@ pub(crate) fn stage_password_env(
 
 /// Environment variable naming the key whose passphrase prompt the verify
 /// helper may answer. A path, not a secret.
-const KEY_PATH_ENV_VAR: &str = "_RC_KEY_PASSPHRASE_FOR";
+const KEY_PATH_ENV_VAR: &str = crate::ssh_helper::KEY_PATH_ENV;
 
 /// A one-shot `SSH_ASKPASS` helper that answers **only** the passphrase prompt
 /// for the key named by [`KEY_PATH_ENV_VAR`], and exits 1 for anything else.
@@ -2024,6 +2102,9 @@ const KEY_PATH_ENV_VAR: &str = "_RC_KEY_PASSPHRASE_FOR";
 /// tunnel helper it empties the secret file after the first answer, so a wrong
 /// passphrase is not retried.
 fn create_key_passphrase_askpass_script() -> Result<PathBuf, String> {
+    if cfg!(windows) {
+        return crate::ssh_helper::program().map_err(|e| e.to_string());
+    }
     ssh_tunnel::write_askpass_script(&format!(
         "#!/bin/sh\n\
          key=\"${{{KEY_PATH_ENV_VAR}-}}\"\n\
@@ -2044,7 +2125,11 @@ fn create_key_passphrase_askpass_script() -> Result<PathBuf, String> {
     ))
 }
 
-fn push_passphrase_env(env: &mut Vec<(String, String)>, script: &Path, secret: &Path) {
+fn push_passphrase_env(env: &mut Vec<(String, String)>, script: &Path, secret: &Path, kind: &str) {
+    env.push((
+        crate::ssh_helper::ASKPASS_KIND_ENV.to_owned(),
+        kind.to_owned(),
+    ));
     env.push((
         "SSH_ASKPASS".to_owned(),
         script.to_string_lossy().into_owned(),

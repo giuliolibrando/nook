@@ -304,7 +304,7 @@ async fn probe_bitwarden_account_hint(
     }
 
     let bw_cmd = get_bw_cmd();
-    let mut cmd = tokio::process::Command::new(bw_cmd);
+    let mut cmd = rustconn_core::proc::quiet(tokio::process::Command::new(bw_cmd));
     cmd.env("PATH", rustconn_core::cli_download::get_extended_path());
     if let Some(ref dir) = effective.bitwarden_data_dir {
         cmd.env("BITWARDENCLI_APPDATA_DIR", dir);
@@ -363,7 +363,7 @@ async fn probe_bitwarden_account_hint(
 
 /// Runs `bw` for the vault of `effective` and returns what it prints.
 async fn run_bw(effective: &SecretSettings, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut cmd = tokio::process::Command::new(get_bw_cmd());
+    let mut cmd = rustconn_core::proc::quiet(tokio::process::Command::new(get_bw_cmd()));
     cmd.env("PATH", rustconn_core::cli_download::get_extended_path());
     if let Some(ref dir) = effective.bitwarden_data_dir {
         cmd.env("BITWARDENCLI_APPDATA_DIR", dir);
@@ -526,13 +526,7 @@ fn non_empty_opt(value: Option<String>) -> Option<String> {
 /// `EncryptedFile` on Windows, `libsecret` on Linux/BSD).
 #[must_use]
 pub(crate) const fn native_system_keyring_backend() -> SecretBackendType {
-    if cfg!(target_os = "macos") {
-        SecretBackendType::MacOsKeychain
-    } else if cfg!(target_os = "windows") {
-        SecretBackendType::EncryptedFile
-    } else {
-        SecretBackendType::LibSecret
-    }
+    rustconn_core::config::default_secret_backend()
 }
 
 /// Ensures a named profile exists for `backend` and returns its UUID, so a connection can
@@ -627,13 +621,7 @@ pub(crate) fn parse_backend_type(raw: &str) -> SecretBackendType {
         "pass" => SecretBackendType::Pass,
         "passbolt" => SecretBackendType::Passbolt,
         "proton_pass" => SecretBackendType::ProtonPass,
-        _ => {
-            if cfg!(target_os = "macos") {
-                SecretBackendType::MacOsKeychain
-            } else {
-                SecretBackendType::LibSecret
-            }
-        }
+        _ => native_system_keyring_backend(),
     }
 }
 
@@ -1691,11 +1679,14 @@ impl VaultState {
 
         let available_backends = {
             let manager = self.manager_for(&effective);
-            Box::pin(manager.available_backends())
-                .await
-                .into_iter()
-                .map(str::to_string)
-                .collect()
+            // The fallback can be the same as the preferred one.
+            let mut names: Vec<String> = Vec::new();
+            for name in Box::pin(manager.available_backends()).await {
+                if !names.iter().any(|known| known == name) {
+                    names.push(name.to_string());
+                }
+            }
+            names
         };
 
         let detected_managers = Box::pin(detect_password_managers())

@@ -24,6 +24,7 @@
   } from "../lib/api";
   import { dialogs } from "../lib/dialogs.svelte";
   import { copyDropped, entriesOfDrop, hasFiles, type Dropped } from "../lib/droppedFiles";
+  import { joinLocalPath, joinRemotePath } from "../lib/paths";
   import { NO_SELECTION, selectionAfterClick, type PaneSelection } from "../lib/sftpSelection";
   import { store } from "../lib/stores.svelte";
   import { confirmOverwrite, formatSize, progressPercent, progressStatus, skippedNote } from "../lib/transfer";
@@ -239,10 +240,6 @@
     return entry.is_dir ? "—" : formatSize(entry.size);
   }
 
-  function joinPath(dir: string, name: string): string {
-    if (dir === "/") return `/${name}`;
-    return `${dir.replace(/\/+$/, "")}/${name}`;
-  }
 
   /** A path from a field: blanks around it are typing slips, unless a shown folder has that name. */
   function typedPath(value: string): string {
@@ -451,11 +448,11 @@
       } else if (p.kind === "mkdir") {
         const name = p.value.trim();
         if (p.side === "local" && localListing) {
-          await sftpMkdirLocal(joinPath(localListing.path, name));
+          await sftpMkdirLocal(joinLocalPath(localListing.path, name));
           store.showToast(tr("Created folder \"{name}\"", { name }));
           await refreshLocal();
         } else if (p.side === "remote" && remoteListing && remote) {
-          await sftpMkdirRemote(remote, joinPath(remoteListing.path, name));
+          await sftpMkdirRemote(remote, joinRemotePath(remoteListing.path, name));
           store.showToast(tr("Created remote folder \"{name}\"", { name }));
           await refreshRemote();
         }
@@ -464,7 +461,7 @@
         const listing = p.side === "local" ? localListing : remoteListing;
         const browser = remote;
         if (!listing || p.value === p.entry.name || (p.side === "remote" && !browser)) return;
-        const target = joinPath(listing.path, name);
+        const target = (p.side === "local" ? joinLocalPath : joinRemotePath)(listing.path, name);
         const rename = (overwrite: boolean): Promise<boolean> =>
           p.side === "remote" && browser
             ? sftpRenameRemote(browser, p.entry.path, target, overwrite)

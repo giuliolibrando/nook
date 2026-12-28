@@ -165,7 +165,7 @@ impl ServeProcess {
     pub async fn spawn(bw_cmd: &str, session_key: Option<&SecretString>) -> SecretResult<Self> {
         let port = reserve_loopback_port().await?;
 
-        let mut cmd = Command::new(bw_cmd);
+        let mut cmd = crate::proc::quiet(Command::new(bw_cmd));
         cmd.env("PATH", crate::cli_download::get_extended_path());
         cmd.kill_on_drop(true);
         cmd.arg("serve")

@@ -207,7 +207,7 @@ async fn plan_download(
             plan.conflicts.push(dest.display().to_string());
         }
         // A link is followed, as `sftp` does, and stays a link.
-        let dest = std::fs::canonicalize(&dest).unwrap_or(dest);
+        let dest = dunce::canonicalize(&dest).unwrap_or(dest);
         if dest.is_dir() {
             return Err(format!("\"{}\" is already a folder", dest.display()));
         }

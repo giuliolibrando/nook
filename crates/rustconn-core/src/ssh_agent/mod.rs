@@ -56,6 +56,10 @@ pub enum AgentError {
     #[error("SSH agent not running")]
     NotRunning,
 
+    /// The agent service of Windows is turned off, as it is after an installation
+    #[error("The ssh-agent service is disabled")]
+    ServiceDisabled,
+
     /// Failed to start the SSH agent
     #[error("Failed to start agent: {0}")]
     StartFailed(String),
@@ -97,6 +101,55 @@ pub enum AgentError {
 
 /// Result type alias for SSH agent operations
 pub type AgentResult<T> = std::result::Result<T, AgentError>;
+
+/// Where the agent of Windows listens. Its `ssh` and `ssh-add` look there on their own.
+const WINDOWS_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
+/// The agent of Windows, if it runs.
+#[must_use]
+pub fn windows_agent_socket() -> Option<String> {
+    /// All connections of the pipe are taken, so somebody listens.
+    const PIPE_BUSY: i32 = 231;
+    if !cfg!(windows) {
+        return None;
+    }
+    let listens = match std::fs::metadata(WINDOWS_AGENT_PIPE) {
+        Ok(_) => true,
+        Err(error) => error.raw_os_error() == Some(PIPE_BUSY),
+    };
+    listens.then(|| WINDOWS_AGENT_PIPE.to_string())
+}
+
+/// What came of the start of the agent service of Windows: `stderr` is what `ssh-agent` said.
+fn windows_agent_started(stderr: &str, socket: Option<String>) -> AgentResult<String> {
+    if let Some(socket) = socket {
+        return Ok(socket);
+    }
+    // 1058 is a disabled service, 5 that only an administrator can start it.
+    if stderr.contains(":1058") || stderr.contains(":5\n") || stderr.trim_end().ends_with(":5") {
+        return Err(AgentError::ServiceDisabled);
+    }
+    Err(AgentError::StartFailed(stderr.trim().to_string()))
+}
+
+#[cfg(test)]
+mod windows_agent_tests {
+    use super::*;
+
+    #[test]
+    fn a_disabled_service_is_told_with_the_way_to_turn_it_on() {
+        let failed = "unable to start ssh-agent service, error :1058\r\n";
+        assert!(matches!(
+            windows_agent_started(failed, None),
+            Err(AgentError::ServiceDisabled)
+        ));
+        assert!(matches!(
+            windows_agent_started("other :1059", None),
+            Err(AgentError::StartFailed(_))
+        ));
+        assert!(windows_agent_started("", Some("pipe".into())).is_ok());
+    }
+}
 
 /// SSH Agent manager for interacting with ssh-agent
 #[derive(Debug, Clone, Default)]
@@ -678,7 +731,7 @@ impl SshAgentManager {
     /// Returns `AgentError::StartFailed` if the agent cannot be started or
     /// `ssh-agent` does not finish in time (it has then been killed and reaped).
     pub fn start_agent() -> AgentResult<String> {
-        let mut cmd = std::process::Command::new("ssh-agent");
+        let mut cmd = crate::proc::quiet(std::process::Command::new("ssh-agent"));
         cmd.arg("-s");
         let output = run_agent_command(cmd, AGENT_COMMAND_TIMEOUT, "ssh-agent -s")
             .map_err(|e| AgentError::StartFailed(e.to_string()))?
@@ -688,6 +741,14 @@ impl SshAgentManager {
                     AGENT_COMMAND_TIMEOUT.as_secs()
                 ))
             })?;
+
+        // There it starts a service and prints nothing.
+        if cfg!(windows) {
+            return windows_agent_started(
+                &String::from_utf8_lossy(&output.stderr),
+                windows_agent_socket(),
+            );
+        }
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -791,7 +852,7 @@ impl SshAgentManager {
         // Fallback: `ssh-add -l`, killed and reaped once `timeout` runs out.
         // A spawn failure, a wait failure and a timeout all report the agent
         // as not running.
-        let mut cmd = std::process::Command::new("ssh-add");
+        let mut cmd = crate::proc::quiet(std::process::Command::new("ssh-add"));
         cmd.arg("-l").env("SSH_AUTH_SOCK", &socket_path);
         let output = run_agent_command(cmd, timeout, "ssh-add -l").ok().flatten();
 
@@ -1192,7 +1253,7 @@ impl SshAgentManager {
             }
         }
 
-        let mut cmd = std::process::Command::new("ssh-add");
+        let mut cmd = crate::proc::quiet(std::process::Command::new("ssh-add"));
         cmd.arg("-d")
             .arg(key_path)
             .env("SSH_AUTH_SOCK", socket_path);
@@ -1219,16 +1280,16 @@ impl SshAgentManager {
     ///
     /// # Errors
     ///
-    /// Returns `AgentError::Io` if `HOME` is not set or the directory cannot
+    /// Returns `AgentError::Io` if the home folder is not known or the directory cannot
     /// be read.
     pub fn list_key_files() -> AgentResult<Vec<PathBuf>> {
-        let home = std::env::var("HOME").map_err(|_| {
+        let home = dirs::home_dir().ok_or_else(|| {
             AgentError::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                "HOME environment variable not set",
+                "The home folder is not known",
             ))
         })?;
-        list_key_files_in(&PathBuf::from(home).join(".ssh"))
+        list_key_files_in(&home.join(".ssh"))
     }
 
     /// Gets the public key for a specific fingerprint from the SSH agent.
@@ -1277,7 +1338,7 @@ impl SshAgentManager {
             ),
         }
 
-        let mut cmd = std::process::Command::new("ssh-add");
+        let mut cmd = crate::proc::quiet(std::process::Command::new("ssh-add"));
         cmd.arg("-L").env("SSH_AUTH_SOCK", socket_path);
         let output =
             run_agent_command(cmd, AGENT_COMMAND_TIMEOUT, "ssh-add -L")?.ok_or_else(|| {
@@ -1603,7 +1664,7 @@ fn ssh_add_command(
     socket_path: &str,
     lifetime: Option<std::time::Duration>,
 ) -> std::process::Command {
-    let mut cmd = std::process::Command::new("ssh-add");
+    let mut cmd = crate::proc::quiet(std::process::Command::new("ssh-add"));
     if let Some(lifetime) = lifetime {
         cmd.arg("-t").arg(lifetime.as_secs().to_string());
     }
@@ -1642,6 +1703,10 @@ fn ssh_add_askpass_command(
     cmd.env("SSH_ASKPASS", script_path)
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env("DISPLAY", ":0")
+        .env(
+            crate::ssh_helper::ASKPASS_KIND_ENV,
+            crate::ssh_helper::KIND_ONCE,
+        )
         .env(crate::ssh_tunnel::TUNNEL_ASKPASS_ENV_VAR, secret_path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

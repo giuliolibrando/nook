@@ -1,7 +1,7 @@
 //! Inventory CRUD and protocol launch command resolution backed by `rustconn-core`.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use chrono::Utc;
@@ -1203,6 +1203,24 @@ pub(crate) fn find_connection(
         .ok_or_else(|| format!("Connection not found: {connection_id}"))
 }
 
+/// Installs the public key of the key file `path` on a server, with the login of `launch`.
+fn key_install_launch(mut launch: LaunchCommand, path: &Path) -> Result<LaunchCommand, String> {
+    let public = if path.extension().is_some_and(|ext| ext == "pub") {
+        path.to_path_buf()
+    } else {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".pub");
+        PathBuf::from(name)
+    };
+    let text = std::fs::read_to_string(&public)
+        .map_err(|e| format!("Cannot read the public key '{}': {e}", public.display()))?;
+    let command = rustconn_core::ssh_key_setup::install_command(&text)
+        .ok_or_else(|| format!("'{}' is not a public SSH key", public.display()))?;
+    launch.args.push(command);
+    launch.title = format!("Key Setup: {}", launch.title);
+    Ok(launch)
+}
+
 /// Shows the log of the Docker container that `conn` opens, with the login of `launch`.
 fn docker_logs_launch(
     mut launch: LaunchCommand,
@@ -1256,15 +1274,13 @@ pub(crate) fn resolve_connection_tool_launch_with_cm(
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "SSH key path is required".to_string())?;
             let key_path = expand_leading_tilde(key_path_raw);
-            let target_uuid = Uuid::parse_str(connection_id)
-                .map_err(|e| format!("Invalid connection ID: {e}"))?;
-            let connections = cm.load_connections().unwrap_or_default();
+            // Windows does not have it.
+            if rustconn_core::which::find_in_path("ssh-copy-id").is_none() {
+                return key_install_launch(launch, &key_path);
+            }
+            let conn = find_connection(cm, connection_id)?;
             let groups = cm.load_groups().unwrap_or_default();
-            let conn = connections
-                .iter()
-                .find(|c| c.id == target_uuid)
-                .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
-            let dest = resolve_username(conn, &groups)
+            let dest = resolve_username(&conn, &groups)
                 .map_or_else(|| conn.host.clone(), |u| format!("{u}@{}", conn.host));
             let mut args = vec![
                 "-i".to_string(),
@@ -1796,10 +1812,13 @@ fn build_cli_protocol_launch(
             {
                 winrm.accept_invalid_certs = false;
             }
+            let command = if cfg!(windows) {
+                rustconn_core::protocol::powershell_command(&effective)
+            } else {
+                WinRmProtocol::new().build_command(&effective)
+            };
             (
-                WinRmProtocol::new()
-                    .build_command(&effective)
-                    .ok_or_else(|| "Failed to build WinRM command".to_string())?,
+                command.ok_or_else(|| "Failed to build WinRM command".to_string())?,
                 "pwsh",
             )
         }
@@ -1830,12 +1849,7 @@ fn build_cli_protocol_launch(
 }
 
 pub(crate) fn expand_leading_tilde(raw: &str) -> PathBuf {
-    if let Some(rest) = raw.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
-    {
-        return home.join(rest);
-    }
-    PathBuf::from(raw)
+    rustconn_core::home_path::expand_tilde(raw)
 }
 
 fn split_command_tokens(

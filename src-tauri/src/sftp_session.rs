@@ -185,7 +185,7 @@ struct Login {
 
 impl Login {
     fn command(&self, program: &str) -> Command {
-        let mut cmd = Command::new(program);
+        let mut cmd = rustconn_core::proc::quiet(Command::new(program));
         for (key, value) in &self.env {
             cmd.env(key, value.as_str());
         }
@@ -444,7 +444,7 @@ impl SftpSession {
         let (mut cmd, secrets) = match &self.target {
             Target::Connection { cm, connection_id } => {
                 if let Some(socket) = self.shared_socket(cm, vault, connection_id).await? {
-                    let mut cmd = Command::new("sftp");
+                    let mut cmd = rustconn_core::proc::quiet(Command::new("sftp"));
                     cmd.args(["-F", "none"])
                         .arg("-o")
                         .arg(format!("ControlPath={}", socket.display()))
@@ -468,7 +468,7 @@ impl SftpSession {
                 program,
                 speed_limit,
             } => {
-                let mut cmd = Command::new("sftp");
+                let mut cmd = rustconn_core::proc::quiet(Command::new("sftp"));
                 if let Some(limit) = speed_limit {
                     cmd.arg("-l").arg(limit.to_string());
                 }
@@ -783,7 +783,7 @@ fn spawn_with_meter(cmd: &Command) -> Result<Running, String> {
 #[cfg(not(unix))]
 fn spawn_with_meter(cmd: &Command) -> Result<Running, String> {
     let cmd = cmd.as_std();
-    let mut copy = std::process::Command::new(cmd.get_program());
+    let mut copy = rustconn_core::proc::quiet(std::process::Command::new(cmd.get_program()));
     copy.args(cmd.get_args())
         .envs(cmd.get_envs().filter_map(|(k, v)| Some((k, v?))))
         .stdin(Stdio::null())

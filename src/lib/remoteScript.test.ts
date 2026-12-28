@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { remoteScriptCommand } from "./remoteScript";
+import { remoteScriptCommand, windowsScriptCommand } from "./remoteScript";
 
 const run = (id: string, kind: string, content = "body") =>
   remoteScriptCommand({ id, kind, content });
@@ -22,5 +22,16 @@ describe("scripts on a remote host", () => {
     expect(run("a.rb", "script", "puts '$HOME'\r\nputs 2\r\n\r\n")).toBe(
       "ruby - <<'__NOOK_SCRIPT_EOF__'\nputs '$HOME'\nputs 2\n__NOOK_SCRIPT_EOF__",
     );
+  });
+
+  it("runs a local script on Windows", () => {
+    const run = (id: string, kind: string, dir = "C:\\Users\\Mario Rossi\\") =>
+      windowsScriptCommand({ id, kind, path: `${dir}${id}` });
+    expect(run("a.py", "python")).toBe('py -3 "C:\\Users\\Mario Rossi\\a.py"');
+    expect(run("a.ps1", "script")).toBe(
+      'powershell -ExecutionPolicy Bypass -File "C:\\Users\\Mario Rossi\\a.ps1"',
+    );
+    expect(run("a.sh", "bash")).toBeNull();
+    expect(run("a.py", "python", "C:\\$(calc)\\")).toBeNull();
   });
 });

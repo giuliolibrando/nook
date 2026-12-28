@@ -19,3 +19,21 @@ export function remoteScriptCommand(script: Pick<ScriptDto, "id" | "kind" | "con
       return `bash ${text}`;
   }
 }
+
+/** The command that runs a script file in `cmd` or PowerShell, or `null` where Windows cannot. */
+export function windowsScriptCommand(script: Pick<ScriptDto, "id" | "kind" | "path">): string | null {
+  // Between double quotes, the only ones that both know, these characters keep a meaning.
+  if (/["$`%\r\n]/.test(script.path)) return null;
+  const path = `"${script.path}"`;
+  if (script.kind === "python") return `py -3 ${path}`;
+  switch (script.id.split(".").pop()?.toLowerCase()) {
+    case "ps1":
+      return `powershell -ExecutionPolicy Bypass -File ${path}`;
+    case "rb":
+      return `ruby ${path}`;
+    case "pl":
+      return `perl ${path}`;
+    default:
+      return null;
+  }
+}

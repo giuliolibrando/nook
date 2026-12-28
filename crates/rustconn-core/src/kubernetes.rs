@@ -150,12 +150,8 @@ fn target_options(source: &KubernetesSource) -> impl Iterator<Item = String> + '
 pub fn local_command(source: &KubernetesSource, args: &[String]) -> (String, Vec<String>) {
     let (program, mut all) = program(source);
     if let Some(path) = set(source.kubeconfig.as_deref()) {
-        let home = path.strip_prefix("~/").zip(dirs::home_dir());
-        let path = home.map_or_else(
-            || path.to_string(),
-            |(rest, home)| home.join(rest).display().to_string(),
-        );
-        all.push(format!("--kubeconfig={path}"));
+        let path = crate::home_path::expand_tilde(path);
+        all.push(format!("--kubeconfig={}", path.display()));
     }
     all.extend(target_options(source));
     all.extend_from_slice(args);

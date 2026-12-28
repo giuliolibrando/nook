@@ -659,14 +659,15 @@ fn default_tunnel_start_url() -> String {
 ///
 /// macOS ships the system Keychain (Security.framework) and has no libsecret,
 /// so a fresh install defaults to [`SecretBackendType::MacOsKeychain`] there.
+/// Windows has neither and defaults to [`SecretBackendType::EncryptedFile`].
 /// Every other platform defaults to [`SecretBackendType::LibSecret`].
-fn default_secret_backend() -> SecretBackendType {
-    #[cfg(target_os = "macos")]
-    {
+#[must_use]
+pub const fn default_secret_backend() -> SecretBackendType {
+    if cfg!(target_os = "macos") {
         SecretBackendType::MacOsKeychain
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
+    } else if cfg!(windows) {
+        SecretBackendType::EncryptedFile
+    } else {
         SecretBackendType::LibSecret
     }
 }
@@ -1190,6 +1191,15 @@ impl SecretSettings {
     /// [`SecretBackendProfile::data_dir`] under `data_root` as well, since
     /// removing the profile deletes that directory.
     pub fn normalize_profiles(&mut self, data_root: &std::path::Path) {
+        // The keyrings of the other systems, which older versions chose on Windows as well.
+        if cfg!(windows)
+            && matches!(
+                self.preferred_backend,
+                SecretBackendType::LibSecret | SecretBackendType::MacOsKeychain
+            )
+        {
+            self.preferred_backend = SecretBackendType::EncryptedFile;
+        }
         for profile in &mut self.backend_profiles {
             let s = &mut profile.settings;
             let dir = Some(SecretBackendProfile::data_dir(data_root, profile.id));

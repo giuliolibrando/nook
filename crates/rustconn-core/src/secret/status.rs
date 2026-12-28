@@ -1980,7 +1980,7 @@ impl KeePassStatus {
                 .arg(cli_path);
             return cmd;
         }
-        let mut cmd = Command::new(cli_path);
+        let mut cmd = crate::proc::quiet(Command::new(cli_path));
         cmd.env("PATH", crate::cli_download::get_extended_path());
         cmd.env("LC_MESSAGES", "C");
         cmd.env_remove("LANGUAGE");

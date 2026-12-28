@@ -220,9 +220,10 @@ pub fn tunnel_hop_args(request: &TunnelHopsRequest<'_>) -> Option<Vec<String>> {
         target_askpass_allowed: true,
     })?;
     match route {
-        JumpRoute::ProxyCommand { command, .. } => {
-            Some(vec!["-o".to_string(), format!("ProxyCommand={command}")])
-        }
+        JumpRoute::ProxyCommand { command, .. } => Some(vec![
+            "-o".to_string(),
+            format!("ProxyCommand={}", crate::ssh_helper::proxy_command(command)),
+        ]),
         JumpRoute::ProxyJump { .. } => None,
     }
 }
@@ -399,7 +400,7 @@ fn tunnel_route(
         // establishments share the already-authenticated link. Only set
         // ControlPath — if the master exists, SSH multiplexes; if not, it
         // connects standalone (no auth issues from missing identity).
-        {
+        if !cfg!(windows) {
             let (jh_host, jh_port) = parse_jump_host_for_control(&chain[0]);
             let jh_control = crate::ssh_control_path(&jh_host, jh_port);
             proxy_parts.push("-o".to_string());
@@ -433,7 +434,13 @@ fn tunnel_route(
             proxy_command = %proxy_cmd,
             "Tunnel: using ProxyCommand for jump host chain (Flatpak known_hosts or PKCS#11)"
         );
-        vec!["-o".to_string(), format!("ProxyCommand={proxy_cmd}")]
+        vec![
+            "-o".to_string(),
+            format!(
+                "ProxyCommand={}",
+                crate::ssh_helper::proxy_command(proxy_cmd)
+            ),
+        ]
     } else {
         // Non-Flatpak: use standard -J. RustConn resolves chains target-first,
         // but OpenSSH `-J` visits hops client-first, so reverse them.
@@ -594,7 +601,7 @@ fn proxy_command(
     // ControlPath (no ControlMaster=auto): if the socket exists, SSH uses it
     // as slave transparently; if not, SSH ignores the option and connects
     // standalone — no identity/auth issues.
-    {
+    if !cfg!(windows) {
         let (jh_host, jh_port) = parse_jump_host_for_control(first_hop);
         let jh_control = crate::ssh_control_path(&jh_host, jh_port);
         proxy_parts.push("-o".to_string());

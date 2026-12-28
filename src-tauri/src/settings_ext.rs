@@ -16,7 +16,7 @@ use rustconn_core::protocol::{
 };
 use rustconn_core::proxmox::without_sudo_word;
 use rustconn_core::rdp_client::openh264_download;
-use rustconn_core::ssh_agent::SshAgentManager;
+use rustconn_core::ssh_agent::{AgentError, SshAgentManager};
 use rustconn_core::terminal_themes::TerminalTheme;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -212,8 +212,12 @@ pub(crate) fn get_ssh_agent_info() -> SshAgentInfoDto {
 
 /// Starts `ssh-agent` and returns the refreshed agent status.
 pub(crate) fn start_ssh_agent() -> Result<SshAgentInfoDto, String> {
-    let _socket =
-        SshAgentManager::start_agent().map_err(|e| format!("Failed to start SSH agent: {e}"))?;
+    /// What an administrator runs in PowerShell.
+    const TURN_ON: &str = "Set-Service ssh-agent -StartupType Automatic; Start-Service ssh-agent";
+    let _socket = SshAgentManager::start_agent().map_err(|e| match e {
+        AgentError::ServiceDisabled => format!("The ssh-agent service of Windows is turned off. Run this in PowerShell as administrator, then try again: {TURN_ON}"),
+        e => format!("Failed to start SSH agent: {e}"),
+    })?;
     Ok(get_ssh_agent_info())
 }
 
@@ -224,9 +228,13 @@ pub(crate) fn add_ssh_agent_key(path: &str) -> Result<SshAgentInfoDto, String> {
         return Err(format!("Key file not found: {}", key_path.display()));
     }
     let manager = ssh_agent();
-    manager
-        .add_own_key(key_path)
-        .map_err(|e| format!("Failed to load key into agent: {e}"))?;
+    let added = if cfg!(windows) {
+        // Its agent cannot be asked for the keys that it has, nor keep one for a limited time.
+        manager.add_key(key_path, None)
+    } else {
+        manager.add_own_key(key_path)
+    };
+    added.map_err(|e| format!("Failed to load key into agent: {e}"))?;
     Ok(get_ssh_agent_info())
 }
 

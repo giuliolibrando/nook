@@ -151,7 +151,7 @@ impl PassBackend {
 
     /// Sets up the Command with optional PASSWORD_STORE_DIR
     fn setup_command(&self) -> Command {
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = crate::proc::quiet(Command::new(&self.program));
         // The caller bounds each call with a timeout and drops the future; without
         // this, `pass`/`gpg` would stay behind waiting on pinentry.
         cmd.kill_on_drop(true);

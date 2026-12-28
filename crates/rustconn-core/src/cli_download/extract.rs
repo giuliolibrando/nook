@@ -507,7 +507,7 @@ fn run_decompressor(tool: &str, data: &[u8], limit: u64) -> Result<Vec<u8>, Deco
         .map_err(staging)?;
     let mut errors = tempfile::tempfile().map_err(staging)?;
 
-    let mut child = Command::new(tool)
+    let mut child = crate::proc::quiet(Command::new(tool))
         .args(["-d", "-c"])
         .stdin(input)
         .stdout(Stdio::piped())
@@ -759,7 +759,7 @@ mod tests {
 
     /// Whether `tool` runs on this machine.
     fn installed(tool: &str) -> bool {
-        std::process::Command::new(tool)
+        crate::proc::quiet(std::process::Command::new(tool))
             .arg("--version")
             .output()
             .is_ok_and(|output| output.status.success())

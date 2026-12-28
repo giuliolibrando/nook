@@ -25,6 +25,104 @@ use std::process::{Child, ExitStatus, Output};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+/// A command that has not started yet, of the standard library or of tokio.
+pub trait Quiet {
+    /// Keeps Windows from opening a console window for the program.
+    #[must_use]
+    fn quiet(self) -> Self;
+}
+
+/// `CREATE_NO_WINDOW`
+#[cfg(windows)]
+const NO_WINDOW: u32 = 0x0800_0000;
+
+impl Quiet for std::process::Command {
+    #[cfg_attr(not(windows), allow(unused_mut, reason = "changed on Windows only"))]
+    fn quiet(mut self) -> Self {
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut self, NO_WINDOW);
+        self
+    }
+}
+
+impl Quiet for tokio::process::Command {
+    #[cfg_attr(not(windows), allow(unused_mut, reason = "changed on Windows only"))]
+    fn quiet(mut self) -> Self {
+        #[cfg(windows)]
+        self.creation_flags(NO_WINDOW);
+        self
+    }
+}
+
+/// `command`, without a console window on Windows. For every program that runs in the background.
+pub fn quiet<C: Quiet>(command: C) -> C {
+    command.quiet()
+}
+
+/// Whether process `pid` still runs. What cannot be found out counts as running.
+#[cfg(windows)]
+#[must_use]
+pub fn is_running(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let process = match OpenedProcess::new(pid, PROCESS_QUERY_LIMITED_INFORMATION) {
+        Ok(process) => process,
+        // There is no process with this number.
+        Err(error) => return error.raw_os_error() != Some(ERROR_INVALID_PARAMETER.cast_signed()),
+    };
+    let mut code = 0;
+    #[expect(unsafe_code, reason = "Windows has no safe interface for this")]
+    // SAFETY: the handle is open, and `code` outlives the call.
+    let known = unsafe { GetExitCodeProcess(process.0, &raw mut code) } != 0;
+    !known || code == STILL_ACTIVE.cast_unsigned()
+}
+
+/// Ends process `pid`. Only for a process that this program started and has not waited for.
+#[cfg(windows)]
+pub fn terminate(pid: u32) -> io::Result<()> {
+    use windows_sys::Win32::System::Threading::{PROCESS_TERMINATE, TerminateProcess};
+    let process = OpenedProcess::new(pid, PROCESS_TERMINATE)?;
+    #[expect(unsafe_code, reason = "Windows has no safe interface for this")]
+    // SAFETY: the handle is open.
+    let ended = unsafe { TerminateProcess(process.0, 1) } != 0;
+    if ended {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// A handle to a process, closed when dropped.
+#[cfg(windows)]
+struct OpenedProcess(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl OpenedProcess {
+    fn new(pid: u32, access: u32) -> io::Result<Self> {
+        #[expect(unsafe_code, reason = "Windows has no safe interface for this")]
+        // SAFETY: only numbers are passed; the result is checked.
+        let handle = unsafe { windows_sys::Win32::System::Threading::OpenProcess(access, 0, pid) };
+        if handle.is_null() {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(Self(handle))
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for OpenedProcess {
+    fn drop(&mut self) {
+        #[expect(unsafe_code, reason = "Windows has no safe interface for this")]
+        // SAFETY: `new` opened the handle, and nothing else closes it.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
 /// How often `try_wait` is asked while waiting out a budget.
 ///
 /// 25 ms is short enough that a healthy child — which normally exits in one or

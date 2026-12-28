@@ -27,7 +27,8 @@ pub use settings::{
     SIDEBAR_WIDTH_MIN, SecretBackendProfile, SecretBackendType, SecretSettings,
     SessionRestoreSettings, SessionToolbarHandlePosition, SidebarAutoAction, SidebarFontSize,
     StartupAction, TabTitleFormat, TerminalSettings, UiSettings, clamp_sidebar_width,
-    remove_profile_data_dir, sidebar_action_on_session_closed, sidebar_action_on_session_shown,
+    default_secret_backend, remove_profile_data_dir, sidebar_action_on_session_closed,
+    sidebar_action_on_session_shown,
 };
 pub use version_skew::is_newer_than_running;
 pub(crate) use version_skew::quarantine_file;

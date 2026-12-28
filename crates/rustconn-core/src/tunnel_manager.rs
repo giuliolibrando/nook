@@ -163,7 +163,7 @@ impl TunnelManager {
             c.args(["run", "ssh"]);
             c
         } else {
-            Command::new("ssh")
+            crate::proc::quiet(Command::new("ssh"))
         };
         cmd.arg("-N"); // No remote command — just forward
         // The agent the connection's terminal session uses, so a tunnel
@@ -224,6 +224,10 @@ impl TunnelManager {
                 (Ok(script_path), Ok(secret_path)) => {
                     cmd.env("SSH_ASKPASS", &script_path);
                     cmd.env("SSH_ASKPASS_REQUIRE", "force");
+                    cmd.env(
+                        crate::ssh_helper::ASKPASS_KIND_ENV,
+                        crate::ssh_helper::KIND_TUNNEL,
+                    );
                     cmd.env(crate::ssh_tunnel::TUNNEL_ASKPASS_ENV_VAR, &secret_path);
                     if std::env::var("DISPLAY").is_err() {
                         cmd.env("DISPLAY", "");

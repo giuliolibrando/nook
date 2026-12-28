@@ -191,7 +191,7 @@ impl OnePasswordBackend {
 
     /// Builds command with appropriate authentication
     fn build_command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new("op");
+        let mut cmd = crate::proc::quiet(Command::new("op"));
         cmd.env("PATH", crate::cli_download::get_extended_path());
         // `OP_INVOCATION_TIMEOUT` drops the future when it fires, and
         // `tokio::process` does not kill the child on drop by default — without
@@ -829,7 +829,7 @@ pub struct OnePasswordVersion {
 
 /// Gets 1Password CLI version
 pub async fn get_onepassword_version() -> Option<OnePasswordVersion> {
-    let output = Command::new("op")
+    let output = crate::proc::quiet(Command::new("op"))
         .env("PATH", crate::cli_download::get_extended_path())
         .arg("--version")
         .output()
@@ -850,7 +850,7 @@ pub async fn get_onepassword_version() -> Option<OnePasswordVersion> {
 /// Gets comprehensive 1Password status
 pub async fn get_onepassword_status() -> OnePasswordStatus {
     // Check if installed
-    let version_output = Command::new("op")
+    let version_output = crate::proc::quiet(Command::new("op"))
         .env("PATH", crate::cli_download::get_extended_path())
         .arg("--version")
         .output()
@@ -882,7 +882,7 @@ pub async fn get_onepassword_status() -> OnePasswordStatus {
     // any other failure to answer, i.e. "not signed in".
     let whoami_output = match tokio::time::timeout(
         OP_INVOCATION_TIMEOUT,
-        Command::new("op")
+        crate::proc::quiet(Command::new("op"))
             .env("PATH", crate::cli_download::get_extended_path())
             .kill_on_drop(true)
             .args(["whoami", "--format", "json"])
@@ -960,7 +960,7 @@ pub async fn signout() -> SecretResult<()> {
     // Reaches the service, so it is bounded like every other networked `op` call.
     let output = tokio::time::timeout(
         OP_INVOCATION_TIMEOUT,
-        Command::new("op")
+        crate::proc::quiet(Command::new("op"))
             .env("PATH", crate::cli_download::get_extended_path())
             .kill_on_drop(true)
             .arg("signout")

@@ -99,12 +99,11 @@ pub fn process_exists(pid: u32) -> bool {
     }
 }
 
-/// Whether process `pid` is this one. Other processes are not looked up on this
-/// platform, so the stale-file sweeps treat them as ended.
-#[cfg(not(unix))]
+/// Whether process `pid` still runs.
+#[cfg(windows)]
 #[must_use]
 pub fn process_exists(pid: u32) -> bool {
-    pid == 0 || pid == std::process::id()
+    pid == 0 || pid == std::process::id() || crate::proc::is_running(pid)
 }
 
 /// How the part of a name after the prefix reads.

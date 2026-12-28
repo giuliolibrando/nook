@@ -53,7 +53,7 @@ pub async fn resolve_script(command: &str) -> SecretResult<Option<Credentials>> 
     // program name alone is enough to diagnose a misconfiguration.
     debug!(program = %program, "Resolving credentials via script");
 
-    let child = tokio::process::Command::new(program)
+    let child = crate::proc::quiet(tokio::process::Command::new(program))
         .args(args)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

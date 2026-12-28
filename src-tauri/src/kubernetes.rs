@@ -323,7 +323,8 @@ impl Kubectl {
         env: &[(String, String)],
     ) -> Result<String, String> {
         let (program, args) = kube::local_command(&self.source, args);
-        let mut command = tokio::process::Command::new(resolve_program(&program));
+        let mut command =
+            rustconn_core::proc::quiet(tokio::process::Command::new(resolve_program(&program)));
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         command

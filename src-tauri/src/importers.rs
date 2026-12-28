@@ -287,14 +287,15 @@ pub(crate) fn pick_import_file(
     #[cfg(target_os = "windows")]
     {
         let ps = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; \
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+             Add-Type -AssemblyName System.Windows.Forms; \
              $d = New-Object System.Windows.Forms.OpenFileDialog; \
              $d.Title = '{}'; \
              if ($d.ShowDialog() -eq 'OK') {{ Write-Output $d.FileName }}",
             title.replace('\'', "''")
         );
-        let output = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps])
+        let output = rustconn_core::proc::quiet(Command::new("powershell"))
+            .args(["-NoProfile", "-STA", "-Command", &ps])
             .output()
             .map_err(|e| format!("Failed to open Windows file dialog: {e}"))?;
         if !output.status.success() {
@@ -342,14 +343,15 @@ pub(crate) fn pick_directory(title: &str) -> Result<Option<String>, String> {
     #[cfg(target_os = "windows")]
     {
         let ps = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; \
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+             Add-Type -AssemblyName System.Windows.Forms; \
              $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
              $d.Description = '{}'; \
              if ($d.ShowDialog() -eq 'OK') {{ Write-Output $d.SelectedPath }}",
             title.replace('\'', "''")
         );
-        let output = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps])
+        let output = rustconn_core::proc::quiet(Command::new("powershell"))
+            .args(["-NoProfile", "-STA", "-Command", &ps])
             .output()
             .map_err(|e| format!("Failed to open Windows folder dialog: {e}"))?;
         if !output.status.success() {
@@ -408,7 +410,8 @@ pub(crate) fn pick_save_path(title: &str, default_name: &str) -> Result<Option<S
         {
             let extension = default_name.rsplit('.').next().unwrap_or("*");
             let ps = format!(
-                "Add-Type -AssemblyName System.Windows.Forms; \
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+             Add-Type -AssemblyName System.Windows.Forms; \
                  $d = New-Object System.Windows.Forms.SaveFileDialog; \
                  $d.Title = '{}'; \
                  $d.FileName = '{}'; \
@@ -419,8 +422,8 @@ pub(crate) fn pick_save_path(title: &str, default_name: &str) -> Result<Option<S
                 extension.to_uppercase(),
                 extension,
             );
-            let output = Command::new("powershell")
-                .args(["-NoProfile", "-Command", &ps])
+            let output = rustconn_core::proc::quiet(Command::new("powershell"))
+                .args(["-NoProfile", "-STA", "-Command", &ps])
                 .output()
                 .map_err(|e| format!("Failed to open Windows save dialog: {e}"))?;
             if output.status.success() {

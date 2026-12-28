@@ -75,12 +75,6 @@ pub(crate) fn create_key_in(
     let name = new.name.trim();
     check_name(name)?;
     let passphrase = passphrase.filter(|p| is_given(Some(p)));
-    if cfg!(windows) && passphrase.is_some() {
-        return Err(
-            "On Windows, create the key without a passphrase and add one with ssh-keygen -p"
-                .to_string(),
-        );
-    }
     let failed = |e: KeySetupError| match e {
         KeySetupError::KeygenMissing => "ssh-keygen is not installed".to_string(),
         KeySetupError::KeyFileExists { path } => format!("{} is already there", path.display()),

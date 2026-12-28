@@ -73,7 +73,7 @@ pub async fn execute_script(config: &DynamicFolderConfig) -> DynamicFolderResult
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt;
-        let mut std_cmd = std::process::Command::new("cmd");
+        let mut std_cmd = crate::proc::quiet(std::process::Command::new("cmd"));
         // `/S /C "..."` with `raw_arg` prevents Rust's argv escaping from corrupting
         // embedded quotes while `cmd.exe` strips only the outer pair of quotes.
         std_cmd

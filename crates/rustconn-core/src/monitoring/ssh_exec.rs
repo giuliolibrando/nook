@@ -207,7 +207,7 @@ fn socket_with_prefix_exists(prefix: &str) -> bool {
 pub async fn close_control_socket(host: &str, port: u16, username: Option<&str>) {
     let control_path = ssh_control_path(host, port);
 
-    let mut cmd = Command::new("ssh");
+    let mut cmd = crate::proc::quiet(Command::new("ssh"));
     cmd.arg("-O").arg("exit");
     cmd.arg("-o").arg(format!("ControlPath={control_path}"));
 
@@ -296,7 +296,7 @@ pub async fn close_all_control_sockets() {
         let path = entry.path();
         let path_str = path.to_string_lossy().to_string();
         async move {
-            let mut cmd = Command::new("ssh");
+            let mut cmd = crate::proc::quiet(Command::new("ssh"));
             cmd.arg("-O").arg("exit");
             cmd.arg("-o").arg(format!("ControlPath={path_str}"));
             // Use a dummy destination — ssh -O exit only needs the socket path
@@ -403,7 +403,7 @@ pub async fn close_dead_control_sockets() -> u32 {
         async move {
             // Probe the socket with `ssh -O check` — if the master is alive
             // and the underlying TCP connection is healthy, this returns exit 0.
-            let mut cmd = Command::new("ssh");
+            let mut cmd = crate::proc::quiet(Command::new("ssh"));
             cmd.arg("-O").arg("check");
             cmd.arg("-o").arg(format!("ControlPath={path_str}"));
             cmd.arg("_");
@@ -531,7 +531,10 @@ fn build_jump_host_args(cmd: &mut Command, jump_host: &str, identity_file: Optio
         proxy_command = %proxy_cmd,
         "Using a ProxyCommand that refuses unknown host keys on every hop"
     );
-    cmd.arg("-o").arg(format!("ProxyCommand={proxy_cmd}"));
+    cmd.arg("-o").arg(format!(
+        "ProxyCommand={}",
+        crate::ssh_helper::proxy_command(proxy_cmd)
+    ));
 }
 
 /// Creates the `SSH_ASKPASS` helper and the owner-only secret file for a
@@ -822,14 +825,17 @@ async fn run_ssh_command(
     timeout: Duration,
     input: Option<&SecretString>,
 ) -> Result<String, String> {
-    let mut cmd = Command::new("ssh");
+    let mut cmd = crate::proc::quiet(Command::new("ssh"));
     // The master authenticates, so it needs the session's agent.
     crate::sftp::apply_agent_env_async(&mut cmd, target.agent_socket.as_deref());
 
-    cmd.arg("-o").arg("ControlMaster=auto");
-    cmd.arg("-o").arg("ControlPersist=30");
-    cmd.arg("-o")
-        .arg(format!("ControlPath={}", link.control_path));
+    // OpenSSH for Windows cannot share a connection.
+    if !cfg!(windows) {
+        cmd.arg("-o").arg("ControlMaster=auto");
+        cmd.arg("-o").arg("ControlPersist=30");
+        cmd.arg("-o")
+            .arg(format!("ControlPath={}", link.control_path));
+    }
 
     for entry in auth.hop_env {
         if let Some((name, value)) = entry.split_once('=') {
@@ -843,6 +849,10 @@ async fn run_ssh_command(
         // (even empty) and SSH_ASKPASS_REQUIRE=force skips the TTY check.
         cmd.env("SSH_ASKPASS", &script.script);
         cmd.env("SSH_ASKPASS_REQUIRE", "force");
+        cmd.env(
+            crate::ssh_helper::ASKPASS_KIND_ENV,
+            crate::ssh_helper::KIND_TUNNEL,
+        );
         cmd.env(
             crate::ssh_tunnel::TUNNEL_ASKPASS_ENV_VAR,
             &script.secret_file,
@@ -1153,7 +1163,7 @@ impl SshExecSession {
         if !socket.exists() {
             return;
         }
-        let mut cmd = Command::new("ssh");
+        let mut cmd = crate::proc::quiet(Command::new("ssh"));
         cmd.args(["-O", "exit", "-o"])
             .arg(format!("ControlPath={}", self.0.control_path))
             // Only the socket matters, but ssh wants a destination.
@@ -1387,7 +1397,7 @@ mod tests {
             jump_host: None,
             agent_socket: None,
         };
-        let mut cmd = tokio::process::Command::new("ssh");
+        let mut cmd = crate::proc::quiet(tokio::process::Command::new("ssh"));
         cmd.arg("-o").arg("ConnectTimeout=5");
         push_destination(&mut cmd, &target, "uptime");
         let args: Vec<_> = cmd

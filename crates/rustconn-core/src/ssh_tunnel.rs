@@ -6,6 +6,7 @@
 //! connect to. The local end is bound to `127.0.0.1` explicitly, so
 //! `GatewayPorts yes` cannot expose it on other interfaces.
 
+use crate::ssh_helper::{ASKPASS_KIND_ENV, KIND_TUNNEL};
 use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -122,8 +123,10 @@ fn kill_registered_tunnels() {
                 nix::sys::signal::Signal::SIGTERM,
             );
         }
-        #[cfg(not(unix))]
-        let _ = pid;
+        #[cfg(windows)]
+        if let Err(error) = crate::proc::terminate(pid) {
+            tracing::debug!(%error, "A tunnel had already ended");
+        }
         for path in &files {
             cleanup_askpass_script(path);
         }
@@ -343,6 +346,9 @@ pub(crate) const TUNNEL_ASKPASS_ENV_VAR: &str = "_RC_TUN_PW_FILE";
 ///
 /// Returns a human-readable error string on failure.
 pub(crate) fn create_tunnel_askpass_script() -> Result<std::path::PathBuf, String> {
+    if cfg!(windows) {
+        return crate::ssh_helper::program().map_err(|e| e.to_string());
+    }
     // Read the secret from the owner-only file whose path the env var carries,
     // rather than echoing the env value directly — the env is visible in
     // `/proc/<pid>/environ`, the file is not. Mirrors the target/jump-host
@@ -369,6 +375,9 @@ pub(crate) fn create_tunnel_askpass_script() -> Result<std::path::PathBuf, Strin
 ///
 /// Returns a human-readable error string on failure.
 pub(crate) fn create_one_shot_askpass_script() -> Result<std::path::PathBuf, String> {
+    if cfg!(windows) {
+        return crate::ssh_helper::program().map_err(|e| e.to_string());
+    }
     write_askpass_script(&format!(
         "#!/bin/sh\n\
          secret_file=\"${{{TUNNEL_ASKPASS_ENV_VAR}}}\"\n\
@@ -444,6 +453,9 @@ pub(crate) fn create_tunnel_secret_file(
 /// Cleans up a temporary askpass script or secret file, zeroizing its content
 /// first.
 pub(crate) fn cleanup_askpass_script(path: &std::path::Path) {
+    if crate::ssh_helper::is_program(path) {
+        return;
+    }
     // Overwrite with zeros before deletion to prevent recovery
     if let Ok(metadata) = std::fs::metadata(path) {
         let size = metadata.len() as usize;
@@ -843,6 +855,24 @@ pub(crate) fn askpass_stays_on_destination(
     }
 }
 
+/// Makes the `ssh` of a tunnel take its password from `secret` through the helper `script`.
+fn let_askpass_answer(
+    cmd: &mut Command,
+    script_path: &std::path::Path,
+    secret_path: &std::path::Path,
+) {
+    cmd.envs([
+        ("SSH_ASKPASS", script_path.as_os_str()),
+        ("SSH_ASKPASS_REQUIRE", "force".as_ref()),
+        (ASKPASS_KIND_ENV, KIND_TUNNEL.as_ref()),
+        (TUNNEL_ASKPASS_ENV_VAR, secret_path.as_os_str()),
+    ]);
+    // Ensure DISPLAY is set so SSH considers ASKPASS
+    if std::env::var("DISPLAY").is_err() {
+        cmd.env("DISPLAY", "");
+    }
+}
+
 /// Shared spawn path for [`create_tunnel`] and [`create_socks_tunnel`].
 ///
 /// `forward_args` is the forwarding flag and its value (`["-L", spec]` or
@@ -903,15 +933,15 @@ fn spawn_tunnel(
 
     let (program, args) = tunnel_command_line(params, forward_args, askpass_script_path.is_some());
     let mut cmd = match params.launcher {
-        TunnelLauncher::OpenSsh => Command::new(program),
+        TunnelLauncher::OpenSsh => crate::proc::quiet(Command::new(program)),
         TunnelLauncher::TailscaleSsh => {
             // Sandbox-aware lookup (Flatpak CLI dir, Snap); tailscale then needs
             // the same extended PATH to find `ssh` and, for its ProxyCommand,
             // itself.
-            let mut cmd = Command::new(
+            let mut cmd = crate::proc::quiet(Command::new(
                 crate::which::find_in_path(program)
                     .unwrap_or_else(|| std::path::PathBuf::from(program)),
-            );
+            ));
             cmd.env("PATH", crate::cli_download::get_extended_path());
             cmd
         }
@@ -919,13 +949,7 @@ fn spawn_tunnel(
     cmd.args(&args);
 
     if let (Some(script_path), Some(secret_path)) = (&askpass_script_path, &secret_file_path) {
-        cmd.env("SSH_ASKPASS", script_path);
-        cmd.env("SSH_ASKPASS_REQUIRE", "force");
-        cmd.env(TUNNEL_ASKPASS_ENV_VAR, secret_path);
-        // Ensure DISPLAY is set so SSH considers ASKPASS
-        if std::env::var("DISPLAY").is_err() {
-            cmd.env("DISPLAY", "");
-        }
+        let_askpass_answer(&mut cmd, script_path, secret_path);
     }
 
     cmd.stdin(Stdio::null())
@@ -1509,7 +1533,7 @@ pub fn ssh_config_declares_proxy_with(
     port: u16,
     username: Option<&str>,
 ) -> bool {
-    let mut command = std::process::Command::new(ssh);
+    let mut command = crate::proc::quiet(std::process::Command::new(ssh));
     command.arg("-G").arg("-p").arg(port.to_string());
     if let Some(user) = username.map(str::trim).filter(|user| !user.is_empty()) {
         command.arg("-l").arg(user);
@@ -1960,8 +1984,19 @@ pub fn askpass_proxy_prefix(
             .filter(|index| *index != active_hop_index)
             .map(|index| format!("{}=", jump_host_pw_env_name(index))),
     );
-    prefix.push(format!("SSH_ASKPASS={}", askpass_script.display()));
+    // On Windows it is the path of this program, often with spaces.
+    prefix.push(shell_word(&format!(
+        "SSH_ASKPASS={}",
+        askpass_script.display()
+    )));
     prefix.push("SSH_ASKPASS_REQUIRE=force".to_string());
+    if cfg!(windows) {
+        prefix.push(format!(
+            "{}={}",
+            crate::ssh_helper::ASKPASS_KIND_ENV,
+            jump_host_pw_env_name(active_hop_index)
+        ));
+    }
     prefix
 }
 

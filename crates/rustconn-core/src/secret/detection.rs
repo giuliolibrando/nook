@@ -19,7 +19,7 @@ use tokio::process::Command;
 /// This helper ensures all detection commands can find CLI tools regardless
 /// of how the application was launched.
 fn detection_command(program: &str) -> Command {
-    let mut cmd = Command::new(program);
+    let mut cmd = crate::proc::quiet(Command::new(program));
     cmd.env("PATH", crate::cli_download::get_extended_path());
     // Required for [`probe`] to mean anything: dropping a `tokio::process::Child`
     // does not kill it, so a probe abandoned at its deadline would leave the very
@@ -163,7 +163,7 @@ pub async fn detect_password_managers() -> Vec<PasswordManagerInfo> {
         detect_pass(),
     );
 
-    vec![
+    let mut managers = vec![
         keepassxc,
         gnome_secrets,
         libsecret,
@@ -172,7 +172,12 @@ pub async fn detect_password_managers() -> Vec<PasswordManagerInfo> {
         keepass,
         passbolt,
         pass,
-    ]
+    ];
+    if cfg!(windows) {
+        // These belong to Linux desktops.
+        managers.retain(|manager| !matches!(manager.id, "gnome-secrets" | "libsecret"));
+    }
+    managers
 }
 
 /// Detects KeePassXC installation and status
@@ -1013,7 +1018,7 @@ pub fn open_password_manager(
         return Err("No password manager application found".to_string());
     };
 
-    std::process::Command::new(&cmd)
+    crate::proc::quiet(std::process::Command::new(&cmd))
         .env("PATH", crate::cli_download::get_extended_path())
         .args(&args)
         .spawn()

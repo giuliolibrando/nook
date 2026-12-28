@@ -99,13 +99,21 @@ pub struct LogConfig {
     pub omit_output: bool,
 }
 
+/// Where the log of a connection goes on Linux and macOS, unless it says otherwise. Older versions
+/// used it on Windows too.
+pub const UNIX_LOG_TEMPLATE: &str =
+    "${HOME}/.local/share/rustconn/logs/${connection_name}_${date}.log";
+
 impl Default for LogConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            path_template: String::from(
-                "${HOME}/.local/share/rustconn/logs/${connection_name}_${date}.log",
-            ),
+            path_template: String::from(if cfg!(windows) {
+                // In the folder of the logs.
+                "${connection_name}_${date}.log"
+            } else {
+                UNIX_LOG_TEMPLATE
+            }),
             timestamp_format: String::from("%Y-%m-%d %H:%M:%S"),
             max_size_mb: 10,
             retention_days: 30,

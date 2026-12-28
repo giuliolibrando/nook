@@ -1522,6 +1522,12 @@ export async function pickDirectory(title: string): Promise<string | null> {
   return invoke<string | null>("pick_directory_cmd", { title });
 }
 
+/** Sets the colour of the title bar of this window; `null` follows the system. */
+export async function setTitleBarTheme(theme: "light" | "dark" | null): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await getCurrentWindow().setTheme(theme);
+}
+
 /** Listens for Quit from the application menu, which must ask before dropping sessions. */
 // These two are sent to one window: `listen` would hear those for the others too.
 export function onQuitRequested(handler: () => void): Promise<UnlistenFn> {

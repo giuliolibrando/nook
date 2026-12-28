@@ -232,6 +232,7 @@ pub fn resolve_ssh_agent_socket(
         agent_info().map(|info| info.socket_path.as_str()),
         std::env::var("SSH_AUTH_SOCK").ok().as_deref(),
     )
+    .or_else(crate::ssh_agent::windows_agent_socket)
 }
 
 /// The environment a child needs to reach the resolved agent, as
@@ -523,7 +524,7 @@ pub fn resolve_remote_home(
         return outcome.clone();
     }
 
-    let mut cmd = std::process::Command::new("ssh");
+    let mut cmd = crate::proc::quiet(std::process::Command::new("ssh"));
     // BatchMode=yes → never prompts, so it cannot hang on auth; ConnectTimeout
     // bounds the TCP connect. ServerAliveInterval/CountMax bound a channel that
     // stalls *after* connect (3s × 2 missed keepalives ≈ 6s) so a dead link
@@ -774,11 +775,10 @@ pub fn get_ssh_key_path(connection: &Connection, groups: &[ConnectionGroup]) -> 
 
     if let SshKeySource::Agent { comment, .. } = &ssh.key_source {
         let p = std::path::Path::new(comment);
-        if comment.starts_with('/') || comment.starts_with('~') {
-            if comment.starts_with('~') {
-                return dirs::home_dir()
-                    .map(|home| home.join(comment.strip_prefix("~/").unwrap_or(comment)));
-            }
+        if comment.starts_with('~') {
+            return Some(crate::home_path::expand_tilde(comment));
+        }
+        if comment.starts_with('/') || p.is_absolute() {
             return Some(p.to_path_buf());
         }
     }
@@ -830,6 +830,14 @@ pub fn ensure_ssh_agent() -> Option<SshAgentInfo> {
         });
     }
 
+    // A service there, which starts with the computer or not at all.
+    if cfg!(windows) {
+        return crate::ssh_agent::windows_agent_socket().map(|socket_path| SshAgentInfo {
+            socket_path,
+            pid: None,
+        });
+    }
+
     tracing::info!("SSH_AUTH_SOCK not set or socket missing; starting ssh-agent");
 
     // In Flatpak, ~/.ssh is mounted read-only so ssh-agent cannot create its
@@ -845,7 +853,7 @@ pub fn ensure_ssh_agent() -> Option<SshAgentInfo> {
         None
     };
 
-    let mut cmd = std::process::Command::new("ssh-agent");
+    let mut cmd = crate::proc::quiet(std::process::Command::new("ssh-agent"));
     if let Some(ref sock_path) = explicit_socket {
         cmd.arg("-a").arg(sock_path);
     }

@@ -245,8 +245,12 @@
         bind:value={vaultDraft.preferred_backend}
         onchange={() => void saveVault()}
       >
-        <option value="macos_keychain" disabled={!allowed("macos_keychain")}>macOS Keychain</option>
-        <option value="libsecret" disabled={!allowed("libsecret")}>{tr("Linux Secret Service (libsecret)")}</option>
+        {#if store.platform === "macos" || vaultDraft.preferred_backend === "macos_keychain"}
+          <option value="macos_keychain" disabled={!allowed("macos_keychain")}>macOS Keychain</option>
+        {/if}
+        {#if store.platform === "linux" || vaultDraft.preferred_backend === "libsecret"}
+          <option value="libsecret" disabled={!allowed("libsecret")}>{tr("Linux Secret Service (libsecret)")}</option>
+        {/if}
         <option value="encrypted_file" disabled={!allowed("encrypted_file")}>{tr("Encrypted File (local)")}</option>
         <option value="portable_encrypted_file" disabled={!allowed("portable_encrypted_file")}>{tr("Portable Encrypted File")}</option>
         <option value="kdbx_file" disabled={!allowed("kdbx_file")}>{tr("KeePass (.kdbx file)")}</option>

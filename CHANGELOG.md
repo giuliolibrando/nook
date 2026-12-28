@@ -6,6 +6,20 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Fixed
 - On Windows and Linux, the buttons to minimize, maximize and close the window are no longer shown twice.
+- On Windows, `ssh`, `kubectl`, `docker` and the other programs that are installed are found.
+- On Windows, monitoring, tunnels and jump hosts work with a saved password, and a new SSH key can have a passphrase.
+- On Windows, files can be copied, opened and renamed in the SFTP browser, and new folders created.
+- On Windows, the local shell opens PowerShell, and the path of another shell can be set.
+- On Windows, copying and pasting keeps accents, emoji and line ends.
+- On Windows, **Set Up SSH Key** installs the key on the server without `ssh-copy-id`.
+- On Windows, Nook uses the ssh-agent service of the system, and says how to turn it on.
+- On Windows, WinRM connections open with PowerShell.
+- On Windows, passwords are saved in the encrypted file from the start, and the vaults of other systems are no longer offered.
+- On Windows, session logs go to the folder that Nook shows.
+- On Windows, Python and PowerShell scripts run in the local shell, and Nook says which ones cannot.
+- On Windows, no black windows flash while Nook works in the background, and the title bar follows the theme.
+- On Windows, host keys are kept in the right file when the name of the user has a space, and tunnels end with Nook.
+- On Windows, a missing Telnet or Mosh client is explained.
 
 ## [0.9.1](https://github.com/giuliolibrando/nook/releases/tag/v0.9.1) – 2026-12-27
 

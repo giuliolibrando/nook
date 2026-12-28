@@ -74,7 +74,7 @@ fn spawn_shell(command: &str, env: &HashMap<String, String>) -> Result<Child, St
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt as _;
-        let mut c = Command::new("cmd");
+        let mut c = rustconn_core::proc::quiet(Command::new("cmd"));
         // As typed: `cmd` does not understand the escaped quotes that `args` would write.
         c.raw_arg(format!("/S /C \"{command}\""));
         c

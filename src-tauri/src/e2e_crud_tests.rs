@@ -610,15 +610,21 @@ fn ssh_tool_launches_and_command_preview_resolve_cleanly() {
         &tmp.cm,
         &conn,
         "setup_key_auth",
-        Some("~/.ssh/id_ed25519.pub"),
-    )
-    .expect("setup_key_auth");
-    assert_eq!(key_setup.program, "ssh-copy-id");
-    assert!(
-        !key_setup.args[1].starts_with("~/"),
-        "tilde must be expanded in ssh-copy-id key path, got {}",
-        key_setup.args[1]
+        Some("~/.ssh/nook-test-no-such-key.pub"),
     );
+    if rustconn_core::which::find_in_path("ssh-copy-id").is_some() {
+        let key_setup = key_setup.expect("setup_key_auth");
+        assert_eq!(key_setup.program, "ssh-copy-id");
+        assert!(
+            !key_setup.args[1].starts_with("~/"),
+            "tilde must be expanded in ssh-copy-id key path, got {}",
+            key_setup.args[1]
+        );
+    } else {
+        // The key itself is read there, and this one does not exist.
+        let error = key_setup.err().expect("no key");
+        assert!(!error.contains('~'), "tilde must be expanded, got {error}");
+    }
 
     let tunnel =
         resolve_connection_tool_launch_with_cm(&tmp.cm, &conn, "browser_tunnel", Some("8123"))
@@ -2039,6 +2045,7 @@ async fn jump_host_and_target_credentials_are_strictly_isolated() {
         .iter()
         .find(|a| a.starts_with("ProxyCommand="))
         .expect("ProxyCommand option must be present");
+    let proxy_arg = rustconn_core::ssh_helper::readable_proxy_command(proxy_arg);
     assert!(
         proxy_arg.contains("_RC_TGT_PW_FILE="),
         "ProxyCommand must clear target password env var: {proxy_arg}"

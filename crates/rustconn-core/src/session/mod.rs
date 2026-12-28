@@ -18,7 +18,7 @@ pub mod share;
 pub mod share_quic;
 
 pub use logger::{
-    LogConfig, LogContext, LogError, LogResult, SanitizeConfig, SessionLogger,
+    LogConfig, LogContext, LogError, LogResult, SanitizeConfig, SessionLogger, UNIX_LOG_TEMPLATE,
     contains_sensitive_prompt, has_printable_text, prune_excess_logs, prune_logs, sanitize_output,
     strip_ansi_escapes,
 };
