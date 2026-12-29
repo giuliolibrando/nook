@@ -12,7 +12,7 @@
   // Quoted, because a shell would expand the brackets of `[host]:port`.
   const removeCommand = $derived(
     `ssh-keygen -R '${prompt?.known_hosts_name}'` +
-      (prompt?.known_hosts_file && !prompt.known_hosts_file.endsWith("/.ssh/known_hosts")
+      (prompt?.known_hosts_file && !/[\\/]\.ssh[\\/]known_hosts$/.test(prompt.known_hosts_file)
         ? ` -f '${prompt.known_hosts_file}'`
         : ""),
   );

@@ -376,6 +376,27 @@ describe("Escape", () => {
     store.quickConnectOpen = false;
   });
 
+  it("names the file of a changed host key only when ssh-keygen would look in another one", async () => {
+    render(HostKeyModal);
+    for (const [file, named] of [
+      ["/home/ops/.ssh/known_hosts", false],
+      ["C:\\Users\\ops\\.ssh\\known_hosts", false],
+      ["C:\\keys\\known_hosts", true],
+    ] as const) {
+      store.hostKeyPrompt = {
+        status: "changed",
+        host: "web.example.com",
+        port: 22,
+        known_hosts_name: "web.example.com",
+        known_hosts_file: file,
+      } as unknown as typeof store.hostKeyPrompt;
+      await tick();
+      expect(document.body.textContent).toContain("ssh-keygen -R 'web.example.com'");
+      expect(document.body.textContent?.includes(` -f '${file}'`), file).toBe(named);
+    }
+    store.hostKeyPrompt = null;
+  });
+
   it("names the workspace of the terminal, and drops a request nobody answered", async () => {
     mockedApi.onMcpApprovalRequest.mockResolvedValue(() => {});
     store.tabs = [

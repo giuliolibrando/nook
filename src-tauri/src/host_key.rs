@@ -168,6 +168,15 @@ fn split_paths(line: &str) -> Vec<String> {
         .collect()
 }
 
+/// A path as people know it: `ssh` on Windows writes `C:\Users\me/.ssh/known_hosts`.
+fn shown_path(path: &str, windows: bool) -> String {
+    if windows {
+        path.replace('/', "\\")
+    } else {
+        path.to_string()
+    }
+}
+
 /// `~` and the folder for the data of all users, which `ssh` of Windows writes as a placeholder.
 fn expand_config_path(path: &str) -> PathBuf {
     if let Some(rest) = path.strip_prefix("__PROGRAMDATA__")
@@ -250,7 +259,10 @@ impl EffectiveConfig {
             port: self.port,
             is_jump_host: false,
             known_hosts_name: self.known_hosts_name.clone(),
-            known_hosts_file: self.user_files.first().cloned(),
+            known_hosts_file: self
+                .user_files
+                .first()
+                .map(|file| shown_path(file, cfg!(windows))),
             key_type: None,
             fingerprint: None,
             expected_fingerprint: None,
@@ -478,6 +490,17 @@ pub(crate) async fn check_host_keys(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_is_shown_with_the_separator_of_the_system() {
+        let path = r"C:\Users\ops/.ssh/known_hosts";
+        assert_eq!(
+            super::shown_path(path, true),
+            r"C:\Users\ops\.ssh\known_hosts"
+        );
+        let path = r"/home/a\b/.ssh/known_hosts";
+        assert_eq!(super::shown_path(path, false), path);
+    }
 
     #[test]
     fn known_hosts_files_with_blanks_stay_whole() {
