@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusFirstField } from "../lib/modalFocus";
   import EnvironmentField from "./EnvironmentField.svelte";
   import ManagedNote from "./ManagedNote.svelte";
   import { untrack } from "svelte";
@@ -104,7 +105,7 @@
 
   $effect(() => {
     if (store.connectionModalOpen && !loadingDetail && activeSection === "basic") {
-      requestAnimationFrame(() => nameInputEl?.focus());
+      focusFirstField(() => nameInputEl);
     }
   });
 

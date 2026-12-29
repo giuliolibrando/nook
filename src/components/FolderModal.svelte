@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusFirstField } from "../lib/modalFocus";
   import EnvironmentField from "./EnvironmentField.svelte";
   import { groupChoices } from "../lib/groupPaths";
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
@@ -80,7 +81,7 @@
     probeCount += 1;
     guard.stop();
     if (!form) return;
-    requestAnimationFrame(() => nameInput?.focus());
+    focusFirstField(() => nameInput);
     guard.start();
   });
 

@@ -31,6 +31,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - On Linux, `ssh` gets a saved password also where the temporary folders cannot run programs.
 - Session logs go to the folder that Nook shows, and the key and the file of the encrypted passwords to a folder of Nook, no longer to those of RustConn. What was there is still found.
 - Sharing with AI works when RustConn is open too.
+- On a slow computer, the cursor no longer jumps back to the name while you fill in a new connection.
 - With two windows that browse through the same server, closing one no longer cuts the other off.
 
 ## [0.9.1](https://github.com/giuliolibrando/nook/releases/tag/v0.9.1) – 2026-12-27

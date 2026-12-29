@@ -6,7 +6,7 @@
   import { store } from "../lib/stores.svelte";
   import { getSshAgentInfo } from "../lib/api";
   import type { GroupLoginDto } from "../lib/types";
-  import { modalFocus } from "../lib/modalFocus";
+  import { focusFirstField, modalFocus } from "../lib/modalFocus";
   import { FormGuard } from "../lib/unsaved";
   import IconPicker from "./connection/IconPicker.svelte";
 
@@ -88,7 +88,7 @@
       void getSshAgentInfo()
         .then((info) => (keyFiles = info.available_keys.map((k) => k.path)))
         .catch(() => {});
-      requestAnimationFrame(() => inputEl?.focus());
+      focusFirstField(() => inputEl);
       guard.start();
     }
   });

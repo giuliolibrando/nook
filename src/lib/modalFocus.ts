@@ -93,6 +93,19 @@ function holdFocus(node: HTMLElement, local: boolean): () => void {
 }
 
 /**
+ * Puts the cursor in the first field of a dialog that opens. On a slow computer that is a moment
+ * later, and by then it stays in the field where the user is already typing.
+ */
+export function focusFirstField(field: () => HTMLElement | null | undefined): void {
+  const before = document.activeElement;
+  requestAnimationFrame(() => {
+    const now = document.activeElement;
+    const typing = now !== before && now?.matches("input, textarea, select");
+    if (!typing) field()?.focus();
+  });
+}
+
+/**
  * Keeps the keyboard in a dialog while it is open, and gives the focus back when it closes.
  * The dialog itself takes the focus, unless one of its fields does: a key typed for something
  * else must not press one of its buttons.

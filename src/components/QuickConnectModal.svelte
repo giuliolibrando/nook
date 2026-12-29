@@ -3,7 +3,7 @@
   import { isDesktopProtocol } from "../lib/protocol";
   import { isQuickHost, quickTarget } from "../lib/quickTarget";
   import { store } from "../lib/stores.svelte";
-  import { modalFocus } from "../lib/modalFocus";
+  import { focusFirstField, modalFocus } from "../lib/modalFocus";
 
   const QUICK_PROTOCOLS = [
     { id: "ssh", label: "SSH", port: 22, get note() { return tr("SSH default"); } },
@@ -37,7 +37,7 @@
       password = "";
       showPassword = false;
       busy = false;
-      requestAnimationFrame(() => hostEl?.focus());
+      focusFirstField(() => hostEl);
     }
   });
 
