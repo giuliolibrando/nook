@@ -368,6 +368,9 @@ pub(crate) struct ConnectionDetailDto {
     pub(crate) cloud: CloudDto,
     #[serde(default)]
     pub(crate) winrm_use_ssl: bool,
+    /// Accept any certificate. Only the PowerShell of Windows checks it at all.
+    #[serde(default)]
+    pub(crate) winrm_ignore_cert: bool,
     #[serde(default)]
     pub(crate) rdp_ignore_cert: bool,
     #[serde(default)]
@@ -763,6 +766,10 @@ pub(crate) fn connection_to_detail(conn: &Connection) -> ConnectionDetailDto {
             &conn.protocol_config,
             ProtocolConfig::WinRm(winrm) if winrm.use_ssl
         ),
+        winrm_ignore_cert: matches!(
+            &conn.protocol_config,
+            ProtocolConfig::WinRm(winrm) if winrm.accept_invalid_certs
+        ),
         rdp_audio: matches!(
             &conn.protocol_config,
             ProtocolConfig::Rdp(rdp) if rdp.effective_audio_mode() == RdpAudioMode::Local
@@ -1021,6 +1028,7 @@ fn build_detail_protocol_config(input: &ConnectionDetailDto) -> Result<ProtocolC
         }
         "winrm" => Ok(ProtocolConfig::WinRm(WinRmConfig {
             use_ssl: input.winrm_use_ssl,
+            accept_invalid_certs: input.winrm_ignore_cert,
             ..WinRmConfig::default()
         })),
         "kubernetes" => Ok(ProtocolConfig::Kubernetes(KubernetesConfig {
@@ -1386,7 +1394,10 @@ fn update_existing_protocol_config(
         }
         ProtocolConfig::Serial(serial) => input.serial_line.apply(serial),
         ProtocolConfig::Spice(spice) => input.spice.apply(spice),
-        ProtocolConfig::WinRm(winrm) => winrm.use_ssl = input.winrm_use_ssl,
+        ProtocolConfig::WinRm(winrm) => {
+            winrm.use_ssl = input.winrm_use_ssl;
+            winrm.accept_invalid_certs = input.winrm_ignore_cert;
+        }
         ProtocolConfig::ZeroTrust(zt) => input.cloud.apply(zt),
         _ => {}
     }
@@ -2008,6 +2019,39 @@ mod tests {
                     "{:?}",
                     conn.protocol
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_winrm_certificate_is_checked_unless_the_connection_says_otherwise() {
+        let tmp = TempConfigDir::new("conn-winrm");
+        let cm = &tmp.cm;
+        let conn = Connection::new(
+            "W".into(),
+            "win.example".into(),
+            5986,
+            ProtocolConfig::WinRm(WinRmConfig {
+                use_ssl: true,
+                ..WinRmConfig::default()
+            }),
+        );
+        let id = conn.id.to_string();
+        cm.save_connections(&[conn]).expect("save");
+        for ignore in [true, false] {
+            let mut detail = get_connection_detail_with_cm(cm, &id).expect("get");
+            assert_eq!(detail.winrm_ignore_cert, !ignore);
+            detail.winrm_ignore_cert = ignore;
+            save_connection_detail_with_cm(cm, detail.clone()).expect("edit");
+            detail.id = None;
+            save_connection_detail_with_cm(cm, detail).expect("create");
+            let saved = cm.load_connections().expect("load");
+            let edited = saved.iter().find(|c| c.id.to_string() == id);
+            for conn in [edited, saved.last()].into_iter().flatten() {
+                assert!(matches!(
+                    &conn.protocol_config,
+                    ProtocolConfig::WinRm(w) if w.use_ssl && w.accept_invalid_certs == ignore
+                ));
             }
         }
     }

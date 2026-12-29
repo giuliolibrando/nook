@@ -648,6 +648,7 @@ export interface ConnectionDetailDto {
   spice: SpiceOptionsDto;
   cloud: CloudDto;
   winrm_use_ssl: boolean;
+  winrm_ignore_cert: boolean;
   rdp_ignore_cert: boolean;
   rdp_disable_nla: boolean;
   /** Windows keyboard layout id; `null` means US English. */

@@ -1726,7 +1726,11 @@
             <div class="cm-row">
               <div class="cm-meta">
                 <strong>{tr("Use HTTPS")}</strong>
-                <span>{tr("Encrypts the connection, usually on port 5986. The certificate of the server is not checked: on a network you do not trust, forward its port with an SSH connection and connect to 127.0.0.1.")}</span>
+                <span>
+                  {store.platform === "windows"
+                    ? tr("Encrypts the connection, usually on port 5986. Windows checks the certificate of the server.")
+                    : tr("Encrypts the connection, usually on port 5986. The certificate of the server is not checked: on a network you do not trust, forward its port with an SSH connection and connect to 127.0.0.1.")}
+                </span>
               </div>
               <ToggleSwitch
                 checked={draft.winrm_use_ssl}
@@ -1734,6 +1738,21 @@
                 ariaLabel={tr("Use HTTPS")}
               />
             </div>
+            <!-- The client of the other systems never checks it. -->
+            {#if store.platform === "windows" && draft.winrm_use_ssl}
+              <div class="cm-row">
+                <div class="cm-meta">
+                  <strong>{tr("Ignore TLS Certificate")}</strong>
+                  <span>{tr("Accept a self-signed certificate, or one for another name. Somebody in between could then pass for the server: use it only on a network you trust.")}</span>
+                  <ManagedNote when={!store.settings.policy.ignoring_certificates} />
+                </div>
+                <ToggleSwitch
+                  bind:checked={draft.winrm_ignore_cert}
+                  disabled={!store.settings.policy.ignoring_certificates}
+                  ariaLabel={tr("Ignore TLS Certificate")}
+                />
+              </div>
+            {/if}
           </div>
         {:else if draft.protocol === "mosh"}
           <div class="cm-card">

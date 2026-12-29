@@ -115,6 +115,7 @@ fn sample_full_ssh_detail(name: &str, host: &str, group_id: Option<String>) -> C
         rdp_admin_session: false,
         serial_line: crate::conn_detail::SerialLineDto::default(),
         winrm_use_ssl: false,
+        winrm_ignore_cert: false,
         ssh_port_forwards: vec![
             PortForwardDto {
                 direction: PortForwardDirection::Local,

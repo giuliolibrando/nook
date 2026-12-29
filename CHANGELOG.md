@@ -2,6 +2,11 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
+## Unreleased
+
+### Added
+- On Windows, a WinRM connection with HTTPS can accept a self-signed certificate.
+
 ## [0.10.0](https://github.com/giuliolibrando/nook/releases/tag/v0.10.0) – 2026-12-29
 
 ### Added

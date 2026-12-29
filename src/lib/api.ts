@@ -1342,6 +1342,7 @@ export function createEmptyConnectionDetail(
       project: "",
     },
     winrm_use_ssl: false,
+    winrm_ignore_cert: false,
     rdp_ignore_cert: false,
     rdp_disable_nla: false,
     rdp_keyboard_layout: null,
