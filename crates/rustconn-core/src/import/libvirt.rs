@@ -441,9 +441,8 @@ impl LibvirtXmlImporter {
                 continue;
             }
 
-            let content = match std::fs::read_to_string(&path) {
-                Ok(c) => c,
-                Err(_) => continue,
+            let Ok(content) = read_import_file(&path, "libvirt") else {
+                continue;
             };
 
             let source_path = path.display().to_string();

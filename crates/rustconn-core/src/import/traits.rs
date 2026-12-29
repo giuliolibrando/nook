@@ -38,12 +38,35 @@ const MAX_IMPORT_FILE_SIZE: u64 = 50 * 1024 * 1024;
 /// let content = read_import_file(path, "SSH config")?;
 /// ```
 pub(super) fn read_import_file(path: &Path, source_name: &str) -> Result<String, ImportError> {
-    check_import_file_size(path, source_name)?;
-
-    fs::read_to_string(path).map_err(|e| ImportError::ParseError {
+    let bytes = read_import_bytes(path, source_name)?;
+    decode_text(&bytes).ok_or_else(|| ImportError::ParseError {
         source_name: source_name.to_string(),
-        reason: format!("Failed to read {}: {}", path.display(), e),
+        reason: format!("{} is not UTF-8 or UTF-16 text", path.display()),
     })
+}
+
+/// Decodes the bytes of a text file, or `None` when they are not text.
+///
+/// Programs on Windows often save UTF-8 with a byte-order mark, which would hide
+/// the first word of the file, or UTF-16. The mark decides; without one the file
+/// is UTF-8.
+pub(super) fn decode_text(bytes: &[u8]) -> Option<String> {
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => decode_utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => decode_utf16(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
+        _ => String::from_utf8(bytes.to_vec()).ok(),
+    }
+}
+
+/// Decodes UTF-16 code units built from byte pairs by `unit`.
+fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
+    let (pairs, []) = bytes.as_chunks::<2>() else {
+        return None;
+    };
+    char::decode_utf16(pairs.iter().copied().map(unit))
+        .collect::<Result<_, _>>()
+        .ok()
 }
 
 /// Reads a file for import operations as raw bytes.
@@ -852,5 +875,88 @@ mod skip_existing_tests {
 
         assert_eq!(result.connections.len(), 1);
         assert_eq!(result.connections[0].jump_host_id(), Some(existing_id));
+    }
+}
+
+#[cfg(test)]
+mod text_file_tests {
+    use super::*;
+    use crate::import::{
+        AnsibleInventoryImporter, CsvImporter, MobaXtermImporter, RdmImporter, SshConfigImporter,
+    };
+
+    fn utf16(text: &str, mark: [u8; 2], unit: fn(u16) -> [u8; 2]) -> Vec<u8> {
+        let mut bytes = mark.to_vec();
+        bytes.extend(text.encode_utf16().flat_map(unit));
+        bytes
+    }
+
+    /// The same text as programs on Windows save it.
+    fn encodings(text: &str) -> [Vec<u8>; 4] {
+        [
+            text.as_bytes().to_vec(),
+            [b"\xEF\xBB\xBF", text.as_bytes()].concat(),
+            utf16(text, [0xFF, 0xFE], u16::to_le_bytes),
+            utf16(text, [0xFE, 0xFF], u16::to_be_bytes),
+        ]
+    }
+
+    #[test]
+    fn the_mark_at_the_start_of_a_file_is_no_text() {
+        for bytes in encodings("Jürgen\r\n") {
+            assert_eq!(decode_text(&bytes).as_deref(), Some("Jürgen\r\n"));
+        }
+    }
+
+    #[test]
+    fn bytes_that_are_no_text_are_refused() {
+        assert_eq!(decode_text(&[0xFF, 0xFE, 0x41]), None);
+        assert_eq!(decode_text(&[0xC3, 0x28]), None);
+    }
+
+    #[test]
+    fn files_saved_on_windows_are_imported() {
+        let ansible = AnsibleInventoryImporter::new();
+        let ssh = SshConfigImporter::new();
+        let moba = MobaXtermImporter::default();
+        let csv = CsvImporter::new();
+        let rdm = RdmImporter::new();
+        let cases: [(&dyn ImportSource, &str, &str); 5] = [
+            (
+                &ssh,
+                "config",
+                "Host web\n  HostName web.example.com\n  User ops\n",
+            ),
+            (
+                &moba,
+                "sessions.mxtsessions",
+                "[Bookmarks]\nSubRep=\nImgNum=42\nweb=#109#0%web.example.com%22%ops%\n",
+            ),
+            (
+                &ansible,
+                "hosts",
+                "[webservers]\nweb.example.com ansible_user=ops\n",
+            ),
+            (
+                &csv,
+                "hosts.csv",
+                "name,host,port,protocol\nweb,web.example.com,22,ssh\n",
+            ),
+            (
+                &rdm,
+                "rdm.json",
+                r#"{"Connections":[{"ID":"1","Name":"web","ConnectionType":"SSH","Host":"web.example.com"}]}"#,
+            ),
+        ];
+        for (importer, name, text) in cases {
+            for bytes in encodings(&text.replace('\n', "\r\n")) {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join(name);
+                fs::write(&path, &bytes).unwrap();
+                let result = importer.import_from_path(&path).unwrap();
+                let hosts: Vec<_> = result.connections.iter().map(|c| c.host.as_str()).collect();
+                assert_eq!(hosts, ["web.example.com"], "{name} {:x?}", &bytes[..4]);
+            }
+        }
     }
 }

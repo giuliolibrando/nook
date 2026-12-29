@@ -38,7 +38,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::traits::{ImportResult, ImportSource, read_import_bytes};
+use super::traits::{ImportResult, ImportSource, decode_text, read_import_bytes};
 use crate::error::ImportError;
 use crate::models::{
     Connection, ProtocolConfig, RdpAudioMode, RdpConfig, RdpDisplayMode, RdpGateway,
@@ -145,7 +145,7 @@ impl RdpFileImporter {
     /// Same as [`Self::parse_rdp_file`].
     pub fn open_rdp_file(path: &Path) -> Result<OpenedRdpFile, ImportError> {
         let bytes = read_import_bytes(path, "RDP file")?;
-        let content = decode_rdp_text(&bytes).ok_or_else(|| ImportError::ParseError {
+        let content = decode_text(&bytes).ok_or_else(|| ImportError::ParseError {
             source_name: "RDP file".to_string(),
             reason: format!("{} is neither UTF-8 nor UTF-16 text", path.display()),
         })?;
@@ -570,33 +570,6 @@ fn split_host_port(value: &str, default_port: u16) -> (String, u16) {
     }
 
     (value.to_string(), default_port)
-}
-
-/// Decodes the bytes of an `.rdp` file, or `None` when they are not text.
-///
-/// Remote Desktop Connection saves `.rdp` files as UTF-16LE with a byte-order
-/// mark, which `read_to_string` refuses outright, so a profile saved on Windows
-/// could be neither imported nor opened. RD Web Access and third-party tools
-/// write UTF-8, with or without a mark — and a UTF-8 mark left in place made
-/// the first key unrecognisable. The mark decides; without one the file is
-/// UTF-8.
-fn decode_rdp_text(bytes: &[u8]) -> Option<String> {
-    match bytes {
-        [0xFF, 0xFE, rest @ ..] => decode_utf16(rest, u16::from_le_bytes),
-        [0xFE, 0xFF, rest @ ..] => decode_utf16(rest, u16::from_be_bytes),
-        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
-        _ => String::from_utf8(bytes.to_vec()).ok(),
-    }
-}
-
-/// Decodes UTF-16 code units built from byte pairs by `unit`.
-fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
-    let (pairs, []) = bytes.as_chunks::<2>() else {
-        return None;
-    };
-    char::decode_utf16(pairs.iter().copied().map(unit))
-        .collect::<Result<_, _>>()
-        .ok()
 }
 
 /// Parses `host:port` or `host` from the `full address` field.

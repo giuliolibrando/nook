@@ -7,6 +7,9 @@ What users notice in each version. The complete notes are on the [releases page]
 ### Added
 - On Windows, a WinRM connection with HTTPS can accept a self-signed certificate.
 
+### Fixed
+- Files saved by Notepad or PowerShell on Windows can be imported, whichever encoding of Unicode they use.
+
 ## [0.10.0](https://github.com/giuliolibrando/nook/releases/tag/v0.10.0) – 2026-12-29
 
 ### Added

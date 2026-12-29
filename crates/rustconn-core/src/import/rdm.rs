@@ -13,7 +13,6 @@
 //!   `77` = `SSHShell`, ...).
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use secrecy::ExposeSecret;
@@ -21,7 +20,7 @@ use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
 use super::normalize::parse_host_port;
-use super::traits::{ImportResult, ImportSource, SkippedEntry};
+use super::traits::{ImportResult, ImportSource, SkippedEntry, read_import_file};
 use crate::error::ImportError;
 use crate::models::{
     AutomationConfig, Connection, ConnectionGroup, Credentials, PasswordSource, ProtocolConfig,
@@ -417,7 +416,7 @@ impl ImportSource for RdmImporter {
     }
 
     fn import_from_path(&self, path: &Path) -> Result<ImportResult, ImportError> {
-        let content = fs::read_to_string(path).map_err(ImportError::Io)?;
+        let content = read_import_file(path, "RDM")?;
 
         self.import_from_content(&content)
     }
@@ -434,7 +433,7 @@ impl ImportSource for RdmImporter {
             }
         }
 
-        let content = fs::read_to_string(path).map_err(ImportError::Io)?;
+        let content = read_import_file(path, "RDM")?;
 
         if let Some(reporter) = progress {
             reporter.report(1, 3, "Parsing RDM data...");

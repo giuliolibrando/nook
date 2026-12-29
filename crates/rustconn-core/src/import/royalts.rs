@@ -24,7 +24,9 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 use uuid::Uuid;
 
-use super::traits::{ImportResult, ImportSource, ImportWarning, SkippedEntry, read_import_bytes};
+use super::traits::{
+    ImportResult, ImportSource, ImportWarning, SkippedEntry, decode_text, read_import_bytes,
+};
 use crate::error::ImportError;
 use crate::models::{
     Connection, ConnectionGroup, PasswordSource, ProtocolConfig, RdpConfig, SshAuthMethod,
@@ -732,7 +734,7 @@ impl RoyalTsImporter {
             return Self::extract_zipped_document(bytes);
         }
 
-        String::from_utf8(bytes).map_err(|_| ImportError::ParseError {
+        decode_text(&bytes).ok_or_else(|| ImportError::ParseError {
             source_name: "Royal TS".to_string(),
             reason: format!(
                 "{} is neither XML nor a ZIP document. Encrypted and lockdown documents cannot be imported.",

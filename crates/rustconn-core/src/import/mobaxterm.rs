@@ -11,12 +11,13 @@
 //! `#`-separated fields with `%`-separated sub-fields.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-use super::traits::{ImportResult, ImportSource, ImportWarning, SkippedEntry};
+use super::traits::{
+    ImportResult, ImportSource, ImportWarning, SkippedEntry, decode_text, read_import_bytes,
+};
 use crate::error::ImportError;
 use crate::models::{
     Connection, ConnectionGroup, MoshConfig, ProtocolConfig, RdpAudioMode, RdpConfig, Resolution,
@@ -916,20 +917,10 @@ impl ImportSource for MobaXtermImporter {
     }
 
     fn import_from_path(&self, path: &Path) -> Result<ImportResult, ImportError> {
-        // Read file as bytes first to handle Windows-1252 encoding
-        let bytes = fs::read(path).map_err(|e| ImportError::ParseError {
-            source_name: "MobaXterm".to_string(),
-            reason: format!("Failed to read {}: {}", path.display(), e),
-        })?;
-
-        // Try UTF-8 first, fall back to lossy conversion for Windows-1252
-        let content = match String::from_utf8(bytes) {
-            Ok(s) => s,
-            Err(e) => {
-                let bytes = e.into_bytes();
-                String::from_utf8_lossy(&bytes).into_owned()
-            }
-        };
+        let bytes = read_import_bytes(path, "MobaXterm")?;
+        // MobaXterm itself writes Windows-1252.
+        let content =
+            decode_text(&bytes).unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
 
         Ok(self.parse_content(&content, &path.display().to_string()))
     }
