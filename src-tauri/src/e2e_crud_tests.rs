@@ -823,7 +823,12 @@ fn all_protocols_detail_roundtrip_group_username_inheritance_and_launch_matrix()
             0,
             (!cfg!(windows)).then_some("picocom"),
         ),
-        ("zerotrust", "echo hello-zt", 0, Some("sh")),
+        (
+            "zerotrust",
+            "echo hello-zt",
+            0,
+            Some(if cfg!(windows) { "cmd" } else { "sh" }),
+        ),
         (
             "winrm",
             "10.0.0.5",

@@ -248,6 +248,66 @@ fn program(tool: &str) -> String {
     }
 }
 
+/// The `command` of a connection as this system runs it, and what it needs in its environment.
+pub(crate) fn for_this_system(
+    conn: &Connection,
+    command: Vec<String>,
+) -> (Vec<String>, HashMap<String, String>) {
+    if protocol_name(conn) != "zerotrust" {
+        (command, tool_path())
+    } else if cfg!(windows) {
+        // `sh -c` and the command, for the other systems.
+        let typed = command.last().map_or("", String::as_str);
+        windows_shell(typed, |name| std::env::var(name).ok())
+    } else {
+        (command, HashMap::new())
+    }
+}
+
+/// Carries a command to the `cmd` that runs it.
+const WINDOWS_COMMAND: &str = "NOOK_COMMAND";
+
+/// How Windows runs `command`, as typed in a connection: the program with its arguments, and what
+/// it finds in its environment.
+///
+/// `cmd` does not read the escaped quotes that a terminal writes around an argument. It puts in the
+/// value of a variable before it reads the line, so the command goes there. It does that only once:
+/// the variables in the command itself are put in here, with their value from `var`.
+pub(crate) fn windows_shell(
+    command: &str,
+    var: impl Fn(&str) -> Option<String>,
+) -> (Vec<String>, HashMap<String, String>) {
+    let mut line = String::with_capacity(command.len());
+    let mut rest = command;
+    while let Some((before, after)) = rest.split_once('%') {
+        line.push_str(before);
+        let value = after
+            .split_once('%')
+            .and_then(|(name, tail)| Some((var(name).filter(|_| !name.is_empty())?, tail)));
+        if let Some((value, tail)) = value {
+            line.push_str(&value);
+            rest = tail;
+        } else {
+            line.push('%');
+            rest = after;
+        }
+    }
+    line.push_str(rest);
+    let shell = format!("%{WINDOWS_COMMAND}%");
+    (
+        ["cmd", "/D", "/C", &shell].map(String::from).into(),
+        HashMap::from([(WINDOWS_COMMAND.to_string(), line)]),
+    )
+}
+
+/// The arguments of [`windows_shell`] with the command in its place, to show them.
+pub(crate) fn readable_args(args: &str, env: &HashMap<String, String>) -> String {
+    env.get(WINDOWS_COMMAND).map_or_else(
+        || args.to_string(),
+        |line| args.replace(&format!("%{WINDOWS_COMMAND}%"), line),
+    )
+}
+
 /// The `PATH` that finds the tools of the clouds when Nook was not started from a shell.
 pub(crate) fn tool_path() -> HashMap<String, String> {
     let path = rustconn_core::cli_download::get_extended_path();
@@ -300,6 +360,44 @@ mod tests {
     use crate::e2e_crud_tests::TempConfigDir;
     use crate::inventory::resolve_connection_launch_with_cm;
     use serde_json::json;
+
+    #[test]
+    fn a_command_reaches_the_shell_of_windows_as_it_was_typed() {
+        let var = |name: &str| name.eq_ignore_ascii_case("user").then(|| "ada".to_string());
+        for (typed, line) in [
+            ("cmd /c echo ciao", "cmd /c echo ciao"),
+            (
+                r#""C:\My Tools\x.exe" "a  b" | more"#,
+                r#""C:\My Tools\x.exe" "a  b" | more"#,
+            ),
+            ("echo %USER%@%user%", "echo ada@ada"),
+            ("echo 50% of %GONE% %USER%", "echo 50% of %GONE% ada"),
+            ("echo 100%% %", "echo 100%% %"),
+        ] {
+            let (tokens, env) = windows_shell(typed, var);
+            assert_eq!(tokens, ["cmd", "/D", "/C", "%NOOK_COMMAND%"]);
+            assert_eq!(env["NOOK_COMMAND"], line);
+            let shown = readable_args(&tokens[1..].join(" "), &env);
+            assert_eq!(shown, format!("/D /C {line}"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_runs_a_command_with_quotes_and_pipes() {
+        let typed = r#"echo "one  two" | findstr one && "%ComSpec%" /D /C echo %OS%"#;
+        let (tokens, env) = windows_shell(typed, |name| std::env::var(name).ok());
+        let out = std::process::Command::new(&tokens[0])
+            .args(&tokens[1..])
+            .envs(env)
+            .output()
+            .expect("cmd");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains("one  two") && text.contains("Windows_NT"),
+            "{text}"
+        );
+    }
 
     fn saved(protocol: &str, target: &str, cloud: CloudDto) -> Result<Vec<String>, String> {
         let tmp = TempConfigDir::new("cloud");

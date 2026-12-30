@@ -2077,9 +2077,14 @@ mod tests {
             save_connection_detail_with_cm(cm, detail).expect("edit");
             let launch = resolve_connection_launch_with_cm(cm, &id).expect("launch");
             assert!(
-                launch.args.iter().any(|a| a.contains("edited-value")),
-                "{:?}",
-                launch.args
+                launch
+                    .args
+                    .iter()
+                    .chain(launch.env.values())
+                    .any(|a| a.contains("edited-value")),
+                "{:?} {:?}",
+                launch.args,
+                launch.env
             );
         }
     }

@@ -1098,7 +1098,8 @@ pub(crate) fn connection_command_preview_with_cm(
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
 
     if let Ok(launch) = resolve_connection_launch_with_cm(cm, connection_id) {
-        return Ok(format!("{} {}", launch.program, launch.args.join(" ")));
+        let args = crate::cloud::readable_args(&launch.args.join(" "), &launch.env);
+        return Ok(format!("{} {args}", launch.program));
     }
 
     let proto = conn.protocol.as_str();
@@ -1828,14 +1829,12 @@ fn build_cli_protocol_launch(
             ));
         }
     };
-    let (program, args) = split_command_tokens(&tokens, fallback)?;
-    let env = if crate::cloud::protocol_name(connection) != "zerotrust"
-        && connection.protocol == ProtocolType::ZeroTrust
-    {
-        crate::cloud::tool_path()
+    let (tokens, env) = if connection.protocol == ProtocolType::ZeroTrust {
+        crate::cloud::for_this_system(connection, tokens)
     } else {
-        HashMap::new()
+        (tokens, HashMap::new())
     };
+    let (program, args) = split_command_tokens(&tokens, fallback)?;
     Ok(LaunchCommand {
         title: connection.name.clone(),
         program,

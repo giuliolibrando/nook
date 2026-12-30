@@ -9,6 +9,7 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Fixed
 - Files saved by Notepad or PowerShell on Windows can be imported, whichever encoding of Unicode they use.
+- On Windows, a **Custom Command** connection runs its command.
 - On Windows, the path of the `known_hosts` file is shown with one kind of separator.
 
 ## [0.10.0](https://github.com/giuliolibrando/nook/releases/tag/v0.10.0) – 2026-12-29
