@@ -2,13 +2,14 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
-## Unreleased
+## [0.10.1](https://github.com/giuliolibrando/nook/releases/tag/v0.10.1) – 2026-12-31
 
 ### Added
 - On Windows, a WinRM connection with HTTPS can accept a self-signed certificate.
 
 ### Fixed
 - Files saved by Notepad or PowerShell on Windows can be imported, whichever encoding of Unicode they use.
+- On Windows, the path of the `known_hosts` file is shown with one kind of separator.
 
 ## [0.10.0](https://github.com/giuliolibrando/nook/releases/tag/v0.10.0) – 2026-12-29
 

@@ -22,7 +22,7 @@ body:
     attributes:
       label: Version of Nook
       description: In Settings → About & Updates
-      placeholder: 0.10.0
+      placeholder: 0.10.1
     validations:
       required: true
   - type: dropdown
