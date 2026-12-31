@@ -9,6 +9,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - The arrow keys go from the search field to the servers found, and Enter opens one.
 - The window opens where it was closed, with the same size.
 - The search finds servers by several words in any order, also those of their group: `milan web`.
+- An address pasted as the host fills in the other fields too: `root@web:2222`, `ssh://root@web`, `ssh -p 2222 root@web`.
 - Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous tab.
 - In the SFTP browser the arrow keys move through the files and Enter opens one; an arrow shows how the list is sorted.
 

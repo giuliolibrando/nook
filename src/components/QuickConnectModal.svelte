@@ -4,6 +4,7 @@
   import { isDesktopProtocol } from "../lib/protocol";
   import { isQuickHost, quickTarget } from "../lib/quickTarget";
   import { store } from "../lib/stores.svelte";
+  import { typedAddress } from "../lib/typedAddress";
   import { focusFirstField, modalFocus } from "../lib/modalFocus";
 
   const QUICK_PROTOCOLS = [
@@ -50,6 +51,16 @@
     if (port === prevDefault) {
       port = match.port;
     }
+  }
+
+  /** An address that says more than the host goes into the fields it is about. */
+  function spreadAddress(): void {
+    const typed = typedAddress(host);
+    if (!typed) return;
+    if (typed.protocol) onProtocolChange(typed.protocol);
+    host = typed.host;
+    if (typed.port) port = typed.port;
+    if (typed.user) username = typed.user;
   }
 
   function buildTargetString(): string {
@@ -156,6 +167,8 @@
                 type="text"
                 placeholder={tr("hostname or IP address (e.g., 192.168.1.50)")}
                 bind:value={host}
+                onchange={spreadAddress}
+                onpaste={() => setTimeout(spreadAddress)}
                 aria-invalid={hostError ? "true" : undefined}
                 required
               />

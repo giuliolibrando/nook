@@ -16,6 +16,7 @@
   } from "../lib/api";
   import { groupPaths } from "../lib/groupPaths";
   import { isCloudProtocol } from "../lib/protocol";
+  import { typedAddress } from "../lib/typedAddress";
   import { store } from "../lib/stores.svelte";
   import type { ClusterDto, ClusterProbeDto, ConnectionDetailDto, GroupLoginDto } from "../lib/types";
   import { FormGuard } from "../lib/unsaved";
@@ -762,6 +763,21 @@
     }
   }
 
+  /** An address that says more than the host goes into the fields it is about. */
+  function spreadAddress(): void {
+    const typed = hasAddress && draft.protocol !== "web" ? typedAddress(draft.host) : null;
+    if (!typed) return;
+    if (typed.protocol && typed.protocol !== draft.protocol) {
+      // `ssh` is also how the server of SFTP and Mosh is written.
+      const isSame = typed.protocol === "ssh" && ["sftp", "mosh"].includes(draft.protocol);
+      if (draft.id && !isSame) return;
+      if (!isSame) onProtocolChange(typed.protocol);
+    }
+    draft.host = typed.host;
+    if (typed.port) draft.port = typed.port;
+    if (typed.user) draft.username = typed.user;
+  }
+
   /** Goes over to the usual port of HTTPS or HTTP, unless the port is one of the user's own. */
   function setWinrmSsl(on: boolean): void {
     draft.winrm_use_ssl = on;
@@ -1116,6 +1132,8 @@
               aria-label={hostField[0]}
               placeholder={hostField[1]}
               bind:value={draft.host}
+              onchange={spreadAddress}
+              onpaste={() => setTimeout(spreadAddress)}
               required={draft.protocol !== "kubernetes"}
             />
           </div>
