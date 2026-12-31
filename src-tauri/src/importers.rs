@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
 use rustconn_core::config::ConfigManager;
