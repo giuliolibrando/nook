@@ -1,4 +1,5 @@
 import { Terminal } from "@xterm/xterm";
+import { useCharWidths } from "./charWidths";
 import { RemoteFolder } from "./remoteFolder";
 
 /** A command found in the recording of a session. */
@@ -40,6 +41,7 @@ class Screen {
   readonly term: Terminal;
   constructor(cols: number, rows: number, scrollback = 1000) {
     this.term = new Terminal({ cols, rows, scrollback, allowProposedApi: true });
+    useCharWidths(this.term);
   }
 
   private pending: string[] = [];

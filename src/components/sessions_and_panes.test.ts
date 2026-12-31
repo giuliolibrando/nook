@@ -30,6 +30,7 @@ vi.mock("../lib/api", async (importOriginal) => {
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
+    unicode = { register(): void {}, activeVersion: "6" };
     cols = 80;
     rows = 24;
     modes = {};

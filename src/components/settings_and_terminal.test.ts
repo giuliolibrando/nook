@@ -148,6 +148,7 @@ const mocked = vi.hoisted(() => {
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
+    unicode = { register(): void {}, activeVersion: "6" };
     cols = 80;
     rows = 24;
     options: Record<string, unknown> = {};

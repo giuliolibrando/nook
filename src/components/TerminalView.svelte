@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { useCharWidths } from "../lib/charWidths";
   import { rich, tr, trBackend } from "../lib/i18n.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
   import { Terminal } from "@xterm/xterm";
@@ -524,6 +525,8 @@
     const sessionId = tab.sessionId;
     const s = store.settings;
     term = new Terminal({
+      // For the widths of characters.
+      allowProposedApi: true,
       cursorBlink: s.terminal_cursor_blink.toLowerCase() !== "off",
       cursorStyle: mapCursorStyle(s.terminal_cursor_shape),
       fontFamily: `${s.terminal_font_family}, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace`,
@@ -561,6 +564,7 @@
     });
 
     fitAddon = new FitAddon();
+    useCharWidths(term);
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon(openLink, linkEvents));
     // Unless keys are meant for the session, those of the app go on to its own handler.
