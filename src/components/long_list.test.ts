@@ -76,6 +76,22 @@ it("reaches with the keys the rows that are not there yet", async () => {
   expect(store.selectedConnectionId).toBe("c-999");
 });
 
+it("selects every server listed, also those not there yet", async () => {
+  const root = show(1000);
+  const group = root.querySelector<HTMLElement>("[data-group]") as HTMLElement;
+  await fireEvent.keyDown(group, { key: "ArrowDown" });
+  await fireEvent.keyDown(document.activeElement as HTMLElement, { key: "a", ctrlKey: true });
+  expect(store.selectedConnectionIds).toHaveLength(1000);
+  expect(store.selectedConnectionId).toBe("c-0");
+  const field = root.querySelector<HTMLInputElement>("input[type=text]") as HTMLInputElement;
+  await fireEvent.input(field, { target: { value: "host 99" } });
+  await fireEvent.keyDown(field, { key: "ArrowDown" });
+  await fireEvent.keyDown(document.activeElement as HTMLElement, { key: "a", metaKey: true });
+  expect(store.selectedConnectionIds).toHaveLength(11);
+  await fireEvent.keyDown(field, { key: "a", ctrlKey: true });
+  expect(store.selectedConnectionIds).toHaveLength(11);
+});
+
 it("goes from the search field to what was found", async () => {
   const open = vi.spyOn(store, "openConnection").mockResolvedValue(undefined as never);
   const root = show(100);

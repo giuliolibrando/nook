@@ -7,6 +7,7 @@ What users notice in each version. The complete notes are on the [releases page]
 ### Added
 - On Windows, a WinRM connection with HTTPS can accept a self-signed certificate.
 - The arrow keys go from the search field to the servers found, and Enter opens one.
+- Ctrl+A, or Cmd+A on a Mac, selects every server of the list.
 - The window opens where it was closed, with the same size.
 - The search finds servers by several words in any order, also those of their group: `milan web`.
 - An address pasted as the host fills in the other fields too: `root@web:2222`, `ssh://root@web`, `ssh -p 2222 root@web`.

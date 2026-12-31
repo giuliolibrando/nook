@@ -47,11 +47,17 @@ export function handleSearchKey(e: KeyboardEvent, list: HTMLElement | null): voi
   if (e.key === "Enter" && !e.repeat && only && target) void store.openConnection(target);
 }
 
-/** Moves in the list of connections, opens and closes groups, and connects with Enter. */
+/** Moves in the list of connections, selects all of it, opens and closes groups, and connects with Enter. */
 export function handleTreeKey(e: KeyboardEvent & { currentTarget: HTMLElement }): void {
-  if (e.metaKey || e.ctrlKey || e.altKey || !(e.target instanceof Element)) return;
+  if (e.altKey || !(e.target instanceof Element)) return;
   const row = e.target.closest<HTMLElement>(ROWS);
   if (!row) return;
+  if (e.metaKey || e.ctrlKey) {
+    if (e.shiftKey || e.key.toLowerCase() !== "a") return;
+    e.preventDefault();
+    store.selectListedConnections(row.dataset.conn);
+    return;
+  }
   const list = e.currentTarget;
   const beside = (step: number): HTMLElement | undefined => reach(list, (all) => all[all.indexOf(row) + step]);
   const { group, conn } = row.dataset;

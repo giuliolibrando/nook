@@ -3090,6 +3090,12 @@ class NookStore {
     this.selectedConnectionId = id;
   }
 
+  /** Selects every connection of the sidebar; `id` stays the one from which Shift goes on. */
+  selectListedConnections(id: string | undefined): void {
+    this.selectedConnectionIds = this.listedConnectionIds();
+    this.lastSelectedId = id ?? this.selectedConnectionIds[0] ?? null;
+  }
+
   /** Opens the menu of a connection, or of all the selected ones if it is one of them. */
   openConnectionMenu(connection: ConnectionDto, x: number, y: number): void {
     this.groupContextMenu = null;
