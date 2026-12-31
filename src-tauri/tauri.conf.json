@@ -25,6 +25,7 @@
         "hiddenTitle": true,
         "dragDropEnabled": false,
         "browserAcceleratorKeys": false,
+        "generalAutofillEnabled": false,
         "backgroundColor": "#121214"
       }
     ],
