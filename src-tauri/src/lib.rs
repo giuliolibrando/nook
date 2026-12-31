@@ -921,8 +921,9 @@ async fn auto_replies(
         login != LoginCheck::RawMode,
     )
     .map(|replies| {
-        // Windows cannot tell when the login of `ssh` is over.
-        if login == LoginCheck::None && launch.supports_ssh_askpass {
+        // Windows can only guess when the login of `ssh` is over.
+        if matches!(login, LoginCheck::None | LoginCheck::Questions) && launch.supports_ssh_askpass
+        {
             replies.skipping_ssh_prompts()
         } else {
             replies

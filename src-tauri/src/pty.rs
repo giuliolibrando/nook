@@ -588,12 +588,18 @@ pub(crate) enum LoginCheck {
     RawMode,
     /// As above, but the login itself runs on the other side, as with telnet.
     RemoteLogin,
+    /// Windows does not tell the mode: a question of `ssh` on the last line says it is not over.
+    Questions,
 }
 
 impl LoginCheck {
     pub(crate) fn for_program(program: &str) -> Self {
         if cfg!(not(unix)) {
-            return Self::None;
+            return if program == "ssh" {
+                Self::Questions
+            } else {
+                Self::None
+            };
         }
         match program {
             "ssh" | "mptcpize" | "mosh" => Self::RawMode,
@@ -601,6 +607,13 @@ impl LoginCheck {
             _ => Self::None,
         }
     }
+}
+
+/// The end of what a session has shown.
+fn last_shown(output: &Mutex<String>) -> Option<String> {
+    let output = output.lock().ok()?;
+    let start = output.char_indices().rev().nth(299).map_or(0, |(at, _)| at);
+    Some(output[start..].to_string())
 }
 
 /// Whether the last line of a telnet session belongs to a login still going on.
@@ -611,6 +624,29 @@ fn awaits_remote_login(output: &str) -> bool {
         || ["login:", "username:", "password:"]
             .iter()
             .any(|p| lower.contains(p))
+}
+
+/// Whether `ssh` is still at the login, from what it last showed. `calm` is for how many looks in
+/// a row it has been the same.
+fn awaits_ssh_login(output: &str, calm: u32) -> bool {
+    // Five seconds: longer than most servers take to look at a password.
+    const LONG: u32 = 20;
+    let line = output.rsplit('\n').next().unwrap_or_default().trim();
+    if line.is_empty() {
+        // After a notice, or a password that has just been typed.
+        return calm < LONG || output.trim().is_empty();
+    }
+    let lower = line.to_lowercase();
+    let asks = [
+        "password",
+        "passphrase",
+        "passcode",
+        "verification code",
+        "one-time",
+        "yes/no",
+        "pin for",
+    ];
+    calm == 0 || line.ends_with([':', '?', ')']) && asks.iter().any(|a| lower.contains(a))
 }
 
 /// A program to run in a terminal, and what belongs to its session.
@@ -1188,12 +1224,21 @@ impl PtyManager {
         let watcher = std::thread::Builder::new().name("nook-login-watch".to_string());
         let started = watcher.spawn(move || {
             let mut previous = String::new();
+            let mut calm = 0;
             while let Some((raw_mode, output)) = manager.login_state(&session_id) {
-                let settled = output == previous;
-                if raw_mode
-                    && (login == LoginCheck::RawMode || (settled && !awaits_remote_login(&output)))
-                {
-                    if manager.mark_ready(&session_id) {
+                calm = if output == previous { calm + 1 } else { 0 };
+                let over = match login {
+                    LoginCheck::None => true,
+                    LoginCheck::RawMode => raw_mode,
+                    LoginCheck::RemoteLogin => {
+                        raw_mode && calm > 0 && !awaits_remote_login(&output)
+                    }
+                    LoginCheck::Questions => !awaits_ssh_login(&output, calm),
+                };
+                if over {
+                    // Where this is a guess, the automatic replies did not wait for it.
+                    let replies_waited = login != LoginCheck::Questions;
+                    if manager.mark_ready(&session_id, replies_waited) {
                         let _ = app.emit("pty:ready", session_id);
                     }
                     return;
@@ -1207,7 +1252,7 @@ impl PtyManager {
         }
     }
 
-    fn mark_ready(&self, session_id: &str) -> bool {
+    fn mark_ready(&self, session_id: &str, replies_waited: bool) -> bool {
         let session = self.sessions.lock().ok().and_then(|guard| {
             guard
                 .get(session_id)
@@ -1217,7 +1262,10 @@ impl PtyManager {
             return false;
         };
         let ready = record.mark_ready();
-        if ready && let Some(reply) = replies.and_then(|r| r.lock().ok()?.arm()) {
+        if ready
+            && replies_waited
+            && let Some(reply) = replies.and_then(|r| r.lock().ok()?.arm())
+        {
             self.type_reply(session_id, reply);
         }
         ready
@@ -1272,18 +1320,25 @@ impl PtyManager {
         if exited.lock().is_ok_and(|state| state.exited) {
             return None;
         }
-        let output = output.lock().ok()?.clone();
-        let tail: String = output.chars().rev().take(300).collect();
-        Some((raw_mode, tail.chars().rev().collect()))
+        Some((raw_mode, last_shown(&output)?))
     }
 
     #[cfg(not(unix))]
-    #[expect(
-        clippy::unused_self,
-        reason = "same signature as the Unix version, which reads the session"
-    )]
-    fn login_state(&self, _session_id: &str) -> Option<(bool, String)> {
-        None
+    fn login_state(&self, session_id: &str) -> Option<(bool, String)> {
+        let (output, stream) = {
+            let guard = self.sessions.lock().ok()?;
+            let session = guard.get(session_id)?;
+            let state = (
+                Arc::clone(&session.output_buffer),
+                Arc::clone(&session.stream_state),
+            );
+            drop(guard);
+            state
+        };
+        if stream.lock().is_ok_and(|state| state.exited) {
+            return None;
+        }
+        Some((false, last_shown(&output)?))
     }
 
     /// Sends raw UTF-8 terminal input bytes to the PTY, without waiting for the program to read.
@@ -2268,5 +2323,39 @@ mod history_tests {
         let kept = state.attach().chunks_b64;
         assert!(kept.iter().map(String::len).sum::<usize>() <= MAX_HISTORY_BYTES);
         assert_eq!(kept.last().map(String::as_str), Some("last"));
+    }
+}
+
+#[cfg(test)]
+mod ssh_question_tests {
+    use super::awaits_ssh_login;
+
+    #[test]
+    fn a_question_of_ssh_is_not_the_end_of_its_login() {
+        for waiting in [
+            "",
+            "\n",
+            "ada@web.lan's password: ",
+            "Enter passphrase for key 'C:\\Users\\ada\\.ssh\\id_ed25519': ",
+            "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+            "(ada@web.lan) Verification code: ",
+            "Authorized users only\nada@web.lan's password: ",
+        ] {
+            assert!(awaits_ssh_login(waiting, 1000), "{waiting}");
+        }
+        for over in [
+            "ada@web:~$ ",
+            "Last login: Mon\nada@web:~$ ",
+            // Windows moves the cursor where others begin a line.
+            "ada@web.lan's password: ada@web:~$ ",
+            "Change the password with passwd\n# ",
+            "Password expires in 3 days",
+        ] {
+            assert!(!awaits_ssh_login(over, 1), "{over}");
+            assert!(awaits_ssh_login(over, 0), "it may still go on: {over}");
+        }
+        // The server is looking at the password, until it takes too long to be only that.
+        assert!(awaits_ssh_login("ada@web.lan's password: \n", 3));
+        assert!(!awaits_ssh_login("ada@web.lan's password: \n", 20));
     }
 }
