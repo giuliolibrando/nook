@@ -256,8 +256,8 @@ pub(crate) fn for_this_system(
     if protocol_name(conn) != "zerotrust" {
         (command, tool_path())
     } else if cfg!(windows) {
-        // `sh -c` and the command, for the other systems.
-        let typed = command.last().map_or("", String::as_str);
+        // After `sh -c`, for the other systems. It has the arguments that follow it too.
+        let typed = command.get(2).map_or("", String::as_str);
         windows_shell(typed, |name| std::env::var(name).ok())
     } else {
         (command, HashMap::new())
