@@ -11,9 +11,14 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+/** What opening and closing a file costs, as bytes: many small ones take time too. */
+const FILE_COST = 32 * 1024;
+
 export function progressPercent(p: SftpTransferProgressDto): number {
-  if (p.bytes_total > 0) return Math.min(100, Math.floor((p.bytes_done / p.bytes_total) * 100));
-  return p.files_total > 0 ? Math.floor((p.files_done / p.files_total) * 100) : 100;
+  const fileCost = p.files_total > 1 || p.bytes_total === 0 ? FILE_COST : 0;
+  const total = p.bytes_total + p.files_total * fileCost;
+  if (total === 0) return 100;
+  return Math.min(100, Math.floor(((p.bytes_done + p.files_done * fileCost) / total) * 100));
 }
 
 /** Such as “File 2 of 5 · 1.0 MB of 8.0 MB · 2.1MB/s”. */
