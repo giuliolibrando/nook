@@ -380,7 +380,7 @@
                   data-conn={conn.id}
                   class={[
                     "ungrouped-row",
-                    store.selectedConnectionIds.includes(conn.id) && "selected",
+                    store.selectedConnectionSet.has(conn.id) && "selected",
                     store.draggingConnectionId === conn.id && "dragging",
                     dragOverUngroupedId === conn.id && "drop-before",
                   ]}

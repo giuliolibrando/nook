@@ -98,6 +98,8 @@
       !connection.is_dynamic &&
       store.settings.policy.saving_passwords,
   );
+  /** The user left, or the command did all it had to. */
+  const endedWell = $derived(lastExitCode === 0 && !tab.error && !failure);
   const endedBecause = $derived.by((): string => {
     if (tab.error) return trBackend(tab.error);
     if (passwordRefused) return tr("The server refused the password");
@@ -112,6 +114,7 @@
         return tr("The host name {host} cannot be found", { host: failure.host });
     }
     if (neverConnected) return tr("Could not connect to {title}", { title: tab.title });
+    if (endedWell) return tr("Session ended");
     return lastExitCode
       ? tr("Session disconnected (exit {code})", { code: lastExitCode })
       : tr("Session disconnected");
@@ -1122,7 +1125,7 @@
   {/if}
 
   {#if tab.status === "exited"}
-    <div class="exited-bar">
+    <div class={["exited-bar", endedWell && "well"]}>
       <div class="exited-left">
         <span>{endedBecause}</span>
         {#if tab.commandPreview}
@@ -1666,6 +1669,11 @@
     justify-content: space-between;
     font-size: 12px;
     color: var(--text-primary);
+  }
+
+  .exited-bar.well {
+    background: var(--bg-hover);
+    border-top-color: var(--border-subtle);
   }
 
   .bar-btn {

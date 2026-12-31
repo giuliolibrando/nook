@@ -72,6 +72,7 @@ mod vault_remember;
 #[cfg(test)]
 mod vault_tests;
 mod web_probe;
+mod window_place;
 #[cfg(target_os = "windows")]
 mod windows_dialogs;
 
@@ -2547,6 +2548,7 @@ fn close_sftp_sessions_blocking(app_handle: &AppHandle) {
 }
 
 fn cleanup_all_runtime_resources(app_handle: &AppHandle) {
+    window_place::save(app_handle);
     cloud_sync::commands::finish_on_exit(app_handle);
     if let Some(pty) = app_handle.try_state::<PtyManager>() {
         pty.close_all();
@@ -2860,6 +2862,7 @@ pub fn run() {
         .manage(FrontendReady::default())
         .manage(screenshots::Screenshots::default())
         .manage(tab_windows::TabWindows::default())
+        .manage(window_place::WindowPlace::default())
         .manage(PendingHostKeys::default())
         .manage(PendingLaunches::default())
         .manage(StartupProblem(startup_problem))
@@ -2871,6 +2874,7 @@ pub fn run() {
             share_bridge.set_enabled(load_settings().is_ok_and(|s| s.shares_with_ai()));
             app.manage(share_bridge);
             if let Some(window) = app.get_webview_window("main") {
+                window_place::restore(&window);
                 tab_windows::fit(&window);
             }
             cloud_sync::commands::watch(app.handle());

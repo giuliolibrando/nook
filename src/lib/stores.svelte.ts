@@ -420,6 +420,8 @@ class NookStore {
   private lastSelectedId = $state<string | null>(null);
   /** All the connections selected in the sidebar, the last one included. */
   selectedConnectionIds = $state<string[]>([]);
+  /** The same ones, for the many rows that ask whether they are among them. */
+  readonly selectedConnectionSet = $derived(new Set(this.selectedConnectionIds));
   activityEvents = $state<
     {
       id: string;

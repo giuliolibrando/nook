@@ -267,7 +267,7 @@
             class={[
               "tree-row",
               "conn-row",
-              store.selectedConnectionIds.includes(conn.id) && "selected",
+              store.selectedConnectionSet.has(conn.id) && "selected",
               (networkError || store.deviceOnline(conn) === false) && "is-offline",
               store.draggingConnectionId === conn.id && "dragging",
               dragOverConnId === conn.id && "drop-before",
