@@ -14,7 +14,8 @@ What users notice in each version. The complete notes are on the [releases page]
 - Lists with thousands of connections open and are searched without a pause, with half the memory.
 - Output is shown faster, most of all that of PowerShell on Windows, and Ctrl+C stops a long one at once.
 - Remote desktops are drawn faster, and use next to no processor time while their tab is hidden.
-- A server that is turned off is told after the time chosen in the settings, 3 seconds, and no longer after 13.
+- A server that is turned off is told after the time chosen in the settings, 3 seconds: before, it took 13 with SSH and 30
+  with RDP and VNC.
 
 ### Fixed
 - A remote desktop that sends many pictures no longer fills the memory of the computer.

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rustconn_core::config::AppSettings;
 use rustconn_core::host_check::{Silence, check_host};
-use rustconn_core::models::ProtocolType;
+use rustconn_core::models::{Connection, ProtocolType};
 use uuid::Uuid;
 
 use crate::host_key::direct_address;
@@ -98,6 +98,19 @@ async fn try_port(launch: &LaunchCommand) -> Result<(), String> {
     check_port(settings, &host, port).await
 }
 
+/// How long a remote desktop may take to answer, or `None` when the user has turned the check off.
+/// It connects by itself, so there is no second connection just for the check: some VNC servers
+/// take one for a failed login.
+pub(crate) fn time_to_answer(settings: &AppSettings, conn: Option<&Connection>) -> Option<u64> {
+    let checks =
+        settings.connection.pre_connect_port_check && !conn.is_some_and(|c| c.skip_port_check);
+    checks.then(|| answer_secs(settings))
+}
+
+fn answer_secs(settings: &AppSettings) -> u64 {
+    u64::from(settings.connection.port_check_timeout_secs.clamp(1, 30))
+}
+
 /// Fails when nothing answers at `host:port`, unless the user has turned this check off.
 pub(crate) async fn check_port(
     settings: &AppSettings,
@@ -107,7 +120,7 @@ pub(crate) async fn check_port(
     if !settings.connection.pre_connect_port_check {
         return Ok(());
     }
-    let timeout_secs = u64::from(settings.connection.port_check_timeout_secs.clamp(1, 30));
+    let timeout_secs = answer_secs(settings);
     let checked = check_host(host, port, timeout_secs).await;
     checked.map_err(|silence| match silence {
         Silence::Refused => format!(
@@ -125,6 +138,20 @@ pub(crate) async fn check_port(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remote_desktop_waits_as_long_as_the_user_has_chosen() {
+        let mut settings = AppSettings::default();
+        settings.connection.pre_connect_port_check = true;
+        settings.connection.port_check_timeout_secs = 5;
+        let mut conn = Connection::new_vnc("Desk".to_string(), "desk.example".to_string(), 5900);
+        assert_eq!(time_to_answer(&settings, None), Some(5));
+        assert_eq!(time_to_answer(&settings, Some(&conn)), Some(5));
+        conn.skip_port_check = true;
+        assert_eq!(time_to_answer(&settings, Some(&conn)), None);
+        settings.connection.pre_connect_port_check = false;
+        assert_eq!(time_to_answer(&settings, None), None);
+    }
 
     #[test]
     fn an_answer_counts_once_and_not_for_long() {

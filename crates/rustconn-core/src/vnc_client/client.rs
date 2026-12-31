@@ -275,17 +275,24 @@ async fn run_vnc_client(
             "VNC connection is unencrypted. Consider using SSH tunnel for security."
         );
     }
-    let connect_timeout = std::time::Duration::from_secs(config.timeout_secs);
+    let connect_timeout =
+        std::time::Duration::from_secs(config.timeout_secs.min(config.reach_timeout_secs));
     let dial = crate::connection::connect_tcp(&config.host, config.port, config.mptcp);
     let tcp = tokio::time::timeout(connect_timeout, dial)
         .await
         .map_err(|_| {
             VncClientError::ConnectionFailed(format!(
-                "Connection timed out after {}s",
-                config.timeout_secs
+                "Failed to connect to {}: timed out after {}s",
+                config.server_address(),
+                connect_timeout.as_secs()
             ))
         })?
-        .map_err(|e| VncClientError::ConnectionFailed(e.to_string()))?;
+        .map_err(|e| {
+            VncClientError::ConnectionFailed(format!(
+                "Failed to connect to {}: {e}",
+                config.server_address()
+            ))
+        })?;
 
     // Same rationale as RDP: a suspended machine leaves this socket half-open,
     // and the frame loop would otherwise wait on it forever, showing a frozen

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use rustconn_core::config::{AppSettings, ConfigManager};
 use rustconn_core::frame_backlog::FrameBacklog;
 use rustconn_core::models::{
     ConnectionHistoryEntry, ProtocolConfig, RdpAudioMode, RdpClipboardDirection,
@@ -25,6 +26,7 @@ use tauri::ipc::{Channel, Response};
 use uuid::Uuid;
 
 use crate::inventory::resolve_desktop_connection;
+use crate::port_check::time_to_answer;
 use crate::rdp_files::{RdpFiles, SaveProgress, SavedFiles};
 use crate::session_record::SessionRecord;
 use crate::vault::VaultState;
@@ -777,6 +779,9 @@ async fn build_rdp_config(
             .or_else(|| vault_creds.as_ref().and_then(|c| c.domain.clone()))
             .or(resolved.effective_domain);
         cfg.password = supplied_password.or_else(|| vault_creds.and_then(|c| c.password));
+        if let Some(secs) = time_to_answer(&resolved.settings, Some(&conn)) {
+            cfg.reach_timeout_secs = secs;
+        }
 
         if let ProtocolConfig::Rdp(rdp_cfg) = conn.protocol_config {
             cfg.performance_mode = rdp_cfg.performance_mode;
@@ -820,6 +825,9 @@ async fn build_rdp_config(
         cfg.username.clone_from(&username);
         cfg.domain = non_empty_trimmed(input.domain);
         cfg.password = supplied_password;
+        if let Some(secs) = time_to_answer(&saved_settings(), None) {
+            cfg.reach_timeout_secs = secs;
+        }
         cfg.connection_name = Some(host.clone());
 
         let history = ConnectionHistoryEntry::new_quick_connect(
@@ -841,6 +849,13 @@ async fn build_rdp_config(
         .map_err(|e| format!("Invalid RDP configuration: {e}"))?;
 
     Ok((title, cfg, history_entry))
+}
+
+fn saved_settings() -> AppSettings {
+    ConfigManager::new()
+        .ok()
+        .and_then(|cm| cm.load_settings().ok())
+        .unwrap_or_default()
 }
 
 async fn build_vnc_config(
@@ -867,6 +882,9 @@ async fn build_vnc_config(
 
         let mut cfg = VncClientConfig::new(conn.host.clone()).with_port(conn.port);
         cfg.password = supplied_password.or_else(|| vault_creds.and_then(|c| c.password));
+        if let Some(secs) = time_to_answer(&resolved.settings, Some(&conn)) {
+            cfg.reach_timeout_secs = secs;
+        }
         if let ProtocolConfig::Vnc(vnc_cfg) = conn.protocol_config {
             cfg.mptcp = vnc_cfg.mptcp;
             if let Some(enc) = vnc_cfg.encoding.as_deref() {
@@ -882,6 +900,9 @@ async fn build_vnc_config(
         let port = if input.port == 0 { 5900 } else { input.port };
         let mut cfg = VncClientConfig::new(host.clone()).with_port(port);
         cfg.password = supplied_password;
+        if let Some(secs) = time_to_answer(&saved_settings(), None) {
+            cfg.reach_timeout_secs = secs;
+        }
         let history = ConnectionHistoryEntry::new_quick_connect(
             host.clone(),
             port,
@@ -1071,7 +1092,7 @@ fn pump_rdp_events(
                     });
                 }
                 RdpClientEvent::Error(msg) | RdpClientEvent::ConnectionLost(msg) => {
-                    let msg = explain_rdp_error(msg);
+                    let msg = explain_unreachable(msg);
                     last_error = Some(msg.clone());
                     let _ = on_event.send(DesktopEvent::Error { message: msg });
                 }
@@ -1194,6 +1215,7 @@ fn pump_vnc_events(
                     let _ = on_event.send(DesktopEvent::ClipboardText { text });
                 }
                 VncClientEvent::Error(msg) => {
+                    let msg = explain_unreachable(msg);
                     last_error = Some(msg.clone());
                     let _ = on_event.send(DesktopEvent::Error { message: msg });
                 }
@@ -1217,7 +1239,7 @@ fn pump_vnc_events(
 }
 
 /// Tells the user what to check when nothing answers at the address.
-fn explain_rdp_error(message: String) -> String {
+fn explain_unreachable(message: String) -> String {
     let unreachable = message
         .strip_prefix("Connection failed: Failed to connect to ")
         .and_then(|rest| rest.split_once(": "));
@@ -1234,10 +1256,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_rdp_server_that_does_not_answer_is_told_in_plain_words() {
+    fn a_server_that_does_not_answer_is_told_in_plain_words() {
         let raw =
             "Connection failed: Failed to connect to [::1]:3389: Connection refused (os error 111)";
-        let told = super::explain_rdp_error(raw.to_string());
+        let told = super::explain_unreachable(raw.to_string());
         assert!(
             told.starts_with("Could not connect to [::1]:3389. "),
             "{told}"
@@ -1247,7 +1269,7 @@ mod tests {
             "{told}"
         );
         let other = "Authentication failed".to_string();
-        assert_eq!(super::explain_rdp_error(other.clone()), other);
+        assert_eq!(super::explain_unreachable(other.clone()), other);
     }
 
     #[test]

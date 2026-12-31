@@ -33,6 +33,9 @@ pub struct VncClientConfig {
     /// Connection timeout in seconds
     pub timeout_secs: u64,
 
+    /// How long the computer may take to answer at all, in seconds. Never more than `timeout_secs`.
+    pub reach_timeout_secs: u64,
+
     /// Enable Multipath TCP for the embedded VNC connection.
     /// Uses multiple network paths for seamless mobility and bandwidth aggregation.
     /// Requires kernel MPTCP support (Linux 5.6+). Falls back to regular TCP.
@@ -74,6 +77,7 @@ impl Default for VncClientConfig {
             shared: true,
             view_only: false,
             timeout_secs: 30,
+            reach_timeout_secs: 30,
             mptcp: false,
             transport: VncTransport::Direct,
         }

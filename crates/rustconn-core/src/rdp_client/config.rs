@@ -82,6 +82,9 @@ pub struct RdpClientConfig {
     /// Connection timeout in seconds
     pub timeout_secs: u64,
 
+    /// How long the computer may take to answer at all, in seconds. Never more than `timeout_secs`.
+    pub reach_timeout_secs: u64,
+
     /// Ignore certificate errors (insecure, for testing)
     pub ignore_certificate: bool,
 
@@ -279,6 +282,7 @@ impl Default for RdpClientConfig {
             clipboard_direction: RdpClipboardDirection::Both,
             audio_enabled: false,
             timeout_secs: 30,
+            reach_timeout_secs: 30,
             ignore_certificate: false,
             ask_about_new_certificate: false,
             accepted_fingerprint: None,
@@ -566,6 +570,7 @@ impl PartialEq for RdpClientConfig {
             && self.clipboard_direction == other.clipboard_direction
             && self.audio_enabled == other.audio_enabled
             && self.timeout_secs == other.timeout_secs
+            && self.reach_timeout_secs == other.reach_timeout_secs
             && self.ignore_certificate == other.ignore_certificate
             && self.ask_about_new_certificate == other.ask_about_new_certificate
             && self.accepted_fingerprint == other.accepted_fingerprint

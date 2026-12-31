@@ -671,7 +671,9 @@ async fn connect_direct(
     connect_timeout: tokio::time::Duration,
 ) -> Result<(GatewayOrTcp, SocketAddr), RdpClientError> {
     let dial = crate::connection::connect_tcp(&config.host, config.port, config.mptcp);
-    let stream = match tokio::time::timeout(connect_timeout, dial).await {
+    let reach_timeout = tokio::time::Duration::from_secs(config.reach_timeout_secs);
+    let limit = connect_timeout.min(reach_timeout);
+    let stream = match tokio::time::timeout(limit, dial).await {
         Ok(Ok(stream)) => stream,
         Ok(Err(e)) => {
             return Err(RdpClientError::ConnectionFailed(format!(
@@ -679,7 +681,13 @@ async fn connect_direct(
                 config.server_address()
             )));
         }
-        Err(_) => return Err(RdpClientError::Timeout),
+        Err(_) => {
+            return Err(RdpClientError::ConnectionFailed(format!(
+                "Failed to connect to {}: timed out after {}s",
+                config.server_address(),
+                limit.as_secs()
+            )));
+        }
     };
     let _ = stream.set_nodelay(true);
     // Without this a suspend leaves the socket half-open and the session loop

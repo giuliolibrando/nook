@@ -127,6 +127,7 @@ fn arb_rdp_client_config() -> impl Strategy<Value = RdpClientConfig> {
                     clipboard_direction,
                     audio_enabled,
                     timeout_secs,
+                    reach_timeout_secs: timeout_secs,
                     ignore_certificate,
                     ask_about_new_certificate: false,
                     accepted_fingerprint: None,

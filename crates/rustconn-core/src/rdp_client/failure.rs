@@ -1275,6 +1275,7 @@ mod tests {
     fn pre_tls_timeouts_and_unreachable_hosts_never_fall_back() {
         for msg in [
             crate::embedded_client_error::RdpClientError::Timeout.to_string(),
+            "Connection failed: Failed to connect to 192.0.2.1:3389: timed out after 3s".to_owned(),
             "Connection failed: Failed to connect to 192.0.2.1:3389: \
              Connection refused (os error 111)"
                 .to_owned(),
