@@ -144,11 +144,11 @@ it("moves a menu up and to the left when it does not fit", () => {
   expect([node.style.marginTop, node.style.marginLeft]).toEqual(["-58px", "-58px"]);
 });
 
-it("translates why a folder could not be read, also when ssh says more", () => {
-  setLanguage("it");
+it("translates why a folder could not be read, also when ssh says more", async () => {
+  await setLanguage("it");
   expect(trBackend("dock.lan refused the login. Set a key or a stored password on this folder, and log in as root or as a user that may use sudo (ada@dock.lan: Permission denied (publickey,password).)")).toBe(
     "dock.lan ha rifiutato l'accesso. Imposta una chiave o una password salvata su questa cartella e accedi come root o come utente che può usare sudo (ada@dock.lan: Permission denied (publickey,password).)",
   );
   expect(trBackend('The field "Zone" has characters that are not allowed')).toBe('Il campo "Zona" contiene caratteri non ammessi');
-  setLanguage("en");
+  await setLanguage("en");
 });

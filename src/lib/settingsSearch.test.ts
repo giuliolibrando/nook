@@ -79,14 +79,14 @@ describe("settings search", () => {
     expect(markMatches("Available", "ai")).toEqual([{ text: "Available", hit: false }]);
   });
 
-  it("finds words inside a text that has no spaces between them", () => {
-    setLanguage("ja");
+  it("finds words inside a text that has no spaces between them", async () => {
+    await setLanguage("ja");
     const found = searchSettings("共有", []).flatMap((s) => s.entries.map((e) => e.label));
     expect(found).toContain("Allow sharing");
     expect(markMatches("ほかの人と共有", "共有")).toEqual([
       { text: "ほかの人と", hit: false },
       { text: "共有", hit: true },
     ]);
-    setLanguage("en");
+    await setLanguage("en");
   });
 });

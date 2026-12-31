@@ -1045,10 +1045,10 @@ class NookStore {
 
   private menuLanguage = "en";
 
-  private applyLanguage(setting: string): void {
+  private async applyLanguage(setting: string): Promise<void> {
     const titles = (): string[] => [tr("Welcome"), tr("Workspaces"), tr("Local Shell")];
     const before = titles();
-    setLanguage(setting);
+    await setLanguage(setting);
     const after = titles();
     const language = currentLanguage();
     if (language !== this.menuLanguage) {
@@ -1106,7 +1106,7 @@ class NookStore {
           : setTitleBarTheme(resolvedTheme === "light" ? "light" : "dark");
       void done.catch((err) => console.warn("The title bar kept its colour", err));
     }
-    this.applyLanguage(s.ui_language);
+    void this.applyLanguage(s.ui_language).catch((err) => console.warn("The language was not changed", err));
     root.dataset.compact = s.ui_compact_ui ? "true" : "false";
     const accent = /^#[0-9a-fA-F]{6}$/.test(s.ui_accent_color ?? "")
       ? s.ui_accent_color

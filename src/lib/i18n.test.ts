@@ -13,6 +13,7 @@ import { SECTION_LABELS, SETTING_ENTRIES } from "./settingsSearch";
 import { DEFAULT_KEYBINDINGS } from "./shortcuts";
 
 interface Catalog {
+  name: string;
   ui: Record<string, string | Record<string, string>>;
   backend: Record<string, string>;
 }
@@ -159,14 +160,16 @@ describe("language", () => {
     expect(resolveLanguage("system", ["xx-YY"])).toBe("en");
     expect(resolveLanguage("en", ["it-IT"])).toBe("en");
     expect(resolveLanguage("it_IT.UTF-8".split(".")[0], [])).toBe("it");
-    expect(LANGUAGES.map((l) => l.id)).toEqual(expect.arrayContaining(["de", "es", "fr", "it", "ja", "ru", "zh"]));
+    const files = catalogs.map(([path, { name }]) => ({ id: path.slice(-7, -5), name }));
+    expect(LANGUAGES.slice(1)).toEqual(expect.arrayContaining(files));
+    expect(LANGUAGES).toHaveLength(files.length + 1);
     expect(resolveLanguage("system", ["zh-Hans-CN"])).toBe("zh");
   });
 
-  it("counts as the language does", () => {
-    setLanguage("ru");
+  it("counts as the language does", async () => {
+    await setLanguage("ru");
     expect([1, 3, 5, 21].map((n) => trn(n, "{n} host", "{n} hosts"))).toEqual(["1 хост", "3 хоста", "5 хостов", "21 хост"]);
-    setLanguage("zh");
+    await setLanguage("zh");
     expect([1, 5].map((n) => trn(n, "{n} host", "{n} hosts"))).toEqual(["1 台主机", "5 台主机"]);
     expect(document.documentElement.lang).toBe("zh-Hans");
   });
@@ -181,8 +184,8 @@ describe("language", () => {
     ]);
   });
 
-  it("changes at once, also for the messages of the backend", () => {
-    setLanguage("it");
+  it("changes at once, also for the messages of the backend", async () => {
+    await setLanguage("it");
     expect(tr("Settings")).toBe("Impostazioni");
     expect(trn(3, "{n} host", "{n} hosts")).toBe("3 host");
     expect(trBackend("Failed to save groups: Failed to open /x: denied")).toBe(

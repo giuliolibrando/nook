@@ -22,18 +22,32 @@ export type Values = Record<string, string | number | null | undefined>;
 const CACHE_KEY = "nook.locale";
 export const SYSTEM_LANGUAGE = "system";
 
-const catalogs: Record<string, Catalog> = Object.fromEntries(
-  Object.entries(
-    import.meta.glob<Catalog>("../locales/*.json", { eager: true, import: "default" }),
-  ).map(([path, catalog]) => [path.replace(/^.*\/|\.json$/g, ""), catalog]),
+const idOf = (path: string): string => path.replace(/^.*\/|\.json$/g, "");
+
+/** How to get each language: only the one in use is read. */
+const loaders: Record<string, () => Promise<Catalog>> = Object.fromEntries(
+  Object.entries(import.meta.glob<Catalog>("../locales/*.json", { import: "default" })).map(
+    ([path, load]) => [idOf(path), load],
+  ),
 );
 
+const catalogs: Record<string, Catalog> = {};
+
+/** Written here as well, so that the settings can list them without reading every language. */
 export const LANGUAGES: { id: string; name: string }[] = [
   { id: "en", name: "English" },
-  ...Object.entries(catalogs)
-    .map(([id, { name }]) => ({ id, name }))
-    .sort((a, b) => a.name.localeCompare(b.name)),
-];
+  { id: "de", name: "Deutsch" },
+  { id: "es", name: "Español" },
+  { id: "fr", name: "Français" },
+  { id: "it", name: "Italiano" },
+  { id: "ru", name: "Русский" },
+  { id: "ja", name: "日本語" },
+  { id: "zh", name: "简体中文" },
+].sort((a, b) => (a.id === "en" ? -1 : b.id === "en" ? 1 : a.name.localeCompare(b.name)));
+
+async function load(id: string): Promise<void> {
+  if (!catalogs[id] && loaders[id]) catalogs[id] = await loaders[id]();
+}
 
 function known(tag: string): string | null {
   const wanted = tag.replace("_", "-").toLowerCase();
@@ -68,20 +82,34 @@ function cachedSetting(): string {
   }
 }
 
-// The settings arrive after the first paint: start with the language of the last run.
-let locale = $state(resolveLanguage(cachedSetting()));
+let locale = $state("en");
+/** The language asked for last: one that arrives later than a newer one is not shown. */
+let wanted = "en";
 
 export function currentLanguage(): string {
   return locale;
 }
 
-export function setLanguage(setting: string): void {
-  locale = resolveLanguage(setting);
+/** Shows the language of the last run: the settings arrive after the first paint. */
+export async function startLanguage(): Promise<void> {
+  await show(resolveLanguage(cachedSetting()));
+}
+
+/** Changes the language, at once when it has been in use before. */
+export async function setLanguage(setting: string): Promise<void> {
   try {
     localStorage.setItem(CACHE_KEY, setting || SYSTEM_LANGUAGE);
   } catch {
     // Without storage the language is known once the settings are loaded.
   }
+  await show(resolveLanguage(setting));
+}
+
+async function show(id: string): Promise<void> {
+  wanted = id;
+  if (id !== "en" && !catalogs[id]) await load(id);
+  if (wanted !== id) return;
+  locale = id;
   if (typeof document !== "undefined") {
     // The same characters are drawn in another way in Japanese: say which ones these are.
     document.documentElement.lang = locale === "zh" ? "zh-Hans" : locale;
