@@ -113,6 +113,7 @@ import type {
   GroupDto,
   GroupInput,
   GroupLoginDto,
+  TerminalColorsDto,
   GroupTreeNode,
   HistoryDto,
   ImportAppliedDto,
@@ -1996,11 +1997,14 @@ class NookStore {
       this.applyInventory(res.inventory);
       const dupText =
         res.skipped_duplicates > 0 ? tr(" ({skipped_duplicates} duplicates skipped)", { skipped_duplicates: res.skipped_duplicates }) : "";
-      this.showToast(
+      const updated = res.updated_count ?? 0;
+      const done = [
+        updated > 0 && trn(updated, "Updated {n} connection", "Updated {n} connections"),
         res.imported_count > 0
           ? trn(res.imported_count, "Imported {n} connection from {sourceName}{dupText}", "Imported {n} connections from {sourceName}{dupText}", { sourceName, dupText })
-          : tr("No new connections imported from {sourceName}{dupText}", { sourceName, dupText }),
-      );
+          : updated === 0 && tr("No new connections imported from {sourceName}{dupText}", { sourceName, dupText }),
+      ];
+      this.showToast(done.filter(Boolean).join(" · "));
       return res;
     } catch (err) {
       if (err instanceof BackendError && err.source === ENCRYPTED_EXPORT) return "needs_passphrase";
@@ -2152,6 +2156,21 @@ class NookStore {
       confirmLabel: tr("Broadcast"),
       danger: true,
     });
+  }
+
+  /** The terminal colors that a group gives to what is in it: each from the nearest group that has it. */
+  terminalColorsOf(groupId: string | null | undefined): TerminalColorsDto {
+    const found: TerminalColorsDto = { background: null, foreground: null, cursor: null };
+    const seen = new Set<string>();
+    for (let id = groupId; id && !seen.has(id); ) {
+      seen.add(id);
+      const group = this.groups.find((g) => g.id === id);
+      found.background ||= group?.theme?.background ?? null;
+      found.foreground ||= group?.theme?.foreground ?? null;
+      found.cursor ||= group?.theme?.cursor ?? null;
+      id = group?.parent_id ?? null;
+    }
+    return found;
   }
 
   inheritedLogin(groupId: string | null): GroupLoginDto {

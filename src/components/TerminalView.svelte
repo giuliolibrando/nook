@@ -85,6 +85,9 @@
   let activeSessionId = $state<string | null>(null);
 
   let connDetail = $state<ConnectionDetailDto | null>(null);
+  const groupColors = $derived(
+    store.terminalColorsOf(store.connections.find((c) => c.id === tab.connectionId)?.group_id),
+  );
 
   const connection = $derived(store.connections.find((c) => c.id === tab.connectionId));
 
@@ -245,9 +248,9 @@
     if (!term) return;
     const palette = await resolveTerminalTheme(themeName, store.isDark);
     if (!palette || !term) return;
-    const bg = connDetail?.theme_bg?.trim() || palette.background;
-    const fg = connDetail?.theme_fg?.trim() || palette.foreground;
-    const cursor = connDetail?.theme_cursor?.trim() || palette.cursor;
+    const bg = connDetail?.theme_bg?.trim() || groupColors.background || palette.background;
+    const fg = connDetail?.theme_fg?.trim() || groupColors.foreground || palette.foreground;
+    const cursor = connDetail?.theme_cursor?.trim() || groupColors.cursor || palette.cursor;
     terminalBg = bg;
     term.options.theme = {
       background: bg,
@@ -956,6 +959,7 @@
     term.options.cursorBlink = s.terminal_cursor_blink.toLowerCase() !== "off";
     term.options.macOptionIsMeta = s.terminal_option_is_meta;
     void dark;
+    void groupColors;
     void applyTerminalColorTheme(themeName);
     requestAnimationFrame(() => syncSize());
   });

@@ -13,10 +13,10 @@ use rustconn_core::connection::ssh_inheritance::{
 };
 use rustconn_core::connection::{JumpChain, resolve_jump_chain, resolve_proxy_jump_value};
 use rustconn_core::models::{
-    Connection, ConnectionGroup, ConnectionHistoryEntry, Environment, KubernetesConfig,
-    MeshNetwork, MoshConfig, PasswordSource, ProtocolConfig, ProtocolType, RdpConfig, SerialConfig,
-    SpiceConfig, SshConfig, SshKeySource, TelnetConfig, VncConfig, WebConfig, WinRmConfig,
-    ZeroTrustConfig, effective_group_environment,
+    Connection, ConnectionGroup, ConnectionHistoryEntry, ConnectionThemeOverride, Environment,
+    KubernetesConfig, MeshNetwork, MoshConfig, PasswordSource, ProtocolConfig, ProtocolType,
+    RdpConfig, SerialConfig, SpiceConfig, SshConfig, SshKeySource, TelnetConfig, VncConfig,
+    WebConfig, WinRmConfig, ZeroTrustConfig, effective_group_environment,
 };
 use rustconn_core::protocol::{
     KubernetesProtocol, MoshProtocol, Protocol, SerialProtocol, SshProtocol, TelnetProtocol,
@@ -47,6 +47,8 @@ pub(crate) struct GroupDto {
     pub(crate) description: Option<String>,
     /// Its own environment label, not the one of the group above.
     pub(crate) environment: Option<String>,
+    /// Its own terminal colors, not those of the group above.
+    pub(crate) theme: Option<ConnectionThemeOverride>,
     pub(crate) is_dynamic: bool,
     pub(crate) is_proxmox: bool,
     pub(crate) is_docker: bool,
@@ -241,6 +243,25 @@ pub(crate) fn stored_environment(environment: &Environment) -> Option<String> {
     (!environment.is_inherit()).then(|| environment.as_stored().to_string())
 }
 
+/// Terminal colors as the user typed them. `None` when all are empty.
+pub(crate) fn theme_from(
+    input: Option<ConnectionThemeOverride>,
+) -> Result<Option<ConnectionThemeOverride>, String> {
+    let Some(input) = input else {
+        return Ok(None);
+    };
+    let color = |text: Option<String>| non_empty(text.map(|t| t.trim().to_string()));
+    let theme = ConnectionThemeOverride {
+        background: color(input.background),
+        foreground: color(input.foreground),
+        cursor: color(input.cursor),
+    };
+    theme
+        .validate()
+        .map_err(|_| "A color has to be written like #1e1e2e".to_string())?;
+    Ok((!theme.is_empty()).then_some(theme))
+}
+
 pub(crate) fn environment_from(input: Option<&String>) -> Environment {
     Environment::from_label(input.map_or("", String::as_str))
 }
@@ -347,6 +368,7 @@ pub(crate) fn load_inventory_with_cm(
             sort_order: g.sort_order,
             icon: g.icon,
             description: g.description,
+            theme: g.theme_override,
             environment: stored_environment(&g.environment).or_else(|| {
                 let source = g.dynamic_folder.as_ref()?.kubernetes.as_ref()?;
                 non_empty(source.environment.clone())
@@ -679,6 +701,8 @@ pub(crate) fn edit_group<'a>(
         return Err("Group name cannot be empty".to_string());
     }
 
+    let theme = theme_from(edit.theme)?;
+
     let parent_uuid = match non_empty(edit.parent_id) {
         Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid parent ID: {e}"))?),
         None => None,
@@ -711,6 +735,7 @@ pub(crate) fn edit_group<'a>(
     group.description = non_empty(edit.description);
     group.icon = non_empty(edit.icon);
     group.environment = environment_from(edit.environment.as_ref());
+    group.theme_override = theme;
     if let Some(login) = login {
         login.apply(group)?;
     }

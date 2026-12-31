@@ -286,6 +286,7 @@ async fn the_password_follows_renames_and_moves() {
                 let no_login = crate::group_login::GroupLoginDto::default();
                 let input = GroupEdit {
                     environment: None,
+                    theme: None,
                     name: "Live".to_string(),
                     parent_id: None,
                     description: None,
@@ -598,6 +599,7 @@ async fn a_connection_logs_in_with_the_login_of_its_group() {
     let f = Fixture::keyring(&[], &[]);
     let edit = |name: &str| GroupEdit {
         environment: None,
+        theme: None,
         name: name.to_string(),
         parent_id: None,
         description: None,
@@ -668,6 +670,7 @@ async fn a_group_is_edited_as_a_whole() {
     let mut f = Fixture::keyring(&[heir.clone()], std::slice::from_ref(&group));
     let edit = |name: &str| GroupEdit {
         environment: None,
+        theme: None,
         name: name.to_string(),
         parent_id: None,
         description: None,

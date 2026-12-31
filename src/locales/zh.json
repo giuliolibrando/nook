@@ -19,6 +19,7 @@
     "\"{title}\" has no terminal to share": "\"{title}\" 没有可共享的终端",
     "\"{title}\" is no longer shared with the assistant. Share it again if needed.": "\"{title}\" 已不再与助手共享。需要时请重新共享。",
     "\"{title}\" is open in its own window": "\"{title}\" 已在单独的窗口中打开",
+    "(changed, not shown)": "（已更改，不显示）",
     "(empty log)": "（空日志）",
     "(None)": "（无）",
     "(Root — Ungrouped)": "（根目录 — 未分组）",
@@ -389,6 +390,7 @@
     "Connections imported": "连接已导入",
     "Connections inside will be moved to the parent group.": "其中的连接将移动到上级分组。",
     "Connections to import in Asbru-CM.": "可导入 Asbru-CM 的连接。",
+    "Connections updated": "已更新的连接",
     "Connections you launch will appear here.": "您启动的连接会显示在这里。",
     "Console Port": "控制台端口",
     "Console port": "控制台端口",
@@ -875,6 +877,7 @@
     "Ignore TLS certificate": "忽略 TLS 证书",
     "Image Compression": "图像压缩",
     "Import": "导入",
+    "Import and Update": "导入并更新",
     "Import Connections": "导入连接",
     "Import Connections…": "导入连接…",
     "Import failed: {message}": "导入失败：{message}",
@@ -2140,6 +2143,7 @@
     "These settings are for every device of the folder, and reach them at its next refresh.": "这些设置适用于该文件夹中的所有设备，并在下次刷新时生效。",
     "These settings are for every VM and container of the folder, and reach them at its next refresh.": "这些设置适用于该文件夹中的所有虚拟机和容器，并在下次刷新时生效。",
     "these {count} items": "这 {count} 个项目",
+    "They get the settings below. Logins, passwords and addresses stay as they are, and a copy of the connections is saved first.": "它们将采用下面列出的设置。用户名、密码和地址保持不变，并会先保存一份连接的副本。",
     "They see this terminal live in their browser, and can type into it only if you let them. The link works until you stop or the session ends.": "他们可在浏览器中实时查看此终端，只有在您允许时才能输入。链接在您停止共享或会话结束之前有效。",
     "This action cannot be undone.": "此操作无法撤消。",
     "This computer and today's date": "此计算机和今天的日期",
@@ -2239,6 +2243,10 @@
     "Up to date": "已是最新",
     "Update": "更新",
     "Update available: v{latest_version}": "有可用更新：v{latest_version}",
+    "Update those already here": "更新已有的连接",
+    "Update {n} Connection": {
+      "other": "更新 {n} 个连接"
+    },
     "Updated \"{name}\"": "已更新 \"{name}\"",
     "Updated \"{name}\" · password stored in {backendLabel}": "已更新 \"{name}\" · 密码存储在 {backendLabel}",
     "Updated \"{name}\" · {note}": "已更新 \"{name}\" · {note}",
@@ -2433,6 +2441,7 @@
     "{name} was stopped": "{name} 已停止",
     "{name} — Last refresh error: {dynamic_last_error}": "{name} — 上次刷新错误：{dynamic_last_error}",
     "{name}, last change {time}": "{name}，上次更改 {time}",
+    "{name}: choose a color": "{name}：选择颜色",
     "{n} active session will be disconnected.": {
       "other": "将断开 {n} 个活动会话。"
     },
@@ -2498,6 +2507,9 @@
     },
     "{n} second": {
       "other": "{n} 秒"
+    },
+    "{n} to update": {
+      "other": "{n} 个待更新"
     },
     "{n} watching": {
       "other": "{n} 人正在观看"
@@ -2566,6 +2578,7 @@
     "'{}' is not a public SSH key": "“{}”不是 SSH 公钥",
     "'{}' is not installed or not found on PATH.": "\"{}\" 未安装或不在 PATH 中。",
     "1Password authentication failed: {}": "1Password 认证失败：{}",
+    "A color has to be written like #1e1e2e": "颜色的写法应类似 #1e1e2e",
     "A folder cannot be inside itself": "文件夹不能位于自身内部",
     "A script named '{}' already exists. Choose another name": "名为 \"{}\" 的脚本已存在。请选择其他名称",
     "A stored password was not removed: {}": "未移除已存储的密码：{}",

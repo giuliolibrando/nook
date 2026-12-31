@@ -19,6 +19,7 @@
     "\"{title}\" has no terminal to share": "「{title}」には共有できるターミナルがありません",
     "\"{title}\" is no longer shared with the assistant. Share it again if needed.": "「{title}」はアシスタントと共有されなくなりました。必要なら再度共有してください。",
     "\"{title}\" is open in its own window": "「{title}」は別ウィンドウで開いています",
+    "(changed, not shown)": "（変更あり、非表示）",
     "(empty log)": "(空のログ)",
     "(None)": "(なし)",
     "(Root — Ungrouped)": "(ルート — グループなし)",
@@ -389,6 +390,7 @@
     "Connections imported": "接続をインポートしました",
     "Connections inside will be moved to the parent group.": "中の接続は親グループに移動されます。",
     "Connections to import in Asbru-CM.": "Asbru-CM にインポートする接続。",
+    "Connections updated": "更新した接続",
     "Connections you launch will appear here.": "起動した接続がここに表示されます。",
     "Console Port": "コンソールポート",
     "Console port": "コンソールポート",
@@ -875,6 +877,7 @@
     "Ignore TLS certificate": "TLS 証明書を無視",
     "Image Compression": "画像の圧縮",
     "Import": "インポート",
+    "Import and Update": "インポートして更新",
     "Import Connections": "接続をインポート",
     "Import Connections…": "接続をインポート…",
     "Import failed: {message}": "インポートに失敗しました: {message}",
@@ -2140,6 +2143,7 @@
     "These settings are for every device of the folder, and reach them at its next refresh.": "この設定はフォルダー内のすべてのデバイスに適用され、次回の更新時に反映されます。",
     "These settings are for every VM and container of the folder, and reach them at its next refresh.": "これらの設定はフォルダー内のすべての VM とコンテナーに適用され、次回の更新時に反映されます。",
     "these {count} items": "これら {count} 個の項目",
+    "They get the settings below. Logins, passwords and addresses stay as they are, and a copy of the connections is saved first.": "以下の設定が反映されます。ユーザー名、パスワード、アドレスは変わりません。事前に接続のコピーが保存されます。",
     "They see this terminal live in their browser, and can type into it only if you let them. The link works until you stop or the session ends.": "相手はブラウザーでこのターミナルをリアルタイムに見られます。入力できるのは許可した場合だけです。リンクは停止するかセッションが終わるまで有効です。",
     "This action cannot be undone.": "この操作は取り消せません。",
     "This computer and today's date": "このコンピューター名と今日の日付",
@@ -2239,6 +2243,10 @@
     "Up to date": "最新",
     "Update": "更新",
     "Update available: v{latest_version}": "更新があります: v{latest_version}",
+    "Update those already here": "既存の接続を更新",
+    "Update {n} Connection": {
+      "other": "{n} 件の接続を更新"
+    },
     "Updated \"{name}\"": "「{name}」を更新しました",
     "Updated \"{name}\" · password stored in {backendLabel}": "「{name}」を更新しました · パスワードは {backendLabel} に保存",
     "Updated \"{name}\" · {note}": "「{name}」を更新しました · {note}",
@@ -2433,6 +2441,7 @@
     "{name} was stopped": "{name} を停止しました",
     "{name} — Last refresh error: {dynamic_last_error}": "{name} — 最後の更新エラー: {dynamic_last_error}",
     "{name}, last change {time}": "{name}、最終変更 {time}",
+    "{name}: choose a color": "{name}：色を選択",
     "{n} active session will be disconnected.": {
       "other": "{n} 件のアクティブなセッションが切断されます。"
     },
@@ -2498,6 +2507,9 @@
     },
     "{n} second": {
       "other": "{n} 秒"
+    },
+    "{n} to update": {
+      "other": "更新対象：{n} 件"
     },
     "{n} watching": {
       "other": "{n} 人が閲覧中"
@@ -2566,6 +2578,7 @@
     "'{}' is not a public SSH key": "「{}」は SSH 公開鍵ではありません",
     "'{}' is not installed or not found on PATH.": "「{}」がインストールされていないか、PATH にありません。",
     "1Password authentication failed: {}": "1Password の認証に失敗しました: {}",
+    "A color has to be written like #1e1e2e": "色は #1e1e2e のように入力してください",
     "A folder cannot be inside itself": "フォルダーをそれ自身の中に置くことはできません",
     "A script named '{}' already exists. Choose another name": "「{}」という名前のスクリプトはすでにあります。別の名前を選んでください",
     "A stored password was not removed: {}": "保存済みのパスワードを削除できませんでした: {}",

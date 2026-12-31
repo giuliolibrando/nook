@@ -374,6 +374,8 @@ pub(crate) struct ImportPreviewDto {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ImportAppliedDto {
     pub(crate) imported_count: usize,
+    /// Saved connections that got the settings of the source.
+    pub(crate) updated_count: usize,
     pub(crate) skipped_duplicates: usize,
     /// Passwords found in the source. They are not stored: those connections ask for theirs.
     pub(crate) passwords_not_imported: usize,
@@ -413,8 +415,17 @@ pub(crate) struct PlannedConnection {
     pub(crate) via: Option<String>,
     /// The name under which it is already here.
     pub(crate) existing: Option<String>,
+    /// What an update of that one changes. Empty when it cannot be updated.
+    pub(crate) changes: Vec<PlannedChange>,
     /// Why it cannot be imported.
     pub(crate) refused: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct PlannedChange {
+    pub(crate) field: String,
+    pub(crate) before: Option<String>,
+    pub(crate) after: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

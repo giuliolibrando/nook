@@ -78,6 +78,9 @@ pub struct ConnectionGroup {
     /// Production, staging and the like. Unset, it is that of the group above.
     #[serde(default, skip_serializing_if = "super::Environment::is_inherit")]
     pub environment: super::Environment,
+    /// Terminal colors for inheritance by child connections, each one by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_override: Option<super::ConnectionThemeOverride>,
     /// SSH authentication method for inheritance by child connections
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_auth_method: Option<SshAuthMethod>,
@@ -195,6 +198,7 @@ impl ConnectionGroup {
             description: None,
             icon: None,
             environment: super::Environment::default(),
+            theme_override: None,
             ssh_auth_method: None,
             ssh_key_path: None,
             ssh_proxy_jump: None,
@@ -237,6 +241,7 @@ impl ConnectionGroup {
             description: None,
             icon: None,
             environment: super::Environment::default(),
+            theme_override: None,
             ssh_auth_method: None,
             ssh_key_path: None,
             ssh_proxy_jump: None,

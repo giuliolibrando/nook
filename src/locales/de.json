@@ -19,6 +19,7 @@
     "\"{title}\" has no terminal to share": "„{title}“ hat kein Terminal zum Teilen",
     "\"{title}\" is no longer shared with the assistant. Share it again if needed.": "„{title}“ wird nicht mehr mit dem Assistenten geteilt. Teilen Sie es bei Bedarf erneut.",
     "\"{title}\" is open in its own window": "„{title}“ ist in einem eigenen Fenster geöffnet",
+    "(changed, not shown)": "(geändert, nicht angezeigt)",
     "(empty log)": "(leeres Protokoll)",
     "(None)": "(Keine)",
     "(Root — Ungrouped)": "(Stamm — ohne Gruppe)",
@@ -393,6 +394,7 @@
     "Connections imported": "Verbindungen importiert",
     "Connections inside will be moved to the parent group.": "Enthaltene Verbindungen werden in die übergeordnete Gruppe verschoben.",
     "Connections to import in Asbru-CM.": "Verbindungen zum Importieren in Asbru-CM.",
+    "Connections updated": "Aktualisierte Verbindungen",
     "Connections you launch will appear here.": "Verbindungen, die Sie starten, erscheinen hier.",
     "Console Port": "Konsolenport",
     "Console port": "Konsolenport",
@@ -887,6 +889,7 @@
     "Ignore TLS certificate": "TLS-Zertifikat ignorieren",
     "Image Compression": "Bildkomprimierung",
     "Import": "Importieren",
+    "Import and Update": "Importieren und aktualisieren",
     "Import Connections": "Verbindungen importieren",
     "Import Connections…": "Verbindungen importieren…",
     "Import failed: {message}": "Import fehlgeschlagen: {message}",
@@ -2168,6 +2171,7 @@
     "These settings are for every device of the folder, and reach them at its next refresh.": "Diese Einstellungen gelten für jedes Gerät des Ordners und greifen bei der nächsten Aktualisierung.",
     "These settings are for every VM and container of the folder, and reach them at its next refresh.": "Diese Einstellungen gelten für alle VMs und Container des Ordners und erreichen sie bei der nächsten Aktualisierung.",
     "these {count} items": "diese {count} Elemente",
+    "They get the settings below. Logins, passwords and addresses stay as they are, and a copy of the connections is saved first.": "Sie erhalten die unten gezeigten Einstellungen. Benutzernamen, Passwörter und Adressen bleiben unverändert, und vorher wird eine Kopie der Verbindungen gespeichert.",
     "They see this terminal live in their browser, and can type into it only if you let them. The link works until you stop or the session ends.": "Sie sehen dieses Terminal live in ihrem Browser und können nur darin tippen, wenn Sie es erlauben. Der Link gilt, bis Sie beenden oder die Sitzung endet.",
     "This action cannot be undone.": "Dies kann nicht rückgängig gemacht werden.",
     "This computer and today's date": "Dieser Computer und das heutige Datum",
@@ -2267,6 +2271,11 @@
     "Up to date": "Aktuell",
     "Update": "Aktualisieren",
     "Update available: v{latest_version}": "Update verfügbar: v{latest_version}",
+    "Update those already here": "Bereits vorhandene aktualisieren",
+    "Update {n} Connection": {
+      "one": "{n} Verbindung aktualisieren",
+      "other": "{n} Verbindungen aktualisieren"
+    },
     "Updated \"{name}\"": "„{name}“ aktualisiert",
     "Updated \"{name}\" · password stored in {backendLabel}": "„{name}“ aktualisiert · Passwort in {backendLabel} gespeichert",
     "Updated \"{name}\" · {note}": "„{name}“ aktualisiert · {note}",
@@ -2464,6 +2473,7 @@
     "{name} was stopped": "{name} wurde gestoppt",
     "{name} — Last refresh error: {dynamic_last_error}": "{name} — Letzter Aktualisierungsfehler: {dynamic_last_error}",
     "{name}, last change {time}": "{name}, letzte Änderung {time}",
+    "{name}: choose a color": "{name}: Farbe wählen",
     "{n} active session will be disconnected.": {
       "one": "{n} aktive Sitzung wird getrennt.",
       "other": "{n} aktive Sitzungen werden getrennt."
@@ -2552,6 +2562,10 @@
       "one": "{n} Sekunde",
       "other": "{n} Sekunden"
     },
+    "{n} to update": {
+      "one": "{n} zu aktualisieren",
+      "other": "{n} zu aktualisieren"
+    },
     "{n} watching": {
       "one": "{n} schaut zu",
       "other": "{n} schauen zu"
@@ -2621,6 +2635,7 @@
     "'{}' is not a public SSH key": "„{}“ ist kein öffentlicher SSH-Schlüssel",
     "'{}' is not installed or not found on PATH.": "„{}“ ist nicht installiert oder nicht im PATH.",
     "1Password authentication failed: {}": "1Password-Anmeldung fehlgeschlagen: {}",
+    "A color has to be written like #1e1e2e": "Eine Farbe muss wie #1e1e2e geschrieben werden",
     "A folder cannot be inside itself": "Ein Ordner kann nicht in sich selbst liegen",
     "A script named '{}' already exists. Choose another name": "Ein Skript namens „{}“ existiert bereits. Wählen Sie einen anderen Namen",
     "A stored password was not removed: {}": "Ein gespeichertes Passwort wurde nicht entfernt: {}",

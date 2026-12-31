@@ -19,6 +19,7 @@
     "\"{title}\" has no terminal to share": "В «{title}» нет терминала для общего доступа",
     "\"{title}\" is no longer shared with the assistant. Share it again if needed.": "«{title}» больше не доступен ассистенту. При необходимости откройте доступ снова.",
     "\"{title}\" is open in its own window": "«{title}» открыт в отдельном окне",
+    "(changed, not shown)": "(изменено, не показано)",
     "(empty log)": "(пустой журнал)",
     "(None)": "(Нет)",
     "(Root — Ungrouped)": "(Корень — без группы)",
@@ -401,6 +402,7 @@
     "Connections imported": "Подключения импортированы",
     "Connections inside will be moved to the parent group.": "Подключения внутри будут перемещены в родительскую группу.",
     "Connections to import in Asbru-CM.": "Подключения для импорта в Asbru-CM.",
+    "Connections updated": "Обновлено подключений",
     "Connections you launch will appear here.": "Здесь появятся запущенные подключения.",
     "Console Port": "Консольный порт",
     "Console port": "Консольный порт",
@@ -911,6 +913,7 @@
     "Ignore TLS certificate": "Игнорировать сертификат TLS",
     "Image Compression": "Сжатие изображения",
     "Import": "Импорт",
+    "Import and Update": "Импортировать и обновить",
     "Import Connections": "Импорт подключений",
     "Import Connections…": "Импорт подключений…",
     "Import failed: {message}": "Ошибка импорта: {message}",
@@ -2224,6 +2227,7 @@
     "These settings are for every device of the folder, and reach them at its next refresh.": "Эти настройки действуют для всех устройств папки и применяются при следующем обновлении.",
     "These settings are for every VM and container of the folder, and reach them at its next refresh.": "Эти настройки действуют для всех ВМ и контейнеров папки и применяются к ним при следующем обновлении.",
     "these {count} items": "эти элементы ({count})",
+    "They get the settings below. Logins, passwords and addresses stay as they are, and a copy of the connections is saved first.": "Они получат настройки, указанные ниже. Логины, пароли и адреса не изменятся, а перед этим будет сохранена копия подключений.",
     "They see this terminal live in their browser, and can type into it only if you let them. The link works until you stop or the session ends.": "Они видят этот терминал в реальном времени в браузере и могут печатать, только если вы разрешите. Ссылка действует, пока вы её не остановите или не закончится сеанс.",
     "This action cannot be undone.": "Это действие нельзя отменить.",
     "This computer and today's date": "Этот компьютер и сегодняшняя дата",
@@ -2323,6 +2327,13 @@
     "Up to date": "Обновлено",
     "Update": "Обновить",
     "Update available: v{latest_version}": "Доступно обновление: v{latest_version}",
+    "Update those already here": "Обновить уже имеющиеся",
+    "Update {n} Connection": {
+      "one": "Обновить {n} подключение",
+      "few": "Обновить {n} подключения",
+      "many": "Обновить {n} подключений",
+      "other": "Обновить {n} подключения"
+    },
     "Updated \"{name}\"": "«{name}» обновлено",
     "Updated \"{name}\" · password stored in {backendLabel}": "«{name}» обновлено · пароль сохранён в {backendLabel}",
     "Updated \"{name}\" · {note}": "«{name}» обновлено · {note}",
@@ -2526,6 +2537,7 @@
     "{name} was stopped": "{name} остановлен",
     "{name} — Last refresh error: {dynamic_last_error}": "{name} — Последняя ошибка обновления: {dynamic_last_error}",
     "{name}, last change {time}": "{name}, последнее изменение {time}",
+    "{name}: choose a color": "{name}: выбрать цвет",
     "{n} active session will be disconnected.": {
       "one": "Будет отключён {n} активный сеанс.",
       "few": "Будут отключены {n} активных сеанса.",
@@ -2658,6 +2670,12 @@
       "many": "{n} секунд",
       "other": "{n} секунды"
     },
+    "{n} to update": {
+      "one": "{n} к обновлению",
+      "few": "{n} к обновлению",
+      "many": "{n} к обновлению",
+      "other": "{n} к обновлению"
+    },
     "{n} watching": {
       "one": "{n} зритель",
       "few": "{n} зрителя",
@@ -2731,6 +2749,7 @@
     "'{}' is not a public SSH key": "«{}» не является открытым ключом SSH",
     "'{}' is not installed or not found on PATH.": "«{}» не установлено или отсутствует в PATH.",
     "1Password authentication failed: {}": "Ошибка входа в 1Password: {}",
+    "A color has to be written like #1e1e2e": "Цвет нужно записать в виде #1e1e2e",
     "A folder cannot be inside itself": "Папка не может находиться внутри себя",
     "A script named '{}' already exists. Choose another name": "Скрипт с именем «{}» уже есть. Выберите другое имя",
     "A stored password was not removed: {}": "Сохранённый пароль не удалён: {}",

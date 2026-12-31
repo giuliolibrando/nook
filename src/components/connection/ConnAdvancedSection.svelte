@@ -28,7 +28,9 @@
 
 <script lang="ts">
   import { tr } from "../../lib/i18n.svelte";
+  import { store } from "../../lib/stores.svelte";
   import type { ConnectionDetailDto } from "../../lib/types";
+  import TerminalColors from "../TerminalColors.svelte";
   import NumberStepper from "../settings/NumberStepper.svelte";
   import ToggleSwitch from "../settings/ToggleSwitch.svelte";
 
@@ -71,37 +73,16 @@
   </button>
 
   {#if openAcc === "theme"}
-    <div class="acc-body grid-3">
-      <label class="mini-fld">
-        <span>{tr("Background")}</span>
-        <input
-          type="text"
-          class="cm-input full"
-          placeholder="#111113"
-          value={draft.theme_bg ?? ""}
-          oninput={(e) => (draft.theme_bg = e.currentTarget.value)}
-        />
-      </label>
-      <label class="mini-fld">
-        <span>{tr("Foreground")}</span>
-        <input
-          type="text"
-          class="cm-input full"
-          placeholder="#e4e4e7"
-          value={draft.theme_fg ?? ""}
-          oninput={(e) => (draft.theme_fg = e.currentTarget.value)}
-        />
-      </label>
-      <label class="mini-fld">
-        <span>{tr("Cursor")}</span>
-        <input
-          type="text"
-          class="cm-input full"
-          placeholder="#ff5200"
-          value={draft.theme_cursor ?? ""}
-          oninput={(e) => (draft.theme_cursor = e.currentTarget.value)}
-        />
-      </label>
+    <div class="acc-body">
+      <TerminalColors
+        colors={{ background: draft.theme_bg, foreground: draft.theme_fg, cursor: draft.theme_cursor }}
+        inherited={store.terminalColorsOf(draft.group_id)}
+        onchange={(colors) => {
+          draft.theme_bg = colors.background;
+          draft.theme_fg = colors.foreground;
+          draft.theme_cursor = colors.cursor;
+        }}
+      />
     </div>
   {/if}
 
@@ -235,27 +216,6 @@
     padding: 10px 16px 13px;
     border-top: 1px solid var(--border-subtle);
     background: var(--bg-app);
-  }
-
-  .grid-3 {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .mini-fld {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .mini-fld span {
-    font-size: 11px;
-    color: var(--text-muted);
-  }
-
-  .full {
-    width: 100% !important;
   }
 
   .flex-1 {

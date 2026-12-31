@@ -8,7 +8,7 @@
   import { whenText } from "../lib/automaticCommands";
   import { visibleText } from "../lib/visibleText";
   import { protocolLabel } from "../lib/protocol";
-  import type { ImportAppliedDto, ImportedCommands, ImportKey, SourcePreviewDto, ImportSourceDto, PlannedConnection } from "../lib/types";
+  import type { ImportAppliedDto, ImportedCommands, ImportKey, SourcePreviewDto, ImportSourceDto, PlannedChange, PlannedConnection } from "../lib/types";
   import { modalFocus } from "../lib/modalFocus";
 
   let sources = $state<ImportSourceDto[]>([]);
@@ -29,11 +29,16 @@
   /** What the source has, for the user to choose from. */
   let plan = $state<{ path: string | null; preview: SourcePreviewDto } | null>(null);
   let leftOut = $state<string[]>([]);
+  /** Those already here that get the settings of the source. */
+  let toUpdate = $state<string[]>([]);
   let planQuery = $state("");
 
   const idOf = (key: ImportKey): string => JSON.stringify([key.name, key.host, key.port, key.protocol, key.folder, key.nth]);
   const importable = $derived((plan?.preview.connections ?? []).filter((c) => !c.existing && !c.refused));
   const chosen = $derived(importable.filter((c) => !leftOut.includes(idOf(c.key))).map((c) => c.key));
+  const canUpdate = (item: PlannedConnection): boolean => Boolean(item.changes?.length);
+  const updatable = $derived((plan?.preview.connections ?? []).filter(canUpdate));
+  const updates = $derived(updatable.filter((c) => toUpdate.includes(idOf(c.key))).map((c) => c.key));
   /** Folders come without connections only when there are none to choose. */
   const onlyFolders = $derived(importable.length === 0 && (plan?.preview.new_folders ?? 0) > 0);
   const shownPlan = $derived.by(() => {
@@ -42,6 +47,7 @@
       [c.key.name, c.key.host, c.key.folder, c.key.protocol].some((text) => searchable(text).includes(q)),
     );
   });
+  const shownUpdatable = $derived(shownPlan.filter(canUpdate).map((c) => idOf(c.key)));
   const shownImportable = $derived(shownPlan.filter((c) => !c.existing && !c.refused).map((c) => idOf(c.key)));
   const allShownChosen = $derived(shownImportable.every((id) => !leftOut.includes(id)));
 
@@ -55,10 +61,36 @@
     leftOut = on ? others : [...others, ...ids];
   }
 
+  function chooseUpdate(ids: string[], on: boolean): void {
+    const others = toUpdate.filter((id) => !ids.includes(id));
+    toUpdate = on ? [...others, ...ids] : others;
+  }
+
+  /** A value of a setting, which comes as JSON. */
+  function valueText(json: string | null): string {
+    if (json === null) return tr("(None)");
+    const value: unknown = JSON.parse(json);
+    if (Array.isArray(value) && value.every((v) => typeof v === "string")) return visibleText(value.join(", ") || tr("(None)"));
+    return visibleText(typeof value === "string" ? value : json);
+  }
+
+  function changeText({ field, before, after }: PlannedChange): string {
+    if (before === after) return tr("(changed, not shown)");
+    if (field === "jump_host_id") {
+      const name = (id: string | null) => store.connections.find((c) => id?.includes(c.id))?.name ?? null;
+      return `${visibleText(name(before) ?? tr("(None)"))} → ${visibleText(name(after) ?? tr("(None)"))}`;
+    }
+    return `${valueText(before)} → ${valueText(after)}`;
+  }
+
+  const fieldName = (field: string): string =>
+    ({ description: tr("Description"), tags: tr("Tags"), key_path: tr("SSH key file"), jump_host_id: tr("Jump Host") })[field] ?? field.replaceAll("_", " ");
+
   const reportCounts = $derived<[string, number][]>(
     report
       ? [
           [tr("Connections imported"), report.imported_count],
+          [tr("Connections updated"), report.updated_count ?? 0],
           [tr("Already here"), report.skipped_duplicates],
           [tr("Entries skipped"), report.skipped_entries],
           [tr("Passwords not imported"), report.passwords_not_imported],
@@ -117,7 +149,7 @@
   /** Closes, but asks first when a choice would be lost. */
   async function leave(): Promise<void> {
     if (busy || dialogs.current) return;
-    if (plan && leftOut.length > 0) {
+    if (plan && leftOut.length + toUpdate.length > 0) {
       const sure = await dialogs.confirm({
         title: tr("Close without importing?"),
         message: tr("What you chose will be lost."),
@@ -163,12 +195,13 @@
         }
       }
 
-      const done = await store.runConnectionImport(src.id, src.name, chosenPath, locked ? passphrase : null, plan ? chosen : null, asked?.commands);
+      const done = await store.runConnectionImport(src.id, src.name, chosenPath, locked ? passphrase : null, plan ? [...chosen, ...updates] : null, asked?.commands);
       if (done === "needs_passphrase") {
         locked = chosenPath;
       } else if (done?.preview) {
         plan = { path: chosenPath, preview: done.preview };
         leftOut = [];
+        toUpdate = [];
         planQuery = "";
       } else if (done && done.waiting.length > 0) {
         asked = { path: chosenPath, commands: done.waiting };
@@ -316,20 +349,38 @@
               <span class="plan-text">{planQuery.trim() ? tr("Choose all those shown") : tr("Choose all")}</span>
               <span>{trn(chosen.length, "{n} connection chosen", "{n} connections chosen")}</span>
             </label>
-            {#if shownPlan.length === 0}<div class="empty-msg">{tr("No results")}</div>{/if}
-            {#each shownPlan as item, index (index)}
-              <label class={["plan-row", (item.existing || item.refused) && "off"]}>
+            {#if updatable.length > 0}
+              <label class="plan-row plan-all">
                 <input
                   type="checkbox"
-                  disabled={Boolean(item.existing || item.refused)}
-                  checked={!item.existing && !item.refused && !leftOut.includes(idOf(item.key))}
-                  onchange={(e) => choose([idOf(item.key)], e.currentTarget.checked)}
+                  disabled={shownUpdatable.length === 0}
+                  checked={shownUpdatable.length > 0 && shownUpdatable.every((id) => toUpdate.includes(id))}
+                  onchange={(e) => chooseUpdate(shownUpdatable, e.currentTarget.checked)}
+                />
+                <span class="plan-text">
+                  {tr("Update those already here")}
+                  <small class="plan-note">{tr("They get the settings below. Logins, passwords and addresses stay as they are, and a copy of the connections is saved first.")}</small>
+                </span>
+                <span>{trn(updates.length, "{n} to update", "{n} to update")}</span>
+              </label>
+            {/if}
+            {#if shownPlan.length === 0}<div class="empty-msg">{tr("No results")}</div>{/if}
+            {#each shownPlan as item, index (index)}
+              <label class={["plan-row", ((item.existing && !canUpdate(item)) || item.refused) && "off"]}>
+                <input
+                  type="checkbox"
+                  disabled={Boolean((item.existing && !canUpdate(item)) || item.refused)}
+                  checked={canUpdate(item) ? toUpdate.includes(idOf(item.key)) : !item.existing && !item.refused && !leftOut.includes(idOf(item.key))}
+                  onchange={(e) => (canUpdate(item) ? chooseUpdate : choose)([idOf(item.key)], e.currentTarget.checked)}
                 />
                 <span class="plan-text">
                   <strong title={visibleText(item.key.name)}>{visibleText(item.key.name)}</strong>
                   <small>
                     {protocolLabel(item.key.protocol)} · {visibleText(plannedAddress(item))}{item.key.folder ? ` · ${visibleText(item.key.folder)}` : ""}{item.via ? ` · ${tr("through {host}", { host: visibleText(item.via) })}` : ""}
                   </small>
+                  {#each item.changes ?? [] as change (change.field)}
+                    <small class="plan-note">{fieldName(change.field)}: {changeText(change)}</small>
+                  {/each}
                   {#if item.refused}<small class="problem">{trBackend(item.refused)}</small>{/if}
                 </span>
                 {#if item.existing}
@@ -356,11 +407,15 @@
             <button
               type="button"
               class="btn-import"
-              disabled={busy || (chosen.length === 0 && !onlyFolders)}
+              disabled={busy || (chosen.length === 0 && updates.length === 0 && !onlyFolders)}
               onclick={() => void executeSelected()}
             >
               {busy
                 ? tr("Importing…")
+                : updates.length > 0
+                  ? chosen.length > 0
+                    ? tr("Import and Update")
+                    : trn(updates.length, "Update {n} Connection", "Update {n} Connections")
                 : onlyFolders
                   ? tr("Import the Folders")
                   : trn(chosen.length, "Import {n} Connection", "Import {n} Connections")}
@@ -749,8 +804,10 @@
     flex-shrink: 0;
   }
 
+  .plan-text small.plan-note,
   .plan-text small.problem {
     white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .search-wrap.plain input {

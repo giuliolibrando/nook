@@ -409,6 +409,38 @@ describe("Svelte 5 Component UI Tests", () => {
     expect(runImportSource).toHaveBeenLastCalledWith("csv_file", "/tmp/hosts.csv", null, [key("web")], []);
   });
 
+  it("ImportModal updates those already here only when they are chosen", async () => {
+    const inventory = { config_dir: "/tmp", platform: "macos", groups: [], connections: [], warnings: [] };
+    const none = { imported_count: 0, skipped_duplicates: 0, passwords_not_imported: 0, skipped_entries: 0, warning_count: 0, error_count: 0, issues: [], waiting: [], inventory };
+    const key = (name: string) => ({ name, host: `${name}.lan`, port: 22, protocol: "ssh", folder: "", nth: 0 });
+    const planned = { username: null, via: null, refused: null };
+    vi.mocked(runImportSource).mockResolvedValueOnce({
+      ...none,
+      preview: {
+        connections: [
+          { ...planned, key: key("web"), existing: "web", changes: [{ field: "key_path", before: null, after: '"/k"' }, { field: "startup_command", before: '"****"', after: '"****"' }, { field: "tags", before: "[]", after: '["a","b"]' }] },
+          { ...planned, key: key("same"), existing: "same", changes: [] },
+        ],
+        new_folders: 0,
+        issues: [],
+      },
+    });
+    store.importModalOpen = true;
+    render(ImportModal);
+    await fireEvent.click(await screen.findByText("CSV"));
+    await fireEvent.click(screen.getByRole("button", { name: /Import File/ }));
+
+    expect(await screen.findByText("SSH key file: (None) → /k")).toBeTruthy();
+    expect(screen.getByText("Tags: (None) → a, b")).toBeTruthy();
+    expect(screen.getByText("startup command: (changed, not shown)")).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /same\.lan/ }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /web\.lan/ }).checked).toBe(false);
+    await fireEvent.click(screen.getByRole("checkbox", { name: /Update those already here/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Update 1 Connection" }));
+    await vi.waitFor(() => expect(store.importModalOpen).toBe(false));
+    expect(runImportSource).toHaveBeenLastCalledWith("csv_file", "/tmp/hosts.csv", null, [key("web")], []);
+  });
+
   it("ImportModal shows what an import left out before it closes", async () => {
     vi.mocked(runImportSource).mockResolvedValueOnce({
       imported_count: 3,

@@ -13,7 +13,7 @@ use rustconn_core::import::{
     AnsibleInventoryImporter, AsbruImporter, CsvImporter, ImportResult, ImportSource,
     ImportWarning, LibvirtXmlImporter, MRemoteNgImporter, MobaXtermImporter, PuttyImporter,
     RdmImporter, RdpFileImporter, RemminaImporter, RoyalTsImporter, SecureCrtImporter,
-    SshConfigImporter, VirtViewerImporter,
+    SshConfigImporter, VirtViewerImporter, update_saved,
 };
 use rustconn_core::models::{Connection, ConnectionGroup, Credentials, PasswordSource};
 use secrecy::SecretString;
@@ -22,7 +22,8 @@ use uuid::Uuid;
 
 use crate::config_write::config_write_lock;
 use crate::extras::{
-    ImportAppliedDto, ImportKey, ImportedCommands, PlannedConnection, SourcePreviewDto,
+    ImportAppliedDto, ImportKey, ImportedCommands, PlannedChange, PlannedConnection,
+    SourcePreviewDto,
 };
 use crate::folder_source::store_password;
 use crate::inventory::{InventorySnapshot, load_inventory_with_cm, refuse_option_as_destination};
@@ -523,6 +524,7 @@ pub(crate) enum Wanted {
     All,
     /// None yet: only tell what there is.
     Preview,
+    /// Those of them that are already here are updated.
     Only(Vec<ImportKey>),
 }
 
@@ -805,6 +807,8 @@ fn problems_of(result: &ImportResult) -> Vec<String> {
 fn commands_to_allow(
     source_id: &str,
     result: &ImportResult,
+    updates: &[(usize, Connection)],
+    saved: &[Connection],
     allowed: &[ImportedCommands],
 ) -> Vec<ImportedCommands> {
     // The configuration of a program on this computer, where it runs the same commands. A file
@@ -813,8 +817,56 @@ fn commands_to_allow(
         return Vec::new();
     }
     let mut found = commands_by_name(&result.groups, &result.connections);
+    for (index, updated) in updates {
+        let own = commands_by_name(&[], std::slice::from_ref(&saved[*index]));
+        let mut brought = commands_by_name(&[], std::slice::from_ref(updated));
+        for item in &mut brought {
+            item.commands
+                .retain(|command| !own.iter().any(|item| item.commands.contains(command)));
+        }
+        found.extend(brought.into_iter().filter(|item| !item.commands.is_empty()));
+    }
     found.retain(|item| !allowed.contains(item));
     found
+}
+
+/// Says in `planned` what the source would change in the saved connections that it also has.
+/// Returns the chosen ones as they become, with their place in `saved`.
+fn plan_updates(
+    matched: Vec<(usize, Uuid, Connection)>,
+    saved: &[Connection],
+    final_ids: &HashMap<Uuid, Uuid>,
+    planned: &mut [PlannedConnection],
+    wanted: &Wanted,
+) -> Vec<(usize, Connection)> {
+    let places: HashMap<Uuid, usize> = saved.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+    let mut seen = HashSet::new();
+    let mut chosen = Vec::new();
+    for (plan, id, conn) in matched {
+        let Some(&index) = places.get(&id) else {
+            continue;
+        };
+        let jump_host = |jump| final_ids.get(&jump).copied().filter(|found| *found != id);
+        let Ok(update) = update_saved(&saved[index], &conn, jump_host) else {
+            continue;
+        };
+        // The source may have it twice.
+        if !seen.insert(id) {
+            continue;
+        }
+        let changes = update.changes.into_iter();
+        planned[plan].changes = changes
+            .map(|change| PlannedChange {
+                field: change.field,
+                before: change.before,
+                after: change.after,
+            })
+            .collect();
+        if matches!(wanted, Wanted::Only(keys) if keys.contains(&planned[plan].key)) {
+            chosen.push((index, update.connection));
+        }
+    }
+    chosen
 }
 
 /// The jump host of a connection or of its groups, for the user to see.
@@ -871,6 +923,7 @@ const fn nothing_imported(
 ) -> ImportAppliedDto {
     ImportAppliedDto {
         imported_count: 0,
+        updated_count: 0,
         skipped_duplicates: 0,
         passwords_not_imported: 0,
         skipped_entries: 0,
@@ -971,6 +1024,8 @@ fn merge_source(
     let mut skipped_duplicates = 0usize;
     let mut to_add: Vec<Connection> = Vec::new();
     let mut planned = Vec::new();
+    // Those that are already here: their place in `planned` and the id of the saved one.
+    let mut matched = Vec::new();
     let mut leaves_out = false;
     let mut seen = HashSet::new();
     let mut like_it: HashMap<ImportKey, usize> = HashMap::new();
@@ -994,13 +1049,16 @@ fn merge_source(
             username: conn.username.clone(),
             via: jump_host_of(&conn, &result.groups, &names),
             existing: None,
+            changes: Vec::new(),
             refused: None,
         };
         if let Some(same) = by_id.remove(&conn.id) {
             plan.existing = Some(same.name.clone());
             final_ids.insert(conn.id, conn.id);
             skipped_duplicates += 1;
-            if key(same) != key(&conn) {
+            if key(same) == key(&conn) {
+                matched.push((planned.len(), same.id, conn));
+            } else {
                 issues.push(format!(
                     "\"{}\" ({}) not imported: it is already here as \"{}\" ({})",
                     conn.name, conn.host, same.name, same.host
@@ -1010,6 +1068,7 @@ fn merge_source(
             plan.existing = Some(conn.name.clone());
             final_ids.insert(conn.id, *same);
             skipped_duplicates += 1;
+            matched.push((planned.len(), *same, conn));
         } else if let Err(reason) =
             refuse_option_as_destination(&conn.host, conn.username.as_deref())
         {
@@ -1024,6 +1083,10 @@ fn merge_source(
         planned.push(plan);
     }
     result.connections = to_add;
+    let updates = plan_updates(matched, &existing_conns, &final_ids, &mut planned, wanted);
+    skipped_duplicates -= updates.len();
+    // Nor do folders come along that nobody chose.
+    leaves_out |= result.connections.is_empty() && !updates.is_empty();
 
     let (group_ids, new_groups) =
         match_groups(std::mem::take(&mut result.groups), &existing_groups);
@@ -1047,7 +1110,7 @@ fn merge_source(
         });
         return Ok((answer, Vec::new()));
     }
-    let waiting = commands_to_allow(source_id, &result, allowed);
+    let waiting = commands_to_allow(source_id, &result, &updates, &existing_conns, allowed);
     if !waiting.is_empty() {
         let asked = nothing_imported(waiting, load_inventory_with_cm(cm)?);
         return Ok((asked, Vec::new()));
@@ -1071,7 +1134,14 @@ fn merge_source(
         cm.save_groups(&existing_groups)
             .map_err(|e| format!("Failed to save groups: {e}"))?;
     }
-    if imported_count > 0 {
+    if !updates.is_empty() {
+        cm.backup_connections_file("pre-import-update")
+            .map_err(|e| format!("Failed to save connections: {e}"))?;
+    }
+    for (index, updated) in &updates {
+        existing_conns[*index].clone_from(updated);
+    }
+    if imported_count > 0 || !updates.is_empty() {
         existing_conns.append(&mut result.connections);
         cm.save_connections(&existing_conns)
             .map_err(|e| format!("Failed to save imported connections: {e}"))?;
@@ -1079,6 +1149,7 @@ fn merge_source(
 
     let applied = ImportAppliedDto {
         imported_count,
+        updated_count: updates.len(),
         skipped_duplicates,
         passwords_not_imported,
         skipped_entries: result.skipped.len(),
@@ -1146,6 +1217,67 @@ mod tests {
         let names = |groups: Vec<ConnectionGroup>| groups.into_iter().map(|g| g.name).collect();
         let folders: Vec<String> = names(tmp.cm.load_groups().expect("groups"));
         assert_eq!(folders, ["Lab", "Web"]);
+    }
+
+    #[test]
+    fn a_connection_that_is_already_here_is_updated_only_when_chosen() {
+        use super::{Wanted, merge_source};
+        use rustconn_core::models::ProtocolConfig;
+        let tmp = TempConfigDir::new("import-update");
+        let mut own = ssh("web", "192.0.2.1");
+        own.password_source = PasswordSource::Vault;
+        own.username = Some("deploy".into());
+        tmp.cm
+            .save_connections(&[ssh("other", "192.0.2.3"), own.clone()])
+            .expect("saved");
+        let mut file_conn = ssh("Web", "192.0.2.1");
+        if let ProtocolConfig::Ssh(config) = &mut file_conn.protocol_config {
+            config.key_path = Some("/keys/new".into());
+            config.startup_command = Some("uptime".into());
+        }
+        let mut export = NativeExport::new();
+        export.connections = vec![file_conn];
+        export.groups = vec![ConnectionGroup::new("Empty".into())];
+        let file = tmp.path.join("export.rcn");
+        export.to_file(&file).expect("export");
+        let import = |wanted: Wanted, allowed: &[_]| {
+            let path = file.to_str();
+            merge_source(&tmp.cm, "rustconn_native", path, None, &wanted, allowed)
+                .expect("import")
+                .0
+        };
+        let saved = || tmp.cm.load_connections().expect("connections");
+
+        let plan = import(Wanted::Preview, &[]).preview.expect("a preview");
+        let fields: Vec<_> = plan.connections[0].changes.iter().collect();
+        assert_eq!(fields.len(), 2);
+        assert!(fields.iter().any(|c| c.field == "key_path"));
+        let key = || Wanted::Only(vec![plan.connections[0].key.clone()]);
+        let left = import(Wanted::Only(Vec::new()), &[]);
+        assert_eq!((left.updated_count, left.skipped_duplicates), (0, 1));
+
+        // It brings a command, which the user has to allow first.
+        let asked = import(key(), &[]);
+        assert_eq!(asked.waiting.len(), 1);
+        assert_eq!(saved()[1], own);
+        let groups = tmp.cm.load_groups().expect("groups").len();
+        let done = import(key(), &asked.waiting);
+        assert_eq!((done.updated_count, done.imported_count), (1, 0));
+        assert_eq!(done.skipped_duplicates, 0);
+        assert_eq!(tmp.cm.load_groups().expect("groups").len(), groups);
+        let after = saved();
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[1].name, "web");
+        assert_eq!(after[1].username, own.username);
+        assert_eq!(after[1].password_source, PasswordSource::Vault);
+        let ProtocolConfig::Ssh(config) = &after[1].protocol_config else {
+            panic!("not SSH")
+        };
+        assert_eq!(config.key_path.as_deref(), Some("/keys/new".as_ref()));
+        let copy = "connections.toml.pre-import-update.bak";
+        assert!(tmp.cm.config_dir().join(copy).is_file());
+        let again = import(Wanted::Preview, &[]).preview.expect("a preview");
+        assert!(again.connections[0].changes.is_empty());
     }
 
     #[test]

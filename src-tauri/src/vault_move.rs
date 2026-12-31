@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use rustconn_core::config::{AppSettings, ConfigManager, SecretBackendType, SecretSettings};
-use rustconn_core::models::{Connection, ConnectionGroup, PasswordSource};
+use rustconn_core::models::{Connection, ConnectionGroup, ConnectionThemeOverride, PasswordSource};
 use rustconn_core::secret::{
     ConnectionStore, CopiedPassword, KeePassHierarchy, KeysInUse, VaultKey,
     resolve_group_kdbx_path_override, resolve_group_secret_backend, resolve_kdbx_path_override,
@@ -455,6 +455,9 @@ pub(crate) struct GroupEdit {
     pub(crate) icon: Option<String>,
     #[serde(default)]
     pub(crate) environment: Option<String>,
+    /// The terminal colors of what is in it.
+    #[serde(default)]
+    pub(crate) theme: Option<ConnectionThemeOverride>,
 }
 
 pub(crate) async fn update_group(

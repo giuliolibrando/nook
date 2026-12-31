@@ -5,9 +5,12 @@
   import { resolveFaClass } from "../lib/iconClass";
   import { store } from "../lib/stores.svelte";
   import { getSshAgentInfo } from "../lib/api";
-  import type { GroupLoginDto } from "../lib/types";
+  import type { GroupLoginDto, TerminalColorsDto } from "../lib/types";
+  import TerminalColors from "./TerminalColors.svelte";
   import { focusFirstField, modalFocus } from "../lib/modalFocus";
   import { FormGuard } from "../lib/unsaved";
+
+  const NO_COLORS: TerminalColorsDto = { background: null, foreground: null, cursor: null };
 
   let name = $state("");
   let icon = $state("");
@@ -19,6 +22,8 @@
   let login = $state<GroupLoginDto>(emptyLogin());
   let password = $state("");
   let showLogin = $state(false);
+  let theme = $state<TerminalColorsDto>({ ...NO_COLORS });
+  let showTheme = $state(false);
   let keyFiles = $state<string[]>([]);
   let inputEl = $state<HTMLInputElement | null>(null);
 
@@ -57,7 +62,7 @@
   /** The groups that this one can go in: not itself, nor one inside it. */
   const parentCandidates = $derived(groupChoices(store.groups, store.editingGroup?.id));
 
-  const guard = new FormGuard(() => [name, icon, parentId, description, environment, login, password]);
+  const guard = new FormGuard(() => [name, icon, parentId, description, environment, login, password, theme]);
   let formId = 0;
 
   $effect(() => {
@@ -83,6 +88,9 @@
       login = { ...saved };
       password = "";
       showLogin = Object.values(saved).some(Boolean);
+      const colors = editing?.theme ?? NO_COLORS;
+      theme = { ...colors };
+      showTheme = Object.values(colors).some(Boolean);
       iconPickerOpen = false;
       void getSshAgentInfo()
         .then((info) => (keyFiles = info.available_keys.map((k) => k.path)))
@@ -103,6 +111,7 @@
       description: description.trim() || null,
       icon: icon.trim() || null,
       environment,
+      theme: Object.values(theme).some(Boolean) ? $state.snapshot(theme) : null,
     };
     const typed = login.has_password && password ? password : null;
     const savedLogin = $state.snapshot(login);
@@ -331,6 +340,18 @@
             {/each}
           </select>
         </label>
+      {/if}
+
+      <button type="button" class="login-head" aria-expanded={showTheme} onclick={() => (showTheme = !showTheme)}>
+        <span>
+          <strong>{tr("Terminal Theme")}</strong>
+          <small>{tr("Used by the connections in it that have none of their own")}</small>
+        </span>
+        <i class={["fa-solid", showTheme ? "fa-chevron-up" : "fa-chevron-down"]} aria-hidden="true"></i>
+      </button>
+
+      {#if showTheme}
+        <TerminalColors colors={theme} inherited={store.terminalColorsOf(parentId)} onchange={(colors) => (theme = colors)} />
       {/if}
 
       <div class="modal-footer">

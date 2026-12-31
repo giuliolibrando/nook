@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::folder_source::{forget_password, is_given, non_empty, parse_id, store_password};
-use crate::inventory::{InventorySnapshot, add_group, new_group, refuse_option_as_destination};
+use crate::inventory::{
+    InventorySnapshot, add_group, new_group, refuse_option_as_destination, theme_from,
+};
 use crate::vault::{VaultState, load_config};
 use crate::vault_move::{self, Edited, GroupEdit};
 
@@ -107,6 +109,7 @@ pub(crate) async fn create_group(
         input.icon,
         input.environment.as_ref(),
     )?;
+    group.theme_override = theme_from(input.theme)?;
     prepare(vault, cm, &mut group, login, password).await?;
     add_group(cm, group)
 }
@@ -132,6 +135,7 @@ pub(crate) async fn update_group(
     let given = has_new_password(login, had_password, password.as_ref())?;
     // Refused before anything is written to the vault.
     login.apply(&mut ConnectionGroup::new(String::new()))?;
+    theme_from(input.theme.clone())?;
     let password = password.filter(|_| given);
     let mut edited = Box::pin(vault_move::update_group(
         vault, cm, group_id, input, login, password, force,

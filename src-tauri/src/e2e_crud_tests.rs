@@ -318,6 +318,7 @@ fn group_hierarchy_cycle_guard_and_delete_promotion() {
             description: None,
             icon: None,
             environment: None,
+            theme: None,
         },
         None,
     )
@@ -389,7 +390,19 @@ fn an_edited_group_keeps_its_environment() {
         description: None,
         icon: None,
         environment: Some("production".to_string()),
+        theme: Some(rustconn_core::models::ConnectionThemeOverride {
+            background: Some(" #300000 ".to_string()),
+            foreground: Some(String::new()),
+            cursor: None,
+        }),
     };
+    let mut wrong = edit("Live");
+    wrong.theme = Some(rustconn_core::models::ConnectionThemeOverride {
+        background: Some("red".to_string()),
+        foreground: None,
+        cursor: None,
+    });
+    assert!(update_group_with_cm(&tmp.cm, &id, wrong, None).is_err());
     for name in ["Live", "Renamed"] {
         update_group_with_cm(&tmp.cm, &id, edit(name), None).expect("edit");
         let saved = tmp.cm.load_groups().expect("groups").remove(0);
@@ -397,6 +410,9 @@ fn an_edited_group_keeps_its_environment() {
             (&*saved.name, saved.environment),
             (name, rustconn_core::models::Environment::Production)
         );
+        let theme = saved.theme_override.expect("colors");
+        assert_eq!(theme.background.as_deref(), Some("#300000"));
+        assert_eq!(theme.foreground, None);
     }
 }
 

@@ -2,6 +2,16 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
+## Unreleased
+
+### Added
+- An import can update the connections that are already here: it shows what would change, and logins, passwords and addresses stay as they are.
+- A group can have terminal colors, for all the connections in it that have none of their own.
+- On a Mac, the disk image shows where to drag Nook.
+
+### Fixed
+- The monitoring of a slow server no longer catches up on the missed checks all at once.
+
 ## [0.10.1](https://github.com/giuliolibrando/nook/releases/tag/v0.10.1) – 2026-12-31
 
 ### Added

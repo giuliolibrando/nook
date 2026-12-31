@@ -60,10 +60,25 @@ it("saves the login of a group and leaves an untouched password alone", async ()
   await waitFor(() => expect(update).toHaveBeenCalled());
   expect(update.mock.calls[0].slice(0, 4)).toEqual([
     "g",
-    { name: "Prod", parent_id: null, description: null, icon: null, environment: null },
+    { name: "Prod", parent_id: null, description: null, icon: null, environment: null, theme: null },
     { ...GROUP.login, username: "ops" },
     null,
   ]);
+});
+
+it("gives a group terminal colors, and shows those of the group above", async () => {
+  const update = vi.spyOn(api, "updateGroup").mockResolvedValue(INVENTORY);
+  const child = { ...GROUP, id: "child", name: "Child", parent_id: "g", theme: { background: null, foreground: "#ffffff", cursor: null } };
+  store.groups = [{ ...GROUP, theme: { background: "#300000", foreground: "#eeeeee", cursor: null } }, child];
+  expect(store.terminalColorsOf("child")).toEqual({ background: "#300000", foreground: "#ffffff", cursor: null });
+  render(GroupModal);
+  store.openEditGroupModal(child);
+  const background = await screen.findByLabelText<HTMLInputElement>("Background");
+  expect(background.placeholder).toBe("#300000");
+  await fireEvent.input(background, { target: { value: "#003000" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await waitFor(() => expect(update).toHaveBeenCalled());
+  expect(update.mock.calls[0][1].theme).toEqual({ background: "#003000", foreground: "#ffffff", cursor: null });
 });
 
 it("offers only groups that are not inside the edited one as its parent", async () => {

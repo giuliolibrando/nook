@@ -9,6 +9,8 @@ export interface GroupDto {
   description: string | null;
   /** Its own environment label. Without one it has that of the group above. */
   environment?: string | null;
+  /** Its own terminal colors, not those of the group above. */
+  theme?: TerminalColorsDto | null;
   is_dynamic: boolean;
   is_proxmox: boolean;
   is_docker?: boolean;
@@ -82,6 +84,14 @@ export interface GroupInput {
   /** Its own environment label. Without one it has that of the group above. */
   environment?: string | null;
   icon: string | null;
+  theme?: TerminalColorsDto | null;
+}
+
+/** Terminal colors, written like `#1e1e2e`. */
+export interface TerminalColorsDto {
+  background: string | null;
+  foreground: string | null;
+  cursor: string | null;
 }
 
 export interface ClusterSummaryDto {
@@ -731,6 +741,8 @@ export interface ImportPreviewDto {
 
 export interface ImportAppliedDto {
   imported_count: number;
+  /** Saved connections that got the settings of the source. */
+  updated_count?: number;
   skipped_duplicates: number;
   /** Passwords found in the source. They are not stored: those connections ask for theirs. */
   passwords_not_imported: number;
@@ -758,6 +770,13 @@ export interface ImportKey {
   nth: number;
 }
 
+/** Two values that look the same differ in what is not shown. */
+export interface PlannedChange {
+  field: string;
+  before: string | null;
+  after: string | null;
+}
+
 export interface PlannedConnection {
   key: ImportKey;
   username: string | null;
@@ -765,6 +784,8 @@ export interface PlannedConnection {
   via: string | null;
   /** The name under which it is already here. */
   existing: string | null;
+  /** What an update of that one changes. Without any it cannot be updated. */
+  changes?: PlannedChange[];
   /** Why it cannot be imported. */
   refused: string | null;
 }

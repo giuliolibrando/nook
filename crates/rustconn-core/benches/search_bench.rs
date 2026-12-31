@@ -51,6 +51,7 @@ fn create_test_groups(count: usize) -> Vec<ConnectionGroup> {
     (0..count)
         .map(|i| ConnectionGroup {
             environment: rustconn_core::models::Environment::default(),
+            theme_override: None,
             id: Uuid::new_v4(),
             name: format!("group-{i}"),
             parent_id: None,
