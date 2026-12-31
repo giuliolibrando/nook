@@ -1148,11 +1148,11 @@
     border-color: var(--accent-blue);
   }
 
+  /* On the right: at the left the prompt of a terminal would be under it, at the bottom its bar. */
   .toast {
     position: fixed;
-    left: 50%;
-    bottom: 18px;
-    transform: translateX(-50%);
+    right: 18px;
+    bottom: 46px;
     padding: 8px 14px;
     border-radius: 8px;
     background: var(--bg-surface);
@@ -1168,7 +1168,10 @@
   /* The buttons of a dialog are at its bottom. */
   .toast.above-dialog {
     top: 18px;
+    right: auto;
     bottom: auto;
+    left: 50%;
+    transform: translateX(-50%);
   }
 
   .toast.error {
