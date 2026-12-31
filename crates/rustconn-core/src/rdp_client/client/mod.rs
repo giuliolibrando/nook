@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use super::{RdpClientCommand, RdpClientConfig, RdpClientError, RdpClientEvent};
+use crate::frame_backlog::FrameBacklog;
 
 mod commands;
 mod connection;
@@ -52,6 +53,8 @@ pub struct RdpClient {
     config: RdpClientConfig,
     thread_handle: Option<JoinHandle<()>>,
     shutdown_signal: Arc<AtomicBool>,
+    /// The pictures sent to the screen and not painted yet.
+    backlog: Arc<FrameBacklog>,
 }
 
 impl RdpClient {
@@ -65,6 +68,7 @@ impl RdpClient {
             config,
             thread_handle: None,
             shutdown_signal: Arc::new(AtomicBool::new(false)),
+            backlog: Arc::default(),
         }
     }
 
@@ -89,6 +93,7 @@ impl RdpClient {
         let config = self.config.clone();
         let connected = Arc::clone(&self.connected);
         let shutdown_signal = Arc::clone(&self.shutdown_signal);
+        let backlog = Arc::clone(&self.backlog);
 
         self.connected.store(true, Ordering::SeqCst);
 
@@ -108,8 +113,14 @@ impl RdpClient {
             };
 
             rt.block_on(async move {
-                let result =
-                    run_rdp_client(config, event_tx.clone(), command_rx, shutdown_signal).await;
+                let result = run_rdp_client(
+                    config,
+                    event_tx.clone(),
+                    command_rx,
+                    shutdown_signal,
+                    &backlog,
+                )
+                .await;
                 connected.store(false, Ordering::SeqCst);
 
                 if let Err(e) = result {
@@ -151,6 +162,12 @@ impl RdpClient {
     #[must_use]
     pub fn stop_signal(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.shutdown_signal)
+    }
+
+    /// The pictures still to be painted. Whoever takes the events has to report the painted ones.
+    #[must_use]
+    pub fn backlog(&self) -> Arc<FrameBacklog> {
+        Arc::clone(&self.backlog)
     }
 
     /// Tries to receive an event from the RDP client without blocking
@@ -301,6 +318,7 @@ async fn run_rdp_client(
     event_tx: std::sync::mpsc::Sender<RdpClientEvent>,
     mut command_rx: tokio::sync::mpsc::UnboundedReceiver<RdpClientCommand>,
     shutdown_signal: Arc<AtomicBool>,
+    backlog: &FrameBacklog,
 ) -> Result<(), RdpClientError> {
     // Redirections of a running session followed before giving up. GNOME
     // Remote Desktop's Remote Login sends two (to the login screen, then to
@@ -330,6 +348,7 @@ async fn run_rdp_client(
             &mut command_rx,
             Arc::clone(&shutdown_signal),
             setup.microphone,
+            backlog,
         )
         .await?;
 

@@ -19,6 +19,7 @@ use super::super::{RdpClientCommand, RdpClientError, RdpClientEvent, RdpRect};
 use super::commands::process_command;
 use super::connection::UpgradedFramed;
 use super::resize_watch::ResizeWatch;
+use crate::frame_backlog::FrameBacklog;
 
 /// Runs the active RDP session, processing framebuffer updates and input
 ///
@@ -36,6 +37,7 @@ pub(super) async fn run_active_session(
     command_rx: &mut tokio::sync::mpsc::UnboundedReceiver<RdpClientCommand>,
     shutdown_signal: Arc<AtomicBool>,
     microphone: Option<super::connection::MicrophoneLink>,
+    backlog: &FrameBacklog,
 ) -> Result<SessionEnd, RdpClientError> {
     let (mut reader, mut writer) = split_tokio_framed(framed);
 
@@ -123,6 +125,9 @@ pub(super) async fn run_active_session(
             break;
         }
 
+        // Asked once, so that one of the two branches below is always there.
+        let screen_is_behind = backlog.is_full();
+
         // Use tokio::select! to wait for either a command or a server PDU
         // with zero-latency input delivery. No more 0–50ms polling delay.
         tokio::select! {
@@ -185,8 +190,12 @@ pub(super) async fn run_active_session(
                 }
             }
 
+            // Branch 1c: the screen has caught up, so reading can go on
+            () = backlog.room(), if screen_is_behind => {}
+
             // Branch 2: PDU from RDP server (framebuffer update, cursor, etc.)
-            result = reader.read_pdu() => {
+            // While too many pictures wait for the screen, the server waits too.
+            result = reader.read_pdu(), if !screen_is_behind => {
                 match result {
                     Ok((action, payload)) => {
                         match active_stage.process(&mut image, action, &payload, None) {
@@ -201,6 +210,7 @@ pub(super) async fn run_active_session(
                                         &mut active_stage,
                                         &activation_factory,
                                         &mut frame_stats,
+                                        backlog,
                                     )
                                     .await?
                                     {
@@ -425,6 +435,7 @@ async fn handle_active_stage_output<S>(
     active_stage: &mut ActiveStage,
     activation_factory: &ConnectionActivationFactory,
     frame_stats: &mut super::super::graphics::FrameStatistics,
+    backlog: &FrameBacklog,
 ) -> Result<Option<SessionEnd>, RdpClientError>
 where
     S: FramedRead + Unpin + Send,
@@ -453,6 +464,7 @@ where
             let data = extract_region_data(image, rect);
             let extract_us = extract_start.elapsed().as_micros() as u64;
             let bytes = data.len();
+            backlog.sent(FrameBacklog::size_of(rect.width, rect.height));
             let _ = event_tx.send(RdpClientEvent::FrameUpdate { rect, data });
             frame_stats.record_frame(bytes, extract_us);
         }

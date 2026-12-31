@@ -12,6 +12,7 @@ use vnc::{
 };
 
 use super::{VncClientCommand, VncClientConfig, VncClientError, VncClientEvent, VncRect};
+use crate::frame_backlog::FrameBacklog;
 
 /// Sender for commands to the VNC client (thread-safe, non-async)
 pub type VncCommandSender = mpsc::Sender<VncClientCommand>;
@@ -34,6 +35,8 @@ pub struct VncClient {
     connected: Arc<AtomicBool>,
     /// Configuration
     config: VncClientConfig,
+    /// The pictures sent to the screen and not painted yet.
+    backlog: Arc<FrameBacklog>,
 }
 
 impl VncClient {
@@ -45,6 +48,7 @@ impl VncClient {
             event_rx: None,
             connected: Arc::new(AtomicBool::new(false)),
             config,
+            backlog: Arc::default(),
         }
     }
 
@@ -74,6 +78,7 @@ impl VncClient {
 
         let config = self.config.clone();
         let connected = Arc::clone(&self.connected);
+        let backlog = Arc::clone(&self.backlog);
 
         self.connected.store(true, Ordering::SeqCst);
 
@@ -94,7 +99,7 @@ impl VncClient {
             };
 
             rt.block_on(async move {
-                let result = run_vnc_client(config, event_tx.clone(), command_rx).await;
+                let result = run_vnc_client(config, event_tx.clone(), command_rx, &backlog).await;
                 connected.store(false, Ordering::SeqCst);
 
                 if let Err(e) = result {
@@ -215,6 +220,12 @@ impl VncClient {
         self.event_rx.as_ref()
     }
 
+    /// The pictures still to be painted. Whoever takes the events has to report the painted ones.
+    #[must_use]
+    pub fn backlog(&self) -> Arc<FrameBacklog> {
+        Arc::clone(&self.backlog)
+    }
+
     /// Returns the command sender for external use
     ///
     /// This allows the caller to send commands from multiple places.
@@ -233,6 +244,7 @@ async fn run_vnc_client(
     config: VncClientConfig,
     event_tx: std::sync::mpsc::Sender<VncClientEvent>,
     mut command_rx: mpsc::Receiver<VncClientCommand>,
+    backlog: &FrameBacklog,
 ) -> Result<(), VncClientError> {
     // Connect to the server with timeout
     if config.is_sent_in_the_clear() {
@@ -354,7 +366,7 @@ async fn run_vnc_client(
         let sleep_duration = if let Some(left) = full_refresh.quiet_left(now) {
             // The incremental poll keeps quiet (see `FullRefresh`).
             left
-        } else if time_since_refresh >= refresh_interval {
+        } else if time_since_refresh >= refresh_interval && !backlog.is_full() {
             // Time to refresh
             let _ = vnc.input(X11Event::Refresh).await;
             last_refresh = now;
@@ -436,14 +448,17 @@ async fn run_vnc_client(
                     }
                 }
             }
-            event = vnc.poll_event() => {
+            event = vnc.recv_event(), if !backlog.is_full() => {
                 match event {
-                    Ok(Some(event)) => {
+                    Ok(event) => {
                         let layout_changed = matches!(event, VncEvent::DesktopUpdate(_));
-                        if let Some(client_event) = convert_vnc_event(event)
-                            && event_tx.send(client_event).is_err()
-                        {
-                            break;
+                        if let Some(client_event) = convert_vnc_event(event) {
+                            if let VncClientEvent::FrameUpdate { rect, .. } = &client_event {
+                                backlog.sent(FrameBacklog::size_of(rect.width, rect.height));
+                            }
+                            if event_tx.send(client_event).is_err() {
+                                break;
+                            }
                         }
                         if layout_changed {
                             // A wish held back until the server announced its
@@ -456,10 +471,6 @@ async fn run_vnc_client(
                                 &mut resize_task,
                             );
                         }
-                    }
-                    Ok(None) => {
-                        // No event, sleep briefly to prevent busy loop
-                        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
                     }
                     Err(e) => {
                         let _ = event_tx.send(VncClientEvent::Error(e.to_string()));

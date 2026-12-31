@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use rustconn_core::frame_backlog::FrameBacklog;
 use rustconn_core::models::{
     ConnectionHistoryEntry, ProtocolConfig, RdpAudioMode, RdpClipboardDirection,
 };
@@ -177,6 +178,8 @@ fn send_vnc_reliable(tx: &VncCommandSender, cmd: VncClientCommand) {
 struct DesktopSession {
     sender: DesktopSender,
     record: SessionRecord,
+    /// The pictures the page has not painted yet.
+    backlog: Arc<FrameBacklog>,
 }
 
 /// Manages active embedded RDP and VNC client sessions.
@@ -253,6 +256,7 @@ impl DesktopManager {
                         stop: client.stop_signal(),
                     },
                     record: record.clone(),
+                    backlog: client.backlog(),
                 },
             );
         }
@@ -316,6 +320,7 @@ impl DesktopManager {
                         view_only: AtomicBool::new(initial_view_only),
                     },
                     record: record.clone(),
+                    backlog: client.backlog(),
                 },
             );
         }
@@ -566,6 +571,15 @@ impl DesktopManager {
             }
         })?;
         Ok(())
+    }
+
+    /// The page has painted this many bytes of pixels. A session that is over needs no answer.
+    pub(crate) fn frames_shown(&self, session_id: &str, bytes: usize) {
+        if let Ok(guard) = self.sessions.lock()
+            && let Some(session) = guard.get(session_id)
+        {
+            session.backlog.shown(bytes);
+        }
     }
 
     /// Sends local clipboard text to the remote desktop session.
@@ -938,6 +952,7 @@ fn pump_rdp_events(
     record: &SessionRecord,
     files: &RdpFiles,
 ) {
+    let backlog = client.backlog();
     let mut last_error: Option<String> = None;
     let mut audio_format: Option<AudioFormatInfo> = None;
 
@@ -962,10 +977,13 @@ fn pump_rdp_events(
                     });
                 }
                 RdpClientEvent::FrameUpdate { rect, data } => {
-                    if let Some(packet) =
-                        encode_frame_rect(rect.x, rect.y, rect.width, rect.height, &data)
-                        && on_frame.send(Response::new(packet)).is_err()
-                    {
+                    let packet = encode_frame_rect(rect.x, rect.y, rect.width, rect.height, &data);
+                    let Some(packet) = packet else {
+                        // The page never hears of it.
+                        backlog.shown(FrameBacklog::size_of(rect.width, rect.height));
+                        continue;
+                    };
+                    if on_frame.send(Response::new(packet)).is_err() {
                         break;
                     }
                 }
@@ -1124,6 +1142,7 @@ fn pump_vnc_events(
     on_event: &Channel<DesktopEvent>,
     record: &SessionRecord,
 ) {
+    let backlog = client.backlog();
     let mut last_error: Option<String> = None;
 
     if let Some(rx) = client.event_receiver() {
@@ -1141,10 +1160,13 @@ fn pump_vnc_events(
                     let _ = on_event.send(DesktopEvent::ResolutionChanged { width, height });
                 }
                 VncClientEvent::FrameUpdate { rect, data } => {
-                    if let Some(packet) =
-                        encode_frame_rect(rect.x, rect.y, rect.width, rect.height, &data)
-                        && on_frame.send(Response::new(packet)).is_err()
-                    {
+                    let packet = encode_frame_rect(rect.x, rect.y, rect.width, rect.height, &data);
+                    let Some(packet) = packet else {
+                        // The page never hears of it.
+                        backlog.shown(FrameBacklog::size_of(rect.width, rect.height));
+                        continue;
+                    };
+                    if on_frame.send(Response::new(packet)).is_err() {
                         break;
                     }
                 }

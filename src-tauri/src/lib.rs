@@ -1215,6 +1215,12 @@ fn desktop_refresh(desktop: State<'_, DesktopManager>, session_id: String) -> Re
     desktop.refresh(&session_id)
 }
 
+/// The page has painted this many bytes of pixels of a desktop.
+#[tauri::command]
+fn desktop_frames_shown(desktop: State<'_, DesktopManager>, session_id: String, bytes: usize) {
+    desktop.frames_shown(&session_id, bytes);
+}
+
 /// Pushes local clipboard text to the remote desktop session.
 #[tauri::command]
 fn desktop_clipboard_set(
@@ -2712,6 +2718,7 @@ pub fn run() {
             desktop_ctrl_alt_del,
             desktop_resize,
             desktop_refresh,
+            desktop_frames_shown,
             desktop_clipboard_set,
             desktop_offer_files,
             desktop_save_files,

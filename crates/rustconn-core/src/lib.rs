@@ -69,6 +69,7 @@ pub mod embedded_client_error;
 pub mod error;
 pub mod export;
 pub mod flatpak;
+pub mod frame_backlog;
 pub mod fs_atomic;
 pub mod highlight;
 pub mod home_path;

@@ -491,13 +491,43 @@ export async function startDesktopSession(
   onFrame: (buffer: ArrayBuffer) => void,
   onEvent: (event: DesktopEvent) => void,
 ): Promise<StartedDesktopSession> {
-  const frameChannel = new Channel<ArrayBuffer>(onFrame);
+  let sessionId: string | null = null;
+  let shown = 0;
+  // The backend stops reading from the server while too many pictures wait to be painted.
+  const reportShown = () => {
+    if (sessionId === null || shown < REPORT_SHOWN_BYTES) return;
+    const bytes = shown;
+    shown = 0;
+    void invoke("desktop_frames_shown", { sessionId, bytes }).catch(() => {});
+  };
+  const frameChannel = new Channel<ArrayBuffer>((buffer) => {
+    try {
+      onFrame(buffer);
+    } finally {
+      shown += framePixelBytes(buffer);
+      reportShown();
+    }
+  });
   const eventChannel = new Channel<DesktopEvent>(onEvent);
-  return invoke<StartedDesktopSession>("start_desktop_session", {
+  const started = await invoke<StartedDesktopSession>("start_desktop_session", {
     input,
     onFrame: frameChannel,
     onEvent: eventChannel,
   });
+  sessionId = started.session_id;
+  reportShown();
+  return started;
+}
+
+/** Well below what the backend lets wait, so that a rest not reported does no harm. */
+const REPORT_SHOWN_BYTES = 4 * 1024 * 1024;
+
+/** The bytes of pixels in a packet: only a rectangle (kind 1) has any. */
+function framePixelBytes(buffer: ArrayBuffer): number {
+  if (buffer.byteLength < 12) return 0;
+  const view = new DataView(buffer);
+  if (view.getUint8(0) !== 1) return 0;
+  return view.getUint16(6, true) * view.getUint16(8, true) * 4;
 }
 
 /** Opens a SPICE desktop in the viewer of this computer. `closeDesktopSession` closes it. */

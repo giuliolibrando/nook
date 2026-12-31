@@ -36,6 +36,7 @@ const ALLOWED: &[&str] = &[
     "desktop_key",
     "desktop_mouse_button",
     "desktop_resize",
+    "desktop_frames_shown",
     "desktop_refresh",
 ];
 
