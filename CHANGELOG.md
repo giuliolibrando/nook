@@ -36,6 +36,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - On Windows, a session counts as connected only once its login is over, and says why when it fails.
 - In a VNC session, the characters typed with AltGr, or with Option on a Mac, such as `@` and `[`, arrive as they are.
 - On Linux, Shift+Tab arrives in a VNC session.
+- On Linux, a malformed D-Bus message from another program can no longer cut Nook off from the desktop or fill its memory.
 - On macOS before 13.3 the program opens.
 - On Windows, F5 and the other keys of a web browser no longer reload the window, which lost the open tabs.
 - On Windows, Alt+F4 closes the window also from a terminal.
