@@ -2984,6 +2984,7 @@
     "The secret values of \"{}\" are not in the file": "\"{}\" 的机密值不在文件中",
     "the server did not answer in time": "服务器未及时响应",
     "The server does not answer the monitor": "服务器没有响应监控",
+    "The server does not let you read the folder \"{}\"": "服务器不允许你读取文件夹 \"{}\"",
     "The server sent a folder listing that Nook cannot read": "服务器发送了 Nook 无法读取的文件夹列表",
     "The session could not be started": "无法启动会话",
     "The session has ended": "会话已结束",

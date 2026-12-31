@@ -1297,6 +1297,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_folder_that_cannot_be_read_is_not_taken_for_an_empty_one() {
+        let Some(f) = Fixture::new() else { return };
+        let inner = f.remote.join("dir/closed");
+        fs::create_dir_all(&inner).expect("mkdir");
+        fs::write(inner.join("a"), "a").expect("write");
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o311)).expect("chmod");
+        let is_root = fs::read_dir(&inner).is_ok();
+        let result = f.run(Direction::Download, &["dir"], |_| {}).await;
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o755)).expect("chmod back");
+        if is_root {
+            return; // Permissions do not bind root.
+        }
+        let error = result.expect_err("unreadable");
+        assert!(
+            error.starts_with("The server does not let you read the folder"),
+            "{error}"
+        );
+        assert!(names(&f.local).is_empty());
+    }
+
+    #[tokio::test]
     async fn a_link_on_the_server_is_not_replaced() {
         let Some(f) = Fixture::new() else { return };
         fs::write(f.local.join("conf"), "new").expect("write");

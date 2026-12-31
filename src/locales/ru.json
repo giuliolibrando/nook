@@ -3149,6 +3149,7 @@
     "The secret values of \"{}\" are not in the file": "Секретных значений «{}» нет в файле",
     "the server did not answer in time": "сервер не ответил вовремя",
     "The server does not answer the monitor": "Сервер не отвечает монитору",
+    "The server does not let you read the folder \"{}\"": "Сервер не разрешает вам читать папку \"{}\"",
     "The server sent a folder listing that Nook cannot read": "Сервер прислал список папки, который Nook не может прочитать",
     "The session could not be started": "Не удалось начать сеанс",
     "The session has ended": "Сеанс завершён",

@@ -2984,6 +2984,7 @@
     "The secret values of \"{}\" are not in the file": "「{}」の秘密の値はファイルに含まれていません",
     "the server did not answer in time": "サーバーから時間内に応答がありませんでした",
     "The server does not answer the monitor": "サーバーがモニターに応答しません",
+    "The server does not let you read the folder \"{}\"": "サーバーがフォルダー \"{}\" の読み取りを許可していません",
     "The server sent a folder listing that Nook cannot read": "サーバーから送られたフォルダー一覧を Nook が読み取れません",
     "The session could not be started": "セッションを開始できませんでした",
     "The session has ended": "セッションは終了しました",

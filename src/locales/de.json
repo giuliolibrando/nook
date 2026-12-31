@@ -3039,6 +3039,7 @@
     "The secret values of \"{}\" are not in the file": "Die geheimen Werte von „{}“ sind nicht in der Datei",
     "the server did not answer in time": "der Server hat nicht rechtzeitig geantwortet",
     "The server does not answer the monitor": "Der Server antwortet der Überwachung nicht",
+    "The server does not let you read the folder \"{}\"": "Der Server erlaubt Ihnen nicht, den Ordner \"{}\" zu lesen",
     "The server sent a folder listing that Nook cannot read": "Der Server hat eine Ordnerliste gesendet, die Nook nicht lesen kann",
     "The session could not be started": "Die Sitzung konnte nicht gestartet werden",
     "The session has ended": "Die Sitzung ist beendet",

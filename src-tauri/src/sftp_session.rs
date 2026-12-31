@@ -340,7 +340,10 @@ impl SftpSession {
                 .await
                 .map_err(|e| format!("SFTP execution failed: {e}"))?;
             if output.status.success() {
-                return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+                return match unread_folder(&output.stderr) {
+                    Some(error) => Err(error),
+                    None => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
+                };
             }
             // `sftp` prints each command before it runs it: no output, nothing done.
             if may_retry && output.stdout.is_empty() && self.can_connect_again().await {
@@ -902,6 +905,22 @@ fn parse_progress(text: &str) -> Option<ScriptLine> {
     })
 }
 
+/// The folder that `ls` could not read: `sftp` says so, shows it as empty and ends well.
+fn unread_folder(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text.lines().map(str::trim).find(|line| {
+        // The second one is of OpenSSH before 9.
+        line.starts_with("remote readdir(\"") || line.starts_with("Couldn't read directory: ")
+    })?;
+    let denied = line
+        .strip_prefix("remote readdir(\"")
+        .and_then(|rest| rest.strip_suffix("\"): Permission denied"));
+    Some(denied.map_or_else(
+        || line.to_string(),
+        |folder| format!("The server does not let you read the folder \"{folder}\""),
+    ))
+}
+
 fn error_text(output: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(output)
         .lines()
@@ -957,6 +976,20 @@ mod tests {
         ]);
         assert!(lines.contains(&progress(7, "2.0MB/s")));
         assert!(!lines.iter().any(|l| matches!(l, ScriptLine::Command(_))));
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_is_an_error() {
+        let read = |text: &str| unread_folder(text.as_bytes());
+        assert_eq!(
+            read("Warning: hello\r\nremote readdir(\"/root\"): Permission denied\r\n").as_deref(),
+            Some("The server does not let you read the folder \"/root\"")
+        );
+        assert_eq!(
+            read("Couldn't read directory: Failure\n").as_deref(),
+            Some("Couldn't read directory: Failure")
+        );
+        assert_eq!(read("Welcome to the server\n"), None);
     }
 
     #[test]
