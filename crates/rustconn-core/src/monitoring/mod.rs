@@ -19,7 +19,9 @@ mod parser;
 mod settings;
 pub mod ssh_exec;
 
-pub use collector::{CollectorHandle, MetricsComputer, MetricsEvent, start_collector};
+pub use collector::{
+    CollectorHandle, MetricsComputer, MetricsEvent, login_refused, start_collector,
+};
 pub(crate) use guest::STARTED;
 pub use guest::{Guest, GuestKind, background_sudo};
 pub use metrics::{

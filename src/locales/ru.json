@@ -3116,6 +3116,7 @@
     "The kubeconfig has no such context": "В kubeconfig нет такого контекста",
     "The lock could not be removed: {}": "Не удалось снять блокировку: {}",
     "The lock could not be saved: {}": "Не удалось сохранить блокировку: {}",
+    "The monitor logs in by itself, and the server refused it: it needs a saved password or a key": "Монитор входит отдельно, и сервер ему отказал: нужен сохранённый пароль или ключ",
     "The name \"{}\" is too long to copy": "Имя «{}» слишком длинное для копирования",
     "The old vault entries were kept, because the saved connections could not be read: {}": "Старые записи хранилища оставлены, потому что не удалось прочитать сохранённые подключения: {}",
     "The passphrase is not the one of this file": "Парольная фраза не от этого файла",

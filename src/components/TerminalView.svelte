@@ -212,7 +212,9 @@
               low.includes("publickey") ||
               low.includes("host key verification failed") ||
               low.includes("exit status: 255") ||
-              low.includes("status: 255")
+              low.includes("status: 255") ||
+              // The same on Windows.
+              low.includes("exit code: 255")
             ) {
               monitoringActive = false;
               void stopMonitoring(sid);

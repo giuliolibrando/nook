@@ -3006,6 +3006,7 @@
     "The kubeconfig has no such context": "El kubeconfig no tiene ese contexto",
     "The lock could not be removed: {}": "No se ha podido quitar el bloqueo: {}",
     "The lock could not be saved: {}": "No se ha podido guardar el bloqueo: {}",
+    "The monitor logs in by itself, and the server refused it: it needs a saved password or a key": "El monitor inicia sesión por su cuenta y el servidor lo ha rechazado: necesita una contraseña guardada o una clave",
     "The name \"{}\" is too long to copy": "El nombre \"{}\" es demasiado largo para copiarlo",
     "The old vault entries were kept, because the saved connections could not be read: {}": "Se han conservado las entradas antiguas del almacén, porque no se pudieron leer las conexiones guardadas: {}",
     "The passphrase is not the one of this file": "La frase de contraseña no es la de este archivo",

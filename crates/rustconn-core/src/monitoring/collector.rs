@@ -194,12 +194,24 @@ where
                     // RouterOS, sysinfo is re-fetched with the RouterOS command.
                     if !sysinfo_fetched && remote_os == super::metrics::RemoteOsType::Linux {
                         sysinfo_fetched = true;
-                        if let Ok(output) = exec_command(sysinfo_command.clone()).await
-                            && let Ok(info) = MetricsParser::parse_system_info(&output)
-                        {
-                            let _ = event_tx
-                                .send(MetricsEvent::SystemInfoReady(info))
-                                .await;
+                        match exec_command(sysinfo_command.clone()).await {
+                            Ok(output) => {
+                                if let Ok(info) = MetricsParser::parse_system_info(&output) {
+                                    let _ = event_tx
+                                        .send(MetricsEvent::SystemInfoReady(info))
+                                        .await;
+                                }
+                            }
+                            // Every refused login may bring a ban of this
+                            // address closer, so there is no second one.
+                            Err(err) if login_refused(&err) => {
+                                if !stop_requested(&mut stop_rx) {
+                                    let _ = event_tx.send(MetricsEvent::ParseError(err)).await;
+                                }
+                                let _ = event_tx.send(MetricsEvent::Stopped).await;
+                                break;
+                            }
+                            Err(_) => {}
                         }
                     }
 
@@ -376,6 +388,12 @@ fn stop_requested(stop_rx: &mut mpsc::Receiver<()>) -> bool {
     !matches!(stop_rx.try_recv(), Err(mpsc::error::TryRecvError::Empty))
 }
 
+/// Whether `ssh` failed because the server did not accept the login.
+#[must_use]
+pub fn login_refused(error: &str) -> bool {
+    error.contains("Permission denied (") || error.contains("Too many authentication failures")
+}
+
 /// Whether an `ssh` failure is OpenSSH refusing a host key it does not know
 /// (or that changed), which `StrictHostKeyChecking=yes` makes fatal.
 fn host_key_refused(error: &str) -> bool {
@@ -402,6 +420,27 @@ mod tests {
             .expect("an event")
             .expect("open channel");
         assert!(matches!(first, MetricsEvent::Stopped), "got {first:?}");
+    }
+
+    /// Servers ban an address after a few refused logins.
+    #[tokio::test]
+    async fn a_refused_login_is_not_tried_again() {
+        let tries = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = std::sync::Arc::clone(&tries);
+        let (_handle, mut events) = start_collector(MonitoringSettings::default(), move |_cmd| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async {
+                Err::<String, String>(
+                    "SSH command failed (exit status: 255): a@b: Permission denied (password)."
+                        .into(),
+                )
+            }
+        });
+        let error = events.recv().await.expect("the reason");
+        assert!(matches!(error, MetricsEvent::ParseError(_)), "{error:?}");
+        assert!(matches!(events.recv().await, Some(MetricsEvent::Stopped)));
+        assert!(events.recv().await.is_none());
+        assert_eq!(tries.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]

@@ -22,7 +22,7 @@ use rustconn_core::models::{
 };
 use rustconn_core::monitoring::{
     CollectorHandle, ExecTarget, Guest, GuestKind, JumpProxy, MetricsEvent, MonitoringSettings,
-    RemoteOsType, SshExecSession, TOO_MUCH_OUTPUT, background_sudo, start_collector,
+    RemoteOsType, SshExecSession, TOO_MUCH_OUTPUT, background_sudo, login_refused, start_collector,
 };
 use rustconn_core::proxmox;
 use serde::Serialize;
@@ -140,6 +140,9 @@ async fn run_for_monitor(
 
 /// `sudo` wants a password that is not the one of the login, or there is none.
 const SUDO_REFUSED: &str = "sudo on the host does not accept the saved password";
+
+const LOGIN_REFUSED: &str =
+    "The monitor logs in by itself, and the server refused it: it needs a saved password or a key";
 
 /// Entering a container takes longer than a command on its host.
 const GUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -438,7 +441,13 @@ fn metrics_event_to_dto(ev: MetricsEvent) -> MonitoringEventDto {
             cpu_cores: info.cpu_cores,
             arch: info.arch,
         },
-        MetricsEvent::ParseError(msg) => MonitoringEventDto::Error { message: msg },
+        MetricsEvent::ParseError(msg) => MonitoringEventDto::Error {
+            message: if login_refused(&msg) {
+                LOGIN_REFUSED.to_string()
+            } else {
+                msg
+            },
+        },
         MetricsEvent::Stopped => MonitoringEventDto::Stopped,
     }
 }

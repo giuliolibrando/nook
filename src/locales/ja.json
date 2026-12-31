@@ -2951,6 +2951,7 @@
     "The kubeconfig has no such context": "kubeconfig にそのコンテキストはありません",
     "The lock could not be removed: {}": "ロックを解除できませんでした: {}",
     "The lock could not be saved: {}": "ロックを保存できませんでした: {}",
+    "The monitor logs in by itself, and the server refused it: it needs a saved password or a key": "モニターは別にログインしますが、サーバーに拒否されました：保存済みのパスワードまたは鍵が必要です",
     "The name \"{}\" is too long to copy": "名前「{}」は長すぎてコピーできません",
     "The old vault entries were kept, because the saved connections could not be read: {}": "保存済みの接続を読み取れなかったため、保管庫の古い項目を残しました: {}",
     "The passphrase is not the one of this file": "パスフレーズがこのファイルのものではありません",
