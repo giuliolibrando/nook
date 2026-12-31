@@ -70,6 +70,7 @@ const mockedApi = vi.hoisted(() => ({
   ),
   closeDesktopSession: vi.fn().mockResolvedValue(undefined),
   desktopRefresh: vi.fn().mockResolvedValue(undefined),
+  desktopSetVisible: vi.fn().mockResolvedValue(undefined),
   desktopResize: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -155,6 +156,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     sftpChmodRemote: mockedApi.sftpChmodRemote,
     startDesktopSession: mockedApi.startDesktopSession,
     desktopRefresh: mockedApi.desktopRefresh,
+    desktopSetVisible: mockedApi.desktopSetVisible,
     desktopResize: mockedApi.desktopResize,
   };
 });
@@ -747,6 +749,40 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     vi.mocked(api.closeDesktopSession).mockClear();
     started({ session_id: "desk-late-1", protocol: "vnc" });
     await vi.waitFor(() => expect(api.closeDesktopSession).toHaveBeenCalledWith("desk-late-1"));
+  });
+
+  it("a desktop that stays in a hidden tab asks for no pictures until it is shown again", async () => {
+    const tab: AppTab = {
+      id: "tab-hidden-desktop",
+      kind: "desktop",
+      title: "PC",
+      protocol: "rdp",
+      status: "connecting",
+      desktopConfig: {
+        connectionId: null,
+        protocol: "rdp",
+        host: "10.0.1.52",
+        port: 3389,
+        username: null,
+        domain: null,
+        ignoreCertificate: true,
+        nlaEnabled: true,
+        viewOnly: false,
+        scaleToFit: true,
+      },
+    };
+    mockedApi.desktopSetVisible.mockClear();
+    const view = render(RemoteDesktopView, { props: { tab, visible: true, focused: true } });
+    await fireEvent.click(screen.getByRole("button", { name: /Connect/i }));
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: /^Connect/i })).toBeNull());
+    await view.rerender({ visible: false });
+    await vi.waitFor(() => expect(mockedApi.desktopSetVisible).toHaveBeenCalledWith("desk-1", false), 3000);
+    await view.rerender({ visible: true });
+    await vi.waitFor(() => expect(mockedApi.desktopSetVisible).toHaveBeenLastCalledWith("desk-1", true));
+    // Only passing by, it goes on.
+    await view.rerender({ visible: false });
+    await view.rerender({ visible: true });
+    expect(mockedApi.desktopSetVisible).toHaveBeenCalledTimes(2);
   });
 
   it("ConnAutomationSection edits Pre-Connect and Post-Disconnect hooks", async () => {

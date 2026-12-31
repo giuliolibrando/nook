@@ -11,6 +11,7 @@
     desktopMouseButton,
     desktopMouseMove,
     desktopRefresh,
+    desktopSetVisible,
     desktopResize,
     desktopSetViewOnly,
     desktopTypeText,
@@ -761,6 +762,23 @@
       }
     });
   }
+
+  // A desktop that stays hidden needs no pictures. Not at once: the user may only pass by.
+  let suspendedSession: string | null = null;
+  $effect(() => {
+    if (!sessionId || phase !== "connected") return;
+    const sid = sessionId;
+    if (visible) {
+      if (suspendedSession === sid) void desktopSetVisible(sid, true).catch(() => {});
+      suspendedSession = null;
+      return;
+    }
+    const timer = setTimeout(() => {
+      suspendedSession = sid;
+      void desktopSetVisible(sid, false).catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
+  });
 
   // The window may have changed size while this tab was hidden.
   $effect(() => {

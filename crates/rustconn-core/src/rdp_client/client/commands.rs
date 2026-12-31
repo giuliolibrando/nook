@@ -167,13 +167,7 @@ pub(super) async fn process_command<W: FramedWrite>(
             // bottom-right corner is width-1 / height-1.
             let width = image.width();
             let height = image.height();
-            if width > 0 && height > 0 {
-                let area = ironrdp_pdu::geometry::InclusiveRectangle {
-                    left: 0,
-                    top: 0,
-                    right: width.saturating_sub(1),
-                    bottom: height.saturating_sub(1),
-                };
+            if let Some(area) = whole_desktop(image) {
                 let pdu = ShareDataPdu::RefreshRectangle(
                     ironrdp_pdu::rdp::refresh_rectangle::RefreshRectanglePdu {
                         areas_to_refresh: vec![area],
@@ -188,6 +182,23 @@ pub(super) async fn process_command<W: FramedWrite>(
                     Err(e) => {
                         tracing::warn!("Failed to encode Refresh Rect PDU: {}", e);
                     }
+                }
+            }
+        }
+        RdpClientCommand::SetVisible(visible) => {
+            // Suppress Output PDU (MS-RDPBCGR 2.2.11.3): no pictures while nobody
+            // looks. Sound, clipboard and files go on.
+            let desktop_rect = if visible { whole_desktop(image) } else { None };
+            if desktop_rect.is_some() || !visible {
+                let pdu = ShareDataPdu::SuppressOutput(
+                    ironrdp_pdu::rdp::suppress_output::SuppressOutputPdu { desktop_rect },
+                );
+                let mut frame = ironrdp_core::WriteBuf::new();
+                match active_stage.encode_static(&mut frame, pdu) {
+                    Ok(_) => {
+                        let _ = writer.write_all(frame.filled()).await;
+                    }
+                    Err(e) => tracing::warn!("Failed to encode Suppress Output PDU: {e}"),
                 }
             }
         }
@@ -1159,6 +1170,16 @@ fn build_primary_monitor_layout(
         entry = entry.with_desktop_scale_factor(scale).ok()?;
     }
     DisplayControlMonitorLayout::new(&[entry]).ok()
+}
+
+/// The area of the whole desktop. `InclusiveRectangle` counts its last row and column.
+fn whole_desktop(image: &DecodedImage) -> Option<ironrdp_pdu::geometry::InclusiveRectangle> {
+    Some(ironrdp_pdu::geometry::InclusiveRectangle {
+        left: 0,
+        top: 0,
+        right: image.width().checked_sub(1)?,
+        bottom: image.height().checked_sub(1)?,
+    })
 }
 
 #[cfg(test)]

@@ -573,6 +573,19 @@ impl DesktopManager {
         Ok(())
     }
 
+    /// Pictures of a desktop that nobody sees are not worth their work.
+    pub(crate) fn set_visible(&self, session_id: &str, visible: bool) -> Result<(), String> {
+        self.with_session(session_id, |handle| match handle {
+            DesktopSender::Rdp { tx, .. } => {
+                let _ = tx.send(RdpClientCommand::SetVisible(visible));
+            }
+            DesktopSender::Vnc { tx, .. } => {
+                let _ = tx.try_send(VncClientCommand::SetVisible(visible));
+            }
+        })?;
+        Ok(())
+    }
+
     /// The page has painted this many bytes of pixels. A session that is over needs no answer.
     pub(crate) fn frames_shown(&self, session_id: &str, bytes: usize) {
         if let Ok(guard) = self.sessions.lock()

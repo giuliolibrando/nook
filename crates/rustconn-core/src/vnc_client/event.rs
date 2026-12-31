@@ -110,6 +110,9 @@ pub enum VncClientCommand {
     /// Request full framebuffer refresh
     RefreshScreen,
 
+    /// Whether the desktop is on the screen: a hidden one is asked for rarely
+    SetVisible(bool),
+
     /// Provide authentication password
     Authenticate(String),
 

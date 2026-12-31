@@ -933,6 +933,9 @@ pub enum RdpClientCommand {
     /// Request screen refresh
     RefreshScreen,
 
+    /// Whether the desktop is on the screen: the server sends no pictures of a hidden one
+    SetVisible(bool),
+
     /// Request resolution change (if server supports)
     SetDesktopSize {
         /// Desired width

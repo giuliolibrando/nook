@@ -235,6 +235,11 @@ impl VncClient {
     }
 }
 
+/// How often changes are asked for while the desktop is on the screen: ~60 FPS.
+const SHOWN: std::time::Duration = std::time::Duration::from_millis(16);
+/// And while it is hidden: only so that the connection does not look dead.
+const HIDDEN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Runs the VNC client protocol loop
 #[expect(
     clippy::too_many_lines,
@@ -351,7 +356,7 @@ async fn run_vnc_client(
 
     // Main event loop
     let mut last_refresh = std::time::Instant::now();
-    let refresh_interval = std::time::Duration::from_millis(16); // ~60 FPS
+    let mut refresh_interval = SHOWN;
     let mut full_refresh = FullRefresh::default();
 
     loop {
@@ -401,6 +406,9 @@ async fn run_vnc_client(
                             VncClientCommand::ClipboardText(text) => {
                                 let event = X11Event::CopyText(text);
                                 let _ = vnc.input(event).await;
+                            }
+                            VncClientCommand::SetVisible(visible) => {
+                                refresh_interval = if visible { SHOWN } else { HIDDEN };
                             }
                             VncClientCommand::RefreshScreen => {
                                 // Non-incremental: the server sends the whole

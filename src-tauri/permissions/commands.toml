@@ -58,6 +58,7 @@ commands.allow = [
   "desktop_resize",
   "desktop_frames_shown",
   "desktop_refresh",
+  "desktop_set_visible",
   "desktop_clipboard_set",
   "desktop_offer_files",
   "desktop_save_files",

@@ -586,6 +586,11 @@ export async function desktopWheel(
   });
 }
 
+/** The server sends (almost) no pictures of a desktop that is not on the screen. */
+export async function desktopSetVisible(sessionId: string, visible: boolean): Promise<void> {
+  return invoke<void>("desktop_set_visible", { sessionId, visible });
+}
+
 export async function desktopKey(
   sessionId: string,
   scancode: number | null,

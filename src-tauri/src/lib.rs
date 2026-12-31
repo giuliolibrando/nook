@@ -1215,6 +1215,16 @@ fn desktop_refresh(desktop: State<'_, DesktopManager>, session_id: String) -> Re
     desktop.refresh(&session_id)
 }
 
+/// Tells whether a desktop is on the screen or in a hidden tab.
+#[tauri::command]
+fn desktop_set_visible(
+    desktop: State<'_, DesktopManager>,
+    session_id: String,
+    visible: bool,
+) -> Result<(), String> {
+    desktop.set_visible(&session_id, visible)
+}
+
 /// The page has painted this many bytes of pixels of a desktop.
 #[tauri::command]
 fn desktop_frames_shown(desktop: State<'_, DesktopManager>, session_id: String, bytes: usize) {
@@ -2719,6 +2729,7 @@ pub fn run() {
             desktop_resize,
             desktop_refresh,
             desktop_frames_shown,
+            desktop_set_visible,
             desktop_clipboard_set,
             desktop_offer_files,
             desktop_save_files,

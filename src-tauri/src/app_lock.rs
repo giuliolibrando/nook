@@ -38,6 +38,7 @@ const ALLOWED: &[&str] = &[
     "desktop_resize",
     "desktop_frames_shown",
     "desktop_refresh",
+    "desktop_set_visible",
 ];
 
 pub(crate) struct AppLockState {
