@@ -162,10 +162,16 @@
   );
   /** Whether there is a server to reach: not for a device, a command or a pod. */
   const isCloud = $derived(isCloudProtocol(draft.protocol));
-  const cloudMissing = $derived.by(() => {
-    const { zone, bastion_name, resource_group } = draft.cloud;
-    if (draft.protocol === "gcp_iap") return !zone.trim();
-    return draft.protocol === "azure_bastion" && !(bastion_name.trim() && resource_group.trim());
+  /** The first field of a cloud machine that is still empty, by its label. */
+  const cloudMissing = $derived.by((): string | null => {
+    if (!isCloud) return null;
+    if (!draft.host.trim()) return draft.protocol === "azure_bastion" ? tr("Resource ID") : tr("Instance");
+    const { zone, bastion_name, resource_group, auth, ssh_key } = draft.cloud;
+    if (draft.protocol === "gcp_iap") return zone.trim() ? null : tr("Zone");
+    if (draft.protocol !== "azure_bastion") return null;
+    if (!bastion_name.trim()) return tr("Bastion");
+    if (!resource_group.trim()) return tr("Resource Group");
+    return auth === "ssh_key" && !ssh_key.trim() ? tr("SSH key file") : null;
   });
   /** The name it is saved with: that of the server when none was typed. */
   const finalName = $derived(
@@ -173,11 +179,8 @@
   );
   const missing = $derived.by((): string | null => {
     if (loadingDetail) return null;
+    if (cloudMissing) return cloudMissing;
     if (hostMissing) return hostField[0];
-    if (cloudMissing) {
-      if (draft.protocol === "gcp_iap") return tr("Zone");
-      return draft.cloud.bastion_name.trim() ? tr("Resource Group") : tr("Bastion");
-    }
     return finalName ? null : tr("Name");
   });
   const hasAddress = $derived(!isCloud && !["serial", "zerotrust", "kubernetes"].includes(draft.protocol.toLowerCase()));

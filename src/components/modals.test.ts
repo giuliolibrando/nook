@@ -192,6 +192,18 @@ describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
     });
   });
 
+  it.each([
+    ["aws_ssm", "Instance"],
+    ["azure_bastion", "Resource ID"],
+    ["gcp_iap", "Instance"],
+  ])("ConnectionModal names the missing field of %s as its label does", (id, label) => {
+    store.newConnectionInitialProtocol = { id, port: 0 };
+    store.connectionModalOpen = true;
+    render(ConnectionModal);
+    expect(screen.getByText(`Still needed: ${label}`)).toBeTruthy();
+    expect(screen.getByLabelText(label)).toBeTruthy();
+  });
+
   it("ConnectionModal takes the host as name and keeps a password as soon as it is typed", async () => {
     store.newConnectionInitialProtocol = { id: "ssh", port: 22 };
     store.connectionModalOpen = true;
