@@ -25,7 +25,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - When a connection cannot start, Nook tells a closed port from a name that does not exist.
 - The monitor of a server never repeats a login that was refused.
 - On Windows, a session counts as connected only once its login is over, and says why when it fails.
-- In a remote desktop, the characters typed with AltGr, or with Option on a Mac, such as `@` and `[`, arrive as they are.
+- In a VNC session, the characters typed with AltGr, or with Option on a Mac, such as `@` and `[`, arrive as they are.
 - On macOS before 13.3 the program opens.
 - On Windows, F5 and the other keys of a web browser no longer reload the window, which lost the open tabs.
 - On Windows, what is typed in the fields of Nook is no longer remembered and suggested as in a web browser.
