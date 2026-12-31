@@ -603,6 +603,7 @@ async fn login(
         .iter()
         .find(|c| c.id == target_id)
         .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
+    crate::port_check::just_found(target_id)?;
 
     let vault_creds = vault
         .resolve_for_connection(conn, &groups, &settings)

@@ -237,8 +237,24 @@ impl VncClient {
 
 /// How often changes are asked for while the desktop is on the screen: ~60 FPS.
 const SHOWN: std::time::Duration = std::time::Duration::from_millis(16);
+/// And when nothing has moved for a while. The server answers the last request as soon as something
+/// changes, so this is only for one that forgets it.
+const STILL: std::time::Duration = std::time::Duration::from_millis(100);
+/// How long nothing has to move for that.
+const STILL_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 /// And while it is hidden: only so that the connection does not look dead.
 const HIDDEN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long to wait between two requests for changes.
+fn refresh_interval(visible: bool, still_for: std::time::Duration) -> std::time::Duration {
+    if !visible {
+        HIDDEN
+    } else if still_for >= STILL_AFTER {
+        STILL
+    } else {
+        SHOWN
+    }
+}
 
 /// Runs the VNC client protocol loop
 #[expect(
@@ -356,13 +372,15 @@ async fn run_vnc_client(
 
     // Main event loop
     let mut last_refresh = std::time::Instant::now();
-    let mut refresh_interval = SHOWN;
+    let mut visible = true;
+    let mut last_moved = last_refresh;
     let mut full_refresh = FullRefresh::default();
 
     loop {
         // Calculate time until next refresh
         let now = std::time::Instant::now();
         let time_since_refresh = now.duration_since(last_refresh);
+        let refresh_interval = refresh_interval(visible, now.duration_since(last_moved));
         // A full request that was held back for rate limiting goes out as soon
         // as the interval allows.
         if full_refresh.due(now) {
@@ -389,6 +407,7 @@ async fn run_vnc_client(
                     Some(cmd) => {
                         match cmd {
                             VncClientCommand::KeyEvent { keysym, pressed } => {
+                                last_moved = std::time::Instant::now();
                                 let event = X11Event::KeyEvent(ClientKeyEvent {
                                     keycode: keysym,
                                     down: pressed,
@@ -396,6 +415,7 @@ async fn run_vnc_client(
                                 let _ = vnc.input(event).await;
                             }
                             VncClientCommand::PointerEvent { x, y, buttons } => {
+                                last_moved = std::time::Instant::now();
                                 let event = X11Event::PointerEvent(ClientMouseEvent {
                                     position_x: x,
                                     position_y: y,
@@ -407,9 +427,7 @@ async fn run_vnc_client(
                                 let event = X11Event::CopyText(text);
                                 let _ = vnc.input(event).await;
                             }
-                            VncClientCommand::SetVisible(visible) => {
-                                refresh_interval = if visible { SHOWN } else { HIDDEN };
-                            }
+                            VncClientCommand::SetVisible(shown) => visible = shown,
                             VncClientCommand::RefreshScreen => {
                                 // Non-incremental: the server sends the whole
                                 // framebuffer. The library's `Refresh` asks
@@ -460,6 +478,7 @@ async fn run_vnc_client(
                 match event {
                     Ok(event) => {
                         let layout_changed = matches!(event, VncEvent::DesktopUpdate(_));
+                        last_moved = std::time::Instant::now();
                         if let Some(client_event) = convert_vnc_event(event) {
                             if let VncClientEvent::FrameUpdate { rect, .. } = &client_event {
                                 backlog.sent(FrameBacklog::size_of(rect.width, rect.height));
@@ -987,6 +1006,14 @@ mod tests {
         resize.want(1400, 800);
         resize.finished((1366, 700), &denied(vnc::DesktopStatus::InvalidLayout));
         assert_eq!(resize.next(Some((800, 600))), Some((1400, 800)));
+    }
+
+    #[test]
+    fn a_still_or_hidden_desktop_is_asked_for_less_often() {
+        let ms = Duration::from_millis;
+        assert_eq!(refresh_interval(true, ms(0)), SHOWN);
+        assert_eq!(refresh_interval(true, ms(5000)), STILL);
+        assert_eq!(refresh_interval(false, ms(0)), HIDDEN);
     }
 
     #[test]

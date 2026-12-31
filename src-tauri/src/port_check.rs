@@ -69,6 +69,11 @@ pub(crate) async fn before_connecting(launch: &LaunchCommand) -> Result<(), Stri
     }
 }
 
+/// Fails when the check before the host key has just found that the server does not answer.
+pub(crate) fn just_found(connection: Uuid) -> Result<(), String> {
+    ANSWERS.take(connection).unwrap_or(Ok(()))
+}
+
 async fn try_port(launch: &LaunchCommand) -> Result<(), String> {
     let Some((conn, _, settings)) = &launch.vault_context else {
         return Ok(());
