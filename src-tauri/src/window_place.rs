@@ -2,9 +2,12 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use rustconn_core::fs_atomic::atomic_write;
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
+use tauri::{LogicalPosition, LogicalSize};
 use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
 
 use crate::tab_windows::MAIN;
@@ -12,6 +15,8 @@ use crate::tab_windows::MAIN;
 const FILE: &str = "window.json";
 /// How much of the window must be on a screen, in pixels, for the user to take hold of it.
 const VISIBLE: i64 = 120;
+/// How long after a change it is written, for a Nook that is not closed but ends with the computer.
+const WRITE_AFTER: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Place {
@@ -23,9 +28,19 @@ struct Place {
     maximized: bool,
 }
 
-/// The last place of the window, kept until Nook closes.
 #[derive(Default)]
-pub(crate) struct WindowPlace(Mutex<Option<Place>>);
+struct Places {
+    /// Where the window is.
+    last: Option<Place>,
+    /// What the file says.
+    written: Option<Place>,
+    /// A write is on its way.
+    due: bool,
+}
+
+/// The last place of the window.
+#[derive(Default)]
+pub(crate) struct WindowPlace(Mutex<Places>);
 
 fn file() -> Option<PathBuf> {
     let config = rustconn_core::config::ConfigManager::new().ok()?;
@@ -48,13 +63,15 @@ pub(crate) fn restore(window: &WebviewWindow) {
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
             follow(&follower);
+            save_soon(&follower);
         }
     });
 }
 
 fn remember(window: &WebviewWindow, place: Place) {
-    if let Ok(mut last) = window.state::<WindowPlace>().0.lock() {
-        *last = Some(place);
+    if let Ok(mut places) = window.state::<WindowPlace>().0.lock() {
+        places.last = Some(place);
+        places.written = Some(place);
     }
 }
 
@@ -90,20 +107,20 @@ fn follow(window: &WebviewWindow) {
         return;
     }
     let state = window.state::<WindowPlace>();
-    let Ok(mut last) = state.0.lock() else {
+    let Ok(mut places) = state.0.lock() else {
         return;
     };
     if window.is_maximized().unwrap_or(false) {
-        if let Some(place) = last.as_mut() {
+        if let Some(place) = places.last.as_mut() {
             place.maximized = true;
         }
         return;
     }
-    let (Ok(at), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+    let Some((at, size)) = measured(window) else {
         return;
     };
     if size.width > 0 && size.height > 0 {
-        *last = Some(Place {
+        places.last = Some(Place {
             x: at.x,
             y: at.y,
             width: size.width,
@@ -113,17 +130,56 @@ fn follow(window: &WebviewWindow) {
     }
 }
 
-/// Writes the last place of the window, once.
-pub(crate) fn save(app: &tauri::AppHandle) {
-    let place = app
-        .state::<WindowPlace>()
-        .0
-        .lock()
-        .ok()
-        .and_then(|mut last| last.take());
-    let (Some(place), Some(path)) = (place, file()) else {
+/// The position and the size to give back to `set_position` and `set_size`.
+#[cfg(not(target_os = "linux"))]
+fn measured(window: &WebviewWindow) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    Some((window.outer_position().ok()?, window.inner_size().ok()?))
+}
+
+/// The position and the size to give back to `set_position` and `set_size`. Those of Tauri count
+/// the shadow and the title too, and the window would grow at every start.
+#[cfg(target_os = "linux")]
+fn measured(window: &WebviewWindow) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    use gtk::prelude::GtkWindowExt;
+
+    let scale = window.scale_factor().ok()?;
+    let gtk = window.gtk_window().ok()?;
+    let at = LogicalPosition::<i32>::from(gtk.position());
+    let size = LogicalSize::<i32>::from(gtk.size());
+    Some((at.to_physical(scale), size.to_physical(scale)))
+}
+
+/// Writes the place a little later, together with the changes that come in between.
+fn save_soon(window: &WebviewWindow) {
+    let state = window.state::<WindowPlace>();
+    let Ok(mut places) = state.0.lock() else {
         return;
     };
+    if std::mem::replace(&mut places.due, true) {
+        return;
+    }
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(WRITE_AFTER).await;
+        save(&app);
+    });
+}
+
+/// Writes the last place of the window, if the file does not have it.
+pub(crate) fn save(app: &tauri::AppHandle) {
+    let state = app.state::<WindowPlace>();
+    // Held while writing, so that an older place never replaces a newer one.
+    let Ok(mut places) = state.0.lock() else {
+        return;
+    };
+    places.due = false;
+    if places.last == places.written {
+        return;
+    }
+    let (Some(place), Some(path)) = (places.last, file()) else {
+        return;
+    };
+    places.written = Some(place);
     let written = serde_json::to_vec(&place)
         .map_err(std::io::Error::other)
         .and_then(|bytes| atomic_write(&path, &bytes, 0o600));
