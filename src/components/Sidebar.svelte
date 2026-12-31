@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tr, trn } from "../lib/i18n.svelte";
-  import { untrack } from "svelte";
+  import { flushSync, untrack } from "svelte";
   import { addressOf } from "../lib/protocol";
   import RowBlock from "./RowBlock.svelte";
   import TreeNode from "./TreeNode.svelte";
@@ -11,10 +11,11 @@
   import WorkspacesPanel from "./WorkspacesPanel.svelte";
   import { store } from "../lib/stores.svelte";
   import { rowBlocks } from "../lib/rowBlocks";
-  import { focusClickedRow, handleTreeKey } from "../lib/treeKeys";
+  import { focusClickedRow, handleSearchKey, handleTreeKey } from "../lib/treeKeys";
 
   let { searchInput = $bindable<HTMLInputElement | null>(null) } = $props();
 
+  let list = $state<HTMLElement | null>(null);
   let searchInputValue = $state(store.searchQuery);
   let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -176,8 +177,10 @@
             value={searchInputValue}
             oninput={(e) => handleSearchInput(e.currentTarget.value)}
             onkeydown={(e) => {
-              if (e.key === "Enter") {
-                applySearchImmediate(searchInputValue);
+              if (e.key === "Enter" || e.key === "ArrowDown") {
+                // What was just typed counts too.
+                flushSync(() => applySearchImmediate(searchInputValue));
+                handleSearchKey(e, list);
               } else if (e.key === "Escape" && searchInputValue) {
                 e.stopPropagation();
                 applySearchImmediate("");
@@ -326,6 +329,7 @@
 
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
       <div
+        bind:this={list}
         class={["tree-scroll", dragOverRoot && "drag-root"]}
         onclick={focusClickedRow}
         onkeydown={handleTreeKey}

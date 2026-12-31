@@ -75,3 +75,18 @@ it("reaches with the keys the rows that are not there yet", async () => {
   expect((document.activeElement as HTMLElement).dataset.conn).toBe("c-999");
   expect(store.selectedConnectionId).toBe("c-999");
 });
+
+it("goes from the search field to what was found", async () => {
+  const open = vi.spyOn(store, "openConnection").mockResolvedValue(undefined as never);
+  const root = show(100);
+  const field = root.querySelector<HTMLInputElement>("input[type=text]") as HTMLInputElement;
+  await fireEvent.input(field, { target: { value: "host 1" } });
+  await fireEvent.keyDown(field, { key: "Enter" });
+  expect((document.activeElement as HTMLElement).dataset.conn).toBe("c-1");
+  expect(open).not.toHaveBeenCalled();
+  await fireEvent.input(field, { target: { value: "host 77" } });
+  await fireEvent.keyDown(field, { key: "Enter" });
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: "c-77" }));
+  open.mockRestore();
+  store.searchQuery = "";
+});

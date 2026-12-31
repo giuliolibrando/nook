@@ -33,6 +33,20 @@ export function focusClickedRow(e: MouseEvent): void {
   }
 }
 
+/** Goes from the search field to the first connection found; Enter connects to it if it is the only one. */
+export function handleSearchKey(e: KeyboardEvent, list: HTMLElement | null): void {
+  if (!list || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  if (e.key !== "ArrowDown" && e.key !== "Enter") return;
+  const first = reach(list, (all) => all.find((row) => row.dataset.conn || row.matches(LATER)));
+  if (!first) return;
+  e.preventDefault();
+  first.focus();
+  store.selectedConnectionId = first.dataset.conn ?? null;
+  const only = list.querySelectorAll(`[data-conn], ${LATER}`).length === 1;
+  const target = store.connections.find((c) => c.id === first.dataset.conn);
+  if (e.key === "Enter" && !e.repeat && only && target) void store.openConnection(target);
+}
+
 /** Moves in the list of connections, opens and closes groups, and connects with Enter. */
 export function handleTreeKey(e: KeyboardEvent & { currentTarget: HTMLElement }): void {
   if (e.metaKey || e.ctrlKey || e.altKey || !(e.target instanceof Element)) return;
