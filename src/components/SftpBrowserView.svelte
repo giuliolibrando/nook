@@ -306,13 +306,17 @@
     if (!remote) return;
     remoteLoading = true;
     remoteError = null;
+    if (!remoteListing) store.updateTabState(tab.id, { status: "connecting" });
     try {
       const res = await sftpListRemote(remote, path);
+      store.updateTabState(tab.id, { status: "connected" });
       remoteListing = res;
       remotePathInput = res.path;
       forgetMissing("remote", res);
     } catch (err) {
       remoteError = err instanceof Error ? err.message : String(err);
+      // Later it may just be a folder that cannot be read.
+      if (!remoteListing) store.updateTabState(tab.id, { status: "exited" });
     } finally {
       remoteLoading = false;
     }

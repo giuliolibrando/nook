@@ -295,6 +295,18 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
       return view;
     }
 
+    it("shows as connected only once the server answers", async () => {
+      const shown = vi.spyOn(store, "updateTabState");
+      mockedApi.sftpListRemote.mockRejectedValueOnce(new Error("refused"));
+      const { unmount } = await openBrowser().catch(() => ({ unmount: () => {} }));
+      await screen.findByText("refused");
+      expect(shown.mock.calls.map((c) => c[1].status)).toEqual(["connecting", "exited"]);
+      await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await vi.waitFor(() => expect(shown).toHaveBeenLastCalledWith("sftp-many", { status: "connected" }));
+      unmount();
+      shown.mockRestore();
+    });
+
     it("is used with the keyboard", async () => {
       await openBrowser();
       const selected = () => [...document.querySelectorAll("tr.selected .entry-name")].map((e) => e.textContent);

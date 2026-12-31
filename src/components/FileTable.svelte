@@ -159,7 +159,7 @@
   }
 
   .col-size {
-    width: 74px;
+    width: 92px;
   }
 
   .col-mod {

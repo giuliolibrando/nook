@@ -46,6 +46,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - The button that has the keyboard focus is clearly visible in every theme.
 - The path in the SFTP browser can be read in a narrow window too.
 - In the SFTP browser `file2` comes before `file10`, and a folder is shown from its first file.
+- The tab of an SFTP browser is no longer green when the server cannot be reached.
 - The progress of a transfer counts the files too: with many small ones it no longer says 100% from the start.
 - Screen readers announce every dialog and field with its name.
 - The window no longer stops while a large local folder is read or deleted in the SFTP browser, or while the log of a

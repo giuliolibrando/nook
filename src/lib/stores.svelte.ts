@@ -4115,7 +4115,7 @@ class NookStore {
       connectionId: conn.id,
       protocol: "sftp",
       commandPreview: `sftp://${conn.username ? `${conn.username}@` : ""}${conn.host}:${conn.port}`,
-      status: "connected",
+      status: "connecting",
       startedAt: new Date().toISOString(),
     };
     this.activateNewTab(tab);
