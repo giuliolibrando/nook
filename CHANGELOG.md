@@ -6,10 +6,27 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Added
 - On Windows, a WinRM connection with HTTPS can accept a self-signed certificate.
+- The arrow keys go from the search field to the servers found, and Enter opens one.
+- The window opens where it was closed, with the same size.
+
+### Faster and lighter
+- Nook starts faster, above all on Linux, and the program is smaller.
+- Lists with thousands of connections open and are searched without a pause, with half the memory.
+- Output is shown faster, most of all that of PowerShell on Windows, and Ctrl+C stops a long one at once.
+- Remote desktops are drawn faster, and use next to no processor time while their tab is hidden.
+- A server that is turned off is told after the time chosen in the settings, 3 seconds, and no longer after 13.
 
 ### Fixed
+- A remote desktop that sends many pictures no longer fills the memory of the computer.
+- A terminal keeps all the output of a program that prints a lot.
+- Emoji take the right space in the terminal, and one typed with a single key arrives whole.
+- A session that ends well says so, and is no longer shown as an error.
+- When a connection cannot start, Nook tells a closed port from a name that does not exist.
+- The monitor of a server never repeats a login that was refused.
+- On Windows, a session counts as connected only once its login is over, and says why when it fails.
+- On macOS before 13.3 the program opens.
 - Files saved by Notepad or PowerShell on Windows can be imported, whichever encoding of Unicode they use.
-- On Windows, a **Custom Command** connection runs its command.
+- On Windows, a **Custom Command** connection runs its command, also with arguments of its own.
 - On Windows, the dialogs that ask for a file or a folder belong to the window of Nook, open at once and are sharp on
   every screen.
 - On Windows, a window that is taller than the screen no longer goes under the taskbar.
