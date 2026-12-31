@@ -115,7 +115,7 @@
     margin-left: 6px;
   }
 
-  .grow {
+  .line .cm-input.grow {
     flex: 1 1 0;
     min-width: 140px;
   }
@@ -125,8 +125,9 @@
     width: 112px;
   }
 
-  .cred {
+  .line .cm-input.cred {
     width: 176px;
+    min-width: 0;
   }
 
   .hint {
