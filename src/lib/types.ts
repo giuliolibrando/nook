@@ -967,6 +967,8 @@ export interface DirListingDto {
   path: string;
   parent: string | null;
   entries: FileEntryDto[];
+  /** The server does not tell what is inside, though files may be left there. */
+  unreadable?: boolean;
 }
 
 /** An open SFTP browser, which has one connection of its own. */

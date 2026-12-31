@@ -40,6 +40,8 @@ pub(crate) struct DirListingDto {
     pub(crate) path: String,
     pub(crate) parent: Option<String>,
     pub(crate) entries: Vec<FileEntryDto>,
+    /// The server does not tell what is inside, though files may be left there.
+    pub(crate) unreadable: bool,
 }
 
 /// RAII guard that removes temporary `SSH_ASKPASS` secret files on drop.
@@ -109,6 +111,7 @@ pub(crate) fn list_local_dir(path: Option<String>) -> Result<DirListingDto, Stri
         path: canonical.display().to_string(),
         parent,
         entries,
+        unreadable: false,
     })
 }
 
@@ -368,8 +371,8 @@ pub(crate) async fn list_remote_dir(
         Some(dir) => format!("cd {}\npwd\nls -la\n", quote_sftp_arg(dir)?),
         None => "pwd\nls -la\n".to_string(),
     };
-    let output = session
-        .run_batch(vault, &batch)
+    let (output, unread) = session
+        .run_listing(vault, &batch)
         .await
         .map_err(|error| folder_error(dir.as_deref(), error))?;
     let resolved_path = extract_pwd_from_output(&output)
@@ -383,6 +386,7 @@ pub(crate) async fn list_remote_dir(
         parent: posix_parent(&resolved_path),
         path: resolved_path,
         entries,
+        unreadable: unread.is_some(),
     })
 }
 

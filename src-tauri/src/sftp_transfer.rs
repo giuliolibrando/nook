@@ -117,17 +117,22 @@ fn folder_mode(original: u32) -> Option<String> {
     (original & 0o055 != 0o055).then(|| format!("{:04o}", (original & 0o755) | 0o700))
 }
 
-/// Lists several remote folders at once. Each comes with its own permissions.
+/// Lists several remote folders at once. Each comes with its own permissions. One that cannot be
+/// read is an error if all that is inside is `needed`, and is empty otherwise.
 async fn list_folders(
     session: &SftpSession,
     vault: &VaultState,
     folders: &[String],
+    needed: bool,
 ) -> Result<Vec<(Option<u32>, Vec<FileEntryDto>)>, String> {
     let mut batch = String::new();
     for folder in folders {
         let _ = writeln!(batch, "cd {}\nls -la", quote_sftp_arg(folder)?);
     }
-    let output = session.run_batch(vault, &batch).await?;
+    let output = match session.run_listing(vault, &batch).await? {
+        (_, Some(error)) if needed => return Err(error),
+        (output, _) => output,
+    };
     let listings: Vec<_> = output.split("sftp> cd ").skip(1).collect();
     if listings.len() != folders.len() {
         return Err("The server sent a folder listing that Nook cannot read".to_string());
@@ -167,7 +172,7 @@ async fn walk_remote(
         }
         depth += 1;
         let mut next = Vec::new();
-        let listings = list_folders(session, vault, &level).await?;
+        let listings = list_folders(session, vault, &level, true).await?;
         for (folder, (mode, entries)) in level.into_iter().zip(listings) {
             tree.folders.push((folder, mode));
             for entry in entries {
@@ -343,7 +348,7 @@ async fn plan_upload(
     let mut to_list = vec![remote_dir];
     let mut depth = 0;
     while !to_list.is_empty() {
-        for (_, entries) in list_folders(session, vault, &to_list).await? {
+        for (_, entries) in list_folders(session, vault, &to_list, false).await? {
             existing.extend(entries.into_iter().map(|e| (e.path.clone(), e)));
         }
         to_list = local
@@ -750,7 +755,7 @@ async fn after_failed_upload(
 ) -> Recovery {
     let parent = step.dest.rsplit_once('/').map_or("/", |(dir, _)| dir);
     let parent = normalize_posix_path(parent);
-    let Ok(listing) = list_folders(session, vault, &[parent]).await else {
+    let Ok(listing) = list_folders(session, vault, &[parent], false).await else {
         return Recovery::None;
     };
     let find = |path: &str| {
@@ -1315,6 +1320,17 @@ mod tests {
             "{error}"
         );
         assert!(names(&f.local).is_empty());
+    }
+
+    #[tokio::test]
+    async fn files_can_be_left_in_a_folder_that_cannot_be_read() {
+        let Some(f) = Fixture::new() else { return };
+        fs::write(f.local.join("a"), "a").expect("write");
+        fs::set_permissions(&f.remote, fs::Permissions::from_mode(0o311)).expect("chmod");
+        let result = f.run(Direction::Upload, &["a"], |_| {}).await;
+        fs::set_permissions(&f.remote, fs::Permissions::from_mode(0o755)).expect("chmod back");
+        assert_eq!(result.expect("upload").files_done, 1);
+        assert_eq!(names(&f.remote), ["a"]);
     }
 
     #[tokio::test]

@@ -310,12 +310,25 @@ impl SftpSession {
     }
 
     /// Runs `sftp` commands and returns what they print. The first one that fails ends the batch,
-    /// unless it starts with `-`.
+    /// unless it starts with `-`. A folder that cannot be read is an error too.
     pub(crate) async fn run_batch(
         &self,
         vault: &VaultState,
         batch: &str,
     ) -> Result<String, String> {
+        match self.run_listing(vault, batch).await? {
+            (_, Some(error)) => Err(error),
+            (output, None) => Ok(output),
+        }
+    }
+
+    /// Like `run_batch`, but a folder that `ls` could not read is told next to the output: one
+    /// where files can only be left is of use all the same.
+    pub(crate) async fn run_listing(
+        &self,
+        vault: &VaultState,
+        batch: &str,
+    ) -> Result<(String, Option<String>), String> {
         let mut may_retry = true;
         loop {
             let (mut cmd, _secrets) = self.sftp_command(vault, "-").await?;
@@ -340,10 +353,8 @@ impl SftpSession {
                 .await
                 .map_err(|e| format!("SFTP execution failed: {e}"))?;
             if output.status.success() {
-                return match unread_folder(&output.stderr) {
-                    Some(error) => Err(error),
-                    None => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
-                };
+                let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+                return Ok((printed, unread_folder(&output.stderr)));
             }
             // `sftp` prints each command before it runs it: no output, nothing done.
             if may_retry && output.stdout.is_empty() && self.can_connect_again().await {

@@ -957,7 +957,13 @@
         {:else if remoteLoading && !remoteListing}
           <div class="pane-msg">{tr("Connecting via SFTP…")}</div>
         {:else if visibleRemoteEntries.length === 0}
-          <div class="pane-msg">{remoteFilter.trim() ? tr("No results") : tr("Empty folder")}</div>
+          <div class="pane-msg">
+            {#if remoteListing?.unreadable}
+              {tr("The server does not let you see what is in this folder.")}
+            {:else}
+              {remoteFilter.trim() ? tr("No results") : tr("Empty folder")}
+            {/if}
+          </div>
         {:else}
           <FileTable
             bind:this={remoteTable}

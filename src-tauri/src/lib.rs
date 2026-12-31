@@ -62,6 +62,7 @@ mod session_record;
 mod session_share;
 mod settings_ext;
 mod sftp_browser;
+mod sftp_errors;
 mod sftp_session;
 mod sftp_transfer;
 mod spice_viewer;
@@ -133,6 +134,7 @@ use sftp_browser::{
     read_local_file, read_remote_file, rename_local, rename_remote, write_local_file,
     write_remote_file,
 };
+use sftp_errors::plain_error;
 use sftp_session::SftpSessions;
 use sftp_transfer::{
     Direction, TransferItem, TransferProgressDto, TransferResultDto, delete_remote, transfer,
@@ -1559,6 +1561,7 @@ async fn sftp_transfer_cmd(
         report,
     )
     .await
+    .map_err(plain_error)
 }
 
 /// Stops a running transfer. Returns whether there was one.
@@ -1587,7 +1590,9 @@ async fn sftp_mkdir_remote_cmd(
     remote_path: String,
 ) -> Result<(), String> {
     let session = sessions.get(&browser_id, &connection_id)?;
-    mkdir_remote(&session, &vault, &remote_path).await
+    mkdir_remote(&session, &vault, &remote_path)
+        .await
+        .map_err(plain_error)
 }
 
 /// Deletes files and folders on the server.
@@ -1600,7 +1605,9 @@ async fn sftp_delete_remote_cmd(
     items: Vec<TransferItem>,
 ) -> Result<(), String> {
     let session = sessions.get(&browser_id, &connection_id)?;
-    delete_remote(&session, &vault, &items).await
+    delete_remote(&session, &vault, &items)
+        .await
+        .map_err(plain_error)
 }
 
 /// Renames a remote file or directory via SFTP.
@@ -1615,7 +1622,9 @@ async fn sftp_rename_remote_cmd(
     overwrite: bool,
 ) -> Result<bool, String> {
     let session = sessions.get(&browser_id, &connection_id)?;
-    rename_remote(&session, &vault, &old_path, &new_path, overwrite).await
+    rename_remote(&session, &vault, &old_path, &new_path, overwrite)
+        .await
+        .map_err(plain_error)
 }
 
 /// Reads a local UTF-8 text file for inline View / Edit.
@@ -1652,7 +1661,9 @@ async fn sftp_read_remote_file_cmd(
     remote_path: String,
 ) -> Result<String, String> {
     let session = sessions.get(&browser_id, &connection_id)?;
-    read_remote_file(&session, &vault, &remote_path).await
+    read_remote_file(&session, &vault, &remote_path)
+        .await
+        .map_err(plain_error)
 }
 
 /// Writes UTF-8 text content back to a remote file via SFTP.
@@ -1666,7 +1677,9 @@ async fn sftp_write_remote_file_cmd(
     content: String,
 ) -> Result<(), String> {
     let session = sessions.get(&browser_id, &connection_id)?;
-    write_remote_file(&session, &vault, &remote_path, &content).await
+    write_remote_file(&session, &vault, &remote_path, &content)
+        .await
+        .map_err(plain_error)
 }
 
 /// Downloads a remote file to a temp folder and opens it with the OS default application.
@@ -1679,7 +1692,9 @@ async fn sftp_open_remote_cmd(
     remote_path: String,
 ) -> Result<String, String> {
     let session = sessions.get(&browser_id, &connection_id)?;
-    open_remote_file(&session, &vault, &remote_path).await
+    open_remote_file(&session, &vault, &remote_path)
+        .await
+        .map_err(plain_error)
 }
 
 /// Updates POSIX permissions on a remote path via SFTP `chmod`.
@@ -1693,7 +1708,9 @@ async fn sftp_chmod_remote_cmd(
     mode_octal: String,
 ) -> Result<(), String> {
     let session = sessions.get(&browser_id, &connection_id)?;
-    chmod_remote(&session, &vault, &remote_path, &mode_octal).await
+    chmod_remote(&session, &vault, &remote_path, &mode_octal)
+        .await
+        .map_err(plain_error)
 }
 
 /// Opens a validated `http://` or `https://` URL in the system default browser.
