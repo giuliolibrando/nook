@@ -23,7 +23,8 @@
   /** The ports that a terminal forwards, such as `-L 8080:db:80`. */
   function forwardsOf(t: AppTab): string[] {
     if (t.kind !== "terminal" || !/^(mptcpize run )?ssh\s/.test(t.commandPreview ?? "")) return [];
-    return (t.commandPreview ?? "").match(/(?<=\s)-[DLR] \S+/g) ?? [];
+    // No look-behind: before macOS 13.3 it keeps the whole program from being read.
+    return (t.commandPreview ?? "").match(/\s-[DLR] \S+/g)?.map((found) => found.trim()) ?? [];
   }
 
   const activeTunnels = $derived(
