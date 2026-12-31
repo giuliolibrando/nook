@@ -91,16 +91,16 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function desktopTab(id: string): AppTab {
+function desktopTab(id: string, protocol: "rdp" | "vnc" = "rdp"): AppTab {
   return {
     id,
     kind: "desktop",
     title: "PC",
-    protocol: "rdp",
+    protocol,
     status: "connecting",
     desktopConfig: {
       connectionId: null,
-      protocol: "rdp",
+      protocol,
       host: "192.0.2.5",
       port: 3389,
       username: "ops",
@@ -115,15 +115,15 @@ function desktopTab(id: string): AppTab {
 
 type OnEvent = (ev: unknown) => void;
 
-async function connectDesktop(id: string): Promise<OnEvent> {
-  const tab = desktopTab(id);
+async function connectDesktop(id: string, protocol: "rdp" | "vnc" = "rdp"): Promise<OnEvent> {
+  const tab = desktopTab(id, protocol);
   store.tabs = [...initialTabs, tab];
-  mocked.startDesktopSession.mockResolvedValue({ session_id: "s1", title: "PC", protocol: "rdp", target_preview: "" } as never);
+  mocked.startDesktopSession.mockResolvedValue({ session_id: "s1", title: "PC", protocol, target_preview: "" } as never);
   render(RemoteDesktopView, { props: { tab, visible: true, focused: true } });
   await fireEvent.click(screen.getByRole("button", { name: /Connect/i }));
   await settle();
   const onEvent = mocked.startDesktopSession.mock.calls[0][2] as OnEvent;
-  onEvent({ type: "connected", width: 1280, height: 720, protocol: "rdp" });
+  onEvent({ type: "connected", width: 1280, height: 720, protocol });
   await settle();
   return onEvent;
 }
@@ -167,6 +167,59 @@ it("lets go of the keys that macOS does not report as released", async () => {
   await fireEvent.keyDown(canvas(), { code: "CapsLock", key: "CapsLock" });
   await fireEvent.keyUp(canvas(), { code: "CapsLock", key: "CapsLock" });
   expect(keysSent().map(([, pressed]) => pressed)).toEqual([true, false, true, false]);
+});
+
+it("leaves out the Ctrl that Windows adds to AltGr in an RDP session", async () => {
+  store.platform = "windows";
+  await connectDesktop("d4");
+  mocked.desktopKey.mockClear();
+  await fireEvent.keyDown(canvas(), { code: "ControlLeft", key: "Control", ctrlKey: true });
+  await fireEvent.keyDown(canvas(), { code: "AltRight", key: "AltGraph", ctrlKey: true, altKey: true });
+  expect(keysSent()).toEqual([[0x1d, true], [0x1d, false], [0x38, true]]);
+});
+
+it("types a character of AltGr or Option alone in a VNC session", async () => {
+  const codes = { Control: 0xffe3, Alt: 0xffe9, Tab: 0xff09, at: 0x40 };
+  const sent = (): unknown[] => {
+    const calls = mocked.desktopKey.mock.calls.map((c) => [c[4], c[5]]);
+    mocked.desktopKey.mockClear();
+    return calls;
+  };
+  const down = (code: string, key: string, more = {}): Promise<unknown> =>
+    fireEvent.keyDown(canvas(), { code, key, ...more });
+  const up = (code: string, key: string, more = {}): Promise<unknown> =>
+    fireEvent.keyUp(canvas(), { code, key, ...more });
+
+  store.platform = "windows";
+  await connectDesktop("d3", "vnc");
+  sent();
+  await down("ControlLeft", "Control", { ctrlKey: true });
+  await down("AltRight", "AltGraph", { ctrlKey: true, altKey: true });
+  await down("Semicolon", "@", { ctrlKey: true, altKey: true, modifierAltGraph: true });
+  expect(sent()).toEqual([[codes.Control, true], [codes.Control, false], [codes.at, true]]);
+  await up("Semicolon", "@");
+  await up("AltRight", "AltGraph");
+  expect(sent()).toEqual([[codes.at, false]]);
+
+  await down("ControlLeft", "Control", { ctrlKey: true });
+  await down("AltLeft", "Alt", { ctrlKey: true, altKey: true });
+  sent();
+  await down("Semicolon", "@", { ctrlKey: true, altKey: true, modifierAltGraph: true });
+  expect(sent()).toEqual([[codes.Control, false], [codes.Alt, false], [codes.at, true]]);
+
+  store.platform = "macos";
+  await up("Semicolon", "@");
+  sent();
+  await down("AltLeft", "Alt", { altKey: true });
+  await down("Semicolon", "@", { altKey: true });
+  await up("Semicolon", "@", { altKey: true });
+  await up("AltLeft", "Alt");
+  expect(sent()).toEqual([[codes.at, true], [codes.at, false]]);
+  await down("AltLeft", "Alt", { altKey: true });
+  await down("Tab", "Tab", { altKey: true });
+  await up("Tab", "Tab", { altKey: true });
+  await up("AltLeft", "Alt");
+  expect(sent()).toEqual([[codes.Alt, true], [codes.Tab, true], [codes.Tab, false], [codes.Alt, false]]);
 });
 
 const layout: CustomLayoutNode = {

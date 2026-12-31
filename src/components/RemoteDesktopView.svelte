@@ -361,6 +361,7 @@
       firstFrameRefreshTimer = null;
     }
     sessionId = null;
+    heldOption = null;
     pressedKeys.clear();
     audio.close();
     hasAudio = false;
@@ -388,6 +389,7 @@
     displayControlReady = false;
     rttMs = null;
     hasFrames = false;
+    heldOption = null;
     pressedKeys.clear();
     phase = "connecting";
     store.updateTabState(tab.id, { status: "connecting" });
@@ -523,6 +525,7 @@
     const [x, y] = canvasCoords(e);
     const rdpBtn = domButtonToRdp(e.button);
     const vncMask = domButtonsToVncMask(e.buttons);
+    sendHeldOption();
     void desktopMouseButton(sessionId, x, y, rdpBtn, true, vncMask);
   }
 
@@ -562,6 +565,7 @@
   }
 
   function releaseAllKeys(): void {
+    heldOption = null;
     releaseKeys();
   }
 
@@ -576,6 +580,42 @@
     return e.key.length === 1 ? { ...none, unicode: e.key } : null;
   }
 
+  /** The Option key of a Mac that is down, until it is clear that it is not there to type a character. */
+  let heldOption: { code: string; key: RemoteKey } | null = null;
+
+  function sendHeldOption(): void {
+    if (!heldOption) return;
+    sendKey(heldOption.key, true);
+    pressedKeys.set(heldOption.code, heldOption.key);
+    heldOption = null;
+  }
+
+  /**
+   * AltGr, and Option on a Mac, only choose the character: VNC sends the character itself, and with
+   * Alt or Ctrl down too the remote side would take `[` for Esc. Returns whether to send nothing.
+   */
+  function chooseCharacter(e: KeyboardEvent, pressed: boolean): boolean {
+    if (e.key === "AltGraph") return true;
+    const isOption = store.platform === "macos" && (e.code === "AltLeft" || e.code === "AltRight");
+    if (isOption && pressed) {
+      const key = remoteKeyOf(e);
+      if (key && !pressedKeys.has(e.code)) heldOption ??= { code: e.code, key };
+      return true;
+    }
+    if (isOption && heldOption?.code === e.code) {
+      heldOption = null;
+      return true;
+    }
+    if (!pressed || MODIFIER_CODES.has(e.code)) return false;
+    const isCharacter = e.key.length === 1 || e.key === "Dead";
+    if (heldOption && (!isCharacter || e.ctrlKey || e.metaKey)) sendHeldOption();
+    // Ctrl and Alt together do the same as AltGr on Windows.
+    if (isCharacter && e.getModifierState("AltGraph")) {
+      releaseKeys((code) => code.startsWith("Control") || code.startsWith("Alt"));
+    }
+    return false;
+  }
+
   function forwardKey(e: KeyboardEvent, pressed: boolean): void {
     if (!sessionId || phase !== "connected" || viewOnly) return;
     const down = pressedKeys.get(e.code);
@@ -583,6 +623,9 @@
     if (store.takesKeyFromSession(e) && (pressed || !down)) return;
     e.preventDefault();
     e.stopPropagation();
+    // With AltGr, Windows says that Ctrl went down just before.
+    if (pressed && e.key === "AltGraph") releaseKeys((code) => code === "ControlLeft");
+    if (protocol === "vnc" && chooseCharacter(e, pressed)) return;
 
     const isMac = store.platform === "macos";
     const isModifier = MODIFIER_CODES.has(e.code);
