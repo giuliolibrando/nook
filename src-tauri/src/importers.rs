@@ -997,8 +997,10 @@ fn split_passwords(
 /// A path as it was pasted: Windows copies one from Explorer in quotation marks.
 fn unquoted(path: &str) -> &str {
     let path = path.trim();
-    path.strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
+    // macOS turns the quotation marks typed in a field into curly ones, sometimes only the first.
+    let marks = ['"', '\u{201c}', '\u{201d}'];
+    path.strip_prefix(marks)
+        .and_then(|rest| rest.strip_suffix(marks))
         .unwrap_or(path)
 }
 
@@ -1715,5 +1717,18 @@ mod tests {
             let expected: Vec<_> = is_shown.then(|| pair("log", path)).into_iter().collect();
             assert_eq!(shown(&conn), expected);
         }
+    }
+
+    #[test]
+    fn a_path_is_read_without_its_quotation_marks() {
+        for path in [
+            "/tmp/a b.csv",
+            " \"/tmp/a b.csv\" ",
+            "\u{201c}/tmp/a b.csv\u{201d}",
+            "\u{201c}/tmp/a b.csv\"",
+        ] {
+            assert_eq!(super::unquoted(path), "/tmp/a b.csv");
+        }
+        assert_eq!(super::unquoted("\"half"), "\"half");
     }
 }
