@@ -10,8 +10,10 @@
 
   function toggle(): void {
     if (disabled) return;
-    checked = !checked;
-    onchange?.(checked);
+    // Who shows it may not take the new value at once, as when it asks first.
+    const next = !checked;
+    checked = next;
+    onchange?.(next);
   }
 </script>
 

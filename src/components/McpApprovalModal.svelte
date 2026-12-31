@@ -26,6 +26,10 @@
     const sessionId = active?.session_id;
     return sessionId ? store.sessionTabs().find((t) => t.sessionId === sessionId) : undefined;
   });
+  /** The production system that the request is about. */
+  const production = $derived(
+    active?.production ?? (terminal && store.isProduction(terminal) ? terminal.title : null),
+  );
   /** The workspace the terminal is in, as several of its windows may ask at once. */
   const workspace = $derived(terminal ? store.workspaceOf(terminal.id) : undefined);
 
@@ -104,7 +108,7 @@
       onkeydown={handleKeydown}
     >
       <div class="mcp-head">
-        <h3 id="mcp-approval-title">{trBackend(active.title)}</h3>
+        <h3 id="mcp-approval-title">{visibleText(trBackend(active.title))}</h3>
         <div class="mcp-sub">
           <svg class="mcp-shield" viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
             <path d="M8 1.5 2.5 3.7v4.1c0 3.3 2.3 5.8 5.5 6.7 3.2-.9 5.5-3.4 5.5-6.7V3.7L8 1.5Zm-.8 9.1L4.9 8.3l1-1 1.3 1.3 3-3 1 1-4 4Z" />
@@ -132,8 +136,8 @@
         <pre class="cmd-body">{#if active.kind !== "open"}<span class="cmd-prompt">$ </span>{/if}{cleanedDetail}</pre>
       </div>
 
-      {#if terminal && store.isProduction(terminal)}
-        <p class="mcp-note production">{tr("{target} is a production system.", { target: terminal.title })}</p>
+      {#if production}
+        <p class="mcp-note production">{tr("{target} is a production system.", { target: visibleText(production) })}</p>
       {/if}
 
       {#if active.allow_all_supported}

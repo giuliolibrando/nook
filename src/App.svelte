@@ -50,6 +50,7 @@
   import { SELECTED_CONNECTION_ACTIONS } from "./lib/shortcuts";
   import { store } from "./lib/stores.svelte";
   import { onServerBrowserClosed } from "./lib/serverBrowser";
+  import { onMcpOpenConnection, onSettingsChanged } from "./lib/api";
   import { onTabWindows, reportTabWindow } from "./lib/tabWindows";
   import type { AppTab } from "./lib/types";
 
@@ -434,6 +435,7 @@
               event.preventDefault();
               if (!appLock.locked) void store.endTabWindow();
             }),
+            await onSettingsChanged(() => void store.loadSettings()),
             await onMenuAction(handleMenuAction),
           );
           return;
@@ -444,6 +446,7 @@
             returned: (moved) => store.receiveTab(moved),
             closed: (label) => store.setTabWindow(label, null),
           })),
+          await onMcpOpenConnection((request) => void store.openForAssistant(request.request_id, request.connection_id)),
           await onServerBrowserClosed((label) => void store.serverBrowserClosed(label)),
         );
         unlisteners.push(

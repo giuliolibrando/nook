@@ -277,6 +277,7 @@
           type="button"
           role="menuitem"
           class="wctx-item"
+          disabled={store.givesAllToAi}
           onclick={() => {
             const openTab = findOpenWorkspaceTab(ctxMenu!.ws.id);
             ctxMenu = null;
@@ -595,7 +596,12 @@
     transition: background-color 90ms ease, color 90ms ease;
   }
 
-  .wctx-item:hover {
+  .wctx-item:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .wctx-item:hover:not(:disabled) {
     background: var(--accent-blue);
     color: #ffffff;
   }

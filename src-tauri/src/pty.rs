@@ -26,6 +26,7 @@ use crate::auto_reply::{AutoReplies, Reply};
 use crate::output_flow::{OutputFlow, Pieces};
 use crate::recording::RecordingSlot;
 use crate::session_record::SessionRecord;
+use rustconn_core::terminal_share::SharedTerminal;
 
 /// Optional session log destination attached to a spawned PTY session.
 #[derive(Debug, Clone)]
@@ -577,6 +578,8 @@ struct SharedSessionMeta {
     name: String,
     protocol: String,
     writable: bool,
+    /// The saved connection it is of, if it is of one.
+    connection_id: Option<String>,
 }
 
 /// How to tell that a session has got past its login.
@@ -1591,6 +1594,7 @@ impl PtyManager {
         session_id: &str,
         name: &str,
         protocol: &str,
+        connection_id: Option<&str>,
         mode: &str,
     ) -> Result<(), String> {
         let mut guard = self
@@ -1601,15 +1605,11 @@ impl PtyManager {
             .get_mut(session_id)
             .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
         session.share = match mode {
-            "read_only" => Some(SharedSessionMeta {
+            "read_only" | "read_write" => Some(SharedSessionMeta {
                 name: name.to_string(),
                 protocol: protocol.to_string(),
-                writable: false,
-            }),
-            "read_write" => Some(SharedSessionMeta {
-                name: name.to_string(),
-                protocol: protocol.to_string(),
-                writable: true,
+                writable: mode == "read_write",
+                connection_id: connection_id.map(str::to_string),
             }),
             _ => None,
         };
@@ -1625,18 +1625,20 @@ impl PtyManager {
         }
     }
 
+    /// The saved connection that a shared session is of.
+    pub(crate) fn connection_of_shared(&self, session_id: &str) -> Option<String> {
+        let guard = self.sessions.lock().ok()?;
+        guard.get(session_id)?.share.as_ref()?.connection_id.clone()
+    }
+
     /// Lists all PTY sessions currently shared with MCP clients.
-    pub(crate) fn list_shared_sessions(&self) -> Vec<(String, String, String, bool)> {
+    pub(crate) fn list_shared_sessions(&self) -> Vec<SharedTerminal> {
         let Ok(guard) = self.sessions.lock() else {
             return Vec::new();
         };
         guard
             .iter()
-            .filter_map(|(id, sess)| {
-                sess.share
-                    .as_ref()
-                    .map(|m| (id.clone(), m.name.clone(), m.protocol.clone(), m.writable))
-            })
+            .filter_map(|(id, sess)| sess.shared(id))
             .collect()
     }
 
@@ -1644,44 +1646,30 @@ impl PtyManager {
     pub(crate) fn read_shared_session(
         &self,
         session_or_name: &str,
-    ) -> Result<(String, String, String, bool, String), String> {
-        let (id, meta, buf_lock) = {
+    ) -> Result<(SharedTerminal, String), String> {
+        let (terminal, buf_lock) = {
             let guard = self
                 .sessions
                 .lock()
                 .map_err(|_| "PTY session lock poisoned".to_string())?;
-            let (id, sess) = find_shared(&guard, session_or_name)?;
-            let meta = sess
-                .share
-                .clone()
-                .ok_or_else(|| "Terminal is not shared".to_string())?;
-            (id.clone(), meta, Arc::clone(&sess.output_buffer))
+            let (sess, terminal) = find_shared(&guard, session_or_name)?;
+            (terminal, Arc::clone(&sess.output_buffer))
         };
         let text = buf_lock.lock().map(|g| g.clone()).unwrap_or_default();
-        Ok((id, meta.name, meta.protocol, meta.writable, text))
+        Ok((terminal, text))
     }
 
     /// Checks whether a shared PTY session exists and is shared with Read & Write permissions.
     pub(crate) fn check_shared_writable(
         &self,
         session_or_name: &str,
-    ) -> Result<(String, String, String), String> {
+    ) -> Result<SharedTerminal, String> {
         let guard = self
             .sessions
             .lock()
             .map_err(|_| "PTY session lock poisoned".to_string())?;
-        let (id, sess) = find_shared(&guard, session_or_name)?;
-        let meta = sess
-            .share
-            .as_ref()
-            .ok_or_else(|| "Terminal is not shared".to_string())?;
-        if !meta.writable {
-            return Err(format!(
-                "Terminal '{}' is shared Read-Only; enable Read & Write to send input",
-                meta.name
-            ));
-        }
-        Ok((id.clone(), meta.name.clone(), meta.protocol.clone()))
+        let (_, terminal) = find_shared(&guard, session_or_name)?;
+        writable(terminal)
     }
 
     /// Types text into a shared PTY session if it is shared with Read & Write permissions.
@@ -1689,63 +1677,82 @@ impl PtyManager {
         &self,
         session_or_name: &str,
         text: &str,
-    ) -> Result<(String, String, String, bool), String> {
-        let (id, meta) = {
+    ) -> Result<SharedTerminal, String> {
+        let terminal = {
             let guard = self
                 .sessions
                 .lock()
                 .map_err(|_| "PTY session lock poisoned".to_string())?;
-            let (id, sess) = find_shared(&guard, session_or_name)?;
-            let meta = sess
-                .share
-                .clone()
-                .ok_or_else(|| "Terminal is not shared".to_string())?;
-            if !meta.writable {
-                return Err(format!(
-                    "Terminal '{}' is shared Read-Only; enable Read & Write to send input",
-                    meta.name
-                ));
-            }
+            let (sess, terminal) = find_shared(&guard, session_or_name)?;
+            let terminal = writable(terminal)?;
             sess.recording.input(text);
             sess.input.send(text)?;
-            let result = (id.clone(), meta);
             drop(guard);
-            result
+            terminal
         };
-        Ok((id, meta.name, meta.protocol, meta.writable))
+        Ok(terminal)
     }
+}
+
+impl PtySession {
+    /// What assistants know of the session with this ID, when it is shared with them.
+    fn shared(&self, id: &str) -> Option<SharedTerminal> {
+        self.share.as_ref().map(|meta| SharedTerminal {
+            id: id.to_string(),
+            name: meta.name.clone(),
+            protocol: meta.protocol.clone(),
+            writable: meta.writable,
+            ended: self.stream_state.lock().is_ok_and(|state| state.exited),
+        })
+    }
+}
+
+fn writable(terminal: SharedTerminal) -> Result<SharedTerminal, String> {
+    if terminal.ended {
+        return Err(format!("Terminal '{}' has ended", terminal.name));
+    }
+    if !terminal.writable {
+        return Err(format!(
+            "Terminal '{}' is shared Read-Only; enable Read & Write to send input",
+            terminal.name
+        ));
+    }
+    Ok(terminal)
 }
 
 /// The shared session the assistant means.
 fn find_shared<'a>(
     sessions: &'a HashMap<String, PtySession>,
     session_or_name: &str,
-) -> Result<(&'a String, &'a PtySession), String> {
-    let shared = sessions
+) -> Result<(&'a PtySession, SharedTerminal), String> {
+    let mut shared: Vec<_> = sessions
         .iter()
-        .filter_map(|(id, sess)| sess.share.as_ref().map(|m| (id.as_str(), m.name.as_str())));
-    let id = pick_shared(shared, session_or_name)?;
-    sessions
-        .get_key_value(id)
-        .ok_or_else(|| format!("No shared terminal matching '{session_or_name}'"))
+        .filter_map(|(id, sess)| Some((sess, sess.shared(id)?)))
+        .collect();
+    let at = pick_shared(shared.iter().map(|(_, t)| t), session_or_name)?;
+    Ok(shared.swap_remove(at))
 }
 
-/// The ID, out of `(id, name)` pairs, that has this ID or, if only one has it, this name.
+/// The place in `shared` of the one with this ID or name. Of several with the name, one that has
+/// not ended is meant.
 fn pick_shared<'a>(
-    shared: impl Iterator<Item = (&'a str, &'a str)>,
+    shared: impl Iterator<Item = &'a SharedTerminal>,
     session_or_name: &str,
-) -> Result<&'a str, String> {
+) -> Result<usize, String> {
     let mut named = Vec::new();
-    for (id, name) in shared {
-        if id == session_or_name {
-            return Ok(id);
+    for (at, terminal) in shared.enumerate() {
+        if terminal.id == session_or_name {
+            return Ok(at);
         }
-        if name.eq_ignore_ascii_case(session_or_name) {
-            named.push(id);
+        if terminal.name.eq_ignore_ascii_case(session_or_name) {
+            named.push((at, terminal.ended));
         }
     }
+    if named.iter().any(|(_, ended)| !ended) {
+        named.retain(|(_, ended)| !ended);
+    }
     match named.as_slice() {
-        [id] => Ok(id),
+        [(at, _)] => Ok(*at),
         [] => Err(format!("No shared terminal matching '{session_or_name}'")),
         _ => Err(format!(
             "More than one shared terminal is named '{session_or_name}'; use its session ID"
@@ -1972,18 +1979,35 @@ mod secret_reaper_tests {
 
 #[cfg(all(test, unix))]
 mod share_tests {
-    use super::pick_shared;
+    use super::{SharedTerminal, pick_shared, writable};
 
     #[test]
     fn a_name_two_terminals_have_never_picks_one_of_them() {
-        let shared = [("1", "web"), ("2", "web"), ("3", "db"), ("web", "other")];
-        assert_eq!(pick_shared(shared[..3].iter().copied(), "2"), Ok("2"));
-        assert_eq!(pick_shared(shared[..3].iter().copied(), "DB"), Ok("3"));
-        let twice = pick_shared(shared[..3].iter().copied(), "web").expect_err("ambiguous");
+        let terminal = |id: &str, name: &str| SharedTerminal {
+            id: id.into(),
+            name: name.into(),
+            protocol: "ssh".into(),
+            writable: true,
+            ended: false,
+        };
+        let mut shared = [
+            terminal("1", "web"),
+            terminal("2", "web"),
+            terminal("3", "db"),
+            terminal("web", "other"),
+        ];
+        assert_eq!(pick_shared(shared[..3].iter(), "2"), Ok(1));
+        assert_eq!(pick_shared(shared[..3].iter(), "DB"), Ok(2));
+        let twice = pick_shared(shared[..3].iter(), "web").expect_err("ambiguous");
         assert!(twice.contains("session ID"), "{twice}");
-        assert!(pick_shared(shared[..3].iter().copied(), "mail").is_err());
-        // An ID wins over the names.
-        assert_eq!(pick_shared(shared.iter().copied(), "web"), Ok("web"));
+        assert!(pick_shared(shared[..3].iter(), "mail").is_err());
+        // An ID wins over the names, and a terminal that goes on over one that has ended.
+        assert_eq!(pick_shared(shared.iter(), "web"), Ok(3));
+        shared[0].ended = true;
+        assert_eq!(pick_shared(shared[..3].iter(), "web"), Ok(1));
+        shared[1].ended = true;
+        assert!(pick_shared(shared[..3].iter(), "web").is_err());
+        assert!(writable(shared[1].clone()).is_err_and(|e| e.contains("ended")));
     }
 }
 

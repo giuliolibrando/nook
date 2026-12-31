@@ -8,6 +8,7 @@
     reason = "Tauri command handlers take State and AppHandle by value per the macro signature"
 )]
 
+mod ai_connections;
 mod app_lock;
 #[cfg(target_os = "macos")]
 mod app_menu;
@@ -502,14 +503,38 @@ fn save_settings_cmd(app: AppHandle, input: SettingsDto) -> Result<SettingsDto, 
     Ok(saved)
 }
 
+/// Gives AI assistants access to all connections, once the user has read the warning, or ends it.
+#[tauri::command]
+fn set_ai_all_connections_cmd(app: AppHandle, on: bool) -> Result<SettingsDto, String> {
+    let bridge = app.state::<TerminalShareBridge>();
+    if !on {
+        // Also when it cannot be saved: then the next save of the settings must not give it again.
+        bridge.keep_ended(true);
+        bridge.set_gives_all(false);
+    }
+    let saved = extras::set_ai_all_connections(on)?;
+    bridge.keep_ended(false);
+    apply_sharing(&app, Some(&saved));
+    Ok(saved)
+}
+
+/// Whether an assistant still waits for a connection that the window is about to open.
+#[tauri::command]
+fn mcp_waits_cmd(bridge: State<'_, TerminalShareBridge>, request_id: String) -> bool {
+    bridge.waits_for(&request_id)
+}
+
 /// Ends what the settings no longer let the user share. Settings that cannot be read
 /// may have said no, so they count as no.
 fn apply_sharing(app: &AppHandle, settings: Option<&SettingsDto>) {
-    app.state::<TerminalShareBridge>()
-        .set_enabled(settings.is_some_and(SettingsDto::shares_with_ai));
+    let bridge = app.state::<TerminalShareBridge>();
+    bridge.set_gives_all(settings.is_some_and(|s| s.ai_all_connections));
+    bridge.set_enabled(settings.is_some_and(SettingsDto::shares_with_ai));
     if !settings.is_some_and(SettingsDto::shares_with_people) {
         app.state::<session_share::Shares>().stop_all();
     }
+    // The windows with moved tabs share, or show as shared, what is in them.
+    let _ = tauri::Emitter::emit(app, "settings:changed", ());
 }
 
 /// Previews hosts available in `~/.ssh/config`.
@@ -1035,22 +1060,49 @@ fn pty_shown(pty: State<'_, PtyManager>, session_id: String, next: u64) {
 }
 
 /// Updates MCP terminal sharing mode (`none`, `read_only`, `read_write`) for a live PTY session.
+/// `automatic` is for one shared only because every terminal is: a window that has not heard yet
+/// that this was turned off must not share it.
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the frontend names each of them in the call"
+)]
 fn set_session_share_cmd(
     pty: State<'_, PtyManager>,
     bridge: State<'_, TerminalShareBridge>,
     session_id: String,
     name: String,
     protocol: String,
+    connection_id: Option<String>,
     mode: String,
+    automatic: bool,
 ) -> Result<(), String> {
-    if mode != "none" && !bridge.is_enabled() {
+    if mode != "none" && (!bridge.is_enabled() || (automatic && !bridge.gives_all())) {
         return Err("Sharing with AI assistants is turned off in Settings".to_string());
     }
     if mode != "read_write" {
         bridge.revoke_allow_all(&session_id);
     }
-    pty.set_session_share(&session_id, &name, &protocol, &mode)
+    pty.set_session_share(
+        &session_id,
+        &name,
+        &protocol,
+        connection_id.as_deref(),
+        &mode,
+    )
+}
+
+/// Tells what became of a connection that an assistant asked to open: its session, or why not.
+#[tauri::command]
+fn mcp_opened_cmd(
+    bridge: State<'_, TerminalShareBridge>,
+    request_id: String,
+    session_id: Option<String>,
+    error: Option<String>,
+) {
+    let outcome = session_id
+        .ok_or_else(|| error.unwrap_or_else(|| "The connection was not opened".to_string()));
+    bridge.opened(&request_id, outcome);
 }
 
 /// How an AI assistant starts Nook's MCP server.
@@ -2711,6 +2763,9 @@ pub fn run() {
             pty_shown,
             set_session_share_cmd,
             resolve_mcp_approval_cmd,
+            mcp_opened_cmd,
+            mcp_waits_cmd,
+            set_ai_all_connections_cmd,
             mcp_command_cmd,
             close_pty,
             start_desktop_session,
@@ -2899,8 +2954,10 @@ pub fn run() {
             // port takes two seconds to say so, with the window still empty.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                let shares = load_settings().is_ok_and(|s| s.shares_with_ai());
-                handle.state::<TerminalShareBridge>().set_enabled(shares);
+                let settings = load_settings().ok();
+                let bridge = handle.state::<TerminalShareBridge>();
+                bridge.set_gives_all(settings.as_ref().is_some_and(|s| s.ai_all_connections));
+                bridge.set_enabled(settings.is_some_and(|s| s.shares_with_ai()));
             });
             if let Some(window) = app.get_webview_window("main") {
                 window_place::restore(&window);

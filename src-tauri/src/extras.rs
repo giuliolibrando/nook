@@ -104,6 +104,10 @@ pub(crate) struct SettingsDto {
     pub(crate) person_sharing_enabled: bool,
     #[serde(default = "default_true")]
     pub(crate) ai_sharing_enabled: bool,
+    /// Saving the settings does not change it, or a window with old ones would turn it on without
+    /// the warning: see [`set_ai_all_connections`].
+    #[serde(default)]
+    pub(crate) ai_all_connections: bool,
     #[serde(default = "default_language")]
     pub(crate) ui_language: String,
     #[serde(default = "default_renderer")]
@@ -757,6 +761,7 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
         sharing_enabled: s.ui.sharing_enabled,
         person_sharing_enabled: s.ui.person_sharing_enabled,
         ai_sharing_enabled: s.ui.ai_sharing_enabled,
+        ai_all_connections: s.ui.ai_all_connections,
         ui_language: s.ui.language,
         ui_renderer: renderer_to_str(s.ui.renderer).to_string(),
         ui_sidebar_width,
@@ -845,7 +850,7 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
 impl SettingsDto {
     /// Whether AI assistants may reach shared terminals.
     pub(crate) const fn shares_with_ai(&self) -> bool {
-        self.sharing_enabled && self.ai_sharing_enabled
+        self.ai_all_connections || (self.sharing_enabled && self.ai_sharing_enabled)
     }
 
     /// Whether terminals may be shared with people.
@@ -991,6 +996,24 @@ fn apply_terminal_and_logs(current: &mut AppSettings, input: &SettingsDto) -> Re
 }
 
 /// Updates settings inside RustConn's `config.toml` while preserving all other fields.
+/// Gives AI assistants access to all connections, or ends it.
+pub(crate) fn set_ai_all_connections(on: bool) -> Result<SettingsDto, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    set_ai_all_connections_with_cm(&cm, on)
+}
+
+pub(crate) fn set_ai_all_connections_with_cm(
+    cm: &ConfigManager,
+    on: bool,
+) -> Result<SettingsDto, String> {
+    {
+        let _lock = config_write_lock();
+        cm.set_access_for_assistants(on)
+            .map_err(|e| format!("Failed to save settings: {e}"))?;
+    }
+    Ok(load_settings_with_cm(cm))
+}
+
 pub(crate) fn save_settings(input: SettingsDto) -> Result<SettingsDto, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     save_settings_with_cm(&cm, input)

@@ -110,6 +110,8 @@ const NOT_TRANSLATED = [
   /prompt user for approval/,
   // What `nook mcp` tells the assistant.
   /^`\w+` is |^There is no tool named|to another question$|turned off in its settings$|^Could not talk to Nook|^The user has just refused|^Approval request timed out/,
+  /^No connection with a terminal|its id$|^The connection was not opened$|^The connections could not be read: \{\}$|^Command denied by user$|^The user did not allow it$/,
+  /^Nook is (still )?opening|^Could not ask the window|^The session ended as soon as it was opened$/,
   /panicked|event bridge|command channel|PTY (input|reader) thread/,
 ];
 

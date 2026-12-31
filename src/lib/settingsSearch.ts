@@ -79,6 +79,7 @@ export const SETTING_ENTRIES: SettingEntry[] = [
     ["Allow sharing", "let terminals be shared with people or ai assistants stops every share"],
     ["Share with people", "person other people watch a terminal in their browser link"],
     ["Share with AI (MCP)", "sharing let an assistant reach the terminals you share stops every share and closes the connection"],
+    ["Give AI access to all connections", "mcp assistant agent see and open every saved connection read every terminal automatically"],
   ]),
 
   ...card("terminal", "Font & Colors", [

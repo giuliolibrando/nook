@@ -4,6 +4,7 @@
   import { onDestroy, onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { listTerminalThemes, pickDirectory } from "../lib/api";
+  import { dialogs } from "../lib/dialogs.svelte";
   import {
     findEntryCard,
     findEntryRow,
@@ -172,6 +173,29 @@
     if (ok) {
       syncedVersion = JSON.stringify(store.settings);
     }
+  }
+
+  /** While only assistants have access, the first switch shows on, but people are not let in until this is turned on. */
+  function shareWithPeople(on: boolean): void {
+    draft.person_sharing_enabled = on;
+    if (on) draft.sharing_enabled = true;
+  }
+
+  /** Turned on only after a warning. */
+  async function giveAllToAi(on: boolean): Promise<void> {
+    const ok =
+      !on ||
+      (await dialogs.confirm({
+        title: tr("Give AI access to all connections?"),
+        message: [
+          tr("AI assistants will be able to see and open every saved connection, not only the open ones, and to read every terminal, local ones too. This can be a security risk: what a server shows can mislead an assistant, and what it reads is sent to the company that runs it."),
+          tr("Every program of your user account can use this access. Opening a connection also runs its tasks and automatic commands. Nook still asks before anything is typed, and before a production system is opened."),
+        ].join("\n\n"),
+        confirmLabel: tr("Give Access"),
+        danger: true,
+      }));
+    if (!ok) return;
+    await store.setAiAccess(on);
   }
 
   function addHighlightRule(): void {
@@ -577,48 +601,70 @@
           <div class="s-row">
             <div class="s-meta">
               <strong>{tr("Allow sharing")}</strong>
-              <span>{tr("Let terminals be shared, with people or AI assistants. Turning this off stops every share.")}</span>
+              <span>
+                {draft.ai_all_connections
+                  ? tr("On while AI has access to all connections.")
+                  : tr("Let terminals be shared, with people or AI assistants. Turning this off stops every share.")}
+              </span>
               <ManagedNote when={store.isManaged("sharing_enabled")} />
             </div>
             <ToggleSwitch
-              bind:checked={draft.sharing_enabled}
-              disabled={store.isManaged("sharing_enabled")}
+              bind:checked={() => draft.sharing_enabled || draft.ai_all_connections, (on) => (draft.sharing_enabled = on)}
+              disabled={draft.ai_all_connections || store.isManaged("sharing_enabled")}
               ariaLabel={tr("Allow sharing")}
               onchange={() => void commitSettings()}
             />
           </div>
 
-          <div class="s-row">
+          <div class="s-row under">
             <div class="s-meta">
               <strong>{tr("Share with people")}</strong>
               <span>{tr("Let other people watch a terminal in their browser, with a link that you create.")}</span>
               <ManagedNote when={store.isManaged("person_sharing_enabled")} />
             </div>
             <ToggleSwitch
-              bind:checked={draft.person_sharing_enabled}
-              disabled={!draft.sharing_enabled || store.isManaged("person_sharing_enabled")}
+              bind:checked={() => draft.person_sharing_enabled && (draft.sharing_enabled || !draft.ai_all_connections), shareWithPeople}
+              disabled={!(draft.sharing_enabled || draft.ai_all_connections) || store.isManaged("person_sharing_enabled")}
               ariaLabel={tr("Share with people")}
               onchange={() => void commitSettings()}
             />
           </div>
 
-          <div class="s-row">
+          <div class="s-row under">
             <div class="s-meta">
               <strong>{tr("Share with AI (MCP)")}</strong>
               <span>
-                {tr("Let an AI assistant reach the terminals you share with it. Turning this off stops every share and closes the MCP connection.")}
+                {draft.ai_all_connections
+                  ? tr("On while AI has access to all connections.")
+                  : tr("Let an AI assistant reach the terminals you share with it. Turning this off stops every share and closes the MCP connection.")}
               </span>
               <ManagedNote when={store.isManaged("ai_sharing_enabled")} />
             </div>
             <ToggleSwitch
-              bind:checked={draft.ai_sharing_enabled}
-              disabled={!draft.sharing_enabled || store.isManaged("ai_sharing_enabled")}
+              bind:checked={() => draft.ai_sharing_enabled || draft.ai_all_connections, (on) => (draft.ai_sharing_enabled = on)}
+              disabled={draft.ai_all_connections || !draft.sharing_enabled || store.isManaged("ai_sharing_enabled")}
               ariaLabel={tr("Share with AI (MCP)")}
               onchange={() => void commitSettings()}
             />
           </div>
 
-          {#if draft.sharing_enabled && draft.ai_sharing_enabled}
+          <div class="s-row under">
+            <div class="s-meta">
+              <strong>{tr("Give AI access to all connections")}</strong>
+              <span>
+                {tr("Let an AI assistant see and open every saved connection, and read every terminal, without sharing them one by one. Nook still asks before it types.")}
+              </span>
+              <ManagedNote when={store.isManaged("ai_all_connections")} />
+            </div>
+            <ToggleSwitch
+              bind:checked={() => draft.ai_all_connections, () => undefined}
+              disabled={store.isManaged("ai_all_connections")}
+              ariaLabel={tr("Give AI access to all connections")}
+              onchange={(on) => void giveAllToAi(on)}
+            />
+          </div>
+
+          {#if draft.ai_all_connections || (draft.sharing_enabled && draft.ai_sharing_enabled)}
             <div class="s-row">
               <McpSetup />
             </div>
@@ -1399,6 +1445,12 @@
 
   .settings-root :global(.s-row:first-of-type) {
     border-top: none;
+  }
+
+  /* An option of the row above it. */
+  .s-row.under {
+    width: calc(100% - 24px);
+    margin-left: 24px;
   }
 
   .settings-root :global(.s-meta) {

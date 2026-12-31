@@ -111,6 +111,7 @@ export const DEFAULT_SETTINGS: SettingsDto = {
   sharing_enabled: true,
   person_sharing_enabled: true,
   ai_sharing_enabled: true,
+  ai_all_connections: false,
   ui_language: "system",
   ui_renderer: "auto",
   ui_sidebar_width: 308,
@@ -426,9 +427,44 @@ export async function setSessionShare(
   name: string,
   protocol: string,
   mode: "none" | "read_only" | "read_write",
+  connectionId: string | null = null,
+  /** It is shared only because every terminal is. */
+  automatic = false,
 ): Promise<void> {
   if (!isTauriRuntime()) return;
-  return invoke<void>("set_session_share_cmd", { sessionId, name, protocol, mode });
+  return invoke<void>("set_session_share_cmd", { sessionId, name, protocol, mode, connectionId, automatic });
+}
+
+/** Gives AI assistants access to all connections, or ends it. Saving the settings does not change it. */
+export async function setAiAllConnections(on: boolean): Promise<SettingsDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_SETTINGS, ai_all_connections: on };
+  return invoke<SettingsDto>("set_ai_all_connections_cmd", { on });
+}
+
+/** Whether the assistant still waits for a connection it asked for, and may have it. */
+export async function mcpWaits(requestId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>("mcp_waits_cmd", { requestId });
+}
+
+/** The settings were saved, maybe in another window. */
+export async function onSettingsChanged(cb: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen("settings:changed", () => cb());
+}
+
+/** An assistant asks to open a saved connection. */
+export async function onMcpOpenConnection(
+  cb: (request: { request_id: string; connection_id: string }) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ request_id: string; connection_id: string }>("mcp:open-connection", (event) => cb(event.payload));
+}
+
+/** Tells the assistant in which session the connection is open, or why it is not. */
+export async function mcpOpened(requestId: string, sessionId: string | null, error: string | null): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("mcp_opened_cmd", { requestId, sessionId, error });
 }
 
 export async function onMcpApprovalRequest(

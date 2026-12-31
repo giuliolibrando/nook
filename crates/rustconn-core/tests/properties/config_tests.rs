@@ -611,6 +611,7 @@ fn arb_full_settings() -> impl Strategy<Value = AppSettings> {
                         sharing_enabled: true,
                         person_sharing_enabled: true,
                         ai_sharing_enabled: true,
+                        ai_all_connections: false,
                         renderer: rustconn_core::config::RendererPreference::default(),
                         language: String::from("system"),
                         remember_window_geometry,

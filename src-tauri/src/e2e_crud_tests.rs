@@ -693,6 +693,23 @@ fn sharing_is_on_and_the_sidebar_stays_until_the_user_says_otherwise() {
     let saved = load_settings_with_cm(&tmp.cm);
     assert!(saved.ai_sharing_enabled && saved.person_sharing_enabled);
     assert!(!saved.shares_with_ai() && !saved.shares_with_people());
+
+    // The access to all connections is off until it is asked for. It is for assistants only.
+    assert!(!saved.ai_all_connections);
+    let mut settings = saved;
+    settings.ai_sharing_enabled = false;
+    save_settings_with_cm(&tmp.cm, settings).expect("save settings");
+    let saved = crate::extras::set_ai_all_connections_with_cm(&tmp.cm, true).expect("give");
+    assert!(saved.shares_with_ai() && !saved.shares_with_people());
+    assert!(!saved.sharing_enabled && !saved.ai_sharing_enabled);
+
+    // A window with old settings neither ends it nor gives it.
+    for on in [true, false] {
+        let mut old = crate::extras::set_ai_all_connections_with_cm(&tmp.cm, on).expect("set");
+        old.ai_all_connections = !on;
+        save_settings_with_cm(&tmp.cm, old).expect("save settings");
+        assert_eq!(load_settings_with_cm(&tmp.cm).ai_all_connections, on);
+    }
 }
 
 #[test]

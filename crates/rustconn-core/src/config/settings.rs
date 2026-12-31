@@ -1574,6 +1574,10 @@ pub struct UiSettings {
     /// Let AI assistants reach the terminals the user shares, over MCP (default: true)
     #[serde(default = "default_true")]
     pub ai_sharing_enabled: bool,
+    /// Let AI assistants reach every terminal and open every saved connection (default: false).
+    /// It turns the two switches for sharing with them on, whatever they say.
+    #[serde(default)]
+    pub ai_all_connections: bool,
     /// Which GSK renderer to ask GTK for; applies from the next start.
     #[serde(default)]
     pub renderer: RendererPreference,
@@ -1933,6 +1937,7 @@ impl Default for UiSettings {
             sharing_enabled: true,
             person_sharing_enabled: true,
             ai_sharing_enabled: true,
+            ai_all_connections: false,
             renderer: RendererPreference::default(),
             language: default_language(),
             remember_window_geometry: true,

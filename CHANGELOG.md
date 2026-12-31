@@ -4,6 +4,9 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ## Unreleased
 
+### Added
+- A setting, off by default, gives AI assistants access to all connections: they see and open every saved connection that has a terminal, and read every terminal, without sharing them one by one. Nook warns before it is turned on, still asks before anything is typed, and asks before a production system is opened. The setting is not synced and does not come with a backup.
+
 ### Fixed
 - The form of a Kubernetes cluster asks for the host when it is missing, and no longer for a pod.
 

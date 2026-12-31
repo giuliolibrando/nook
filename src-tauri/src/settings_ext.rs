@@ -1192,6 +1192,37 @@ mod update_version_tests {
     }
 
     #[test]
+    fn a_backup_does_not_decide_what_assistants_reach_here() {
+        use super::{backup_settings_archive_with_cm, restore_settings_archive_with_cm};
+        let set = |tmp: &crate::e2e_crud_tests::TempConfigDir, on: bool| {
+            let mut settings = tmp.cm.load_settings().expect("load");
+            settings.ui.ai_all_connections = on;
+            settings.ui.compact_ui = on;
+            tmp.cm.save_settings(&settings).expect("save");
+        };
+        for on in [true, false] {
+            let from = crate::e2e_crud_tests::TempConfigDir::new("all-from");
+            let to = crate::e2e_crud_tests::TempConfigDir::new("all-to");
+            let archive = from.cm.config_dir().with_extension("zip");
+            let path = archive.display().to_string();
+            set(&from, on);
+            set(&to, !on);
+            backup_settings_archive_with_cm(&from.cm, Some(path.clone())).expect("backup");
+            restore_settings_archive_with_cm(&to.cm, &path, &[]).expect("restore");
+            let restored = to.cm.load_settings().expect("load").ui;
+            assert_eq!(restored.compact_ui, on);
+            assert_eq!(restored.ai_all_connections, !on);
+            // It can be ended, or given, also before the restart.
+            for wanted in [on, false] {
+                to.cm.set_access_for_assistants(wanted).expect("set");
+                let after = to.cm.load_settings().expect("load").ui;
+                assert_eq!((after.ai_all_connections, after.compact_ui), (wanted, on));
+            }
+            let _ = std::fs::remove_file(&archive);
+        }
+    }
+
+    #[test]
     fn only_the_end_of_a_long_log_is_read() {
         let tmp = crate::e2e_crud_tests::TempConfigDir::new("long-log");
         let path = tmp.cm.config_dir().join("long.log");

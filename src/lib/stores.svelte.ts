@@ -1,3 +1,4 @@
+import { appLock } from "./appLock.svelte";
 import { searchable } from "./searchText";
 import type { SectionId } from "./settingsSearch";
 import {
@@ -65,6 +66,9 @@ import {
   setDeviceProtocol,
   setGroupExpanded,
   setSessionShare,
+  mcpOpened,
+  mcpWaits,
+  setAiAllConnections,
   checkClusterHostKeys,
   listPodContainers,
   probeCluster,
@@ -262,6 +266,15 @@ function usesSsh(conn: ConnectionDto): boolean {
 export function hasSshOptions(conn: ConnectionDto): boolean {
   return conn.protocol === "ssh" || conn.protocol === "sftp";
 }
+
+/** What an assistant may read about an opening that failed. */
+class ForAssistant extends Error {}
+
+/** What a password is looked up for. */
+type Login = Pick<ConnectionDto, "id" | "name" | "password_source">;
+
+/** Whether the password may come from a vault, which can be locked. */
+const usesVault = (login: Login): boolean => login.password_source !== "none" && login.password_source !== "prompt";
 
 class NookStore {
   configDir = $state("");
@@ -748,20 +761,30 @@ class NookStore {
     read.failures = error === null ? 0 : isFinal ? Number.MAX_SAFE_INTEGER : read.failures + 1;
   }
 
+  /** Whose passwords Nook needs to log in on the server of a dynamic folder; none if it does not log in. */
+  private async loginsOfServer(folder: GroupDto): Promise<Login[]> {
+    if (!(folder.cluster ? folder.cluster.is_remote : folder.is_proxmox || folder.is_docker)) return [];
+    const usesVault = folder.cluster ? folder.cluster.uses_vault : folder.uses_vault;
+    const login = { id: folder.id, name: folder.name, password_source: usesVault ? "inherit" : "prompt" };
+    return [...(await this.jumpHostsOf(folder.id)), login];
+  }
+
+  /** The same for a connection. */
+  private async loginsOf(conn: ConnectionDto): Promise<Login[]> {
+    return [...(usesSsh(conn) ? await this.jumpHostsOf(conn.id) : []), conn];
+  }
+
+  private async jumpHostsOf(id: string): Promise<ConnectionDto[]> {
+    return (await jumpHostConnectionIds(id)).flatMap((hop) => this.connections.find((c) => c.id === hop) ?? []);
+  }
+
   /** Asks for what the server of a dynamic folder needs before Nook logs in there. */
   private async prepareServer(folder: GroupDto, actionLabel: string): Promise<boolean> {
-    if (!(folder.cluster ? folder.cluster.is_remote : folder.is_proxmox || folder.is_docker)) return true;
-    for (const id of await jumpHostConnectionIds(folder.id)) {
-      const hop = this.connections.find((c) => c.id === id);
-      if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
+    const logins = await this.loginsOfServer(folder);
+    if (logins.length === 0) return true;
+    for (const login of logins) {
+      if (!(await this.ensureConnectionVaultUnlocked(login, actionLabel))) return false;
     }
-    const usesVault = folder.cluster ? folder.cluster.uses_vault : folder.uses_vault;
-    const login = {
-      id: folder.id,
-      name: folder.name,
-      password_source: usesVault ? "inherit" : "prompt",
-    };
-    if (!(await this.ensureConnectionVaultUnlocked(login, actionLabel))) return false;
     return this.ensureHostKeysTrusted(() => checkConnectionHostKeys(folder.id));
   }
 
@@ -912,6 +935,26 @@ class NookStore {
       }
     }
     return answer;
+  }
+
+  /** Gives AI assistants access to all connections, after the warning, or ends it. */
+  async setAiAccess(on: boolean): Promise<void> {
+    try {
+      const gaveAll = this.givesAllToAi;
+      this.settings = await setAiAllConnections(on);
+      this.followSharing(gaveAll);
+      if (!on) this.showToast(tr("AI assistants no longer have access, and no terminal is shared with them"));
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      if (on) {
+        this.showToast(why, "error");
+        return;
+      }
+      // The backend has ended it all the same.
+      this.settings = { ...this.settings, ai_all_connections: false };
+      this.followSharing(true);
+      this.showToast(tr("AI assistants no longer have access, but this could not be saved: they will have it again when Nook restarts. {why}", { why }), "error");
+    }
   }
 
   /** Applies and saves a new workspace list; refuses while the file on disk is damaged. */
@@ -1140,8 +1183,9 @@ class NookStore {
 
   async loadSettings(): Promise<void> {
     try {
+      const gaveAll = this.givesAllToAi;
       this.settings = await getSettings();
-      this.forgetSharesWhenOff();
+      this.followSharing(gaveAll);
       this.settingsError = null;
     } catch (err) {
       this.settingsError = err instanceof Error ? err.message : String(err);
@@ -1943,9 +1987,10 @@ class NookStore {
 
   async persistSettings(next: SettingsDto, silent = false): Promise<boolean> {
     try {
+      const gaveAll = this.givesAllToAi;
       this.settings = await saveSettings(next);
       this.applyAppearanceSettings(this.settings);
-      this.forgetSharesWhenOff();
+      this.followSharing(gaveAll);
       if (!silent) {
         this.showToast(tr("Settings saved"));
       }
@@ -1958,9 +2003,10 @@ class NookStore {
 
   async resetSettingsToDefaults(): Promise<boolean> {
     try {
+      const gaveAll = this.givesAllToAi;
       this.settings = await resetAllSettings();
       this.applyAppearanceSettings(this.settings);
-      this.forgetSharesWhenOff();
+      this.followSharing(gaveAll);
       await this.loadKeybindings();
       this.showToast(tr("Preferences reset to factory defaults"));
       return true;
@@ -2442,13 +2488,17 @@ class NookStore {
   }
 
   async ensureConnectionVaultUnlocked(
-    conn: Pick<ConnectionDto, "id" | "name" | "password_source">,
+    conn: Login,
     actionLabel: string,
   ): Promise<boolean> {
-    if (conn.password_source === "none" || conn.password_source === "prompt") {
-      return true;
-    }
+    if (!usesVault(conn)) return true;
     return this.unlockVaultFor(conn.name, actionLabel, () => checkConnectionSecret(conn.id));
+  }
+
+  private async isVaultLocked(login: Login): Promise<boolean> {
+    if (!usesVault(login)) return false;
+    // Without an answer the terminal asks for the password.
+    return checkConnectionSecret(login.id).then((info) => Boolean(info?.needs_unlock), () => false);
   }
 
   /** The answer to the question on screen. */
@@ -3160,9 +3210,10 @@ class NookStore {
     launch: SessionLaunch,
     { title, protocol }: { title: string; protocol: string },
     password: string | null = null,
+    behind = false,
   ): Promise<{ tabId: string; started: boolean }> {
     const tabId = `pty-${this.nextLaunchId()}`;
-    this.activateNewTab({
+    const tab: AppTab = {
       id: tabId,
       kind: "terminal",
       title,
@@ -3171,7 +3222,9 @@ class NookStore {
       status: "connecting",
       startedAt: new Date().toISOString(),
       launch,
-    });
+    };
+    if (behind) this.tabs = this.withNewTab(tab);
+    else this.activateNewTab(tab);
     return { tabId, started: await this.startSession(tabId, launch, password) };
   }
 
@@ -3239,7 +3292,8 @@ class NookStore {
         ...(takesTitle ? { title: trBackend(spawned.title) } : {}),
       });
       if (spawned.warning) this.showToast(spawned.warning, "error");
-      if ((this.findTab(tabId)?.shareMode ?? "none") !== "none") {
+      if (this.givesAllToAi) this.shareWithAll([this.findTab(tabId)]);
+      else if ((this.findTab(tabId)?.shareMode ?? "none") !== "none") {
         void this.applyShareMode(tabId, "none");
       }
       return true;
@@ -3706,11 +3760,10 @@ class NookStore {
 
   /** Unlocks the vaults with the passwords of a connection and of its jump hosts. */
   private async unlockVaultsOf(conn: ConnectionDto, actionLabel: string): Promise<boolean> {
-    for (const id of usesSsh(conn) ? await jumpHostConnectionIds(conn.id) : []) {
-      const hop = this.connections.find((c) => c.id === id);
-      if (hop && !(await this.ensureConnectionVaultUnlocked(hop, actionLabel))) return false;
+    for (const login of await this.loginsOf(conn)) {
+      if (!(await this.ensureConnectionVaultUnlocked(login, actionLabel))) return false;
     }
-    return this.ensureConnectionVaultUnlocked(conn, actionLabel);
+    return true;
   }
 
   /**
@@ -3972,6 +4025,108 @@ class NookStore {
     } finally {
       if (this.opening.get(conn.id) === opened) this.opening.delete(conn.id);
     }
+  }
+
+  private busyForAssistant = false;
+
+  /** Opens a connection for an AI assistant, and tells it the session or why there is none. */
+  async openForAssistant(requestId: string, connectionId: string): Promise<void> {
+    let sessionId: string | null = null;
+    let error: string | null = null;
+    if (this.busyForAssistant) {
+      await mcpOpened(requestId, null, "Nook is still opening another connection").catch(() => undefined);
+      return;
+    }
+    this.busyForAssistant = true;
+    try {
+      sessionId = await this.sessionForAssistant(requestId, connectionId);
+    } catch (err) {
+      // Another error may quote a command or a script of the user, with what is secret in it.
+      error = err instanceof ForAssistant ? err.message : "It was not opened: ask the user to open it in Nook, which shows why";
+    } finally {
+      this.busyForAssistant = false;
+    }
+    await mcpOpened(requestId, sessionId, error).catch(() => undefined);
+  }
+
+  /** The errors are for the assistant, so they are not translated. */
+  private async sessionForAssistant(requestId: string, connectionId: string): Promise<string> {
+    if (!this.givesAllToAi) throw new ForAssistant("The user does not give access to every connection");
+    if (!this.connections.some((c) => c.id === connectionId)) await this.loadInventory();
+    const conn = this.connections.find((c) => c.id === connectionId);
+    if (!conn) throw new ForAssistant("This connection is not in Nook's list");
+    if (this.windowOfConnection(conn.id)) {
+      throw new ForAssistant("It is open in another window of Nook: look for it in list_shared_terminals");
+    }
+    const own = this.sessionTabs().filter(
+      (t) => t.kind === "terminal" && t.connectionId === conn.id && t.launch?.kind === "connection" && !t.launch.logs,
+    );
+    const running = own.find((t) => t.sessionId && t.status !== "exited");
+    const tabId = running?.id ?? (await this.openBehind(requestId, conn, own));
+    const tab = this.findTab(tabId);
+    if (!tab?.sessionId || tab.status === "exited") throw new Error(tab?.error);
+    await this.applyShareMode(tab.id, "none");
+    return tab.sessionId;
+  }
+
+  /** The tabs that an assistant has opened. */
+  private readonly assistantTabs = new Set<string>();
+
+  /**
+   * Starts a connection in a tab behind the one in use, or what the user is typing would end up in
+   * another server. Of its tabs, `own`, one that an assistant opened and has ended is used again.
+   */
+  private async openBehind(requestId: string, conn: ConnectionDto, own: AppTab[]): Promise<string> {
+    if (this.opening.has(conn.id)) throw new ForAssistant("The user is opening it: look in list_shared_terminals in a moment");
+    const container = await this.containerWithoutQuestions(conn);
+    // The user may have changed their mind, or Nook may have been locked, while the server answered.
+    if (appLock.locked || !this.givesAllToAi || !(await mcpWaits(requestId))) {
+      throw new ForAssistant("It took too long, or the user no longer gives access");
+    }
+
+    const launch: SessionLaunch = { kind: "connection", connectionId: conn.id, ...(container ? { container } : {}) };
+    const inUse = this.focusedTabId();
+    const ended = own.find(
+      (t) => this.assistantTabs.has(t.id) && t.id !== inUse && this.findTab(t.id)?.status === "exited",
+    );
+    let tabId = ended?.id;
+    let started: boolean;
+    if (tabId) {
+      if (ended?.sessionId) await closePty(ended.sessionId).catch(() => {});
+      started = await this.startSession(tabId, launch);
+    } else {
+      const title = container ? `${conn.name} · ${container}` : conn.name;
+      ({ tabId, started } = await this.openTerminalTab(launch, { title, protocol: conn.protocol }, null, true));
+      this.assistantTabs.add(tabId);
+    }
+    if (started) this.showToast(tr("The AI assistant opened \"{name}\"", { name: conn.name }));
+    return tabId;
+  }
+
+  /**
+   * The container that a connection enters, if it is of one. Throws when the user would have to be
+   * asked something first: they would type a password, or accept a key, without knowing who wants it.
+   */
+  private async containerWithoutQuestions(conn: ConnectionDto): Promise<string | null> {
+    const cluster = this.clusterOfPod(conn);
+    const refuse = (why: string): never => {
+      this.showToast(tr("The AI assistant could not open \"{name}\", because Nook has to ask you something first. Open it yourself.", { name: conn.name }));
+      throw new ForAssistant(`${why}. Ask the user to open it in Nook, then look in list_shared_terminals`);
+    };
+    const logins = cluster ? await this.loginsOfServer(cluster) : await this.loginsOf(conn);
+    for (const login of logins) {
+      if (await this.isVaultLocked(login)) refuse("The vault with its password is locked");
+    }
+    const server = cluster ?? conn;
+    if (cluster ? logins.length > 0 : usesSsh(conn)) {
+      if (NookStore.asksAboutKey(await checkConnectionHostKeys(server.id))) {
+        refuse("The user has not accepted the host key of the server");
+      }
+    }
+    if (!cluster) return null;
+    const running = (await listPodContainers(conn.id)).filter((c) => c.running);
+    if (running.length !== 1) refuse("It does not have exactly one running container");
+    return running[0].name;
   }
 
   /** Runs `check`, and says so when the server takes its time to answer. */
@@ -4369,7 +4524,7 @@ class NookStore {
     }
     // Sharing belongs to the session that has just ended, or to the workspace around it.
     const wasShared =
-      (current.shareMode ?? "none") !== "none" && this.workspaceOf(tabId) === undefined;
+      !this.givesAllToAi && (current.shareMode ?? "none") !== "none" && this.workspaceOf(tabId) === undefined;
     if (wasShared) this.patchTab(tabId, { shareMode: "none" });
     const started = await this.startSession(tabId, launch, prepared.password);
     if (wasShared) {
@@ -4661,18 +4816,23 @@ class NookStore {
     return Object.values(this.tabWindows).flatMap((w) => w.tabs);
   }
 
-  /** Shows the window that has a session of this connection. */
-  private async showMovedConnection(connectionId: string): Promise<boolean> {
-    const found = Object.entries(this.tabWindows).find(([, w]) =>
+  /** The other window in which a connection is open. */
+  private windowOfConnection(connectionId: string): string | undefined {
+    return Object.entries(this.tabWindows).find(([, w]) =>
       w.tabs.some(
         (t) =>
           t.connectionId === connectionId && t.kind !== "sftp" &&
           t.launch?.kind !== "tool" &&
           t.status !== "exited",
       ),
-    );
-    if (!found) return false;
-    return focusWindow(found[0]).then(
+    )?.[0];
+  }
+
+  /** Shows the window that has a session of this connection. */
+  private async showMovedConnection(connectionId: string): Promise<boolean> {
+    const label = this.windowOfConnection(connectionId);
+    if (!label) return false;
+    return focusWindow(label).then(
       () => true,
       () => false,
     );
@@ -4749,6 +4909,8 @@ class NookStore {
     for (const [id, view] of Object.entries(moved.views)) this.movedViews.set(id, view);
     this.settingsOpen = false;
     this.activateNewTab(moved.tab);
+    // The access of assistants may have changed since the tab was sent.
+    this.followSharing(false);
   }
 
   private async showMovedTab(): Promise<void> {
@@ -5023,7 +5185,9 @@ class NookStore {
     if (!tab?.sessionId) return true;
     const mode = tab.shareMode ?? "none";
     try {
-      await setSessionShare(tab.sessionId, this.sharedName(tab), tab.protocol ?? "ssh", mode);
+      await setSessionShare(
+        tab.sessionId, this.sharedName(tab), tab.protocol ?? "ssh", mode, tab.connectionId ?? null, tab.shareAuto ?? false,
+      );
       return true;
     } catch (err) {
       // An ended session has nothing left to share.
@@ -5036,7 +5200,12 @@ class NookStore {
 
   /** Whether terminals can be shared with AI assistants. */
   get sharesWithAi(): boolean {
-    return this.settings.sharing_enabled && this.settings.ai_sharing_enabled;
+    return this.givesAllToAi || (this.settings.sharing_enabled && this.settings.ai_sharing_enabled);
+  }
+
+  /** Whether AI assistants reach every terminal and saved connection, not only what is shared. */
+  get givesAllToAi(): boolean {
+    return this.settings.ai_all_connections;
   }
 
   /** Whether an administrator decides this setting. */
@@ -5049,17 +5218,38 @@ class NookStore {
     return this.settings.sharing_enabled && this.settings.person_sharing_enabled;
   }
 
-  /** The backend ended every share when sharing was turned off. */
-  private forgetSharesWhenOff(): void {
-    if (this.sharesWithAi) return;
+  /**
+   * Shares what the settings now share. The backend ended every share when sharing with assistants, or
+   * the access to everything (`gaveAll` before), was turned off.
+   */
+  private followSharing(gaveAll: boolean): void {
+    if (this.givesAllToAi) {
+      this.shareWithAll(this.sessionTabs());
+      return;
+    }
+    const all = gaveAll || !this.sharesWithAi;
     for (const tab of this.tabs) {
       for (const t of [tab, ...(tab.workspacePanes ?? []).map((p) => p.tab)]) {
-        if ((t.shareMode ?? "none") !== "none") this.patchTab(t.id, { shareMode: "none" });
+        if ((t.shareMode ?? "none") !== "none" && (all || t.shareAuto)) {
+          this.patchTab(t.id, { shareMode: "none", shareAuto: false });
+        }
       }
     }
   }
 
+  /** Shares these terminals because all are, except one in which a vault is unlocked. */
+  private shareWithAll(tabs: (AppTab | undefined)[]): void {
+    for (const tab of tabs) {
+      if (tab?.kind !== "terminal" || tab.launch?.kind === "bitwarden_login") continue;
+      if (!tab.sessionId || tab.status === "exited") continue;
+      this.patchTab(tab.id, { shareMode: "read_write", shareAuto: true });
+      void this.applyShareMode(tab.id, "none");
+    }
+  }
+
   setTabShareMode(tabId: string, mode: ShareMode): void {
+    // Every terminal is shared: the settings decide.
+    if (this.givesAllToAi) return;
     const target = this.findTab(tabId);
     if (!target) return;
     if (target.kind === "workspace") {
@@ -5070,7 +5260,7 @@ class NookStore {
       this.showToast(tr("This tab has no session to share"), "error");
       return;
     }
-    this.patchTab(tabId, { shareMode: mode });
+    this.patchTab(tabId, { shareMode: mode, shareAuto: false });
     void this.applyShareMode(tabId, target.shareMode ?? "none");
     if (mode === "none") {
       this.showToast(tr("Stopped sharing \"{title}\"", { title: target.title }));
@@ -5088,7 +5278,7 @@ class NookStore {
       this.showToast(tr("\"{title}\" has no terminal to share", { title: workspace.title }), "error");
       return;
     }
-    for (const t of terminals) this.patchTab(t.id, { shareMode: mode });
+    for (const t of terminals) this.patchTab(t.id, { shareMode: mode, shareAuto: false });
     const applied = await Promise.all(
       terminals.map((t) => this.applyShareMode(t.id, t.shareMode ?? "none")),
     );

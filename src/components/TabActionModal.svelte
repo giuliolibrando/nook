@@ -158,10 +158,14 @@
           <p class="hint">
             {tr("Let an AI assistant that supports MCP see this terminal, and type into it if you want.")}
           </p>
+          {#if store.givesAllToAi}
+            <p class="hint">{tr("Every terminal is shared, as the settings say")}</p>
+          {/if}
           <div class="share-choices">
             <button
               type="button"
               class={["choice-btn", shareMode === "read_only" && "active"]}
+              disabled={store.givesAllToAi}
               onclick={() => store.setTabShareMode(tab.id, "read_only")}
             >
               <strong>{tr("Read-Only")}</strong>
@@ -170,6 +174,7 @@
             <button
               type="button"
               class={["choice-btn", shareMode === "read_write" && "active"]}
+              disabled={store.givesAllToAi}
               onclick={() => store.setTabShareMode(tab.id, "read_write")}
             >
               <strong>{tr("Read & Write")}</strong>
@@ -178,7 +183,7 @@
           </div>
           <McpSetup />
           <footer class="dlg-foot">
-            {#if shareMode !== "none"}
+            {#if shareMode !== "none" && !store.givesAllToAi}
               <button
                 type="button"
                 class="btn-sec"
@@ -211,6 +216,7 @@
                 <button
                   type="button"
                   class="btn-sec"
+                  disabled={store.givesAllToAi}
                   onclick={() => store.setTabShareMode(st.id, "none")}
                 >
                   {tr("Revoke")}
@@ -375,6 +381,11 @@
     text-align: left;
   }
 
+  .choice-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
   .choice-btn.active {
     border-color: var(--accent-blue);
     background: rgba(47, 109, 246, 0.12);
@@ -441,6 +452,11 @@
     color: var(--text-primary);
     font-size: 12.5px;
     font-weight: 500;
+  }
+
+  .btn-sec:disabled {
+    opacity: 0.55;
+    cursor: default;
   }
 
   .btn-pri {

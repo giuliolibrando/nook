@@ -51,7 +51,10 @@
     {#if store.sharesWithPeople}<div class="ctx-sep"></div>{/if}
     <div class="sub-title">{tr("With AI")}</div>
   {/if}
-  <button type="button" class="ctx-item" onclick={() => toggle("read_only")}>
+  {#if store.givesAllToAi && tab.launch?.kind !== "bitwarden_login"}
+    <div class="sub-title">{tr("Every terminal is shared, as the settings say")}</div>
+  {/if}
+  <button type="button" class="ctx-item" disabled={store.givesAllToAi} onclick={() => toggle("read_only")}>
     <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
       <path d="M1.8 8s2.3-4.2 6.2-4.2S14.2 8 14.2 8s-2.3 4.2-6.2 4.2S1.8 8 1.8 8Z" />
       <circle cx="8" cy="8" r="1.7" />
@@ -62,7 +65,7 @@
     {/if}
   </button>
 
-  <button type="button" class="ctx-item" onclick={() => toggle("read_write")}>
+  <button type="button" class="ctx-item" disabled={store.givesAllToAi} onclick={() => toggle("read_write")}>
     <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
       <circle cx="6" cy="5.5" r="2.2" />
       <path d="M2.2 13a3.8 3.8 0 0 1 7.6 0M10.4 4.2a1.8 1.8 0 0 1 0 3.4M11.6 13a3.2 3.2 0 0 0-1.4-2.6" stroke-linecap="round" />
@@ -73,7 +76,7 @@
     {/if}
   </button>
 
-  {#if shareMode !== "none"}
+  {#if shareMode !== "none" && !store.givesAllToAi}
     <button
       type="button"
       class="ctx-item danger"
@@ -146,7 +149,12 @@
     transition: background-color 90ms ease;
   }
 
-  .ctx-item:hover {
+  .ctx-item:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .ctx-item:hover:not(:disabled) {
     background: var(--bg-active-row);
   }
 

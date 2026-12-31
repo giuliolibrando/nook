@@ -344,6 +344,8 @@ export interface SettingsDto {
   person_sharing_enabled: boolean;
   /** Whether terminals can be shared with AI assistants over MCP. */
   ai_sharing_enabled: boolean;
+  /** Whether assistants reach every terminal and saved connection. It turns the two above on. */
+  ai_all_connections: boolean;
   ui_language: string;
   ui_renderer: "auto" | "gpu" | "software" | string;
   ui_sidebar_width: number;
@@ -936,6 +938,8 @@ export interface McpApprovalRequestEvent {
   allow_all_supported: boolean;
   /** The terminal the request is about, if it is about one. */
   session_id?: string | null;
+  /** The name of the production system it is about, when that is not a terminal yet. */
+  production?: string | null;
 }
 
 export type TabKind =
@@ -1303,6 +1307,8 @@ export interface AppTab {
   activityAlert?: boolean;
   /** How the assistant may use the session. A workspace has none of its own: its terminals do. */
   shareMode?: ShareMode;
+  /** It is shared with assistants only because every terminal is. */
+  shareAuto?: boolean;
   recording?: boolean;
   workspaceId?: string;
   workspaceLayout?: WorkspaceLayout;

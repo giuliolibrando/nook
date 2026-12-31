@@ -192,6 +192,7 @@ impl Policy {
             ("sharing_enabled", self.sharing.is_some()),
             ("person_sharing_enabled", self.sharing_with_people.is_some()),
             ("ai_sharing_enabled", self.sharing_with_ai.is_some()),
+            ("ai_all_connections", self.forbids_sharing_with_ai()),
             ("logging_enabled", self.logging.is_some()),
             ("logging_directory", self.log_directory.is_some()),
             ("logging_retention_days", self.log_retention_days.is_some()),
@@ -210,6 +211,10 @@ impl Policy {
         }
     }
 
+    fn forbids_sharing_with_ai(&self) -> bool {
+        self.sharing == Some(false) || self.sharing_with_ai == Some(false)
+    }
+
     /// Puts the rules over the settings of the user. The result is for use, not for saving.
     pub(crate) fn apply(&self, settings: &mut AppSettings) {
         let set = |target: &mut bool, rule: Option<bool>| *target = rule.unwrap_or(*target);
@@ -219,6 +224,9 @@ impl Policy {
             self.sharing_with_people,
         );
         set(&mut settings.ui.ai_sharing_enabled, self.sharing_with_ai);
+        if self.forbids_sharing_with_ai() {
+            settings.ui.ai_all_connections = false;
+        }
         set(&mut settings.logging.enabled, self.logging);
         if let Some(directory) = &self.log_directory {
             settings.logging.log_directory = directory.into();
@@ -238,6 +246,9 @@ impl Policy {
         }
         if self.sharing_with_ai.is_some() {
             settings.ui.ai_sharing_enabled = own.ui.ai_sharing_enabled;
+        }
+        if self.forbids_sharing_with_ai() {
+            settings.ui.ai_all_connections = own.ui.ai_all_connections;
         }
         if self.logging.is_some() {
             settings.logging.enabled = own.logging.enabled;
@@ -320,6 +331,33 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_against_sharing_also_closes_the_access_to_everything() {
+        let mut own = AppSettings::default();
+        own.ui.ai_all_connections = true;
+        for (name, value, open) in [
+            ("AllowSharing", 0, false),
+            ("AllowSharingWithAI", 0, false),
+            ("AllowSharingWithAI", 1, true),
+        ] {
+            let rules = policy(&[(name, Value::Number(value))]);
+            let mut used = own.clone();
+            rules.apply(&mut used);
+            assert_eq!(used.ui.ai_all_connections, open, "{name} {value}");
+            assert_eq!(
+                rules
+                    .dto()
+                    .managed
+                    .iter()
+                    .any(|m| m == "ai_all_connections"),
+                !open,
+                "{name} {value}"
+            );
+            rules.keep_own(&mut used, &own);
+            assert!(used.ui.ai_all_connections);
+        }
+    }
+
+    #[test]
     fn a_rule_wins_and_the_choice_of_the_user_comes_back() {
         let rules = policy(&[
             ("AllowSharing", Value::Number(0)),
@@ -342,6 +380,7 @@ mod tests {
             rules.dto().managed,
             [
                 "sharing_enabled",
+                "ai_all_connections",
                 "logging_enabled",
                 "logging_directory",
                 "logging_retention_days"

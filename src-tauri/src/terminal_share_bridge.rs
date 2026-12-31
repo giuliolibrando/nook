@@ -9,11 +9,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use serde::Serialize;
 use tauri::{AppHandle, Manager as _};
 
+use crate::ai_connections::{self, Saved};
 use crate::pty::PtyManager;
 
 use rustconn_core::terminal_share::{
-    ConfirmAction, DEFAULT_LINES, MAX_LINES, Peer, Request, Response, Server, SharedTerminal,
-    last_lines, socket_path,
+    ConfirmAction, DEFAULT_LINES, MAX_LINES, OpenableConnection, Peer, Request, Response, Server,
+    SharedTerminal, last_lines, socket_path,
 };
 use std::time::{Duration, Instant};
 use tauri::Emitter;
@@ -25,6 +26,13 @@ const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 const PAUSE_AFTER_DENIAL: Duration = Duration::from_secs(30);
 
 const NO_LONGER_SHARED: &str = "This terminal is no longer shared";
+
+/// How long an assistant waits for a connection that the window is opening. With the question
+/// before it, this has to be less than the assistant's side waits for an answer.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(45);
+
+const NOT_ALL: &str = "The user shares single terminals only: see list_shared_terminals. Access to \
+    every connection can be turned on in Nook's settings, by the user";
 
 const TURNED_OFF: &str = "Sharing with AI assistants is turned off in Nook's settings";
 
@@ -48,6 +56,27 @@ pub(crate) struct McpApprovalRequestEvent {
     pub(crate) allow_all_supported: bool,
     /// The terminal the request is about, if it is about one.
     pub(crate) session_id: Option<String>,
+    /// The name of the production system it is about, when that is not a terminal yet.
+    pub(crate) production: Option<String>,
+}
+
+/// Asks the main window to open a connection.
+#[derive(Debug, Clone, Serialize)]
+struct OpenEvent {
+    request_id: String,
+    connection_id: String,
+}
+
+/// What the user is asked.
+struct Question {
+    kind: &'static str,
+    title: String,
+    detail: String,
+    /// What a refusal is about: the same is not asked again for a while.
+    subject: String,
+    session_id: Option<String>,
+    allow_all: bool,
+    production: Option<String>,
 }
 
 /// The questions to the user.
@@ -105,14 +134,58 @@ impl Approvals {
 
 type Pending = Arc<Mutex<Approvals>>;
 
-/// Holds the background `terminal_share` server and interactive approval state.
-pub(crate) struct TerminalShareBridge {
-    server: Mutex<Option<Server>>,
+/// The connections that the window is opening for an assistant, by request ID.
+type Opening = Arc<Mutex<HashMap<String, mpsc::Sender<Result<String, String>>>>>;
+
+/// What a request needs, on the thread that answers it.
+#[derive(Clone)]
+struct Access {
     app: AppHandle,
     pty: PtyManager,
     enabled: Arc<AtomicBool>,
+    /// Whether every terminal and every saved connection is open to assistants.
+    gives_all: Arc<AtomicBool>,
     pending: Pending,
     allow_all_sessions: Arc<Mutex<HashSet<String>>>,
+    opening: Opening,
+}
+
+impl Access {
+    fn is_locked(&self) -> bool {
+        self.app
+            .state::<crate::app_lock::AppLockState>()
+            .is_locked()
+    }
+
+    /// Why nothing may be answered now, if so.
+    fn refusal(&self) -> Option<&'static str> {
+        if !self.enabled.load(Ordering::SeqCst) {
+            return Some(TURNED_OFF);
+        }
+        self.is_locked()
+            .then_some("Nook is locked. The user has to unlock it first")
+    }
+
+    /// Whether an assistant may reach the saved connections. Asked again after each wait, as the
+    /// user may have turned it off or locked Nook meanwhile.
+    fn check_all(&self) -> Result<(), String> {
+        if let Some(why) = self.refusal() {
+            return Err(why.to_string());
+        }
+        if self.gives_all.load(Ordering::SeqCst) {
+            Ok(())
+        } else {
+            Err(NOT_ALL.to_string())
+        }
+    }
+}
+
+/// Holds the background `terminal_share` server and interactive approval state.
+pub(crate) struct TerminalShareBridge {
+    server: Mutex<Option<Server>>,
+    /// The user has ended the access to everything, but that could not be saved.
+    ended_unsaved: AtomicBool,
+    access: Access,
 }
 
 impl TerminalShareBridge {
@@ -120,22 +193,86 @@ impl TerminalShareBridge {
     pub(crate) fn new(app: AppHandle, pty: PtyManager) -> Self {
         Self {
             server: Mutex::new(None),
-            app,
-            pty,
-            enabled: Arc::new(AtomicBool::new(false)),
-            pending: Arc::default(),
-            allow_all_sessions: Arc::default(),
+            ended_unsaved: AtomicBool::new(false),
+            access: Access {
+                app,
+                pty,
+                enabled: Arc::default(),
+                gives_all: Arc::default(),
+                pending: Arc::default(),
+                allow_all_sessions: Arc::default(),
+                opening: Arc::default(),
+            },
         }
     }
 
     pub(crate) fn is_enabled(&self) -> bool {
-        self.enabled.load(Ordering::SeqCst)
+        self.access.enabled.load(Ordering::SeqCst)
+    }
+
+    /// Whether every terminal and saved connection is open to assistants.
+    pub(crate) fn gives_all(&self) -> bool {
+        self.access.gives_all.load(Ordering::SeqCst)
+    }
+
+    /// Opens every terminal and saved connection to assistants, or ends that, and with it every
+    /// share: the user did not choose those one by one.
+    pub(crate) fn set_gives_all(&self, gives_all: bool) {
+        let gives_all = gives_all && !self.ended_unsaved.load(Ordering::SeqCst);
+        let before = self.access.gives_all.swap(gives_all, Ordering::SeqCst);
+        if before && !gives_all {
+            self.end_shares("The user no longer gives access to every connection");
+        }
+    }
+
+    /// Keeps the access to everything ended, whatever the saved settings say, until `keep` is false.
+    pub(crate) fn keep_ended(&self, keep: bool) {
+        self.ended_unsaved.store(keep, Ordering::SeqCst);
+    }
+
+    /// Ends every share, forgets what was allowed and refuses what waits.
+    fn end_shares(&self, why: &'static str) {
+        self.access.pty.unshare_all();
+        if let Ok(mut guard) = self.access.allow_all_sessions.lock() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = self.access.pending.lock() {
+            guard.close(None, ApprovalDecision::Withdrawn(why));
+        }
+        if let Ok(mut guard) = self.access.opening.lock() {
+            for (_, answer) in guard.drain() {
+                let _ = answer.send(Err(why.to_string()));
+            }
+        }
+    }
+
+    /// Whether an assistant still waits for this opening, and may.
+    pub(crate) fn waits_for(&self, request_id: &str) -> bool {
+        self.access.check_all().is_ok()
+            && self
+                .access
+                .opening
+                .lock()
+                .is_ok_and(|guard| guard.contains_key(request_id))
+    }
+
+    /// The window has opened a connection for an assistant, in this session, or could not.
+    pub(crate) fn opened(&self, request_id: &str, outcome: Result<String, String>) {
+        let answer = self
+            .access
+            .opening
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.remove(request_id));
+        if let Some(answer) = answer {
+            let _ = answer.send(outcome);
+        }
     }
 
     /// Starts or stops the local MCP socket server. Stopping also ends every share and refuses what waits for
     /// the user, so turning it on again shares nothing by itself.
     pub(crate) fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::SeqCst);
+        self.access.enabled.store(enabled, Ordering::SeqCst);
         if let Ok(mut server) = self.server.lock() {
             if !enabled {
                 *server = None;
@@ -144,13 +281,7 @@ impl TerminalShareBridge {
             }
         }
         if !enabled {
-            self.pty.unshare_all();
-            if let Ok(mut guard) = self.allow_all_sessions.lock() {
-                guard.clear();
-            }
-            if let Ok(mut guard) = self.pending.lock() {
-                guard.close(None, ApprovalDecision::Withdrawn(TURNED_OFF));
-            }
+            self.end_shares(TURNED_OFF);
         }
     }
 
@@ -162,24 +293,15 @@ impl TerminalShareBridge {
                 return None;
             }
         };
-        let app = self.app.clone();
-        let pty = self.pty.clone();
-        let enabled = Arc::clone(&self.enabled);
-        let pending = Arc::clone(&self.pending);
-        let allow_all = Arc::clone(&self.allow_all_sessions);
+        let access = self.access.clone();
         let handler = Arc::new(move |req: Request, peer: &Peer| {
             // A request may have come in just before the switch.
-            if !enabled.load(Ordering::SeqCst) {
+            if let Some(why) = access.refusal() {
                 return Response::Error {
-                    message: TURNED_OFF.to_string(),
+                    message: why.to_string(),
                 };
             }
-            if app.state::<crate::app_lock::AppLockState>().is_locked() {
-                return Response::Error {
-                    message: "Nook is locked. The user has to unlock it first".to_string(),
-                };
-            }
-            handle_mcp_request(&app, &pty, &pending, &allow_all, peer, req)
+            handle_mcp_request(&access, peer, req)
         });
         match Server::start(path.clone(), handler) {
             Ok(server) => {
@@ -207,7 +329,8 @@ impl TerminalShareBridge {
             "allow_all" => ApprovalDecision::AllowAll,
             _ => ApprovalDecision::Deny,
         };
-        self.pending
+        self.access
+            .pending
             .lock()
             .map_err(|_| "Approval queue lock poisoned".to_string())?
             .answer(request_id, parsed, Instant::now());
@@ -217,41 +340,33 @@ impl TerminalShareBridge {
     /// Clears any remembered `Allow All` permission when sharing is revoked or downgraded, and
     /// withdraws the questions about the terminal.
     pub(crate) fn revoke_allow_all(&self, session_id: &str) {
-        if let Ok(mut guard) = self.allow_all_sessions.lock() {
+        if let Ok(mut guard) = self.access.allow_all_sessions.lock() {
             guard.remove(session_id);
         }
-        if let Ok(mut guard) = self.pending.lock() {
+        if let Ok(mut guard) = self.access.pending.lock() {
             let withdrawn = ApprovalDecision::Withdrawn(NO_LONGER_SHARED);
             guard.close(Some(session_id), withdrawn);
         }
     }
 }
 
-fn request_user_approval(
-    app: &AppHandle,
-    pending: &Pending,
-    kind: &str,
-    title: String,
-    detail: String,
-    session_id: Option<String>,
-) -> Result<ApprovalDecision, String> {
+fn request_user_approval(access: &Access, question: Question) -> Result<ApprovalDecision, String> {
+    let Access { app, pending, .. } = access;
     let request_id = Uuid::new_v4().to_string();
     let (tx, rx) = mpsc::channel();
-    {
-        let mut guard = pending
-            .lock()
-            .map_err(|_| "Approval queue lock poisoned".to_string())?;
-        let subject = session_id.as_deref().unwrap_or(kind);
-        guard.ask(&request_id, subject, tx, Instant::now())?;
-    }
+    pending
+        .lock()
+        .map_err(|_| "Approval queue lock poisoned".to_string())?
+        .ask(&request_id, &question.subject, tx, Instant::now())?;
 
     let event = McpApprovalRequestEvent {
         request_id: request_id.clone(),
-        kind: kind.to_string(),
-        title,
-        detail,
-        allow_all_supported: session_id.is_some(),
-        session_id,
+        kind: question.kind.to_string(),
+        title: question.title,
+        detail: question.detail,
+        allow_all_supported: question.allow_all,
+        session_id: question.session_id,
+        production: question.production,
     };
     if let Err(err) = app.emit("mcp:approval-request", event) {
         if let Ok(mut guard) = pending.lock() {
@@ -365,103 +480,49 @@ fn allow_all(
     sessions: &Mutex<HashSet<String>>,
     session_id: &str,
 ) -> Result<(), String> {
-    pty.check_shared_writable(session_id)?;
+    // The lock is taken first: the end of all shares ends them, then empties the list.
     if let Ok(mut guard) = sessions.lock() {
+        pty.check_shared_writable(session_id)?;
         guard.insert(session_id.to_string());
     }
     Ok(())
 }
 
-fn handle_mcp_request(
-    app: &AppHandle,
-    pty: &PtyManager,
-    pending: &Pending,
-    allow_all_sessions: &Arc<Mutex<HashSet<String>>>,
-    peer: &Peer,
-    req: Request,
-) -> Response {
-    match req {
-        Request::List => {
-            let terminals = pty
-                .list_shared_sessions()
-                .into_iter()
-                .map(|(id, name, protocol, writable)| SharedTerminal {
-                    id,
-                    name,
-                    protocol,
-                    writable,
+fn handle_mcp_request(access: &Access, peer: &Peer, req: Request) -> Response {
+    let pty = &access.pty;
+    let answer = match req {
+        Request::List => Ok(Response::Terminals {
+            terminals: pty.list_shared_sessions(),
+        }),
+        Request::Read { session, lines } => {
+            pty.read_shared_session(&session)
+                .map(|(terminal, full_text)| {
+                    let count = lines.unwrap_or(DEFAULT_LINES).min(MAX_LINES);
+                    let (text, lines) = last_lines(&full_text, count);
+                    Response::Text {
+                        terminal,
+                        text,
+                        lines,
+                    }
                 })
-                .collect();
-            Response::Terminals { terminals }
         }
-        Request::Read { session, lines } => match pty.read_shared_session(&session) {
-            Ok((id, name, protocol, writable, full_text)) => {
-                let count = lines.unwrap_or(DEFAULT_LINES).min(MAX_LINES);
-                let (text, line_count) = last_lines(&full_text, count);
-                Response::Text {
-                    terminal: SharedTerminal {
-                        id,
-                        name,
-                        protocol,
-                        writable,
-                    },
-                    text,
-                    lines: line_count,
-                }
-            }
-            Err(message) => Response::Error { message },
-        },
         Request::Send {
             session,
             text,
             client,
-        } => {
-            let (session_id, name, _protocol) = match pty.check_shared_writable(&session) {
-                Ok(info) => info,
-                Err(message) => return Response::Error { message },
-            };
-
-            let already_allowed = allow_all_sessions
-                .lock()
-                .is_ok_and(|g| g.contains(&session_id));
-
-            if !already_allowed {
-                let agent = format_agent_subject(peer, client.as_deref());
-                match request_user_approval(
-                    app,
-                    pending,
-                    "send",
-                    format!("{agent} wants to send input to \"{name}\""),
-                    text.clone(),
-                    Some(session_id.clone()),
-                ) {
-                    Ok(ApprovalDecision::AllowOnce) => {}
-                    Ok(ApprovalDecision::AllowAll) => {
-                        if let Err(message) = allow_all(pty, allow_all_sessions, &session_id) {
-                            return Response::Error { message };
-                        }
-                    }
-                    Ok(ApprovalDecision::Deny | ApprovalDecision::Withdrawn(_)) => {
-                        return Response::Error {
-                            message: "Command denied by user".to_string(),
-                        };
-                    }
-                    Err(message) => return Response::Error { message },
-                }
-            }
-
-            match pty.send_to_shared_session(&session_id, &text) {
-                Ok((id, name, protocol, writable)) => Response::Sent {
-                    terminal: SharedTerminal {
-                        id,
-                        name,
-                        protocol,
-                        writable,
-                    },
-                },
-                Err(message) => Response::Error { message },
-            }
+        } => send(access, peer, &session, &text, client.as_deref())
+            .map(|terminal| Response::Sent { terminal }),
+        Request::ListConnections { search } => {
+            access
+                .check_all()
+                .and_then(|()| Saved::load())
+                .map(|saved| {
+                    let (connections, more) = saved.list(search.as_deref().unwrap_or_default());
+                    Response::Connections { connections, more }
+                })
         }
+        Request::Open { connection, client } => open(access, peer, &connection, client.as_deref())
+            .map(|terminal| Response::Opened { terminal }),
         Request::Confirm { action } => {
             let agent = format_agent_subject(peer, None);
             let (kind, title, detail) = match action {
@@ -474,13 +535,169 @@ fn handle_mcp_request(
                     command,
                 ),
             };
+            let question = Question {
+                kind,
+                title,
+                detail,
+                subject: kind.to_string(),
+                session_id: None,
+                allow_all: false,
+                production: None,
+            };
             let allowed = matches!(
-                request_user_approval(app, pending, kind, title, detail, None),
+                request_user_approval(access, question),
                 Ok(ApprovalDecision::AllowOnce | ApprovalDecision::AllowAll)
             );
-            Response::Answer { allowed }
+            Ok(Response::Answer { allowed })
+        }
+    };
+    answer.unwrap_or_else(|message| Response::Error { message })
+}
+
+/// Types into a shared terminal, once the user allows it.
+fn send(
+    access: &Access,
+    peer: &Peer,
+    session: &str,
+    text: &str,
+    client: Option<&str>,
+) -> Result<SharedTerminal, String> {
+    let Access {
+        pty,
+        allow_all_sessions,
+        ..
+    } = access;
+    let SharedTerminal {
+        id: session_id,
+        name,
+        protocol,
+        ..
+    } = pty.check_shared_writable(session)?;
+    // Among all the connections an assistant can reach by itself, a production system is asked
+    // about every time.
+    // One that is not saved, as of Quick Connect, may be one too; a shell of this computer is not.
+    let every_time = access.gives_all.load(Ordering::SeqCst)
+        && match pty.connection_of_shared(&session_id) {
+            Some(id) => ai_connections::is_production(&id),
+            None => protocol != "local",
+        };
+    let already_allowed = !every_time
+        && allow_all_sessions
+            .lock()
+            .is_ok_and(|g| g.contains(&session_id));
+
+    if !already_allowed {
+        let agent = format_agent_subject(peer, client);
+        let question = Question {
+            kind: "send",
+            title: format!("{agent} wants to send input to \"{name}\""),
+            detail: text.to_string(),
+            subject: session_id.clone(),
+            session_id: Some(session_id.clone()),
+            allow_all: !every_time,
+            production: None,
+        };
+        match request_user_approval(access, question)? {
+            ApprovalDecision::AllowOnce => {}
+            ApprovalDecision::AllowAll if every_time => {}
+            ApprovalDecision::AllowAll => allow_all(pty, allow_all_sessions, &session_id)?,
+            ApprovalDecision::Deny | ApprovalDecision::Withdrawn(_) => {
+                return Err("Command denied by user".to_string());
+            }
+        }
+        if let Some(why) = access.refusal() {
+            return Err(why.to_string());
         }
     }
+    pty.send_to_shared_session(&session_id, text)
+}
+
+/// Has the window open a saved connection, and waits for its terminal. The user is asked first
+/// when it is a production system.
+fn open(
+    access: &Access,
+    peer: &Peer,
+    connection: &str,
+    client: Option<&str>,
+) -> Result<SharedTerminal, String> {
+    access.check_all()?;
+    let found = Saved::load()?.find(connection)?;
+    let request_id = Uuid::new_v4().to_string();
+    let (tx, rx) = mpsc::channel();
+    {
+        let mut opening = access
+            .opening
+            .lock()
+            .map_err(|_| "Approval queue lock poisoned".to_string())?;
+        // One at a time, with its question: the user sees each, and hundreds cannot start together.
+        if !opening.is_empty() {
+            return Err("Nook is opening another connection: try again in a moment".to_string());
+        }
+        opening.insert(request_id.clone(), tx);
+    }
+    let outcome = open_in_window(access, peer, found, client, &request_id, &rx);
+    if let Ok(mut opening) = access.opening.lock() {
+        opening.remove(&request_id);
+    }
+    let session_id = outcome?;
+    access.check_all()?;
+    access
+        .pty
+        .list_shared_sessions()
+        .into_iter()
+        .find(|terminal| terminal.id == session_id)
+        .ok_or_else(|| "The session ended as soon as it was opened".to_string())
+}
+
+/// The session in which the window has opened the connection.
+fn open_in_window(
+    access: &Access,
+    peer: &Peer,
+    found: OpenableConnection,
+    client: Option<&str>,
+    request_id: &str,
+    answer: &mpsc::Receiver<Result<String, String>>,
+) -> Result<String, String> {
+    if ai_connections::is_production(&found.id) {
+        let agent = format_agent_subject(peer, client);
+        let host = if found.host.is_empty() {
+            String::new()
+        } else {
+            format!(" {}:{}", found.host, found.port)
+        };
+        let question = Question {
+            kind: "open",
+            title: format!("{agent} wants to open \"{}\"", found.name),
+            detail: format!("{}{host}", found.protocol),
+            subject: format!("open {}", found.id),
+            session_id: None,
+            allow_all: false,
+            production: Some(found.name.clone()),
+        };
+        match request_user_approval(access, question)? {
+            ApprovalDecision::AllowOnce | ApprovalDecision::AllowAll => {}
+            ApprovalDecision::Deny | ApprovalDecision::Withdrawn(_) => {
+                return Err("The user did not allow it".to_string());
+            }
+        }
+        access.check_all()?;
+    }
+
+    let event = OpenEvent {
+        request_id: request_id.to_string(),
+        connection_id: found.id,
+    };
+    access
+        .app
+        .emit_to(crate::tab_windows::MAIN, "mcp:open-connection", event)
+        .map_err(|e| format!("Could not ask the window: {e}"))
+        .and_then(|()| {
+            answer.recv_timeout(OPEN_TIMEOUT).map_err(|_| {
+                "Nook is still opening it, and may be waiting for the user in its window. Look \
+                 in list_shared_terminals later"
+                    .to_string()
+            })?
+        })
 }
 
 #[cfg(test)]

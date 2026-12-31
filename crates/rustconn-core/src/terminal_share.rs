@@ -87,6 +87,21 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client: Option<String>,
     },
+    /// The saved connections that have a terminal. Only when the user gave access to all of them.
+    ListConnections {
+        /// Words that all have to be in the name, the host, the group or the environment.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<String>,
+    },
+    /// Opens a saved connection in the window, which shares its terminal. Only when the user gave
+    /// access to all connections; for a production system the window asks first.
+    Open {
+        /// The id of the connection, or its name.
+        connection: String,
+        /// What the assistant calls itself. Only for the question to the user: it is not verified.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
+    },
     /// Asks the user, in the window, whether the MCP server may do `action`.
     Confirm {
         /// What the server is about to do.
@@ -99,7 +114,10 @@ impl Request {
     /// waits [`USER_ANSWER_TIMEOUT`] instead of a few seconds.
     #[must_use]
     pub const fn may_ask_user(&self) -> bool {
-        matches!(self, Self::Send { .. } | Self::Confirm { .. })
+        matches!(
+            self,
+            Self::Send { .. } | Self::Open { .. } | Self::Confirm { .. }
+        )
     }
 }
 
@@ -135,6 +153,28 @@ pub struct SharedTerminal {
     /// The user shared it with **Read and Write**, so `send` may type in it.
     #[serde(default)]
     pub writable: bool,
+    /// Its session is over: what it showed can still be read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
+}
+
+/// A saved connection that can be opened in a terminal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenableConnection {
+    /// The connection's id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Its protocol (`ssh`, `telnet`, …).
+    pub protocol: String,
+    /// Its host; empty for one without, such as a local command.
+    pub host: String,
+    /// Its port.
+    pub port: u16,
+    /// The names of the groups it is in, from the top, with `/` between them.
+    pub group: String,
+    /// Its environment, such as `production`; empty when none is set.
+    pub environment: String,
 }
 
 /// The window's answer.
@@ -154,6 +194,18 @@ pub enum Response {
         text: String,
         /// How many lines `text` holds.
         lines: u32,
+    },
+    /// The saved connections that were found.
+    Connections {
+        /// The connections.
+        connections: Vec<OpenableConnection>,
+        /// How many more there are.
+        more: usize,
+    },
+    /// The connection is open in this terminal, which may still be logging in.
+    Opened {
+        /// The terminal.
+        terminal: SharedTerminal,
     },
     /// The user's answer to a [`Request::Confirm`].
     Answer {

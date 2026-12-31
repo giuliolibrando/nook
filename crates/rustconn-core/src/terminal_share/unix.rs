@@ -425,6 +425,7 @@ mod tests {
                     name: "web".to_string(),
                     protocol: "ssh".to_string(),
                     writable: false,
+                    ended: false,
                 }],
             },
             Request::Read { session, lines } => Response::Error {
@@ -432,6 +433,9 @@ mod tests {
             },
             Request::Send { session, text, .. } => Response::Error {
                 message: format!("{session} {}", text.len()),
+            },
+            other @ (Request::ListConnections { .. } | Request::Open { .. }) => Response::Error {
+                message: format!("{other:?}"),
             },
             Request::Confirm { action } => Response::Answer {
                 allowed: matches!(action, ConfirmAction::Open { .. }),

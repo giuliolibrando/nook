@@ -60,6 +60,9 @@ vi.mock("../lib/api", async (importOriginal) => {
     resizePty: vi.fn().mockResolvedValue(undefined),
     writePty: vi.fn().mockResolvedValue(undefined),
     spawnConnectionTool: vi.fn(),
+    mcpOpened: vi.fn(),
+    mcpWaits: vi.fn(),
+    checkConnectionSecret: vi.fn(),
     spawnLocalShell: vi.fn(),
     spawnConnection: vi.fn(),
     spawnQuickConnect: vi.fn(),
@@ -258,8 +261,8 @@ describe("Sharing a workspace with the assistant", () => {
     expect(store.toast?.message).toContain("1 without a terminal left out");
     // Two windows with one name can be told apart.
     expect(mockedApi.setSessionShare.mock.calls).toEqual([
-      ["s-a", "web (1)", "ssh", "read_write"],
-      ["s-b", "web (2)", "ssh", "read_write"],
+      ["s-a", "web (1)", "ssh", "read_write", null, false],
+      ["s-b", "web (2)", "ssh", "read_write", null, false],
     ]);
     expect(store.shareModeOf(workspace())).toBe("read_write");
 
@@ -289,7 +292,7 @@ describe("Sharing a workspace with the assistant", () => {
     store.setTabShareMode("ws", "read_only");
     await vi.waitFor(() => expect(mockedApi.setSessionShare).toHaveBeenCalledTimes(2));
     expect(await store.reconnectTab("later")).toBe(true);
-    expect(mockedApi.setSessionShare).toHaveBeenLastCalledWith("s-new", "db", "ssh", "read_only");
+    expect(mockedApi.setSessionShare).toHaveBeenLastCalledWith("s-new", "db", "ssh", "read_only", null, false);
     expect(modes()?.[2]).toBe("read_only");
   });
 
@@ -306,6 +309,42 @@ describe("Sharing a workspace with the assistant", () => {
     expect(await screen.findByText(/Duplicate/)).toBeTruthy();
     expect(screen.queryByText(/Share/)).toBeNull();
     store.settings = before;
+  });
+
+  it("shares every terminal by itself when the assistant has access to everything", async () => {
+    const before = store.settings;
+    const give = vi.spyOn(api, "setAiAllConnections").mockImplementation(async (on) => ({ ...store.settings, ai_all_connections: on }));
+    try {
+      store.setTabShareMode("a", "read_only");
+      await store.setAiAccess(true);
+      expect(modes()).toEqual(["read_write", "read_write", "none", "none"]);
+      expect(mockedApi.setSessionShare).toHaveBeenLastCalledWith("s-b", "web (2)", "ssh", "read_write", null, true);
+
+      // One that starts later is shared too, and none can be taken back alone.
+      mockedApi.spawnLocalShell.mockResolvedValue({ session_id: "s-new", title: "db", command_preview: "sh", connecting: false });
+      expect(await store.reconnectTab("later")).toBe(true);
+      store.setTabShareMode("a", "none");
+      expect(modes()).toEqual(["read_write", "read_write", "read_write", "none"]);
+
+      render(TabContextMenu);
+      store.tabContextMenu = { x: 0, y: 0, tab: workspace() };
+      await fireEvent.click(await screen.findByRole("button", { name: /Share with AI/ }));
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: /Read-Only/ }).disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "Stop Sharing" })).toBeNull();
+
+      // What was shared by hand before is not shared again.
+      const [ws] = JSON.parse(JSON.stringify(store.tabs)) as AppTab[];
+      await store.setAiAccess(false);
+      expect(modes()).toEqual(["none", "none", "none", "none"]);
+
+      // A workspace that comes back from another window, which has not heard of it, is not shared.
+      store.tabs = [];
+      store.receiveTab({ tab: ws, views: {} } as never);
+      expect(modes()).toEqual(["none", "none", "none", "none"]);
+    } finally {
+      store.settings = before;
+      give.mockRestore();
+    }
   });
 
   it("does not show a window as shared when that failed", async () => {
@@ -563,5 +602,91 @@ describe("Menu of the tab bar", () => {
     expect(store.workspaces[0].favorite).toBe(true);
     expect(store.toast?.message).toBe("Added 2 favorites");
     expect(store.tabsToFavorite()).toEqual({ connections: [], workspaces: [] });
+  });
+});
+
+describe("A connection that an assistant opens", () => {
+  const before = { settings: store.settings, connections: store.connections };
+  const opened = mockedApi.mcpOpened;
+  const answer = () => opened.mock.lastCall?.slice(1);
+
+  beforeEach(() => {
+    opened.mockReset().mockResolvedValue(undefined);
+    mockedApi.setSessionShare.mockReset().mockResolvedValue(undefined);
+    mockedApi.spawnConnection
+      .mockReset()
+      .mockResolvedValue({ session_id: "s-edge", title: "edge", command_preview: "ssh", connecting: false });
+    mockedApi.mcpWaits.mockReset().mockResolvedValue(true);
+    mockedApi.checkConnectionSecret.mockReset().mockResolvedValue({ needs_unlock: false } as never);
+    mockedApi.checkConnectionHostKeys.mockReset().mockResolvedValue({ status: "known", fingerprint: "x" } as never);
+    store.settings = { ...before.settings, ai_all_connections: true };
+    store.connections = [{ ...conn, protocol: "ssh", password_source: "vault" }];
+    store.tabs = [{ id: "mine", kind: "terminal", title: "mine", status: "connected", sessionId: "s-mine", launch: { kind: "local" } }];
+    store.selectTab("mine");
+    store.selectedConnectionId = null;
+  });
+  afterEach(() => {
+    store.settings = before.settings;
+    store.connections = before.connections;
+    store.tabs = [];
+  });
+
+  it("gets a shared tab behind the one in use, and only one", async () => {
+    await store.openForAssistant("r-1", conn.id);
+    expect(opened).toHaveBeenLastCalledWith("r-1", "s-edge", null);
+    expect(store.activeTabId).toBe("mine");
+    expect(store.selectedConnectionId).toBeNull();
+    expect(mockedApi.setSessionShare).toHaveBeenLastCalledWith("s-edge", "edge", "ssh", "read_write", conn.id, true);
+
+    await store.openForAssistant("r-2", conn.id);
+    expect(answer()).toEqual(["s-edge", null]);
+    expect(mockedApi.spawnConnection).toHaveBeenCalledTimes(1);
+
+    // Its tab is used again once the session is over.
+    store.tabs = store.tabs.map((t) => (t.id === "mine" ? t : { ...t, status: "exited" as const }));
+    mockedApi.spawnConnection.mockResolvedValue({ session_id: "s-2", title: "edge", command_preview: "ssh", connecting: false });
+    await store.openForAssistant("r-3", conn.id);
+    expect(answer()).toEqual(["s-2", null]);
+    expect(store.tabs).toHaveLength(2);
+    expect(store.activeTabId).toBe("mine");
+  });
+
+  it("never brings up a question", async () => {
+    mockedApi.checkConnectionSecret.mockResolvedValue({ needs_unlock: true } as never);
+    await store.openForAssistant("r", conn.id);
+    expect(answer()?.[1]).toContain("vault");
+    expect(store.vaultUnlockPrompt).toBeNull();
+
+    mockedApi.checkConnectionSecret.mockResolvedValue({ needs_unlock: false } as never);
+    mockedApi.checkConnectionHostKeys.mockResolvedValue({ status: "unknown", fingerprint: "x" } as never);
+    await store.openForAssistant("r", conn.id);
+    expect(answer()?.[1]).toContain("host key");
+    expect(store.hostKeyPrompt).toBeNull();
+    expect(mockedApi.spawnConnection).not.toHaveBeenCalled();
+  });
+
+  it("does not open without the setting, once nobody waits, or a second at a time", async () => {
+    mockedApi.mcpWaits.mockResolvedValue(false);
+    await store.openForAssistant("r", conn.id);
+    expect(answer()?.[1]).toContain("no longer gives access");
+
+    let go = (_: boolean): void => {};
+    mockedApi.mcpWaits.mockReturnValue(new Promise((resolve) => (go = resolve)));
+    const first = store.openForAssistant("r-first", conn.id);
+    await store.openForAssistant("r-second", conn.id);
+    expect(opened).toHaveBeenLastCalledWith("r-second", null, "Nook is still opening another connection");
+    store.settings = before.settings;
+    go(true);
+    await first;
+    expect(answer()?.[0]).toBeNull();
+    expect(mockedApi.spawnConnection).not.toHaveBeenCalled();
+  });
+
+  it("keeps the text of an error from the assistant, which may hold a secret", async () => {
+    mockedApi.spawnConnection.mockRejectedValue(new Error("Task exited: token=hunter2"));
+    await store.openForAssistant("r", conn.id);
+    expect(store.tabs[1].error).toContain("hunter2");
+    expect(answer()?.[0]).toBeNull();
+    expect(answer()?.[1]).not.toContain("hunter2");
   });
 });

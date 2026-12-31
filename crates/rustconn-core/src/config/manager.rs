@@ -2050,6 +2050,66 @@ impl ConfigManager {
         })
     }
 
+    /// Leaves the access of AI assistants to all connections as it is on this computer: the user
+    /// gave it here, after a warning, so a backup neither brings it nor takes it away.
+    fn keep_access_for_assistants(&self, entries: &mut [(String, Vec<u8>)]) -> ConfigResult<()> {
+        let given = self
+            .load_settings()
+            .is_ok_and(|settings| settings.ui.ai_all_connections);
+        for (_, content) in entries.iter_mut().filter(|(name, _)| name == CONFIG_FILE) {
+            let text = String::from_utf8_lossy(content);
+            if let Some(changed) = Self::with_access_for_assistants(&text, given)? {
+                *content = changed.into_bytes();
+            }
+        }
+        Ok(())
+    }
+
+    /// The text of `config.toml` with that access as `given`, or `None` when it is so already.
+    fn with_access_for_assistants(text: &str, given: bool) -> ConfigResult<Option<String>> {
+        let mut table: toml::Table =
+            toml::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
+        let before = table
+            .get("ui")
+            .and_then(|ui| ui.get("ai_all_connections"))
+            .and_then(toml::Value::as_bool)
+            .unwrap_or_default();
+        if before == given {
+            return Ok(None);
+        }
+        let ui = table
+            .entry("ui")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let Some(ui) = ui.as_table_mut() {
+            ui.insert("ai_all_connections".to_owned(), given.into());
+        }
+        toml::to_string_pretty(&table)
+            .map(Some)
+            .map_err(|e| ConfigError::Serialize(e.to_string()))
+    }
+
+    /// Gives AI assistants access to all connections, or ends it. It changes nothing else in the
+    /// file, so it can be ended also when a restored backup waits for the next start.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `config.toml` is damaged or cannot be written.
+    pub fn set_access_for_assistants(&self, given: bool) -> ConfigResult<()> {
+        let path = self.config_dir.join(CONFIG_FILE);
+        if !path.exists() {
+            let mut settings = AppSettings::default();
+            settings.ui.ai_all_connections = given;
+            return self.save_settings(&settings);
+        }
+        self.with_write_lock(|manager| {
+            let text = fs::read_to_string(&path).map_err(|e| ConfigError::Parse(e.to_string()))?;
+            match Self::with_access_for_assistants(&text, given)? {
+                Some(changed) => manager.write_unlocked(&path, &changed),
+                None => Ok(()),
+            }
+        })
+    }
+
     /// Restores configuration files from a ZIP backup archive.
     ///
     /// Only known configuration files are extracted; unknown entries are
@@ -2062,7 +2122,8 @@ impl ConfigManager {
     /// Returns an error if the archive cannot be read, holds a damaged or no
     /// configuration file, or files cannot be written.
     pub fn restore_from_archive(&self, src: &Path) -> ConfigResult<RestoredBackup> {
-        let entries = Self::read_archive(src)?;
+        let mut entries = Self::read_archive(src)?;
+        self.keep_access_for_assistants(&mut entries)?;
         self.ensure_config_dir()?;
 
         let previous = if self.backup_entries().is_empty() {

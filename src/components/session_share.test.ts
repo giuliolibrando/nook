@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../lib/api";
+import { dialogs } from "../lib/dialogs.svelte";
 import { sessionShares } from "../lib/sessionShares.svelte";
 import { store } from "../lib/stores.svelte";
 import type { AppTab, SessionShare } from "../lib/types";
@@ -123,6 +124,72 @@ describe("The sharing switches of the settings", () => {
     for (const label of ["With a Person…", "With AI"]) {
       expect(Boolean(screen.queryByText(label)), label).toBe(shown.includes(label));
     }
+  });
+});
+
+describe("Access to all connections for the assistant", () => {
+  const before = store.settings;
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    store.settings = before;
+  });
+
+  it("is given only after a warning, and turns the other switches on and grey", async () => {
+    const save = vi.spyOn(api, "saveSettings").mockImplementation(async (s) => s);
+    const give = vi.spyOn(api, "setAiAllConnections").mockImplementation(async (on) => ({ ...store.settings, ai_all_connections: on }));
+    const confirm = vi.spyOn(dialogs, "confirm").mockResolvedValueOnce(false).mockResolvedValue(true);
+    store.settings = { ...before, sharing_enabled: true, ai_sharing_enabled: false };
+    render(SettingsView);
+    const button = (name: string) => screen.getByRole<HTMLButtonElement>("switch", { name });
+    const state = (name: string) => [button(name).getAttribute("aria-checked"), button(name).disabled];
+    const all = "Give AI access to all connections";
+
+    await fireEvent.click(button(all));
+    expect(confirm.mock.lastCall?.[0]).toMatchObject({ danger: true });
+    await tick();
+    expect(give).not.toHaveBeenCalled();
+    expect(state(all)).toEqual(["false", false]);
+
+    await fireEvent.click(button(all));
+    await vi.waitFor(() => expect(state(all)).toEqual(["true", false]));
+    expect(state("Allow sharing")).toEqual(["true", true]);
+    expect(state("Share with AI (MCP)")).toEqual(["true", true]);
+    // What they were is kept, and comes back.
+    expect(store.settings.ai_sharing_enabled).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+
+    await fireEvent.click(button(all));
+    await vi.waitFor(() => expect(state("Share with AI (MCP)")).toEqual(["false", false]));
+    expect(confirm).toHaveBeenCalledTimes(2);
+
+    // It ends also when that cannot be saved, and the switch says so.
+    await fireEvent.click(button(all));
+    await vi.waitFor(() => expect(state(all)).toEqual(["true", false]));
+    give.mockRejectedValue(new Error("disk full"));
+    await fireEvent.click(button(all));
+    await vi.waitFor(() => expect(state(all)).toEqual(["false", false]));
+    expect(store.toast?.message).toMatch(/could not be saved.*disk full/);
+  });
+});
+
+describe("Sharing with people while assistants have access to everything", () => {
+  const before = store.settings;
+
+  it("stays off until the user turns it on", async () => {
+    const save = vi.spyOn(api, "saveSettings").mockImplementation(async (s) => s);
+    store.settings = { ...before, sharing_enabled: false, person_sharing_enabled: true, ai_all_connections: true };
+    expect(store.sharesWithPeople).toBe(false);
+    render(SettingsView);
+    const people = screen.getByRole("switch", { name: "Share with people" });
+    expect(people.getAttribute("aria-checked")).toBe("false");
+    await fireEvent.click(people);
+    await vi.waitFor(() => expect(store.sharesWithPeople).toBe(true));
+    expect(save).toHaveBeenCalledTimes(1);
+    cleanup();
+    vi.restoreAllMocks();
+    store.settings = before;
   });
 });
 

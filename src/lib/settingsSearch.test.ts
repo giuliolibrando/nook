@@ -44,7 +44,7 @@ describe("settings search", () => {
   });
 
   it("names the rows that match, also by the title of their card", () => {
-    expect(found("ai assi")).toEqual(["general: Allow sharing", "general: Share with AI (MCP)"]);
+    expect(found("ai assi")).toEqual(["general: Allow sharing", "general: Share with AI (MCP)", "general: Give AI access to all connections"]);
     expect(found("proxy")).toEqual(["network: Global Jump Host", "network: Global ProxyJump"]);
     expect(found("theme")).toContain("terminal: Theme");
     expect(found("zzz")).toEqual([]);
