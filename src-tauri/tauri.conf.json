@@ -24,6 +24,7 @@
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "dragDropEnabled": false,
+        "browserAcceleratorKeys": false,
         "backgroundColor": "#121214"
       }
     ],

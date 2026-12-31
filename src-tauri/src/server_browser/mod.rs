@@ -566,7 +566,8 @@ impl Browser {
         let bar = WebviewBuilder::new(
             format!("{BAR}{}", self.id),
             WebviewUrl::App("index.html".into()),
-        );
+        )
+        .browser_accelerator_keys(false);
         let blank = Url::parse("about:blank").map_err(|_| tauri::Error::WindowNotFound)?;
         let mut page =
             WebviewBuilder::new(format!("{PAGE}{}", self.id), WebviewUrl::External(blank))

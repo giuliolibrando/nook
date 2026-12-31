@@ -26,6 +26,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - The monitor of a server never repeats a login that was refused.
 - On Windows, a session counts as connected only once its login is over, and says why when it fails.
 - On macOS before 13.3 the program opens.
+- On Windows, F5 and the other keys of a web browser no longer reload the window, which lost the open tabs.
 - Files saved by Notepad or PowerShell on Windows can be imported, whichever encoding of Unicode they use.
 - On Windows, a **Custom Command** connection runs its command, also with arguments of its own.
 - On Windows, the dialogs that ask for a file or a folder belong to the window of Nook, open at once and are sharp on
