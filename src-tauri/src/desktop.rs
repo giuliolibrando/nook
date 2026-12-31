@@ -902,16 +902,15 @@ fn encode_frame_rect(x: u16, y: u16, w: u16, h: u16, bgra: &[u8]) -> Option<Vec<
     packet.extend_from_slice(&h.to_le_bytes());
     packet.extend_from_slice(&[0, 0]);
 
-    for px in bgra[..expected].as_chunks::<4>().0 {
-        packet.push(px[2]); // R
-        packet.push(px[1]); // G
-        packet.push(px[0]); // B
-        packet.push(255); // A (opaque framebuffer)
+    // Copied whole and changed in place: the compiler does many pixels at once.
+    packet.extend_from_slice(&bgra[..expected]);
+    for px in packet[12..].as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+        px[3] = 255; // An opaque framebuffer
     }
     Some(packet)
 }
 
-/// Encodes a VNC CopyRect blit command into a 16-byte binary packet.
 /// The number of channels, the rate and the samples of a piece of sound. The samples start at byte
 /// 8, where the frontend can read them in place.
 fn encode_audio(format: &AudioFormatInfo, samples: &[u8]) -> Option<Vec<u8>> {
@@ -926,6 +925,7 @@ fn encode_audio(format: &AudioFormatInfo, samples: &[u8]) -> Option<Vec<u8>> {
     Some(packet)
 }
 
+/// Encodes a VNC CopyRect blit command into a 16-byte binary packet.
 fn encode_copy_rect(dst_x: u16, dst_y: u16, w: u16, h: u16, src_x: u16, src_y: u16) -> Vec<u8> {
     let mut packet = Vec::with_capacity(16);
     packet.push(FRAME_KIND_COPY_RECT);
