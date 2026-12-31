@@ -794,7 +794,7 @@ mod tests {
         // Nothing is started when nobody answers, or without a viewer.
         drop(server);
         let refused = viewers.start(&vault, input(&conn), |_| {}).await;
-        assert!(refused.is_err_and(|e| e.contains("unreachable")));
+        assert!(refused.is_err_and(|e| e.contains("refuses connections")));
         std::fs::remove_file(out.join("bin/remote-viewer")).expect("uninstall");
         if find_remote_viewer().is_none() {
             let missing = viewers.start(&vault, input(&conn), |_| {}).await;
