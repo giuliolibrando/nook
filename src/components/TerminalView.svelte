@@ -515,7 +515,8 @@
     try {
       fitAddon.fit();
       if (term.cols > 0 && term.rows > 0) {
-        void resizePty(tab.sessionId, term.cols, term.rows);
+        // A session that has just ended has no size to keep.
+        resizePty(tab.sessionId, term.cols, term.rows).catch(() => {});
       }
     } catch {
       // Ignore layout fit errors when element is collapsed.
