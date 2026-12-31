@@ -59,7 +59,22 @@ function handleTab(e: KeyboardEvent): void {
   if (next instanceof HTMLInputElement) next.select();
 }
 
+const DIALOG = "[role$='dialog']";
+let headings = 0;
+
+/** Tells screen readers that a dialog opened and what it is called, unless it does so by itself. */
+function announce(node: HTMLElement, local: boolean): void {
+  if (node.matches(DIALOG) || node.querySelector(DIALOG)) return;
+  node.setAttribute("role", "dialog");
+  if (!local) node.setAttribute("aria-modal", "true");
+  const heading = node.querySelector("h1, h2, h3");
+  if (!heading) return;
+  heading.id ||= `dialog-title-${(headings += 1)}`;
+  node.setAttribute("aria-labelledby", heading.id);
+}
+
 function holdFocus(node: HTMLElement, local: boolean): () => void {
+  announce(node, local);
   const before = document.activeElement;
   const modal: OpenModal = { node, local };
   if (open.length === 0) window.addEventListener("keydown", handleTab, true);
@@ -69,9 +84,7 @@ function holdFocus(node: HTMLElement, local: boolean): () => void {
   let frame = requestAnimationFrame(() => {
     frame = requestAnimationFrame(() => {
       if (topmost() !== modal || node.contains(document.activeElement)) return;
-      const target = node.matches("[role$='dialog']")
-        ? node
-        : (node.querySelector<HTMLElement>("[role$='dialog']") ?? node);
+      const target = node.matches(DIALOG) ? node : (node.querySelector<HTMLElement>(DIALOG) ?? node);
       if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
       target.style.outline = "none";
       target.focus({ preventScroll: true });

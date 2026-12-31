@@ -175,7 +175,7 @@
       if (e.target === e.currentTarget) store.commandPaletteOpen = false;
     }}
   >
-    <div class="palette">
+    <div class="palette" role="dialog" aria-modal="true" aria-label={tr("Command Palette")} tabindex="-1">
       <input
         bind:this={inputEl}
         type="text"

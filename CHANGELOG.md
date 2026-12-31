@@ -47,6 +47,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - The path in the SFTP browser can be read in a narrow window too.
 - In the SFTP browser `file2` comes before `file10`, and a folder is shown from its first file.
 - The progress of a transfer counts the files too: with many small ones it no longer says 100% from the start.
+- Screen readers announce every dialog with its name.
 - Searches ignore accents: `citta` finds `Città`.
 - MobaXterm sessions keep the accents in their names.
 - An RDP server that does not answer is reported in the chosen language, with what to check.
