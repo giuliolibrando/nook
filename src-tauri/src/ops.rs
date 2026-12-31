@@ -442,13 +442,33 @@ fn metrics_event_to_dto(ev: MetricsEvent) -> MonitoringEventDto {
             arch: info.arch,
         },
         MetricsEvent::ParseError(msg) => MonitoringEventDto::Error {
-            message: if login_refused(&msg) {
-                LOGIN_REFUSED.to_string()
-            } else {
-                msg
-            },
+            message: monitor_message(&msg),
         },
         MetricsEvent::Stopped => MonitoringEventDto::Stopped,
+    }
+}
+
+/// What the bar of the monitor says when a reading fails.
+fn monitor_message(error: &str) -> String {
+    if login_refused(error) {
+        return LOGIN_REFUSED.to_string();
+    }
+    if error.contains("timed out") {
+        return "The server does not answer the monitor".to_string();
+    }
+    let Some((status, said)) = error
+        .strip_prefix("SSH command failed (")
+        .and_then(|rest| rest.split_once("):"))
+    else {
+        return error.to_string();
+    };
+    match said.trim() {
+        // `ssh` gives 255 when the connection itself fails.
+        "" if status.ends_with("255") => {
+            "The monitor has lost the connection to the server".to_string()
+        }
+        "" => error.trim_end_matches([':', ' ']).to_string(),
+        said => said.to_string(),
     }
 }
 
@@ -1021,6 +1041,35 @@ mod device_tests {
     use rustconn_core::models::{DeviceState, DynamicFolderResult, MeshNetwork, MeshSource};
 
     use super::*;
+
+    #[test]
+    fn a_failed_reading_is_told_in_plain_words() {
+        for (error, told) in [
+            (
+                "SSH command failed (exit status: 255):  ",
+                "The monitor has lost the connection to the server",
+            ),
+            (
+                "SSH command timed out after 10s",
+                "The server does not answer the monitor",
+            ),
+            (
+                "SSH command failed (exit status: 1): cat: no such file ",
+                "cat: no such file",
+            ),
+            (
+                "SSH command failed (exit status: 1):  ",
+                "SSH command failed (exit status: 1)",
+            ),
+            (
+                "SSH command failed (exit status: 255): a@b: Permission denied (password).",
+                super::LOGIN_REFUSED,
+            ),
+            ("something else", "something else"),
+        ] {
+            assert_eq!(super::monitor_message(error), told);
+        }
+    }
 
     #[test]
     fn a_device_of_somebody_else_does_not_get_the_replies_of_the_folder() {

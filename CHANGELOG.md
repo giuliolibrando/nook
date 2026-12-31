@@ -26,7 +26,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - Emoji take the right space in the terminal, and one typed with a single key arrives whole.
 - A session that ends well says so, and is no longer shown as an error.
 - When a connection cannot start, Nook tells a closed port from a name that does not exist.
-- The monitor of a server never repeats a login that was refused.
+- The monitor of a server never repeats a login that was refused, and says in plain words when it loses the server.
 - On Windows, a session counts as connected only once its login is over, and says why when it fails.
 - In a VNC session, the characters typed with AltGr, or with Option on a Mac, such as `@` and `[`, arrive as they are.
 - On Linux, Shift+Tab arrives in a VNC session.
