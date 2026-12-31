@@ -362,6 +362,17 @@ fn offending_fingerprint(stderr: &str) -> Option<String> {
     sha256_fingerprint(key)
 }
 
+/// The result for a server that is known not to answer, for the reason in `detail`.
+pub(crate) async fn unreachable(
+    ssh_args: &[String],
+    detail: String,
+) -> Result<SshHostKeyCheckDto, String> {
+    let config = EffectiveConfig::resolve(ssh_args).await?;
+    let mut result = config.result(HostKeyStatus::Unreachable);
+    result.detail = Some(detail);
+    Ok(result)
+}
+
 /// Connects far enough to read the server's key.
 async fn probe(
     ssh_args: &[String],

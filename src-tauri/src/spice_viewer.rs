@@ -290,7 +290,7 @@ async fn resolve_target(vault: &VaultState, input: SpiceStartInput) -> Result<Ta
             .ok()
             .and_then(|cm| cm.load_settings().ok())
             .unwrap_or_default();
-        crate::check_port(&settings, &host, port).await?;
+        crate::port_check::check_port(&settings, &host, port).await?;
         let protocol = "spice".to_string();
         return Ok(Target {
             preview: preview(&config),
@@ -306,7 +306,7 @@ async fn resolve_target(vault: &VaultState, input: SpiceStartInput) -> Result<Ta
     let mut config = client_config(conn)?;
     // Through a proxy the address only has a meaning for the proxy.
     if !conn.skip_port_check && config.proxy.is_none() && config.unix_socket_path.is_none() {
-        crate::check_port(&resolved.settings, &config.host, config.port).await?;
+        crate::port_check::check_port(&resolved.settings, &config.host, config.port).await?;
     }
     let mut vault_warning = None;
     config.password = match typed {

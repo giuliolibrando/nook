@@ -49,6 +49,7 @@ mod mcp;
 mod ops;
 mod output_flow;
 mod policy;
+mod port_check;
 mod port_knock;
 mod pty;
 mod rdp_files;
@@ -94,9 +95,7 @@ use extras::{
     save_script, save_settings, save_snippet,
 };
 use group_login::GroupLoginDto;
-use host_key::{
-    PendingHostKeys, SshHostKeyCheckDto, asks_no_host_key_question, check_host_keys, direct_address,
-};
+use host_key::{PendingHostKeys, SshHostKeyCheckDto, asks_no_host_key_question, check_host_keys};
 use importers::{
     ImportSourceDto, list_import_sources, pick_directory, pick_import_file, save_text_file,
 };
@@ -730,58 +729,6 @@ async fn knock_before_connecting(launch: &inventory::LaunchCommand) {
     }
 }
 
-/// Fails early when the server does not answer, if the user has asked for this check.
-async fn check_port_before_connecting(launch: &inventory::LaunchCommand) -> Result<(), String> {
-    use rustconn_core::models::ProtocolType;
-    let Some((conn, _, settings)) = &launch.vault_context else {
-        return Ok(());
-    };
-    if !settings.connection.pre_connect_port_check
-        || conn.skip_port_check
-        || conn.host.trim().is_empty()
-    {
-        return Ok(());
-    }
-    let (host, port) = match conn.protocol {
-        // The address `ssh` connects to, unless it goes through a jump host or a proxy command.
-        ProtocolType::Ssh | ProtocolType::Sftp | ProtocolType::Mosh => {
-            match direct_address(&launch.ssh_args()).await {
-                Some(address) => address,
-                None => return Ok(()),
-            }
-        }
-        ProtocolType::Telnet => (conn.host.clone(), conn.port),
-        _ => return Ok(()),
-    };
-    check_port(settings, &host, port).await
-}
-
-/// Fails when nothing answers at `host:port`, unless the user has turned this check off.
-async fn check_port(
-    settings: &rustconn_core::config::AppSettings,
-    host: &str,
-    port: u16,
-) -> Result<(), String> {
-    use rustconn_core::host_check::Silence;
-
-    if !settings.connection.pre_connect_port_check {
-        return Ok(());
-    }
-    let timeout_secs = u64::from(settings.connection.port_check_timeout_secs.clamp(1, 30));
-    let checked = rustconn_core::host_check::check_host(host, port, timeout_secs).await;
-    checked.map_err(|silence| match silence {
-        Silence::Refused => format!(
-            "{host} refuses connections on port {port}. Check the port, and that the service is running"
-        ),
-        Silence::UnknownName => {
-            format!("The name {host} was not found. Check that it is spelled right")
-        }
-        Silence::NoAnswer => format!(
-            "Pre-connect check failed: {host}:{port} is unreachable (timeout {timeout_secs}s)"
-        ),
-    })
-}
-
 /// Spawns a saved connection (SSH / SFTP / Telnet / MOSH) inside a PTY using `rustconn-core`,
 /// wiring vault credentials through `SSH_ASKPASS` when available.
 ///
@@ -862,7 +809,7 @@ async fn launch_connection(
     let record = record.with_history(launch.history_entry.take());
     let prepared = async {
         knock_before_connecting(&launch).await;
-        check_port_before_connecting(&launch).await?;
+        port_check::before_connecting(&launch).await?;
         let (mut secret_env, cleanup_paths) =
             prepare_ssh_askpass_and_proxy(&mut launch, vault).await?;
         withhold_password_from_host_key_question(&launch, &mut secret_env).await;
@@ -2385,7 +2332,15 @@ async fn check_launch_host_keys(
             .map(|(k, v)| (k.to_string(), v.to_string())),
     );
     knock_before_connecting(launch).await;
-    let result = check_host_keys(&launch.ssh_args(), &hops, &env, pending).await;
+    let answer = if hops.is_empty() {
+        port_check::before_host_key(launch).await
+    } else {
+        Ok(())
+    };
+    let result = match answer {
+        Ok(()) => check_host_keys(&launch.ssh_args(), &hops, &env, pending).await,
+        Err(silence) => host_key::unreachable(&launch.ssh_args(), silence).await,
+    };
     for file in files {
         let _ = std::fs::remove_file(file);
     }
