@@ -163,6 +163,40 @@ pub async fn check_host_online(host: &str, port: u16, timeout_secs: u64) -> Host
     }
 }
 
+/// Why nothing answers at an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Silence {
+    /// The computer is there, and no program listens on the port.
+    Refused,
+    /// No address belongs to the name.
+    UnknownName,
+    /// Nothing came back in time.
+    NoAnswer,
+}
+
+/// Connects once, like [`check_host_online`], and tells the reasons apart.
+///
+/// # Errors
+///
+/// Returns why there is no connection.
+pub async fn check_host(host: &str, port: u16, timeout_secs: u64) -> Result<(), Silence> {
+    let limit = Duration::from_secs(timeout_secs.max(1));
+    match timeout(limit, connect_tcp(host, port, false)).await {
+        Ok(Ok(_stream)) => return Ok(()),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+            return Err(Silence::Refused);
+        }
+        Ok(Err(_)) => {}
+        Err(_elapsed) => return Err(Silence::NoAnswer),
+    }
+    // Each system has its own error for this, so the name is looked up again.
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    match timeout(limit, tokio::net::lookup_host((bare, port))).await {
+        Ok(Err(_)) => Err(Silence::UnknownName),
+        _ => Err(Silence::NoAnswer),
+    }
+}
+
 /// Polls a host until it comes online or the maximum duration is reached.
 ///
 /// Calls `on_status` with each probe result. Returns `true` if the host
@@ -319,6 +353,21 @@ mod tests {
     fn test_host_status_equality() {
         assert_eq!(HostStatus::Online, HostStatus::Online);
         assert_ne!(HostStatus::Online, HostStatus::Offline);
+    }
+
+    #[tokio::test]
+    async fn the_reason_for_no_connection_is_told() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        assert_eq!(check_host("127.0.0.1", port, 5).await, Ok(()));
+        drop(listener);
+        assert_eq!(
+            check_host("127.0.0.1", port, 5).await,
+            Err(Silence::Refused)
+        );
+        let unknown = check_host("no-such-host.invalid", port, 5).await;
+        assert_ne!(unknown, Ok(()));
+        assert_ne!(unknown, Err(Silence::Refused));
     }
 
     #[tokio::test]

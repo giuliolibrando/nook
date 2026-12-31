@@ -762,17 +762,24 @@ async fn check_port(
     host: &str,
     port: u16,
 ) -> Result<(), String> {
+    use rustconn_core::host_check::Silence;
+
     if !settings.connection.pre_connect_port_check {
         return Ok(());
     }
     let timeout_secs = u64::from(settings.connection.port_check_timeout_secs.clamp(1, 30));
-    match rustconn_core::host_check::check_host_online(host, port, timeout_secs).await {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(format!(
+    let checked = rustconn_core::host_check::check_host(host, port, timeout_secs).await;
+    checked.map_err(|silence| match silence {
+        Silence::Refused => format!(
+            "{host} refuses connections on port {port}. Check the port, and that the service is running"
+        ),
+        Silence::UnknownName => {
+            format!("The name {host} was not found. Check that it is spelled right")
+        }
+        Silence::NoAnswer => format!(
             "Pre-connect check failed: {host}:{port} is unreachable (timeout {timeout_secs}s)"
-        )),
-        Err(err) => Err(format!("Pre-connect check failed for {host}:{port}: {err}")),
-    }
+        ),
+    })
 }
 
 /// Spawns a saved connection (SSH / SFTP / Telnet / MOSH) inside a PTY using `rustconn-core`,
