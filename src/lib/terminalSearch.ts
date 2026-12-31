@@ -58,9 +58,12 @@ export function findInTerminal(
     let at = haystack.indexOf(wanted);
     if (at < 0) continue;
 
-    const cells = rows.flatMap((line, i) => charCells(line).map((col) => ({ row: i, col })));
     const width = rows[0].length;
+    // Plain text has one character in each cell.
+    const isPlain = text.length === rows.length * width && /^[\x20-\x7e]*$/.test(text);
+    const cells = isPlain ? [] : rows.flatMap((line, i) => charCells(line).map((col) => ({ row: i, col })));
     const offset = (index: number): number => {
+      if (isPlain) return index;
       const cell = cells[index];
       return cell ? cell.row * width + cell.col : rows.length * width;
     };
