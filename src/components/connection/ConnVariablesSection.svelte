@@ -118,7 +118,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="inline-editor" onkeydown={onEnterIn(addProperty)}>
       <input type="text" class="cm-input" placeholder={tr("Property name")} bind:value={pending.property.name} />
-      <select class="cm-select sm-sel" bind:value={pending.property.property_type}>
+      <select class="cm-select sm-sel" aria-label={tr("Type")} bind:value={pending.property.property_type}>
         <option value="text">{tr("Text")}</option>
         <option value="url">URL</option>
         <option value="protected">{tr("Protected")}</option>

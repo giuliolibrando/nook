@@ -387,6 +387,7 @@
             bind:this={hexInputEl}
             type="text"
             class="cp-hex-input"
+            aria-label={tr("Hex color")}
             bind:value={hexInput}
             maxlength="7"
             spellcheck="false"

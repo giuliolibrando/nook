@@ -1076,6 +1076,7 @@
           <div class="cm-row">
             <div class="cm-meta"><strong>{tr("Protocol")}</strong></div>
             <select
+              aria-label={tr("Protocol")}
               class="cm-select lg"
               value={draft.protocol}
               disabled={Boolean(cluster?.id)}
@@ -1138,6 +1139,7 @@
             <div class="cm-row">
               <div class="cm-meta"><strong>{tr("Username")}</strong></div>
               <input
+                aria-label={tr("Username")}
                 type="text"
                 class="cm-input lg"
                 placeholder={fromGroup(inherited.username, tr("(system default)"))}
@@ -1150,6 +1152,7 @@
               <div class="cm-row">
                 <div class="cm-meta"><strong>{tr("Domain")}</strong></div>
                 <input
+                  aria-label={tr("Domain")}
                   type="text"
                   class="cm-input lg"
                   placeholder={fromGroup(inherited.domain, tr("CORP (optional)"))}
@@ -1353,6 +1356,7 @@
                 </span>
               {/each}
               <input
+                aria-label={tr("Tags")}
                 type="text"
                 class="tag-bare-input"
                 placeholder={draft.tags.length === 0 ? tr("Add tags…") : ""}
@@ -1366,6 +1370,7 @@
           <div class="cm-row">
             <div class="cm-meta"><strong>{tr("Group")}</strong></div>
             <select
+              aria-label={tr("Group")}
               class="cm-select lg"
               value={draft.group_id ?? ""}
               onchange={(e) => setGroup(e.currentTarget.value || null)}
@@ -1396,7 +1401,7 @@
                 <strong>{tr("Method")}</strong>
                 <span>{tr("How to authenticate with the server")}</span>
               </div>
-              <select class="cm-select" bind:value={draft.ssh_auth_method}>
+              <select aria-label={tr("Method")} class="cm-select" bind:value={draft.ssh_auth_method}>
                 <option value="password">{tr("Password")}</option>
                 <option value="public_key">{tr("Public Key")}</option>
                 <option value="agent">{tr("SSH Agent")}</option>
@@ -1412,6 +1417,7 @@
                   <span>{tr("Private key path (-i)")}</span>
                 </div>
                 <input
+                  aria-label={tr("Identity File")}
                   type="text"
                   class="cm-input"
                   placeholder={fromGroup(inherited.ssh_key_path, "~/.ssh/id_ed25519")}
@@ -1454,6 +1460,7 @@
                 <span>{tr("Connect via another SSH connection")}</span>
               </div>
               <select
+                aria-label={tr("Jump Host")}
                 class="cm-select"
                 value={draft.ssh_jump_host_id ?? ""}
                 onchange={(e) => (draft.ssh_jump_host_id = e.currentTarget.value || null)}
@@ -1478,6 +1485,7 @@
                 <span>{tr("Jump host for tunneling (-J)")}</span>
               </div>
               <input
+                aria-label={tr("ProxyJump")}
                 type="text"
                 class="cm-input"
                 placeholder="user@jumphost"
@@ -1493,6 +1501,7 @@
               </div>
               <div class="input-with-btn">
                 <input
+                  aria-label={tr("ProxyCommand")}
                   type="text"
                   class="cm-input"
                   placeholder={tr("ncat --proxy …")}
@@ -1549,6 +1558,7 @@
                 <span>{tr("Optional command executed after connecting")}</span>
               </div>
               <input
+                aria-label={tr("Startup Command")}
                 type="text"
                 class="cm-input"
                 placeholder={tr("tmux attach || tmux")}
@@ -1784,7 +1794,7 @@
                 <strong>{tr("Network Mode")}</strong>
                 <span>{tr("Direct ignores a jump host inherited from a group or globally")}</span>
               </div>
-              <select class="cm-select" bind:value={draft.network_mode}>
+              <select aria-label={tr("Network Mode")} class="cm-select" bind:value={draft.network_mode}>
                 <option value="inherit">{tr("Inherit")}</option>
                 <option value="direct">{tr("Direct")}</option>
               </select>

@@ -110,7 +110,7 @@
       <strong>{tr("Enable Monitoring")}</strong>
       <span>{tr("Collect CPU, RAM, disk and network metrics via SSH")}</span>
     </div>
-    <select class="cm-select" bind:value={draft.monitoring_override}>
+    <select aria-label={tr("Enable Monitoring")} class="cm-select" bind:value={draft.monitoring_override}>
       <option value="inherit">{tr("Use global settings…")}</option>
       <option value="enabled">{tr("Always enable")}</option>
       <option value="disabled">{tr("Always disable")}</option>
@@ -203,7 +203,7 @@
       >
         <input type="text" class="cm-input flex-1" placeholder={tr("Name")} bind:value={pending.name} />
         <input type="text" class="cm-input flex-1" placeholder={tr("Regex pattern")} bind:value={pending.pattern} />
-        <input type="color" class="color-sq" bind:value={pending.color} />
+        <input type="color" class="color-sq" title={tr("Text color")} bind:value={pending.color} />
         <button type="button" class="cm-btn-blue" onclick={addHighlight}>{tr("Add")}</button>
       </div>
     </div>

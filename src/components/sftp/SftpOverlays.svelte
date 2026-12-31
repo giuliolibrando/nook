@@ -521,6 +521,7 @@
       <div class="editor-body">
         <textarea
           class="code-editor"
+          aria-label={editor.entry.name}
           spellcheck="false"
           bind:value={editor.content}
           disabled={editor.saving}

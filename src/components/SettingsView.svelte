@@ -451,6 +451,7 @@
               <strong>{tr("Sidebar text size")}</strong>
             </div>
             <select
+              aria-label={tr("Sidebar text size")}
               class="s-select"
               bind:value={draft.ui_sidebar_font_size}
               onchange={() => void commitSettings()}
@@ -507,6 +508,7 @@
               <span>{tr("Action to perform when the application starts")}</span>
             </div>
             <select
+              aria-label={tr("On startup")}
               class="s-select"
               bind:value={draft.ui_startup_action}
               onchange={() => void commitSettings()}
@@ -661,6 +663,7 @@
               <strong>{tr("Theme")}</strong>
             </div>
             <select
+              aria-label={tr("Theme")}
               class="s-select"
               bind:value={draft.terminal_color_theme}
               onchange={() => void commitSettings()}
@@ -801,6 +804,7 @@
               </span>
             </div>
             <input
+              aria-label={tr("Command")}
               type="text"
               class="s-input"
               placeholder={tr("Default system shell")}
@@ -820,6 +824,7 @@
             </div>
             <div class="path-picker-row">
               <input
+                aria-label={tr("Screenshot directory")}
                 type="text"
                 class="s-input"
                 placeholder={tr("Desktop (default)")}
@@ -880,6 +885,7 @@
               <ManagedNote when={store.isManaged("logging_directory")} />
             </div>
             <input
+              aria-label={tr("Log directory")}
               type="text"
               class="s-input"
               bind:value={draft.logging_directory}
@@ -1034,6 +1040,7 @@
               <span>{tr("Reach every inheriting connection through this one")}</span>
             </div>
             <select
+              aria-label={tr("Global Jump Host")}
               class="s-select"
               value={draft.network_jump_host_id ?? ""}
               onchange={(e) => {
@@ -1054,6 +1061,7 @@
               <span>{tr("Direct ProxyJump configuration string or SSH directive")}</span>
             </div>
             <input
+              aria-label={tr("Global ProxyJump")}
               type="text"
               class="s-input"
               placeholder="bastion@jump.example.com"

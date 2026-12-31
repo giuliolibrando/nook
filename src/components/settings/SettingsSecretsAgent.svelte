@@ -296,6 +296,7 @@
         <span>{tr("Absolute path to your KDBX database file")}</span>
       </div>
       <input
+        aria-label={tr("KeePass database (.kdbx)")}
         type="text"
         class="s-input"
         placeholder="~/Vault/passwords.kdbx"
@@ -311,6 +312,7 @@
         <span>{tr("Leave empty for the server that bw uses already, or enter another URL")}</span>
       </div>
       <input
+        aria-label={tr("Bitwarden server URL")}
         type="text"
         class="s-input"
         placeholder="https://vault.bitwarden.com"
@@ -326,6 +328,7 @@
         <span>{tr("Defaults to ~/.password-store")}</span>
       </div>
       <input
+        aria-label={tr("Password store directory")}
         type="text"
         class="s-input"
         placeholder="~/.password-store"
@@ -355,6 +358,7 @@
       </div>
       <div class="inline-controls">
         <input
+          aria-label={tr("Session Unlock")}
           type="password"
           class="s-input compact-input"
           placeholder={vaultDraft.preferred_backend === "onepassword"
@@ -570,6 +574,7 @@
       <span>{tr("Used by every SSH, SFTP, and tunnel session")}</span>
     </div>
     <input
+      aria-label={tr("Custom SSH Agent Socket Path")}
       type="text"
       class="s-input"
       placeholder={tr("System default")}

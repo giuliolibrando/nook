@@ -46,7 +46,7 @@
       <strong>{tr("Log Path")}</strong>
       <span>{tr("A relative path is kept in the log directory from Settings")}</span>
     </div>
-    <input type="text" class="cm-input lg" bind:value={draft.log_path_template} />
+    <input aria-label={tr("Log Path")} type="text" class="cm-input lg" bind:value={draft.log_path_template} />
   </div>
 
   <div class="cm-row">
@@ -54,7 +54,7 @@
       <strong>{tr("Timestamp Format")}</strong>
       <span>{tr("Format for timestamps in log entries")}</span>
     </div>
-    <select class="cm-select" bind:value={draft.log_timestamp_format}>
+    <select aria-label={tr("Timestamp Format")} class="cm-select" bind:value={draft.log_timestamp_format}>
       <option value="%Y-%m-%d %H:%M:%S">%Y-%m-%d %H:%M:%S</option>
       <option value="%Y-%m-%dT%H:%M:%SZ">{tr("ISO 8601 (%Y-%m-%dT%H:%M:%SZ)")}</option>
       <option value="%H:%M:%S">%H:%M:%S</option>
