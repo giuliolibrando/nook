@@ -1483,25 +1483,28 @@ async fn delete_connection_secret_cmd(
 }
 
 /// Lists a local directory for the SFTP browser left pane.
-#[tauri::command]
+///
+/// Like the others that read or write many files, it runs off the main thread: a slow disk or a
+/// network folder must not hold up the window.
+#[tauri::command(async)]
 fn sftp_list_local_cmd(path: Option<String>) -> Result<DirListingDto, String> {
     list_local_dir(path)
 }
 
 /// Creates a local directory.
-#[tauri::command]
+#[tauri::command(async)]
 fn sftp_mkdir_local_cmd(path: String) -> Result<(), String> {
     mkdir_local(&path)
 }
 
 /// Deletes a local file or directory.
-#[tauri::command]
+#[tauri::command(async)]
 fn sftp_delete_local_cmd(path: String) -> Result<(), String> {
     delete_local(&path)
 }
 
 /// Renames a local file or directory.
-#[tauri::command]
+#[tauri::command(async)]
 fn sftp_rename_local_cmd(
     old_path: String,
     new_path: String,
@@ -1616,13 +1619,13 @@ async fn sftp_rename_remote_cmd(
 }
 
 /// Reads a local UTF-8 text file for inline View / Edit.
-#[tauri::command]
+#[tauri::command(async)]
 fn sftp_read_local_file_cmd(path: String) -> Result<String, String> {
     read_local_file(&path)
 }
 
 /// Writes UTF-8 text content back to a local file.
-#[tauri::command]
+#[tauri::command(async)]
 fn sftp_write_local_file_cmd(path: String, content: String) -> Result<(), String> {
     write_local_file(&path, &content)
 }
@@ -1634,7 +1637,7 @@ fn sftp_open_local_cmd(path: String) -> Result<(), String> {
 }
 
 /// Updates permissions on a local file or directory (`644`, `0755`, etc.).
-#[tauri::command]
+#[tauri::command(async)]
 fn sftp_chmod_local_cmd(path: String, mode_octal: String) -> Result<(), String> {
     chmod_local(&path, &mode_octal)
 }
@@ -1870,7 +1873,7 @@ fn reset_monitoring_overrides_cmd() -> Result<usize, String> {
 }
 
 /// Creates a ZIP backup archive of configuration files.
-#[tauri::command]
+#[tauri::command(async)]
 fn backup_settings_archive_cmd(
     dest_path: Option<String>,
 ) -> Result<BackupArchiveResultDto, String> {
@@ -2010,7 +2013,7 @@ async fn check_connection_online_cmd(connection_id: String) -> Result<HostOnline
 }
 
 /// Reads recent session log files matching a saved connection.
-#[tauri::command]
+#[tauri::command(async)]
 fn read_connection_session_logs_cmd(connection_id: String) -> Result<SessionLogsDto, String> {
     read_connection_session_logs(&connection_id)
 }

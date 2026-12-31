@@ -3,6 +3,7 @@
 
 use crate::web_probe::describe_request_error;
 use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -878,6 +879,27 @@ pub(crate) fn read_connection_session_logs(connection_id: &str) -> Result<Sessio
     read_connection_session_logs_with_cm(&cm, connection_id)
 }
 
+/// The size of a log and its last lines. A log can be huge: only its end is read.
+fn last_lines(path: &Path) -> std::io::Result<(u64, String)> {
+    const LINES: usize = 120;
+    const MOST: u64 = 256 * 1024;
+
+    let mut file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    let skipped = size.saturating_sub(MOST);
+    file.seek(SeekFrom::Start(skipped))?;
+    let mut bytes = Vec::new();
+    file.take(MOST).read_to_end(&mut bytes)?;
+    // What a terminal shows is not always valid text.
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = text.lines().collect();
+    // Of the first line, the beginning may be missing.
+    if skipped > 0 && lines.len() > 1 {
+        lines.remove(0);
+    }
+    Ok((size, lines[lines.len().saturating_sub(LINES)..].join("\n")))
+}
+
 pub(crate) fn read_connection_session_logs_with_cm(
     cm: &ConfigManager,
     connection_id: &str,
@@ -916,13 +938,7 @@ pub(crate) fn read_connection_session_logs_with_cm(
 
     let mut files = Vec::new();
     for path in matched {
-        let size_bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
-        // What a terminal shows is not always valid text.
-        let bytes = std::fs::read(&path).unwrap_or_default();
-        let content = String::from_utf8_lossy(&bytes);
-        let lines: Vec<&str> = content.lines().collect();
-        let start = lines.len().saturating_sub(120);
-        let tail = lines[start..].join("\n");
+        let (size_bytes, tail) = last_lines(&path).unwrap_or_default();
         let filename = path.file_name().map_or_else(
             || path.display().to_string(),
             |n| n.to_string_lossy().to_string(),
@@ -1173,6 +1189,26 @@ mod update_version_tests {
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
         let _ = std::fs::remove_file(&archive);
+    }
+
+    #[test]
+    fn only_the_end_of_a_long_log_is_read() {
+        let tmp = crate::e2e_crud_tests::TempConfigDir::new("long-log");
+        let path = tmp.cm.config_dir().join("long.log");
+        let text: String = (0..60_000).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(&path, &text).expect("write");
+        let (size, tail) = super::last_lines(&path).expect("read");
+        assert_eq!(size, text.len() as u64);
+        assert_eq!(tail.lines().count(), 120);
+        assert!(tail.starts_with("line 59880\n") && tail.ends_with("line 59999"));
+
+        std::fs::write(&path, "one\ntwo").expect("write");
+        assert_eq!(
+            super::last_lines(&path).expect("read"),
+            (7, "one\ntwo".into())
+        );
+        std::fs::write(&path, vec![b'x'; 300 * 1024]).expect("write");
+        assert_eq!(super::last_lines(&path).expect("read").1.len(), 256 * 1024);
     }
 
     #[test]
