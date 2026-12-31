@@ -2,6 +2,7 @@
   import { tr, trn } from "../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { addressOf } from "../lib/protocol";
+  import RowBlock from "./RowBlock.svelte";
   import TreeNode from "./TreeNode.svelte";
   import EnvironmentBadge from "./EnvironmentBadge.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
@@ -9,6 +10,7 @@
   import ActivitiesPanel from "./ActivitiesPanel.svelte";
   import WorkspacesPanel from "./WorkspacesPanel.svelte";
   import { store } from "../lib/stores.svelte";
+  import { rowBlocks } from "../lib/rowBlocks";
   import { focusClickedRow, handleTreeKey } from "../lib/treeKeys";
 
   let { searchInput = $bindable<HTMLInputElement | null>(null) } = $props();
@@ -371,75 +373,79 @@
             />
           {/each}
 
-          {#each tree.ungrouped as conn (conn.id)}
-            <button
-              data-conn={conn.id}
-              class={[
-                "ungrouped-row",
-                store.selectedConnectionIds.includes(conn.id) && "selected",
-                store.draggingConnectionId === conn.id && "dragging",
-                dragOverUngroupedId === conn.id && "drop-before",
-              ]}
-              style="padding-left: {tree.roots.length > 0 ? 28 : 12}px"
-              draggable={store.splitMode === "none"}
-              onpointerdown={(e) => store.startConnectionPointerDrag(conn, e)}
-              ondragstart={(e) => {
-                store.draggingConnectionId = conn.id;
-                e.dataTransfer?.setData("text/plain", conn.id);
-              }}
-              ondragend={() => {
-                store.draggingConnectionId = null;
-                dragOverRoot = false;
-                dragOverUngroupedId = null;
-              }}
-              ondragover={(e) => {
-                if (!store.draggingConnectionId || store.draggingConnectionId === conn.id) return;
-                e.preventDefault();
-                e.stopPropagation();
-                dragOverUngroupedId = conn.id;
-              }}
-              ondragleave={() => {
-                if (dragOverUngroupedId === conn.id) dragOverUngroupedId = null;
-              }}
-              ondrop={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                dragOverUngroupedId = null;
-                dragOverRoot = false;
-                const draggedId = store.draggingConnectionId || e.dataTransfer?.getData("text/plain");
-                store.draggingConnectionId = null;
-                if (!draggedId || draggedId === conn.id) return;
-                void store.dropConnections(draggedId, null, conn.id);
-              }}
-              onclick={(e) => store.selectConnection(conn.id, e)}
-              ondblclick={() => void store.openConnection(conn)}
-              oncontextmenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                store.openConnectionMenu(conn, e.clientX, e.clientY);
-              }}
-              title={`${conn.name} (${addressOf(conn)}) — ${tr("Double-click to connect · Right-click for options · Drag to move")}`}
-            >
-              <span class="row-icon">
-                <ConnectionIcon {conn} />
-              </span>
-              <span class="label">{conn.name}</span>
-              {#if store.environmentOf(conn.id)}
-                <EnvironmentBadge environment={store.environmentOf(conn.id)!} />
-              {/if}
-              {#if conn.is_pinned}
-                <span class="fav-star" title={tr("Favorite")}>★</span>
-              {/if}
-              {#if activeIds.has(conn.id)}
-                <span class="live-dot" title={tr("Connected")}></span>
-              {:else if store.onlineCheckMap[conn.id] === "online"}
-                <span class="online-ring-dot" title={tr("Reachable (not connected)")}></span>
-              {:else if store.onlineCheckMap[conn.id] === "offline"}
-                <span class="offline-dot" title={tr("Offline")}></span>
-              {:else if store.onlineCheckMap[conn.id] === "checking"}
-                <span class="checking-dot" title={tr("Checking…")}></span>
-              {/if}
-            </button>
+          {#each rowBlocks(tree.ungrouped, store.connections.length) as rows, i (i)}
+            <RowBlock count={rows.length} total={store.connections.length}>
+              {#each rows as conn (conn.id)}
+                <button
+                  data-conn={conn.id}
+                  class={[
+                    "ungrouped-row",
+                    store.selectedConnectionIds.includes(conn.id) && "selected",
+                    store.draggingConnectionId === conn.id && "dragging",
+                    dragOverUngroupedId === conn.id && "drop-before",
+                  ]}
+                  style="padding-left: {tree.roots.length > 0 ? 28 : 12}px"
+                  draggable={store.splitMode === "none"}
+                  onpointerdown={(e) => store.startConnectionPointerDrag(conn, e)}
+                  ondragstart={(e) => {
+                    store.draggingConnectionId = conn.id;
+                    e.dataTransfer?.setData("text/plain", conn.id);
+                  }}
+                  ondragend={() => {
+                    store.draggingConnectionId = null;
+                    dragOverRoot = false;
+                    dragOverUngroupedId = null;
+                  }}
+                  ondragover={(e) => {
+                    if (!store.draggingConnectionId || store.draggingConnectionId === conn.id) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dragOverUngroupedId = conn.id;
+                  }}
+                  ondragleave={() => {
+                    if (dragOverUngroupedId === conn.id) dragOverUngroupedId = null;
+                  }}
+                  ondrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dragOverUngroupedId = null;
+                    dragOverRoot = false;
+                    const draggedId = store.draggingConnectionId || e.dataTransfer?.getData("text/plain");
+                    store.draggingConnectionId = null;
+                    if (!draggedId || draggedId === conn.id) return;
+                    void store.dropConnections(draggedId, null, conn.id);
+                  }}
+                  onclick={(e) => store.selectConnection(conn.id, e)}
+                  ondblclick={() => void store.openConnection(conn)}
+                  oncontextmenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    store.openConnectionMenu(conn, e.clientX, e.clientY);
+                  }}
+                  title={`${conn.name} (${addressOf(conn)}) — ${tr("Double-click to connect · Right-click for options · Drag to move")}`}
+                >
+                  <span class="row-icon">
+                    <ConnectionIcon {conn} />
+                  </span>
+                  <span class="label">{conn.name}</span>
+                  {#if store.environmentOf(conn.id)}
+                    <EnvironmentBadge environment={store.environmentOf(conn.id)!} />
+                  {/if}
+                  {#if conn.is_pinned}
+                    <span class="fav-star" title={tr("Favorite")}>★</span>
+                  {/if}
+                  {#if activeIds.has(conn.id)}
+                    <span class="live-dot" title={tr("Connected")}></span>
+                  {:else if store.onlineCheckMap[conn.id] === "online"}
+                    <span class="online-ring-dot" title={tr("Reachable (not connected)")}></span>
+                  {:else if store.onlineCheckMap[conn.id] === "offline"}
+                    <span class="offline-dot" title={tr("Offline")}></span>
+                  {:else if store.onlineCheckMap[conn.id] === "checking"}
+                    <span class="checking-dot" title={tr("Checking…")}></span>
+                  {/if}
+                </button>
+              {/each}
+            </RowBlock>
           {/each}
         {/if}
       </div>

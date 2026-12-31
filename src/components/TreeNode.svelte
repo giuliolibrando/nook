@@ -3,9 +3,11 @@
   import { environmentFrom } from "../lib/environment";
   import { tr, trBackend } from "../lib/i18n.svelte";
   import { addressOf, protocolLabel } from "../lib/protocol";
+  import RowBlock from "./RowBlock.svelte";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
   import { resolveFaClass } from "../lib/iconCatalog";
+  import { rowBlocks } from "../lib/rowBlocks";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto, GroupTreeNode } from "../lib/types";
 
@@ -257,73 +259,77 @@
       />
     {/each}
 
-    {#each node.connections as conn (conn.id)}
-      <button
-        data-conn={conn.id}
-        class={[
-          "tree-row",
-          "conn-row",
-          store.selectedConnectionIds.includes(conn.id) && "selected",
-          (networkError || store.deviceOnline(conn) === false) && "is-offline",
-          store.draggingConnectionId === conn.id && "dragging",
-          dragOverConnId === conn.id && "drop-before",
-        ]}
-        style="padding-left: {TREE_BASE_PAD + (depth + 1) * TREE_INDENT_STEP + TREE_ICON_OFFSET}px"
-        draggable={store.splitMode === "none"}
-        onpointerdown={(e) => store.startConnectionPointerDrag(conn, e)}
-        ondragstart={(e) => handleConnDragStart(e, conn)}
-        ondragend={handleConnDragEnd}
-        ondragover={(e) => handleConnDragOver(e, conn)}
-        ondragleave={() => {
-          if (dragOverConnId === conn.id) dragOverConnId = null;
-        }}
-        ondrop={(e) => handleConnDrop(e, conn)}
-        onclick={(e) => store.selectConnection(conn.id, e)}
-        ondblclick={() => void store.openConnection(conn)}
-        oncontextmenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          store.openConnectionMenu(conn, e.clientX, e.clientY);
-        }}
-        title={isPod(conn)
-          ? tr("{name} ({description})\nDouble-click to choose a container and connect", { name: conn.name, description: conn.description ?? tr("Unknown") })
-          : `${conn.name} — ${protocolLabel(conn.protocol)} (${conn.username ? `${conn.username}@` : ""}${addressOf(conn)})\n${tr("Double-click to connect · Right-click for options · Drag to move")}`}
-      >
-        <span class="row-icon">
-          <ConnectionIcon {conn} />
-        </span>
-
-        <span class="row-label">{conn.name}</span>
-        {#if store.environmentOf(conn.id)}
-          <EnvironmentBadge environment={store.environmentOf(conn.id)!} />
-        {/if}
-        {#if isPod(conn) && conn.description}
-          <span class="pod-status">({conn.description})</span>
-        {/if}
-
-        {#if conn.is_pinned}
-          <span class="fav-star" title={tr("Favorite")}>★</span>
-        {/if}
-
-        {#if activeIds.has(conn.id)}
-          <span class="live-dot" title={tr("Connected")}></span>
-        {:else}
-          {@render statusDot(dotOf(conn))}
-        {/if}
-
-        <span class="row-trailing">
-          {#if effectiveSharedIds.has(conn.id)}
-            <span class="shared-indicator" data-shared-indicator="true" title={tr("Session shared")}>
-              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3">
-                <rect x="2" y="4" width="12" height="8" rx="1.2" />
-                <path d="M4.5 7h1M7.5 7h1M10.5 7h1M5 9.5h6" stroke-linecap="round" />
-              </svg>
+    {#each rowBlocks(node.connections, store.connections.length) as rows, i (i)}
+      <RowBlock count={rows.length} total={store.connections.length}>
+        {#each rows as conn (conn.id)}
+          <button
+            data-conn={conn.id}
+            class={[
+              "tree-row",
+              "conn-row",
+              store.selectedConnectionIds.includes(conn.id) && "selected",
+              (networkError || store.deviceOnline(conn) === false) && "is-offline",
+              store.draggingConnectionId === conn.id && "dragging",
+              dragOverConnId === conn.id && "drop-before",
+            ]}
+            style="padding-left: {TREE_BASE_PAD + (depth + 1) * TREE_INDENT_STEP + TREE_ICON_OFFSET}px"
+            draggable={store.splitMode === "none"}
+            onpointerdown={(e) => store.startConnectionPointerDrag(conn, e)}
+            ondragstart={(e) => handleConnDragStart(e, conn)}
+            ondragend={handleConnDragEnd}
+            ondragover={(e) => handleConnDragOver(e, conn)}
+            ondragleave={() => {
+              if (dragOverConnId === conn.id) dragOverConnId = null;
+            }}
+            ondrop={(e) => handleConnDrop(e, conn)}
+            onclick={(e) => store.selectConnection(conn.id, e)}
+            ondblclick={() => void store.openConnection(conn)}
+            oncontextmenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              store.openConnectionMenu(conn, e.clientX, e.clientY);
+            }}
+            title={isPod(conn)
+              ? tr("{name} ({description})\nDouble-click to choose a container and connect", { name: conn.name, description: conn.description ?? tr("Unknown") })
+              : `${conn.name} — ${protocolLabel(conn.protocol)} (${conn.username ? `${conn.username}@` : ""}${addressOf(conn)})\n${tr("Double-click to connect · Right-click for options · Drag to move")}`}
+          >
+            <span class="row-icon">
+              <ConnectionIcon {conn} />
             </span>
-          {:else if conn.protocol !== "ssh" && !isPod(conn)}
-            <span class="proto-pill">{protocolLabel(conn.protocol).toLowerCase()}</span>
-          {/if}
-        </span>
-      </button>
+
+            <span class="row-label">{conn.name}</span>
+            {#if store.environmentOf(conn.id)}
+              <EnvironmentBadge environment={store.environmentOf(conn.id)!} />
+            {/if}
+            {#if isPod(conn) && conn.description}
+              <span class="pod-status">({conn.description})</span>
+            {/if}
+
+            {#if conn.is_pinned}
+              <span class="fav-star" title={tr("Favorite")}>★</span>
+            {/if}
+
+            {#if activeIds.has(conn.id)}
+              <span class="live-dot" title={tr("Connected")}></span>
+            {:else}
+              {@render statusDot(dotOf(conn))}
+            {/if}
+
+            <span class="row-trailing">
+              {#if effectiveSharedIds.has(conn.id)}
+                <span class="shared-indicator" data-shared-indicator="true" title={tr("Session shared")}>
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3">
+                    <rect x="2" y="4" width="12" height="8" rx="1.2" />
+                    <path d="M4.5 7h1M7.5 7h1M10.5 7h1M5 9.5h6" stroke-linecap="round" />
+                  </svg>
+                </span>
+              {:else if conn.protocol !== "ssh" && !isPod(conn)}
+                <span class="proto-pill">{protocolLabel(conn.protocol).toLowerCase()}</span>
+              {/if}
+            </span>
+          </button>
+        {/each}
+      </RowBlock>
     {/each}
   {/if}
 </div>

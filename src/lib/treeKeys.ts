@@ -1,3 +1,4 @@
+import { LATER, showRows } from "./rowBlocks";
 import { store } from "./stores.svelte";
 
 /** The rows of the list on screen, in order: groups have `data-group`, connections `data-conn`. */
@@ -14,6 +15,17 @@ function parentRow(row: HTMLElement): HTMLElement | null {
   return headOf(group?.parentElement?.closest(".tree-group"));
 }
 
+/** The rows, and the one `from` finds among them: made now if it was not there yet. */
+function reach(list: HTMLElement, from: (all: HTMLElement[]) => HTMLElement | undefined): HTMLElement | undefined {
+  for (;;) {
+    const found = from([...list.querySelectorAll<HTMLElement>(`${ROWS}, ${LATER}`)]);
+    if (!found?.matches(LATER)) return found;
+    showRows(found);
+    // Never twice for the same place.
+    if (found.isConnected) return undefined;
+  }
+}
+
 /** Gives the focus to the row that was clicked: WebKit does not do it for buttons on macOS. */
 export function focusClickedRow(e: MouseEvent): void {
   if (e.target instanceof Element) {
@@ -26,8 +38,8 @@ export function handleTreeKey(e: KeyboardEvent & { currentTarget: HTMLElement })
   if (e.metaKey || e.ctrlKey || e.altKey || !(e.target instanceof Element)) return;
   const row = e.target.closest<HTMLElement>(ROWS);
   if (!row) return;
-  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(ROWS)];
-  const at = rows.indexOf(row);
+  const list = e.currentTarget;
+  const beside = (step: number): HTMLElement | undefined => reach(list, (all) => all[all.indexOf(row) + step]);
   const { group, conn } = row.dataset;
   const open = row.getAttribute("aria-expanded") === "true";
 
@@ -43,20 +55,24 @@ export function handleTreeKey(e: KeyboardEvent & { currentTarget: HTMLElement })
 
   switch (e.key) {
     case "ArrowDown":
-      go(rows[at + 1]);
+      go(beside(1));
       break;
     case "ArrowUp":
-      go(rows[at - 1]);
+      go(beside(-1));
       break;
     case "Home":
-      go(rows[0]);
+      go(reach(list, (all) => all[0]));
       break;
     case "End":
-      go(rows.at(-1));
+      go(reach(list, (all) => all.at(-1)));
       break;
     case "ArrowRight":
-      if (group && !open) store.toggleGroup(group);
-      else if (group && rows[at + 1] && parentRow(rows[at + 1]) === row) go(rows[at + 1]);
+      if (group && !open) {
+        store.toggleGroup(group);
+      } else if (group) {
+        const first = beside(1);
+        if (first && parentRow(first) === row) go(first);
+      }
       break;
     case "ArrowLeft":
       // While a search holds every group open, there is nothing to close.

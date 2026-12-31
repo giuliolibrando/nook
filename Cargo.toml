@@ -127,6 +127,12 @@ print_stderr = "warn"
 wildcard_imports = "warn"
 redundant_pub_crate = "allow"
 
+# The program is over a third smaller this way; it takes longer to build.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [profile.test.package.proptest]
 opt-level = 3
 
