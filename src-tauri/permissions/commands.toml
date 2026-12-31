@@ -14,6 +14,7 @@ commands.allow = [
   "update_group_cmd",
   "delete_group_cmd",
   "move_connections_cmd",
+  "change_connections_cmd",
   "get_snippets",
   "save_snippet_cmd",
   "delete_snippet_cmd",

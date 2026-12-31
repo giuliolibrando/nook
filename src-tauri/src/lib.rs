@@ -20,6 +20,7 @@ mod command_permissions;
 mod config_migration;
 mod config_write;
 mod conn_detail;
+mod connection_change;
 mod desktop;
 mod diagnosis;
 mod dropped_files;
@@ -427,6 +428,16 @@ async fn move_connections_cmd(
         force.unwrap_or(false),
     ))
     .await
+}
+
+/// Makes the same change to several connections.
+#[tauri::command]
+async fn change_connections_cmd(
+    connection_ids: Vec<String>,
+    change: connection_change::ConnectionChange,
+) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    connection_change::change_connections_with_cm(&cm, &connection_ids, &change)
 }
 
 /// Loads saved snippets.
@@ -2667,6 +2678,7 @@ pub fn run() {
             update_group_cmd,
             delete_group_cmd,
             move_connections_cmd,
+            change_connections_cmd,
             get_snippets,
             save_snippet_cmd,
             delete_snippet_cmd,

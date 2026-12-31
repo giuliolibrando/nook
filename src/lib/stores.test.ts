@@ -19,6 +19,7 @@ vi.mock("./api", async (importOriginal) => {
       warnings: [],
     }),
     moveConnections: vi.fn(),
+    changeConnections: vi.fn(),
     getConnectionDetail: vi.fn(),
     saveConnectionDetail: vi.fn(),
     deleteGroup: vi.fn().mockResolvedValue({
@@ -1145,55 +1146,28 @@ describe("NookStore — several connections at once", () => {
     expect(vi.mocked(api.moveConnections).mock.calls.map((c) => c[0])).toEqual([["a"]]);
   });
 
-  it("changes only the given fields, and stops at the first failure", async () => {
+  it("changes several with one call, and says why when it fails", async () => {
     const api = await import("./api");
-    vi.mocked(api.getConnectionDetail).mockImplementation(async (id) => ({
-      ...api.createEmptyConnectionDetail(),
-      id,
-      name: id,
-      username: "root",
-      port: 2222,
-      tags: ["old", "kept"],
-    }));
-    vi.mocked(api.saveConnectionDetail)
-      .mockResolvedValueOnce({ connection_id: "a", inventory: inventory(store.connections) })
-      .mockRejectedValueOnce(new Error("read-only"));
-    const change = { username: "ada", port: null, addTags: ["new", "kept"], removeTags: ["old"] };
-    const done = await store.changeConnections(store.connections.slice(0, 4), change);
-    expect(done).toBe(false);
-    expect(api.saveConnectionDetail).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(api.saveConnectionDetail).mock.calls[0][0]).toMatchObject({
-      username: "ada",
-      port: 2222,
-      tags: ["kept", "new"],
-    });
-    expect(store.toast?.message).toContain("b: read-only");
+    const save = vi.mocked(api.changeConnections);
+    save.mockResolvedValueOnce(inventory(store.connections)).mockRejectedValueOnce(new Error("read-only"));
+    const change = { username: "ada", port: null, addTags: ["new"], removeTags: ["old"] };
+    const several = store.connections.slice(0, 3);
+    expect(await store.changeConnections(several, change)).toBe(true);
+    expect(save).toHaveBeenCalledExactlyOnceWith(several.map((c) => c.id), change);
+    expect(await store.changeConnections(several, change)).toBe(false);
+    expect(store.toast?.message).toContain("read-only");
   });
 
   it("changes SSH options only where there are any", async () => {
     const api = await import("./api");
-    vi.mocked(api.getConnectionDetail).mockImplementation(async (id) => ({
-      ...api.createEmptyConnectionDetail(),
-      id,
-      name: id,
-      ssh_x11_forwarding: true,
-      ssh_compression: true,
-    }));
     const [ssh, rdp] = store.connections;
     const both = [{ ...ssh, protocol: "ssh" }, { ...rdp, protocol: "rdp" }];
-    const save = vi.mocked(api.saveConnectionDetail);
-    save.mockReset().mockImplementation(async (input) => ({
-      connection_id: input.id!,
-      inventory: inventory(store.connections),
-    }));
+    const save = vi.mocked(api.changeConnections);
+    save.mockReset().mockImplementation(async () => inventory(store.connections));
     const change = { username: null, port: null, addTags: [], removeTags: [], ssh: { ssh_x11_forwarding: false } };
     expect(await store.changeConnections(both, change)).toBe(true);
-    expect(save).toHaveBeenCalledOnce();
-    expect(save.mock.calls[0][0]).toMatchObject({ id: ssh.id, ssh_x11_forwarding: false, ssh_compression: true });
-
-    save.mockClear();
     await store.changeConnections(both, { ...change, addTags: ["new"] });
-    expect(save.mock.calls.map((c) => [c[0].id, c[0].ssh_x11_forwarding])).toEqual([[ssh.id, false], [rdp.id, true]]);
+    expect(save.mock.calls.map((c) => c[0])).toEqual([[ssh.id], [ssh.id, rdp.id]]);
   });
 
   it("asks once before deleting several", async () => {

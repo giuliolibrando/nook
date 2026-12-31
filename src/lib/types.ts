@@ -602,6 +602,16 @@ export type SshFlags = Partial<
   Pick<ConnectionDetailDto, "ssh_agent_forwarding" | "ssh_x11_forwarding" | "ssh_compression">
 >;
 
+/** The same change for several connections; `null` leaves a field as it is. */
+export interface ConnectionChange {
+  username: string | null;
+  port: number | null;
+  addTags: string[];
+  removeTags: string[];
+  /** For the SSH and SFTP connections among them. */
+  ssh?: SshFlags;
+}
+
 export interface ConnectionDetailDto {
   id: string | null;
   name: string;

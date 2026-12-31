@@ -41,6 +41,7 @@ import {
   jumpHostConnectionIds,
   lockVaultBackend,
   lockVaultProfile,
+  changeConnections,
   moveConnections,
   openExternalUrl,
   refreshDynamicFolder,
@@ -53,7 +54,6 @@ import {
   resetAllSettings,
   runImportSource,
   saveConnection,
-  getConnectionDetail,
   saveConnectionDetail,
   saveScript,
   saveSettings,
@@ -97,8 +97,8 @@ import type {
   ClusterProbeDto,
   ContainerDto,
   AppTab,
+  ConnectionChange,
   ConnectionDetailDto,
-  SshFlags,
   ConnectionDto,
   ConnectionSecretInfoDto,
   ExpandedScript,
@@ -1475,39 +1475,6 @@ class NookStore {
     }
   }
 
-  /**
-   * Changes several connections one after the other, and stops at the first that fails. `edit`
-   * returns `null` if the user cancelled.
-   */
-  private async editSeveral(
-    connections: ConnectionDto[],
-    edit: (conn: ConnectionDto) => Promise<({ inventory: InventorySnapshot } & VaultWarning) | null>,
-    done: (count: number) => string,
-  ): Promise<boolean> {
-    let count = 0;
-    const warnings: string[] = [];
-    let failure: string | null = null;
-    for (const conn of connections) {
-      try {
-        const edited = await edit(conn);
-        if (!edited) break;
-        this.applyInventory(edited.inventory);
-        if (edited.vault_warning) warnings.push(edited.vault_warning);
-        count += 1;
-      } catch (err) {
-        failure = `${conn.name}: ${err instanceof Error ? err.message : String(err)}`;
-        break;
-      }
-    }
-    this.keepExistingSelected();
-
-    const problems = [...new Set(warnings), ...(failure ? [failure] : [])];
-    if (count > 0 || problems.length > 0) {
-      this.showToast([...(count > 0 ? [done(count)] : []), ...problems].join("\n"), problems.length > 0 ? "error" : undefined);
-    }
-    return count === connections.length;
-  }
-
   /** Changes several connections with one call, all or none. `edit` returns `null` if the user cancelled. */
   private async editAtOnce(
     edit: () => Promise<(InventorySnapshot & VaultWarning) | null>,
@@ -1653,33 +1620,12 @@ class NookStore {
   }
 
   /** Changes the same fields of several connections; `null` leaves a field as it is. */
-  async changeConnections(
-    connections: ConnectionDto[],
-    change: {
-      username: string | null;
-      port: number | null;
-      addTags: string[];
-      removeTags: string[];
-      /** For the SSH and SFTP connections among them. */
-      ssh?: SshFlags;
-    },
-  ): Promise<boolean> {
+  async changeConnections(connections: ConnectionDto[], change: ConnectionChange): Promise<boolean> {
     const isForAll = Boolean(change.username || change.port || change.addTags.length || change.removeTags.length);
-    return this.editSeveral(
-      isForAll ? connections : connections.filter(hasSshOptions),
-      async (conn) => {
-        const detail = await getConnectionDetail(conn.id);
-        const kept = detail.tags.filter((t) => !change.removeTags.includes(t));
-        const input: ConnectionDetailDto = {
-          ...detail,
-          username: change.username ?? detail.username,
-          port: change.port ?? detail.port,
-          tags: [...kept, ...change.addTags.filter((t) => !kept.includes(t))],
-          ...(hasSshOptions(conn) ? change.ssh : {}),
-        };
-        return this.editWithPasswords((...force) => saveConnectionDetail(input, null, ...force));
-      },
-      (n) => trn(n, "Updated {n} connection", "Updated {n} connections"),
+    const changed = isForAll ? connections : connections.filter(hasSshOptions);
+    return this.editAtOnce(
+      () => changeConnections(changed.map((c) => c.id), change),
+      trn(changed.length, "Updated {n} connection", "Updated {n} connections"),
     );
   }
 

@@ -540,7 +540,7 @@ pub(crate) fn save_connection_with_cm(
     load_inventory_with_cm(config_manager)
 }
 
-fn parse_connection_ids(connection_ids: &[String]) -> Result<Vec<Uuid>, String> {
+pub(crate) fn parse_connection_ids(connection_ids: &[String]) -> Result<Vec<Uuid>, String> {
     connection_ids
         .iter()
         .map(|id| Uuid::parse_str(id).map_err(|e| format!("Invalid connection ID: {e}")))
@@ -548,7 +548,7 @@ fn parse_connection_ids(connection_ids: &[String]) -> Result<Vec<Uuid>, String> 
 }
 
 /// Fails when one of the connections is no longer there, so that all are changed or none.
-fn check_all_exist(connections: &[Connection], ids: &[Uuid]) -> Result<(), String> {
+pub(crate) fn check_all_exist(connections: &[Connection], ids: &[Uuid]) -> Result<(), String> {
     let known: HashSet<Uuid> = connections.iter().map(|c| c.id).collect();
     ids.iter()
         .find(|id| !known.contains(id))

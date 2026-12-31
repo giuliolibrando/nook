@@ -18,6 +18,7 @@ import type {
   BackupArchiveResultDto,
   RestoreArchiveResultDto,
   ClientsToolsDto,
+  ConnectionChange,
   ConnectionDetailDto,
   ConnectionSecretInfoDto,
   CloudSignIn,
@@ -1082,6 +1083,18 @@ export async function moveConnections(
     targetGroupId,
     beforeConnectionId,
     force,
+  });
+}
+
+/** Makes the same change to several connections, all or none. */
+export async function changeConnections(
+  connectionIds: string[],
+  change: ConnectionChange,
+): Promise<InventorySnapshot> {
+  const { username, port, addTags, removeTags, ssh } = change;
+  return invoke<InventorySnapshot>("change_connections_cmd", {
+    connectionIds,
+    change: { username, port, add_tags: addTags, remove_tags: removeTags, ...ssh },
   });
 }
 
