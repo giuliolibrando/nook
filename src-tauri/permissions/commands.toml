@@ -43,6 +43,7 @@ commands.allow = [
   "list_session_shares_cmd",
   "set_viewer_access_cmd",
   "attach_pty",
+  "pty_shown",
   "set_session_share_cmd",
   "resolve_mcp_approval_cmd",
   "mcp_command_cmd",

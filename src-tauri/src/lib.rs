@@ -47,6 +47,7 @@ mod kubernetes_tests;
 mod locale_env;
 mod mcp;
 mod ops;
+mod output_flow;
 mod policy;
 mod port_knock;
 mod pty;
@@ -1057,6 +1058,12 @@ fn resize_pty(
 #[tauri::command]
 fn attach_pty(pty: State<'_, PtyManager>, session_id: String) -> Result<PtyAttachSnapshot, String> {
     pty.attach(&session_id)
+}
+
+/// The terminal has shown the output before the piece `next`, and can take more.
+#[tauri::command]
+fn pty_shown(pty: State<'_, PtyManager>, session_id: String, next: u64) {
+    pty.shown(&session_id, next);
 }
 
 /// Updates MCP terminal sharing mode (`none`, `read_only`, `read_write`) for a live PTY session.
@@ -2690,6 +2697,7 @@ pub fn run() {
             session_share::list_session_shares_cmd,
             session_share::set_viewer_access_cmd,
             attach_pty,
+            pty_shown,
             set_session_share_cmd,
             resolve_mcp_approval_cmd,
             mcp_command_cmd,

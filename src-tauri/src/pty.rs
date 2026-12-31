@@ -21,6 +21,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::auto_reply::{AutoReplies, Reply};
+use crate::output_flow::OutputFlow;
 use crate::recording::RecordingSlot;
 use crate::session_record::SessionRecord;
 
@@ -411,6 +412,8 @@ const MAX_HISTORY_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Default)]
 pub(crate) struct PtyStreamState {
+    /// How far the terminal is with it.
+    pub(crate) flow: Arc<OutputFlow>,
     attached: bool,
     /// The latest output, as it was sent.
     history: VecDeque<String>,
@@ -551,6 +554,7 @@ impl PtyStreamState {
 
     pub(crate) fn attach(&mut self) -> PtyAttachSnapshot {
         let replay = std::mem::replace(&mut self.attached, true);
+        self.flow.shown(self.next_seq);
         PtyAttachSnapshot {
             chunks_b64: self.history.iter().cloned().collect(),
             next_seq: self.next_seq,
@@ -837,6 +841,10 @@ fn spawn_pty_reader_thread(
 ) -> Result<(), String> {
     let mut log_writer = log_config.as_ref().and_then(SessionLog::open);
     let log_strip_ansi = log_config.as_ref().is_some_and(|c| c.strip_ansi);
+    let flow = stream_state
+        .lock()
+        .map(|state| Arc::clone(&state.flow))
+        .unwrap_or_default();
     std::thread::Builder::new()
         .name(format!("nook-pty-{}", &session_id[..8]))
         .spawn(move || {
@@ -875,6 +883,7 @@ fn spawn_pty_reader_thread(
                                     seq,
                                 },
                             );
+                            flow.wait(seq);
                         }
                     }
                 }
@@ -1387,6 +1396,15 @@ impl PtyManager {
             .attach();
         snapshot.ready = record.is_ready();
         Ok(snapshot)
+    }
+
+    /// The terminal has shown all the output before the piece `next`.
+    pub(crate) fn shown(&self, session_id: &str, next: u64) {
+        if let Ok(state) = self.stream_of(session_id)
+            && let Ok(state) = state.lock()
+        {
+            state.flow.shown(next);
+        }
     }
 
     /// Terminates and removes an active PTY session.

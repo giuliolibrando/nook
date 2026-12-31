@@ -415,6 +415,11 @@ export async function attachPty(sessionId: string): Promise<PtyAttachSnapshot> {
   return invoke<PtyAttachSnapshot>("attach_pty", { sessionId });
 }
 
+/** The terminal has shown the output before the piece `next`, and can take more. */
+export function ptyShown(sessionId: string, next: number): void {
+  if (isTauriRuntime()) void invoke("pty_shown", { sessionId, next }).catch(() => {});
+}
+
 export async function setSessionShare(
   sessionId: string,
   name: string,

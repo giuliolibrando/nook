@@ -12,6 +12,7 @@
     getConnectionDetail,
     isTauriRuntime,
     onPtyData,
+    ptyShown,
     onPtyExit,
     onPtyReady,
     openExternalUrl,
@@ -629,18 +630,23 @@
 
     let exitHandledFor: string | null = null;
 
-    const writeChunk = (dataB64: string) => {
+    /** Every so many pieces, says how far the terminal is. The backend waits after 512. */
+    const REPORT = 64;
+
+    const writeChunk = (dataB64: string, seq = -1) => {
       if (!term) return;
       watchOutput();
       const bytes = decodeBase64ToBytes(dataB64);
       const decodedText = displayDecoder.decode(bytes, { stream: true });
       hasOutput = true;
       if (tab.status === "connecting") loginOutput = (loginOutput + decodedText).slice(-8000);
+      const sid = activeSessionId;
+      const shown = sid && seq % REPORT === 0 ? () => ptyShown(sid, seq + 1) : undefined;
       if (compiledHighlights.length > 0) {
         // Never the bytes as they came: a character may be split between two chunks.
-        term.write(textEncoder.encode(applyTerminalHighlights(decodedText, compiledHighlights)));
+        term.write(textEncoder.encode(applyTerminalHighlights(decodedText, compiledHighlights)), shown);
       } else {
-        term.write(bytes);
+        term.write(bytes, shown);
       }
     };
 
@@ -692,7 +698,7 @@
     unlistenData = await onPtyData((ev) => {
       if (ev.session_id !== activeSessionId) return;
       if (held) held.push(ev);
-      else writeChunk(ev.data_b64);
+      else writeChunk(ev.data_b64, ev.seq);
     });
 
     unlistenExit = await onPtyExit((ev) => {
@@ -717,7 +723,7 @@
         const late = held;
         held = null;
         for (const ev of late) {
-          if (ev.seq >= snap.next_seq) writeChunk(ev.data_b64);
+          if (ev.seq >= snap.next_seq) writeChunk(ev.data_b64, ev.seq);
         }
         if (snap.ready) store.markSessionReady(sid);
         if (snap.exited) {

@@ -20,6 +20,8 @@ const FREE_ATTEMPTS: u32 = 3;
 /// The commands that work while the app is locked: those of the lock itself, those that a running
 /// session needs, and those of a window that opens or closes.
 const ALLOWED: &[&str] = &[
+    // Sessions go on under the lock.
+    "pty_shown",
     "app_lock_state_cmd",
     "unlock_app_cmd",
     "lock_app_cmd",
