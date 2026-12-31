@@ -134,6 +134,16 @@ describe("the commands of a recording", () => {
     expect(shellIntegration()).toMatch(/^ eval "\$\(echo [\w+/=]+ \| base64 -d\)"\r$/);
   });
 
+  it("do not include that line, also when only its end was recorded", async () => {
+    const line = shellIntegration().trim();
+    for (const seen of [line, line.slice(60)]) {
+      const { commands } = await readRecording(
+        cast([0, "o", "$ "], [1, "i", ""], [1, "o", seen], [1, "i", "\r"], [2, "o", "\r\n$ "], [3, "i", ""], [3, "o", "ls"], [3, "i", "\r"], [4, "o", "\r\na\r\n$ "]),
+      );
+      expect(commands.map((c) => c.command)).toEqual(["ls"]);
+    }
+  });
+
   it("are marked by a line that removes itself from the screen, when all of it is there", () => {
     const script = (rows: number): string =>
       atob(/echo ([\w+/=]+)/.exec(shellIntegration({ column: 8, cols: 80, rows }))![1]);

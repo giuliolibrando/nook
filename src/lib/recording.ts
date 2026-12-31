@@ -257,12 +257,11 @@ export async function readRecording(text: string): Promise<ReadRecording> {
   const duration = events.at(-1)?.[0] ?? 0;
   await end(duration, null);
   screen.term.dispose();
-  const own = shellIntegration().trim().slice(0, 40);
   return {
     title: typeof header.title === "string" ? header.title : "",
     startedAt: new Date((Number(header.timestamp) || 0) * 1000),
     duration,
-    commands: commands.filter((c) => !c.command.startsWith(own)),
+    commands: commands.filter((c) => !isShellIntegration(c.command)),
   };
 }
 
@@ -375,4 +374,10 @@ export function shellIntegration(place?: TerminalPlace): string {
   const up = Math.floor((place.column + line(1).length) / place.cols) + 1;
   // What is above the screen can no longer be removed.
   return `${line(up < Math.min(place.rows, 100) ? up : 0)}\r`;
+}
+
+/** Whether a command is that line, or what is left of it when the recording began after its prompt. */
+function isShellIntegration(command: string): boolean {
+  const pieces = btoa(INTEGRATION.trim()).match(/.{24}/g) ?? [];
+  return command.length > 200 && pieces.some((piece) => command.includes(piece));
 }
