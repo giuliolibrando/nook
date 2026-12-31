@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::traits::{
-    ImportResult, ImportSource, ImportWarning, SkippedEntry, decode_text, read_import_bytes,
+    ImportResult, ImportSource, ImportWarning, SkippedEntry, decode_text, decode_windows_1252,
+    read_import_bytes,
 };
 use crate::error::ImportError;
 use crate::models::{
@@ -919,8 +920,7 @@ impl ImportSource for MobaXtermImporter {
     fn import_from_path(&self, path: &Path) -> Result<ImportResult, ImportError> {
         let bytes = read_import_bytes(path, "MobaXterm")?;
         // MobaXterm itself writes Windows-1252.
-        let content =
-            decode_text(&bytes).unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
+        let content = decode_text(&bytes).unwrap_or_else(|| decode_windows_1252(&bytes));
 
         Ok(self.parse_content(&content, &path.display().to_string()))
     }
@@ -929,6 +929,11 @@ impl ImportSource for MobaXtermImporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accents_of_windows_1252_are_kept() {
+        assert_eq!(decode_windows_1252(b"perch\xE9 5\x80 \x9C"), "perché 5€ œ");
+    }
 
     #[test]
     fn test_decode_escapes() {

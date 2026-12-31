@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { searchable } from "../lib/searchText";
   import { tr, trn } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { WorkspaceDto, WorkspaceLayout } from "../lib/types";
@@ -15,10 +16,10 @@
   let ctxMenu = $state<{ x: number; y: number; ws: WorkspaceDto } | null>(null);
 
   const visibleWorkspaces = $derived.by(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchable(query.trim());
     let list = store.workspaces.filter((w) => {
       if (favoritesOnly && !w.favorite) return false;
-      if (q && !w.name.toLowerCase().includes(q)) return false;
+      if (q && !searchable(w.name).includes(q)) return false;
       return true;
     });
     if (sortAsc !== null) {

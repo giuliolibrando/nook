@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { searchable } from "../lib/searchText";
   import { rich, tr, trn } from "../lib/i18n.svelte";
   import { onDestroy, untrack } from "svelte";
   import { store } from "../lib/stores.svelte";
@@ -107,14 +108,14 @@
   });
 
   const filtered = $derived.by(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchable(query.trim());
     if (!q) return store.snippets;
     return store.snippets.filter(
       (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.command.toLowerCase().includes(q) ||
-        (s.category?.toLowerCase().includes(q) ?? false) ||
-        (s.description?.toLowerCase().includes(q) ?? false),
+        searchable(s.name).includes(q) ||
+        searchable(s.command).includes(q) ||
+        searchable(s.category ?? "").includes(q) ||
+        searchable(s.description ?? "").includes(q),
     );
   });
 
@@ -159,13 +160,13 @@
   }
 
   const filteredScripts = $derived.by(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchable(query.trim());
     if (!q) return store.scripts;
     return store.scripts.filter(
       (sc) =>
-        sc.id.toLowerCase().includes(q) ||
-        sc.content.toLowerCase().includes(q) ||
-        extractScriptCategory(sc.content).toLowerCase().includes(q),
+        searchable(sc.id).includes(q) ||
+        searchable(sc.content).includes(q) ||
+        searchable(extractScriptCategory(sc.content)).includes(q),
     );
   });
 

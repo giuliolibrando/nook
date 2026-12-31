@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { searchable } from "../lib/searchText";
   import { deleteRecording, listRecordings, readRecordingText } from "../lib/api";
   import { dialogs } from "../lib/dialogs.svelte";
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
@@ -28,7 +29,7 @@
   let open = $state<Record<number, boolean>>({});
 
   const shown = $derived(
-    recordings.filter((r) => r.title.toLowerCase().includes(query.trim().toLowerCase())),
+    recordings.filter((r) => searchable(r.title).includes(searchable(query.trim()))),
   );
   const message = (err: unknown): string => trBackend(err instanceof Error ? err.message : String(err));
 

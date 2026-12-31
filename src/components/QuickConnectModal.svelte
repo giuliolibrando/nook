@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NOT_ON_WINDOWS } from "../lib/protocols";
   import { tr } from "../lib/i18n.svelte";
   import { isDesktopProtocol } from "../lib/protocol";
   import { isQuickHost, quickTarget } from "../lib/quickTarget";
@@ -131,7 +132,7 @@
               value={protocol}
               onchange={(e) => onProtocolChange(e.currentTarget.value)}
             >
-              {#each QUICK_PROTOCOLS as p (p.id)}
+              {#each QUICK_PROTOCOLS.filter((p) => store.platform !== "windows" || !NOT_ON_WINDOWS.includes(p.id)) as p (p.id)}
                 <option value={p.id}>{p.label}</option>
               {/each}
             </select>

@@ -10,6 +10,19 @@ What users notice in each version. The complete notes are on the [releases page]
 ### Fixed
 - Files saved by Notepad or PowerShell on Windows can be imported, whichever encoding of Unicode they use.
 - On Windows, a **Custom Command** connection runs its command.
+- On Windows, the dialogs that ask for a file or a folder belong to the window of Nook, open at once and are sharp on
+  every screen.
+- On Windows, a window that is taller than the screen no longer goes under the taskbar.
+- On Windows, **Clients & Tools** tells how to get a program there, and lists only the ones that Nook can use. Mosh,
+  which has no client for Windows, is no longer offered.
+- Going from the dark theme back to **Follow System** changes the colours at once.
+- With the **Slate Dark** theme the terminal is always dark.
+- The button that has the keyboard focus is clearly visible in every theme.
+- The path in the SFTP browser can be read in a narrow window too.
+- Searches ignore accents: `citta` finds `Città`.
+- MobaXterm sessions keep the accents in their names.
+- An RDP server that does not answer is reported in the chosen language, with what to check.
+- When Mosh or Telnet is missing, Nook gives the command that installs it.
 - On Windows, the path of the `known_hosts` file is shown with one kind of separator.
 
 ## [0.10.0](https://github.com/giuliolibrando/nook/releases/tag/v0.10.0) – 2026-12-29

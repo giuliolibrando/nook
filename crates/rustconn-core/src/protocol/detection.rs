@@ -685,6 +685,10 @@ const VERSION_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 
 /// Gets version information from a binary with a timeout
 fn get_version(binary: &str, args: &[&str]) -> Option<String> {
+    // Without a version option the program would only show its prompt.
+    if args.is_empty() {
+        return None;
+    }
     let mut cmd = crate::proc::quiet(Command::new(binary));
     // stdin closed: an inherited terminal made `telnet` (no version flag, so it
     // opens its own prompt) and GTK/X11 clients such as `remote-viewer` and

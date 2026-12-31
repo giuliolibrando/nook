@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { searchable } from "../lib/searchText";
   import { tick } from "svelte";
   import { dialogs } from "../lib/dialogs.svelte";
   import { tr, trBackend, trn } from "../lib/i18n.svelte";
@@ -36,9 +37,9 @@
   /** Folders come without connections only when there are none to choose. */
   const onlyFolders = $derived(importable.length === 0 && (plan?.preview.new_folders ?? 0) > 0);
   const shownPlan = $derived.by(() => {
-    const q = planQuery.trim().toLowerCase();
+    const q = searchable(planQuery.trim());
     return (plan?.preview.connections ?? []).filter((c) =>
-      [c.key.name, c.key.host, c.key.folder, c.key.protocol].some((text) => text.toLowerCase().includes(q)),
+      [c.key.name, c.key.host, c.key.folder, c.key.protocol].some((text) => searchable(text).includes(q)),
     );
   });
   const shownImportable = $derived(shownPlan.filter((c) => !c.existing && !c.refused).map((c) => idOf(c.key)));
@@ -68,12 +69,12 @@
   );
 
   const filteredSources = $derived.by(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchable(query.trim());
     if (!q) return sources;
     return sources.filter(
       (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.description.toLowerCase().includes(q) ||
+        searchable(s.name).includes(q) ||
+        searchable(s.description).includes(q) ||
         s.extensions.some((ext) => ext.includes(q)),
     );
   });
@@ -139,7 +140,7 @@
     const src = selectedSource;
     if (!src || busy || (locked && !passphrase)) return;
     if (!src.available) {
-      store.showToast(tr("{name} was not detected automatically on this system", { name: src.name }), "error");
+      store.showToast(tr("{name} was not detected automatically on this system", { name: trBackend(src.name) }), "error");
       return;
     }
 
@@ -154,7 +155,7 @@
         } else if (manualPathOpen && manualPath.trim()) {
           chosenPath = manualPath.trim();
         } else {
-          chosenPath = await pickImportFile(tr("Import from {name}", { name: src.name }), src.extensions);
+          chosenPath = await pickImportFile(tr("Import from {name}", { name: trBackend(src.name) }), src.extensions);
           if (!chosenPath) {
             busy = false;
             return;

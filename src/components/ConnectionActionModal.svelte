@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { searchable } from "../lib/searchText";
   import { groupChoices } from "../lib/groupPaths";
   import { rich, tr, trn } from "../lib/i18n.svelte";
   import { getSshAgentInfo, readConnectionSessionLogs } from "../lib/api";
@@ -69,13 +70,13 @@
   let logsLoading = $state(false);
 
   const filteredSnippets = $derived.by(() => {
-    const q = snippetFilter.trim().toLowerCase();
+    const q = searchable(snippetFilter.trim());
     if (!q) return store.snippets;
     return store.snippets.filter(
       (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.command.toLowerCase().includes(q) ||
-        (s.category ?? "").toLowerCase().includes(q),
+        searchable(s.name).includes(q) ||
+        searchable(s.command).includes(q) ||
+        searchable(s.category ?? "").includes(q),
     );
   });
 

@@ -59,6 +59,23 @@ pub(super) fn decode_text(bytes: &[u8]) -> Option<String> {
     }
 }
 
+/// Decodes Windows-1252, in which older Windows programs write accents.
+pub(super) fn decode_windows_1252(bytes: &[u8]) -> String {
+    /// The characters from 0x80 to 0x9F, the only ones that differ from Latin-1.
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž',
+        '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}',
+        'ž', 'Ÿ',
+    ];
+    bytes
+        .iter()
+        .map(|&byte| match byte {
+            0x80..=0x9F => HIGH[usize::from(byte - 0x80)],
+            _ => char::from(byte),
+        })
+        .collect()
+}
+
 /// Decodes UTF-16 code units built from byte pairs by `unit`.
 fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
     let (pairs, []) = bytes.as_chunks::<2>() else {

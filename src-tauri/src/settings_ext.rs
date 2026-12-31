@@ -109,6 +109,19 @@ pub(crate) struct RestoreArchiveResultDto {
     pub(crate) waiting: Vec<ImportedCommands>,
 }
 
+/// How to get a program on Windows, where the packages of the other systems do not exist.
+fn windows_hint(id: &str) -> Option<&'static str> {
+    match id {
+        "ssh" | "sftp" => {
+            Some("Search the Windows settings for \"Optional features\" and add \"OpenSSH Client\"")
+        }
+        "telnet" => Some("Open \"Turn Windows features on or off\" and tick \"Telnet Client\""),
+        "spice" => Some("Install virt-viewer from virt-manager.org"),
+        "kubectl" => Some("winget install -e --id Kubernetes.kubectl"),
+        _ => None,
+    }
+}
+
 fn info_to_dto(id: &str, label: &str, info: ClientInfo) -> DetectedToolDto {
     DetectedToolDto {
         id: id.to_string(),
@@ -117,7 +130,11 @@ fn info_to_dto(id: &str, label: &str, info: ClientInfo) -> DetectedToolDto {
         path: info.path.map(|p| p.display().to_string()),
         version: info.version,
         source: "System".to_string(),
-        install_hint: info.install_hint,
+        install_hint: if cfg!(windows) && !info.installed {
+            windows_hint(id).map(str::to_string)
+        } else {
+            info.install_hint
+        },
     }
 }
 
@@ -130,7 +147,7 @@ fn detect_sftp_binary() -> ClientInfo {
 
 /// Detects installed protocol clients, `kubectl`, and OpenH264.
 pub(crate) fn detect_clients_and_tools() -> ClientsToolsDto {
-    let core_clients = vec![
+    let mut core_clients = vec![
         info_to_dto("ssh", "SSH Client", detect_ssh_client()),
         info_to_dto("rdp", "RDP Client", detect_rdp_client()),
         info_to_dto("vnc", "VNC Client", detect_vnc_client()),
@@ -140,6 +157,11 @@ pub(crate) fn detect_clients_and_tools() -> ClientsToolsDto {
         info_to_dto("sftp", "SFTP Client", detect_sftp_binary()),
         info_to_dto("mosh", "MOSH Client", detect_mosh()),
     ];
+
+    if cfg!(windows) {
+        // Nook opens these desktops itself, and the others have no program for Windows.
+        core_clients.retain(|c| !["rdp", "vnc", "waypipe", "mosh"].contains(&c.id.as_str()));
+    }
 
     let container_clients = vec![info_to_dto("kubectl", "kubectl", detect_kubectl())];
     let openh264_available = openh264_download::cached_openh264_path().is_some()

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { NOT_ON_WINDOWS } from "../lib/protocols";
+  import { searchable } from "../lib/searchText";
   import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import { modalFocus } from "../lib/modalFocus";
@@ -194,16 +196,15 @@
   let inputEl = $state<HTMLInputElement | null>(null);
 
   const visibleSections = $derived.by(() => {
-    const q = query.trim().toLowerCase();
-    // Nothing on Windows opens a serial line yet.
-    const usable = (id: string): boolean => id !== "serial" || store.platform !== "windows";
+    const q = searchable(query.trim());
+    const usable = (id: string): boolean => store.platform !== "windows" || !NOT_ON_WINDOWS.includes(id);
     return SECTIONS.map((sec) => ({
       ...sec,
       items: sec.items.filter((item) => usable(item.id)).filter(
         (item) =>
           !q ||
-          item.label.toLowerCase().includes(q) ||
-          item.subtitle.toLowerCase().includes(q) ||
+          searchable(item.label).includes(q) ||
+          searchable(item.subtitle).includes(q) ||
           item.keywords.includes(q),
       ),
     })).filter((sec) => sec.items.length > 0);

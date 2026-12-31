@@ -955,7 +955,7 @@
           <path d="M3 4.5h10M6 4.5V3.1a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.5l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <span class="lbl">{tr("Delete")}</span>
-        <span class="kbd">⌫</span>
+        <span class="kbd">{store.platform === "macos" ? "⌫" : tr("Del")}</span>
       </button>
     {/if}
   </div>

@@ -1,3 +1,4 @@
+import { searchable } from "./searchText";
 import type { SectionId } from "./settingsSearch";
 import {
   DEFAULT_SETTINGS,
@@ -85,7 +86,9 @@ import {
   startRecording,
   stopRecording,
   writePty,
+  onSystemThemeChanged,
   setTitleBarTheme,
+  systemTheme,
   translateMenu,
 } from "./api";
 import { BackendError, currentLanguage, menuTexts, setLanguage, tr, trBackend, trn } from "./i18n.svelte";
@@ -257,6 +260,8 @@ export function hasSshOptions(conn: ConnectionDto): boolean {
 class NookStore {
   configDir = $state("");
   platform = $state("macos");
+  /** Whether the theme in use is a dark one. */
+  isDark = $state(true);
   loading = $state(true);
   loadError = $state<string | null>(null);
   /** What went wrong before the window opened, such as a failed import from RustConn. */
@@ -1064,6 +1069,21 @@ class NookStore {
     window
       .matchMedia("(prefers-color-scheme: light)")
       .addEventListener("change", () => this.applyAppearanceSettings());
+    void onSystemThemeChanged(() => this.applyAppearanceSettings()).catch((err) =>
+      console.warn("The theme of the system is not followed", err),
+    );
+  }
+
+  /** Goes back to the colours of the system, which the page may not see yet: the window knows. */
+  private async returnToSystemTheme(): Promise<void> {
+    await setTitleBarTheme(null);
+    const theme = await systemTheme();
+    if (theme && this.settings.ui_color_scheme === "system") this.showTheme(theme);
+  }
+
+  private showTheme(theme: "dark" | "light" | "light_dark"): void {
+    document.documentElement.dataset.theme = theme;
+    this.isDark = theme !== "light";
   }
 
   applyAppearanceSettings(s: SettingsDto = this.settings): void {
@@ -1077,11 +1097,14 @@ class NookStore {
     } else if (s.ui_color_scheme === "system" && typeof window !== "undefined") {
       resolvedTheme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
     }
-    root.dataset.theme = resolvedTheme;
+    this.showTheme(resolvedTheme);
     if (this.platform !== "macos") {
       // The bar with the title there belongs to the system, which has a dark one too.
-      const bar = s.ui_color_scheme === "system" ? null : resolvedTheme === "light" ? "light" : "dark";
-      void setTitleBarTheme(bar).catch((err) => console.warn("The title bar kept its colour", err));
+      const done =
+        s.ui_color_scheme === "system"
+          ? this.returnToSystemTheme()
+          : setTitleBarTheme(resolvedTheme === "light" ? "light" : "dark");
+      void done.catch((err) => console.warn("The title bar kept its colour", err));
     }
     this.applyLanguage(s.ui_language);
     root.dataset.compact = s.ui_compact_ui ? "true" : "false";
@@ -2831,7 +2854,7 @@ class NookStore {
   }
 
   buildTree(): { roots: GroupTreeNode[]; ungrouped: ConnectionDto[] } {
-    const q = this.searchQuery.trim().toLowerCase();
+    const q = searchable(this.searchQuery.trim());
     const hasFilters = this.hasActiveFilters();
     const activeIds = this.activeConnectionIds();
     const groupById = new Map<string, GroupDto>(this.groups.map((g) => [g.id, g]));
@@ -2900,10 +2923,10 @@ class NookStore {
       }
       if (!q) return true;
       return (
-        c.name.toLowerCase().includes(q) ||
-        c.host.toLowerCase().includes(q) ||
-        c.protocol.toLowerCase().includes(q) ||
-        c.tags.some((t) => t.toLowerCase().includes(q))
+        searchable(c.name).includes(q) ||
+        searchable(c.host).includes(q) ||
+        searchable(c.protocol).includes(q) ||
+        c.tags.some((t) => searchable(t).includes(q))
       );
     };
 
@@ -2939,7 +2962,7 @@ class NookStore {
     const isInFoundGroup = (id: string | null): boolean => {
       if (!q || hasFilters) return false;
       for (let g = id ? parents.get(id) : undefined, n = 0; g && n < 64; n += 1) {
-        if (g.name.toLowerCase().includes(q)) return true;
+        if (searchable(g.name).includes(q)) return true;
         g = g.parent_id ? parents.get(g.parent_id) : undefined;
       }
       return false;
@@ -2975,7 +2998,7 @@ class NookStore {
       const conns = sortConns(byGroup.get(group.id) ?? []);
 
       if (q || hasFilters) {
-        const groupNameMatches = q && !hasFilters && group.name.toLowerCase().includes(q);
+        const groupNameMatches = q && !hasFilters && searchable(group.name).includes(q);
         if (children.length === 0 && conns.length === 0 && !groupNameMatches) {
           return null;
         }

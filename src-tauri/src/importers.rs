@@ -251,11 +251,8 @@ fn choose_with_gtk(
 pub(crate) fn pick_import_file(
     title: &str,
     #[cfg_attr(
-        not(target_os = "linux"),
-        expect(
-            unused_variables,
-            reason = "the dialogs of the other systems show every file"
-        )
+        target_os = "macos",
+        expect(unused_variables, reason = "the dialog of macOS shows every file")
     )]
     extensions: &[String],
 ) -> Result<Option<String>, String> {
@@ -281,23 +278,10 @@ pub(crate) fn pick_import_file(
 
     #[cfg(target_os = "windows")]
     {
-        let ps = format!(
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
-             Add-Type -AssemblyName System.Windows.Forms; \
-             $d = New-Object System.Windows.Forms.OpenFileDialog; \
-             $d.Title = '{}'; \
-             if ($d.ShowDialog() -eq 'OK') {{ Write-Output $d.FileName }}",
-            title.replace('\'', "''")
-        );
-        let output = rustconn_core::proc::quiet(Command::new("powershell"))
-            .args(["-NoProfile", "-STA", "-Command", &ps])
-            .output()
-            .map_err(|e| format!("Failed to open Windows file dialog: {e}"))?;
-        if !output.status.success() {
-            return Ok(None);
-        }
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        Ok((!path.is_empty()).then_some(path))
+        crate::windows_dialogs::choose(
+            title,
+            crate::windows_dialogs::Dialog::Open(extensions.to_vec()),
+        )
     }
 }
 
@@ -328,23 +312,7 @@ pub(crate) fn pick_directory(title: &str) -> Result<Option<String>, String> {
 
     #[cfg(target_os = "windows")]
     {
-        let ps = format!(
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
-             Add-Type -AssemblyName System.Windows.Forms; \
-             $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
-             $d.Description = '{}'; \
-             if ($d.ShowDialog() -eq 'OK') {{ Write-Output $d.SelectedPath }}",
-            title.replace('\'', "''")
-        );
-        let output = rustconn_core::proc::quiet(Command::new("powershell"))
-            .args(["-NoProfile", "-STA", "-Command", &ps])
-            .output()
-            .map_err(|e| format!("Failed to open Windows folder dialog: {e}"))?;
-        if !output.status.success() {
-            return Ok(None);
-        }
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        Ok((!path.is_empty()).then_some(path))
+        crate::windows_dialogs::choose(title, crate::windows_dialogs::Dialog::Folder)
     }
 }
 
@@ -380,30 +348,10 @@ pub(crate) fn pick_save_path(title: &str, default_name: &str) -> Result<Option<S
 
         #[cfg(target_os = "windows")]
         {
-            let extension = default_name.rsplit('.').next().unwrap_or("*");
-            let ps = format!(
-                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
-             Add-Type -AssemblyName System.Windows.Forms; \
-                 $d = New-Object System.Windows.Forms.SaveFileDialog; \
-                 $d.Title = '{}'; \
-                 $d.FileName = '{}'; \
-                 $d.Filter = '{} files|*.{}|All files (*.*)|*.*'; \
-                 if ($d.ShowDialog() -eq 'OK') {{ Write-Output $d.FileName }}",
-                title.replace('\'', "''"),
-                default_name.replace('\'', "''"),
-                extension.to_uppercase(),
-                extension,
-            );
-            let output = rustconn_core::proc::quiet(Command::new("powershell"))
-                .args(["-NoProfile", "-STA", "-Command", &ps])
-                .output()
-                .map_err(|e| format!("Failed to open Windows save dialog: {e}"))?;
-            if output.status.success() {
-                let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                (!path.is_empty()).then_some(path)
-            } else {
-                None
-            }
+            crate::windows_dialogs::choose(
+                title,
+                crate::windows_dialogs::Dialog::Save(default_name.to_string()),
+            )?
         }
     };
 

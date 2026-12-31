@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { searchable } from "../lib/searchText";
   import { appLock } from "../lib/appLock.svelte";
   import { tr } from "../lib/i18n.svelte";
   import { addressOf, protocolLabel } from "../lib/protocol";
@@ -28,7 +29,7 @@
   });
 
   const items = $derived.by<PaletteItem[]>(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchable(query.trim());
     const list: PaletteItem[] = [];
 
     // Commands
@@ -136,9 +137,9 @@
     return combined
       .filter(
         (item) =>
-          item.label.toLowerCase().includes(q) ||
-          item.detail.toLowerCase().includes(q) ||
-          item.badge.toLowerCase().includes(q),
+          searchable(item.label).includes(q) ||
+          searchable(item.detail).includes(q) ||
+          searchable(item.badge).includes(q),
       )
       .slice(0, 30);
   });

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { searchable } from "../lib/searchText";
   import { tr } from "../lib/i18n.svelte";
   import { onDestroy, onMount } from "svelte";
   import {
@@ -144,10 +145,10 @@
     query: string,
     sort: { col: SortCol; asc: boolean },
   ): FileEntryDto[] {
-    const q = query.trim().toLowerCase();
+    const q = searchable(query.trim());
     const filtered = entries.filter((e) => {
       if (!showHidden && e.name.startsWith(".")) return false;
-      if (q && !e.name.toLowerCase().includes(q)) return false;
+      if (q && !searchable(e.name).includes(q)) return false;
       return true;
     });
     const dir = sort.asc ? 1 : -1;
@@ -1483,6 +1484,7 @@
   }
 
   .pane {
+    container: sftp-pane / inline-size;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -1528,6 +1530,22 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+
+  /* Next to the buttons the path has no room to be read. */
+  @container sftp-pane (max-width: 420px) {
+    .pane-header {
+      flex-wrap: wrap;
+    }
+
+    .path-form {
+      display: contents;
+    }
+
+    .path-form .path-input {
+      order: 1;
+      flex: 1 0 100%;
+    }
   }
 
   .icon-btn {

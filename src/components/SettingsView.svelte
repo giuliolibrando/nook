@@ -211,10 +211,16 @@
     void commitSettings();
   }
 
+  // On Windows a program without a console writes only to one that reads it.
+  const debugCommand = $derived(
+    store.platform === "windows"
+      ? '$env:RUST_LOG="debug"; & "$env:ProgramFiles\\Nook\\nook.exe" | Out-Host'
+      : "RUST_LOG=debug nook",
+  );
+
   async function copyDebugCommand(): Promise<void> {
-    const cmd = "RUST_LOG=debug nook";
     try {
-      await navigator.clipboard.writeText(cmd);
+      await navigator.clipboard.writeText(debugCommand);
       store.showToast(tr("Debug launch command copied"));
     } catch {
       store.showToast(tr("Unable to copy command"), "error");
@@ -766,17 +772,19 @@
             />
           </div>
 
-          <div class="s-row">
-            <div class="s-meta">
-              <strong>{tr("Option as Meta key")}</strong>
-              <span>{tr("Send Escape prefix instead of composed characters (for vim/emacs)")}</span>
+          {#if store.platform === "macos"}
+            <div class="s-row">
+              <div class="s-meta">
+                <strong>{tr("Option as Meta key")}</strong>
+                <span>{tr("Send Escape prefix instead of composed characters (for vim/emacs)")}</span>
+              </div>
+              <ToggleSwitch
+                bind:checked={draft.terminal_option_is_meta}
+                ariaLabel={tr("Option as Meta key")}
+                onchange={() => void commitSettings()}
+              />
             </div>
-            <ToggleSwitch
-              bind:checked={draft.terminal_option_is_meta}
-              ariaLabel={tr("Option as Meta key")}
-              onchange={() => void commitSettings()}
-            />
-          </div>
+          {/if}
         </div>
 
         <div class="s-card">
@@ -786,7 +794,11 @@
           <div class="s-row">
             <div class="s-meta">
               <strong>{tr("Command")}</strong>
-              <span>{tr("e.g. fish, bash --norc, neofetch && bash")}</span>
+              <span>
+                {store.platform === "windows"
+                  ? tr("e.g. cmd, wsl, powershell -NoLogo")
+                  : tr("e.g. fish, bash --norc, neofetch && bash")}
+              </span>
             </div>
             <input
               type="text"
@@ -995,7 +1007,7 @@
           <div class="s-card-title">{tr("Diagnostics")}</div>
           <div class="diag-block">
             <div class="diag-row">
-              <code>{"RUST_LOG=debug nook"}</code>
+              <code>{debugCommand}</code>
               <button type="button" class="s-btn-subtle" onclick={() => void copyDebugCommand()}>
                 {tr("Copy")}
               </button>

@@ -129,7 +129,8 @@
       <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
         <path d="M11 2.5 4.8 11h5L9 17.5 15.2 9h-5L11 2.5Z" />
       </svg>
-      <span>{tr("Quick Connect")}</span>
+      <!-- Not every system knows where a German word may break. -->
+      <span>{tr("Quick Connect").replace("Schnellverbindung", "Schnell\u00adverbindung")}</span>
     </button>
 
     <button

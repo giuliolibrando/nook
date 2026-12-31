@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { searchable } from "../../lib/searchText";
   import { tr } from "../../lib/i18n.svelte";
   import { store } from "../../lib/stores.svelte";
   import type { SaveVaultProfileInput, SecretBackendProfileDto } from "../../lib/types";
@@ -145,13 +146,13 @@
   });
 
   const filteredProviders = $derived.by(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchable(searchQuery.trim());
     if (!q) return providers;
     return providers.filter(
       (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.keywords.toLowerCase().includes(q),
+        searchable(p.name).includes(q) ||
+        searchable(p.description).includes(q) ||
+        searchable(p.keywords).includes(q),
     );
   });
 

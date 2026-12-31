@@ -233,19 +233,9 @@
     return "bar";
   }
 
-  function resolveSystemDark(): boolean {
-    const scheme = store.settings.ui_color_scheme;
-    if (scheme === "light") return false;
-    if (scheme === "dark") return true;
-    if (typeof window !== "undefined" && window.matchMedia) {
-      return !window.matchMedia("(prefers-color-scheme: light)").matches;
-    }
-    return true;
-  }
-
   async function applyTerminalColorTheme(themeName: string): Promise<void> {
     if (!term) return;
-    const palette = await resolveTerminalTheme(themeName, resolveSystemDark());
+    const palette = await resolveTerminalTheme(themeName, store.isDark);
     if (!palette || !term) return;
     const bg = connDetail?.theme_bg?.trim() || palette.background;
     const fg = connDetail?.theme_fg?.trim() || palette.foreground;
@@ -932,7 +922,7 @@
   $effect(() => {
     const s = store.settings;
     const themeName = s.terminal_color_theme;
-    const scheme = s.ui_color_scheme;
+    const dark = store.isDark;
     if (!term) return;
     term.options.fontFamily = `${s.terminal_font_family}, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace`;
     term.options.fontSize = s.terminal_font_size || 13;
@@ -940,7 +930,7 @@
     term.options.cursorStyle = mapCursorStyle(s.terminal_cursor_shape);
     term.options.cursorBlink = s.terminal_cursor_blink.toLowerCase() !== "off";
     term.options.macOptionIsMeta = s.terminal_option_is_meta;
-    void scheme;
+    void dark;
     void applyTerminalColorTheme(themeName);
     requestAnimationFrame(() => syncSize());
   });

@@ -410,6 +410,12 @@
     color: var(--text-secondary);
   }
 
+  .field small {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-muted);
+  }
+
   .field input,
   .field select,
   .field.environment :global(input),

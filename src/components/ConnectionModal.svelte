@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NOT_ON_WINDOWS } from "../lib/protocols";
   import { focusFirstField } from "../lib/modalFocus";
   import EnvironmentField from "./EnvironmentField.svelte";
   import ManagedNote from "./ManagedNote.svelte";
@@ -143,7 +144,7 @@
   );
   // Nothing on Windows opens a serial line yet; a connection from another computer stays as it is.
   const offered = $derived(
-    PROTOCOLS.filter((p) => p.id !== "serial" || store.platform !== "windows" || draft.protocol === "serial"),
+    PROTOCOLS.filter((p) => store.platform !== "windows" || !NOT_ON_WINDOWS.includes(p.id) || draft.protocol === p.id),
   );
   const isSerial = $derived(draft.protocol.toLowerCase() === "serial");
   const HOST_FIELDS = $derived<Record<string, [label: string, placeholder: string]>>({

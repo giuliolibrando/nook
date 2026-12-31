@@ -72,6 +72,8 @@ mod vault_remember;
 #[cfg(test)]
 mod vault_tests;
 mod web_probe;
+#[cfg(target_os = "windows")]
+mod windows_dialogs;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -2868,6 +2870,9 @@ pub fn run() {
             let share_bridge = TerminalShareBridge::new(app.handle().clone(), pty_for_share);
             share_bridge.set_enabled(load_settings().is_ok_and(|s| s.shares_with_ai()));
             app.manage(share_bridge);
+            if let Some(window) = app.get_webview_window("main") {
+                tab_windows::fit(&window);
+            }
             cloud_sync::commands::watch(app.handle());
             app_lock::watch(app.handle());
             Ok(())

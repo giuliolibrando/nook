@@ -505,8 +505,7 @@ pub(super) static SPICE: ComponentSpec = ComponentSpec {
 pub(super) static TELNET: ComponentSpec = ComponentSpec {
     id: "telnet",
     name: "Telnet",
-    // No version flag: `telnet` has none, so it is started bare with stdin
-    // closed and its first line of output is reported.
+    // `telnet` has no version flag, so its version stays unknown.
     binaries: &[Binary::new("telnet", "Telnet", &[])],
     protocols: &["telnet"],
     install: &[InstallOption::new(

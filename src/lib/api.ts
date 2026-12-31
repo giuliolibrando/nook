@@ -1529,6 +1529,16 @@ export async function setTitleBarTheme(theme: "light" | "dark" | null): Promise<
   await getCurrentWindow().setTheme(theme);
 }
 
+/** The colour that the system asks of this window. */
+export async function systemTheme(): Promise<"light" | "dark" | null> {
+  if (!isTauriRuntime()) return null;
+  return getCurrentWindow().theme();
+}
+
+export async function onSystemThemeChanged(handler: () => void): Promise<void> {
+  if (isTauriRuntime()) await getCurrentWindow().onThemeChanged(handler);
+}
+
 /** Listens for Quit from the application menu, which must ask before dropping sessions. */
 // These two are sent to one window: `listen` would hear those for the others too.
 export function onQuitRequested(handler: () => void): Promise<UnlistenFn> {

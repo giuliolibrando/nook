@@ -1622,14 +1622,6 @@ fn format_spawn_error_for(program: &str, raw: &str, windows: bool) -> String {
         || lower.contains("cannot find")
         // Windows writes the reason in its own language, but not the number.
         || (windows && lower.contains("(os error 2)"));
-    if missing && program == "picocom" {
-        #[cfg(target_os = "macos")]
-        return "picocom is not installed. Install it with: brew install picocom".to_string();
-        #[cfg(target_os = "linux")]
-        return "picocom is not installed. Install it with: sudo apt install picocom".to_string();
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        return "picocom is not installed or not available on PATH.".to_string();
-    }
     if missing && windows {
         match program {
             "telnet" => {
@@ -1640,6 +1632,14 @@ fn format_spawn_error_for(program: &str, raw: &str, windows: bool) -> String {
             }
             _ => {}
         }
+    }
+    if missing && !windows && ["picocom", "mosh", "telnet"].contains(&program) {
+        let installer = if cfg!(target_os = "macos") {
+            "brew install"
+        } else {
+            "sudo apt install"
+        };
+        return format!("{program} is not installed. Install it with: {installer} {program}");
     }
     if missing {
         return format!("'{program}' is not installed or not found on PATH.");
@@ -2209,6 +2209,15 @@ mod pty_utf8_tests {
         );
         assert!(told("telnet").contains("Telnet Client"));
         assert!(told("mosh").contains("SSH"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_missing_program_comes_with_the_command_that_installs_it() {
+        for program in ["picocom", "mosh", "telnet"] {
+            let told = super::format_spawn_error_for(program, "No such file", false);
+            assert!(told.ends_with(&format!(" install {program}")), "{told}");
+        }
     }
 }
 

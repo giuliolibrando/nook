@@ -1040,6 +1040,7 @@ fn pump_rdp_events(
                     });
                 }
                 RdpClientEvent::Error(msg) | RdpClientEvent::ConnectionLost(msg) => {
+                    let msg = explain_rdp_error(msg);
                     last_error = Some(msg.clone());
                     let _ = on_event.send(DesktopEvent::Error { message: msg });
                 }
@@ -1180,9 +1181,39 @@ fn pump_vnc_events(
     client.disconnect();
 }
 
+/// Tells the user what to check when nothing answers at the address.
+fn explain_rdp_error(message: String) -> String {
+    let unreachable = message
+        .strip_prefix("Connection failed: Failed to connect to ")
+        .and_then(|rest| rest.split_once(": "));
+    match unreachable {
+        Some((server, reason)) => format!(
+            "Could not connect to {server}. Check the address and the port, and that the computer is on ({reason})"
+        ),
+        None => message,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_rdp_server_that_does_not_answer_is_told_in_plain_words() {
+        let raw =
+            "Connection failed: Failed to connect to [::1]:3389: Connection refused (os error 111)";
+        let told = super::explain_rdp_error(raw.to_string());
+        assert!(
+            told.starts_with("Could not connect to [::1]:3389. "),
+            "{told}"
+        );
+        assert!(
+            told.ends_with("(Connection refused (os error 111))"),
+            "{told}"
+        );
+        let other = "Authentication failed".to_string();
+        assert_eq!(super::explain_rdp_error(other.clone()), other);
+    }
 
     #[test]
     fn encode_frame_rect_swaps_bgra_to_opaque_rgba() {
