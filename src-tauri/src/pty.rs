@@ -21,7 +21,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::auto_reply::{AutoReplies, Reply};
-use crate::output_flow::OutputFlow;
+use crate::output_flow::{OutputFlow, Pieces};
 use crate::recording::RecordingSlot;
 use crate::session_record::SessionRecord;
 
@@ -865,7 +865,7 @@ fn append_shared_text(output_buffer: &Arc<Mutex<String>>, text: &str) {
 fn spawn_pty_reader_thread(
     app: AppHandle,
     session_id: String,
-    mut reader: Box<dyn Read + Send>,
+    reader: Box<dyn Read + Send>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     thread_cleanup: Vec<PathBuf>,
     record: SessionRecord,
@@ -881,47 +881,43 @@ fn spawn_pty_reader_thread(
         .lock()
         .map(|state| Arc::clone(&state.flow))
         .unwrap_or_default();
+    let pieces = Pieces::of(format!("nook-out-{}", &session_id[..8]), reader)
+        .map_err(|e| format!("Failed to start PTY reader thread: {e}"))?;
     std::thread::Builder::new()
         .name(format!("nook-pty-{}", &session_id[..8]))
         .spawn(move || {
-            let mut buf = [0u8; 4096];
             let mut utf8_carry = Vec::new();
             let mut ansi = AnsiStripper::default();
-            loop {
-                match reader.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        recording.output(&buf[..n]);
-                        let stripped = ansi.strip(&buf[..n]);
-                        if let Some(ref mut log) = log_writer {
-                            let data = if log_strip_ansi { &stripped } else { &buf[..n] };
-                            log.write(data);
-                        }
-                        let decoded = decode_utf8_streaming(&mut utf8_carry, &stripped);
-                        append_shared_text(&output_buffer, &decoded);
-                        if let Some((manager, replies)) = &replies {
-                            let found = replies.lock().map(|mut r| r.feed(&decoded));
-                            for reply in found.unwrap_or_default() {
-                                manager.type_reply(&session_id, reply);
-                            }
-                        }
-                        let encoded = BASE64.encode(&buf[..n]);
-                        let shown_at = stream_state
-                            .lock()
-                            .ok()
-                            .and_then(|mut st| st.on_chunk(encoded.clone()));
-                        if let Some(seq) = shown_at {
-                            let _ = app.emit(
-                                "pty:data",
-                                PtyDataEvent {
-                                    session_id: session_id.clone(),
-                                    data_b64: encoded,
-                                    seq,
-                                },
-                            );
-                            flow.wait(seq);
-                        }
+            for piece in pieces {
+                recording.output(&piece);
+                let stripped = ansi.strip(&piece);
+                if let Some(ref mut log) = log_writer {
+                    let data = if log_strip_ansi { &stripped } else { &piece };
+                    log.write(data);
+                }
+                let decoded = decode_utf8_streaming(&mut utf8_carry, &stripped);
+                append_shared_text(&output_buffer, &decoded);
+                if let Some((manager, replies)) = &replies {
+                    let found = replies.lock().map(|mut r| r.feed(&decoded));
+                    for reply in found.unwrap_or_default() {
+                        manager.type_reply(&session_id, reply);
                     }
+                }
+                let encoded = BASE64.encode(&piece);
+                let shown_at = stream_state
+                    .lock()
+                    .ok()
+                    .and_then(|mut st| st.on_chunk(encoded.clone()));
+                if let Some(seq) = shown_at {
+                    let _ = app.emit(
+                        "pty:data",
+                        PtyDataEvent {
+                            session_id: session_id.clone(),
+                            data_b64: encoded,
+                            seq,
+                        },
+                    );
+                    flow.wait(seq);
                 }
             }
             if let Some(lw) = log_writer.as_mut().map(|log| &mut log.writer) {

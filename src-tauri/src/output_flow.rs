@@ -3,11 +3,17 @@
 //! A terminal takes text more slowly than a program can print it. What piles up in between costs
 //! memory, puts off the effect of Ctrl+C, and in the end the terminal throws it away.
 
+use std::io::Read;
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// How many pieces of output, of 4 KiB at most, may wait to be shown.
-const AHEAD: u64 = 512;
+/// How many pieces of output may wait to be shown.
+const AHEAD: u64 = 128;
+/// From this size on, a piece takes no more output in.
+const LARGE: usize = 16 * 1024;
+/// How long output is put together after a piece has gone out.
+const GAP: Duration = Duration::from_millis(4);
 /// After this long without news the page is not taking part, as when its window is hidden.
 const PATIENCE: Duration = Duration::from_secs(1);
 
@@ -52,9 +58,55 @@ impl OutputFlow {
     }
 }
 
+/// The output of a program in pieces. Each one costs the page some work, and a program can write
+/// thousands of times a second: what comes shortly after a piece goes out together.
+pub(crate) struct Pieces {
+    read: Receiver<Vec<u8>>,
+    last: Option<Instant>,
+}
+
+impl Pieces {
+    /// Starts to read, in a thread of its own.
+    pub(crate) fn of(
+        name: String,
+        mut reader: impl Read + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let (found, read) = sync_channel(64);
+        std::thread::Builder::new().name(name).spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n @ 1..) = reader.read(&mut buf) {
+                if found.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        })?;
+        Ok(Self { read, last: None })
+    }
+}
+
+impl Iterator for Pieces {
+    type Item = Vec<u8>;
+
+    fn next(&mut self) -> Option<Vec<u8>> {
+        let mut piece = self.read.recv().ok()?;
+        while piece.len() < LARGE {
+            let left = self
+                .last
+                .map_or(Duration::ZERO, |last| GAP.saturating_sub(last.elapsed()));
+            // Even with no time left, `recv_timeout` gives what is already there.
+            let Ok(more) = self.read.recv_timeout(left) else {
+                break;
+            };
+            piece.extend_from_slice(&more);
+        }
+        self.last = Some(Instant::now());
+        Some(piece)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AHEAD, OutputFlow};
+    use super::{AHEAD, LARGE, OutputFlow, Pieces};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
@@ -81,6 +133,27 @@ mod tests {
             std::thread::yield_now();
         }
         reader.join().expect("reader");
+    }
+
+    #[test]
+    fn many_small_writes_become_few_pieces_and_nothing_is_lost() {
+        struct Lines(u32);
+        impl std::io::Read for Lines {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 20_000 {
+                    return Ok(0);
+                }
+                let line = format!("{:05}\r\n", self.0);
+                self.0 += 1;
+                buf[..7].copy_from_slice(line.as_bytes());
+                Ok(7)
+            }
+        }
+        let pieces: Vec<_> = Pieces::of("lines".into(), Lines(0)).unwrap().collect();
+        assert!(pieces.len() < 2_000, "{}", pieces.len());
+        assert!(pieces.iter().all(|piece| piece.len() < LARGE + 4096));
+        let expected = (0..20_000).flat_map(|n| format!("{n:05}\r\n").into_bytes());
+        assert!(pieces.concat().into_iter().eq(expected));
     }
 
     #[test]

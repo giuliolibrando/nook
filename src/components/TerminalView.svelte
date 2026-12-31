@@ -640,8 +640,8 @@
 
     let exitHandledFor: string | null = null;
 
-    /** Every so many pieces, says how far the terminal is. The backend waits after 512. */
-    const REPORT = 64;
+    /** Every so many pieces, says how far the terminal is. The backend waits after 128. */
+    const REPORT = 16;
 
     const writeChunk = (dataB64: string, seq = -1) => {
       if (!term) return;
