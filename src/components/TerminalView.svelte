@@ -512,8 +512,10 @@
 
   function syncSize(): void {
     if (!term || !fitAddon || !visible || !tab.sessionId) return;
+    const { viewportY, baseY } = term.buffer.active;
     try {
       fitAddon.fit();
+      if (viewportY === baseY) term.scrollToBottom();
       if (term.cols > 0 && term.rows > 0) {
         // A session that has just ended has no size to keep.
         resizePty(tab.sessionId, term.cols, term.rows).catch(() => {});
@@ -936,6 +938,7 @@
     void attachHelper?.(nextSid);
     requestAnimationFrame(() => {
       syncSize();
+      term?.scrollToBottom();
       term?.focus();
     });
   });

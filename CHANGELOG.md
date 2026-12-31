@@ -25,6 +25,7 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Fixed
 - A remote desktop that sends many pictures no longer fills the memory of the computer.
+- After **Reconnect**, a terminal with a lot of output shows its new prompt at once.
 - A terminal keeps all the output of a program that prints a lot.
 - Emoji take the right space in the terminal, and one typed with a single key arrives whole.
 - A session that ends well says so, and is no longer shown as an error.
