@@ -7,10 +7,10 @@
     ICON_CATALOG,
     POPULAR_ICONS,
     getCatalogEntry,
-    resolveFaClass,
     type IconCatalogEntry,
     type IconCategory,
   } from "../../lib/iconCatalog";
+  import { resolveFaClass } from "../../lib/iconClass";
 
   let {
     selected = "",

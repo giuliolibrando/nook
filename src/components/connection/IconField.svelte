@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tr } from "../../lib/i18n.svelte";
-  import { resolveFaClass } from "../../lib/iconCatalog";
-  import IconPicker from "./IconPicker.svelte";
+  import { resolveFaClass } from "../../lib/iconClass";
 
   interface Props {
     value: string | null;
@@ -74,11 +73,13 @@
   </button>
 
   {#if pickerOpen}
-    <IconPicker
-      selected={value ?? ""}
-      onselect={(val) => (value = val)}
-      onclose={() => (pickerOpen = false)}
-    />
+    {#await import("./IconPicker.svelte") then { default: IconPicker }}
+      <IconPicker
+        selected={value ?? ""}
+        onselect={(val) => (value = val)}
+        onclose={() => (pickerOpen = false)}
+      />
+    {/await}
   {/if}
 </div>
 

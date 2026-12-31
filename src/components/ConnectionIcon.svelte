@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { DEFAULT_PROTOCOL_SVG, resolveFaClass } from "../lib/iconCatalog";
+  import { DEFAULT_PROTOCOL_SVG, resolveFaClass } from "../lib/iconClass";
   import type { ConnectionDto } from "../lib/types";
 
   let { conn }: { conn: ConnectionDto } = $props();

@@ -6,7 +6,7 @@
   import RowBlock from "./RowBlock.svelte";
   import TreeNode from "./TreeNode.svelte";
   import ConnectionIcon from "./ConnectionIcon.svelte";
-  import { resolveFaClass } from "../lib/iconCatalog";
+  import { resolveFaClass } from "../lib/iconClass";
   import { rowBlocks } from "../lib/rowBlocks";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto, GroupTreeNode } from "../lib/types";

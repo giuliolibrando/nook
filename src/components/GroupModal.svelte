@@ -2,13 +2,12 @@
   import EnvironmentField from "./EnvironmentField.svelte";
   import { groupChoices } from "../lib/groupPaths";
   import { tr } from "../lib/i18n.svelte";
-  import { resolveFaClass } from "../lib/iconCatalog";
+  import { resolveFaClass } from "../lib/iconClass";
   import { store } from "../lib/stores.svelte";
   import { getSshAgentInfo } from "../lib/api";
   import type { GroupLoginDto } from "../lib/types";
   import { focusFirstField, modalFocus } from "../lib/modalFocus";
   import { FormGuard } from "../lib/unsaved";
-  import IconPicker from "./connection/IconPicker.svelte";
 
   let name = $state("");
   let icon = $state("");
@@ -198,14 +197,16 @@
           {/if}
           {#if iconPickerOpen}
             <div class="picker-anchor">
-              <IconPicker
-                selected={icon}
-                onselect={(val) => {
-                  icon = val;
-                  iconPickerOpen = false;
-                }}
-                onclose={() => (iconPickerOpen = false)}
-              />
+              {#await import("./connection/IconPicker.svelte") then { default: IconPicker }}
+                <IconPicker
+                  selected={icon}
+                  onselect={(val) => {
+                    icon = val;
+                    iconPickerOpen = false;
+                  }}
+                  onclose={() => (iconPickerOpen = false)}
+                />
+              {/await}
             </div>
           {/if}
         </div>
