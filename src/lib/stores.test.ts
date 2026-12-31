@@ -194,6 +194,24 @@ describe("NookStore — buildTree, search, sort, and multi-select filters", () =
     store.searchQuery = "";
   });
 
+  it("finds words in any order, also those of the group", () => {
+    const found = (query: string): string[] => {
+      store.searchQuery = query;
+      return store.buildTree().roots.flatMap((n) => [n, ...n.children]).flatMap((n) => n.connections.map((c) => c.id));
+    };
+    expect(found("docs casa")).toEqual(["c-pve-1"]);
+    expect(found("rdp  win")).toEqual(["c-pve-2"]);
+    expect(found("docs nowhere")).toEqual([]);
+    store.searchQuery = "";
+  });
+
+  it("sorts the numbers in names as numbers", () => {
+    store.connections = ["web10", "web2", "Web1"].map((name) => makeConn({ id: name, name, protocol: "ssh", group_id: null }));
+    store.sortMode = "name-asc";
+    expect(store.buildTree().ungrouped.map((c) => c.id)).toEqual(["Web1", "web2", "web10"]);
+    store.sortMode = "order";
+  });
+
   it("opens a web connection on its port", () => {
     const urlOf = (host: string, port: number): string | undefined => {
       store.tabs = [];

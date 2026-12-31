@@ -8,6 +8,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - On Windows, a WinRM connection with HTTPS can accept a self-signed certificate.
 - The arrow keys go from the search field to the servers found, and Enter opens one.
 - The window opens where it was closed, with the same size.
+- The search finds servers by several words in any order, also those of their group: `milan web`.
 - Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous tab.
 - In the SFTP browser the arrow keys move through the files and Enter opens one; an arrow shows how the list is sorted.
 
@@ -54,6 +55,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - **Track Exit Codes** no longer leaves a long coded line in the terminal.
 - The command palette puts the closest names first, finds words in any order, and keeps the chosen row in view; `>` lists
   the commands only.
+- Sorted by name, `web2` comes before `web10`.
 - Notices appear at the right, no longer over the line of the terminal where you type.
 - On Windows, Nook opens two seconds sooner when it may share terminals with an AI assistant.
 - The window of an AWS, Azure or Google Cloud machine names the field that is still empty as the field itself is called.

@@ -192,6 +192,9 @@ interface TerminalHandle {
   getPlace?: () => TerminalPlace | undefined;
 }
 
+/** `web2` comes before `web10`. */
+const byName = new Intl.Collator(undefined, { numeric: true });
+
 /** The error of an encrypted export that is opened without its passphrase. */
 const ENCRYPTED_EXPORT = "ENCRYPTED_EXPORT";
 const VAULT_MOVE_BLOCKED = "vault-move-blocked: ";
@@ -2862,8 +2865,18 @@ class NookStore {
     return ids;
   }
 
+  /** What to look for: the text as it was typed or, when nothing has it, each of its words. */
+  private searchedWords(): string[] {
+    const text = searchable(this.searchQuery.trim());
+    if (!/\s/.test(text)) return text ? [text] : [];
+    const has = (other: string): boolean => searchable(other).includes(text);
+    const isFound =
+      this.connections.some((c) => has(c.name) || c.tags.some(has)) || this.groups.some((g) => has(g.name));
+    return isFound ? [text] : text.split(/\s+/);
+  }
+
   buildTree(): { roots: GroupTreeNode[]; ungrouped: ConnectionDto[] } {
-    const q = searchable(this.searchQuery.trim());
+    const words = this.searchedWords();
     const hasFilters = this.hasActiveFilters();
     const activeIds = this.activeConnectionIds();
     const groupById = new Map<string, GroupDto>(this.groups.map((g) => [g.id, g]));
@@ -2891,6 +2904,20 @@ class NookStore {
         names.add(g.name.trim().toLowerCase());
         cur = g.parent_id;
         guard += 1;
+      }
+      return names;
+    };
+
+    // A group found by its name shows all that it holds, unless there are filters too.
+    const namesOfGroups = new Map<string, string>();
+    const groupNames = (id: string | null, depth = 0): string => {
+      const group = id && !hasFilters && depth < 64 ? groupById.get(id) : undefined;
+      if (!group) return "";
+      let names = namesOfGroups.get(group.id);
+      if (names === undefined) {
+        // A line for each, so that no word is found across two of them.
+        names = `${groupNames(group.parent_id, depth + 1)}\n${searchable(group.name)}`;
+        namesOfGroups.set(group.id, names);
       }
       return names;
     };
@@ -2930,23 +2957,20 @@ class NookStore {
         });
         if (!matchesTag) return false;
       }
-      if (!q) return true;
-      return (
-        searchable(c.name).includes(q) ||
-        searchable(c.host).includes(q) ||
-        searchable(c.protocol).includes(q) ||
-        c.tags.some((t) => searchable(t).includes(q))
-      );
+      if (words.length === 0) return true;
+      const texts = [c.name, c.host, c.protocol, ...c.tags].map(searchable);
+      const groups = groupNames(c.group_id);
+      return words.every((word) => groups.includes(word) || texts.some((text) => text.includes(word)));
     };
 
     const sortConns = (list: ConnectionDto[]): ConnectionDto[] => {
       const copy = [...list];
       if (this.sortMode === "name-asc") {
-        copy.sort((a, b) => a.name.localeCompare(b.name));
+        copy.sort((a, b) => byName.compare(a.name, b.name));
       } else if (this.sortMode === "name-desc") {
-        copy.sort((a, b) => b.name.localeCompare(a.name));
+        copy.sort((a, b) => byName.compare(b.name, a.name));
       } else {
-        copy.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+        copy.sort((a, b) => a.sort_order - b.sort_order || byName.compare(a.name, b.name));
       }
       return copy;
     };
@@ -2954,11 +2978,11 @@ class NookStore {
     const sortGroups = (list: GroupDto[]): GroupDto[] => {
       const copy = [...list];
       if (this.sortMode === "name-asc") {
-        copy.sort((a, b) => a.name.localeCompare(b.name));
+        copy.sort((a, b) => byName.compare(a.name, b.name));
       } else if (this.sortMode === "name-desc") {
-        copy.sort((a, b) => b.name.localeCompare(a.name));
+        copy.sort((a, b) => byName.compare(b.name, a.name));
       } else {
-        copy.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+        copy.sort((a, b) => a.sort_order - b.sort_order || byName.compare(a.name, b.name));
       }
       return copy;
     };
@@ -2966,20 +2990,9 @@ class NookStore {
     const byGroup = new Map<string, ConnectionDto[]>();
     const ungrouped: ConnectionDto[] = [];
 
-    // A group found by its name shows all that it holds.
-    const parents = new Map(this.groups.map((g) => [g.id, g]));
-    const isInFoundGroup = (id: string | null): boolean => {
-      if (!q || hasFilters) return false;
-      for (let g = id ? parents.get(id) : undefined, n = 0; g && n < 64; n += 1) {
-        if (searchable(g.name).includes(q)) return true;
-        g = g.parent_id ? parents.get(g.parent_id) : undefined;
-      }
-      return false;
-    };
-
     for (const conn of this.connections) {
       if (isHidden(conn)) continue;
-      if (!matchesFilter(conn) && !isInFoundGroup(conn.group_id)) continue;
+      if (!matchesFilter(conn)) continue;
       if (conn.group_id) {
         const list = byGroup.get(conn.group_id) ?? [];
         list.push(conn);
@@ -3006,8 +3019,9 @@ class NookStore {
       }
       const conns = sortConns(byGroup.get(group.id) ?? []);
 
-      if (q || hasFilters) {
-        const groupNameMatches = q && !hasFilters && searchable(group.name).includes(q);
+      if (words.length > 0 || hasFilters) {
+        const names = groupNames(group.id);
+        const groupNameMatches = words.length > 0 && names !== "" && words.every((word) => names.includes(word));
         if (children.length === 0 && conns.length === 0 && !groupNameMatches) {
           return null;
         }
