@@ -1,5 +1,3 @@
-import type { Terminal } from "@xterm/xterm";
-
 /*
  * How many columns a character takes, as in Unicode 17.0 and so in current shells and editors. The
  * table that comes with xterm.js is of 2010: emoji take one column in it, and the cursor of a line
@@ -7,6 +5,8 @@ import type { Terminal } from "@xterm/xterm";
  *
  * Each list has pairs of numbers in base 36: how far a range starts from the end of the one before,
  * and how long it goes on. Made from the data of Python's `unicodedata`.
+ *
+ * Plain JavaScript, because the page of a shared session reads this file as it is.
  */
 const NONE =
   "lc 33 7o 6 7c 18 2 0 2 1 2 1 2 0 21 a 2 0 1b k h 0 2u 6 3 5 3 1 2 3 10 0 v q 2k a 1n 8 a 0 p 3 2 8 " +
@@ -34,9 +34,9 @@ const TWO =
   "4b w d 8 2 1x 2 l d 16 5 4 d g 4 0 4 1y 2 0 2 56 3 1q e 3 2 n j 0 r 1 e 0 2f 2c 1d 1x 7 0 4 2 3 3 4 " +
   "3 c 1 8 8 6c b 5 0 7w 1a 2 9 2 54 35 c 4 a 4 1k 2 0 5 f 3 b 5 9 zs 1ekd 3 1ekd";
 
-function read(list: string): [number, number][] {
+function read(list) {
   const numbers = list.split(" ").map((n) => parseInt(n, 36));
-  const ranges: [number, number][] = [];
+  const ranges = [];
   let end = 0;
   for (let i = 0; i < numbers.length; i += 2) {
     const start = end + numbers[i];
@@ -49,7 +49,7 @@ function read(list: string): [number, number][] {
 const none = read(NONE);
 const two = read(TWO);
 
-function within(code: number, ranges: [number, number][]): boolean {
+function within(code, ranges) {
   let [low, high] = [0, ranges.length - 1];
   while (low <= high) {
     const middle = (low + high) >> 1;
@@ -60,7 +60,7 @@ function within(code: number, ranges: [number, number][]): boolean {
   return false;
 }
 
-export function charWidth(code: number): 0 | 1 | 2 {
+export function charWidth(code) {
   if (code < 32) return 0;
   if (code < 127) return 1;
   if (code < 160) return 0;
@@ -69,8 +69,8 @@ export function charWidth(code: number): 0 | 1 | 2 {
 }
 
 /** The width of a character and whether it goes on top of the one before, packed as xterm.js does. */
-function charProperties(code: number, before: number): number {
-  let width: number = charWidth(code);
+function charProperties(code, before) {
+  let width = charWidth(code);
   const widthBefore = (before >> 1) & 3;
   const joins = width === 0 && widthBefore > 0;
   if (joins) width = widthBefore;
@@ -80,7 +80,7 @@ function charProperties(code: number, before: number): number {
 const VERSION = "nook";
 
 /** Needs a terminal made with `allowProposedApi`. */
-export function useCharWidths(term: Terminal): void {
+export function useCharWidths(term) {
   term.unicode.register({ version: VERSION, wcwidth: charWidth, charProperties });
   term.unicode.activeVersion = VERSION;
 }

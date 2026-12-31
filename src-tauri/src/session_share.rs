@@ -26,6 +26,7 @@ use crate::pty::{PtyManager, ShareFeed, SharedEvent};
 
 const PAGE: &str = include_str!("share_page/index.html");
 const PAGE_JS: &str = include_str!("share_page/viewer.js");
+const WIDTHS_JS: &str = include_str!("../../src/lib/charWidths.js");
 
 /// The first of the ports to try, so that a firewall can let them in.
 const FIRST_PORT: u16 = 8123;
@@ -461,6 +462,7 @@ async fn serve(
         _ if method != Some("GET") => None,
         "/" => Some(("text/html", PAGE)),
         "/viewer.js" => Some(("text/javascript", PAGE_JS)),
+        "/charWidths.js" => Some(("text/javascript", WIDTHS_JS)),
         "/xterm.js" => Some(("text/javascript", XTERM_JS)),
         "/xterm.css" => Some(("text/css", XTERM_CSS)),
         "/watch" => {
@@ -859,7 +861,12 @@ mod tests {
     async fn sends_viewers_away_and_serves_nothing_else() {
         let shared = share(None).await;
         let live = shared.shares.get("id").expect("share");
-        for (path, wanted) in [("/", "200"), ("/viewer.js", "200"), ("/etc/passwd", "404")] {
+        for (path, wanted) in [
+            ("/", "200"),
+            ("/viewer.js", "200"),
+            ("/charWidths.js", "200"),
+            ("/etc/passwd", "404"),
+        ] {
             let (status, _) = get(shared.at, &format!("GET {path} HTTP/1.1")).await;
             assert!(status.contains(wanted), "{path}: {status}");
         }

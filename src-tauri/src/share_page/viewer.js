@@ -1,5 +1,5 @@
-"use strict";
 // The page of someone who watches a session, and types into it when its owner lets them.
+import { useCharWidths } from "/charWidths.js";
 
 const TEXTS = {
   en: {
@@ -229,6 +229,7 @@ function open(data) {
   }
   term = new Terminal({
     ...size(data),
+    allowProposedApi: true,
     disableStdin: true,
     scrollback: 5000,
     fontSize: 13,
@@ -237,6 +238,7 @@ function open(data) {
   $("message").hidden = true;
   document.querySelector("header").hidden = false;
   $("state").textContent = text.readOnly;
+  useCharWidths(term);
   leaveQuestionsUnanswered();
   term.onData((data) => void type(data));
   term.open($("terminal"));
