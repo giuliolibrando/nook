@@ -235,6 +235,7 @@ describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
   it("CommandPalette filters connections & actions and triggers Open Settings without adding a tab", async () => {
     store.connections = [makeConn("c-1", "bastion-eu", "10.1.1.1")];
     store.commandPaletteOpen = true;
+    Element.prototype.scrollIntoView = vi.fn();
     render(CommandPalette);
 
     const search = screen.getByPlaceholderText(/Type a host, snippet, or command/i);
@@ -247,6 +248,26 @@ describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
     expect(store.commandPaletteOpen).toBe(false);
     expect(store.settingsOpen).toBe(true);
     expect(store.tabs.some((t) => t.kind === "settings")).toBe(false);
+  });
+
+  it("CommandPalette puts the best match first and keeps the chosen row in view", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    store.connections = [
+      ...Array.from({ length: 40 }, (_, n) => makeConn(`c-${n}`, `old-db-${n}`, "10.0.0.1")),
+      makeConn("c-best", "db", "10.0.0.2"),
+    ];
+    store.commandPaletteOpen = true;
+    render(CommandPalette);
+    const search = screen.getByRole("combobox");
+    await fireEvent.input(search, { target: { value: "db" } });
+    expect(screen.getAllByRole("option")[0].textContent).toContain("10.0.0.2");
+    await fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
+    expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
+    await fireEvent.input(search, { target: { value: "> settings" } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    store.commandPaletteOpen = false;
   });
 
   it("SnippetsPanel creates a snippet via form and filters the snippet list live", async () => {

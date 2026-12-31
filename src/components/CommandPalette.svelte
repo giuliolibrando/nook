@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { searchable } from "../lib/searchText";
+  import { bestMatches } from "../lib/searchText";
   import { appLock } from "../lib/appLock.svelte";
   import { tr } from "../lib/i18n.svelte";
   import { addressOf, protocolLabel } from "../lib/protocol";
@@ -29,7 +29,8 @@
   });
 
   const items = $derived.by<PaletteItem[]>(() => {
-    const q = searchable(query.trim());
+    // As in other programs, `>` asks for the actions only.
+    const onlyActions = query.trimStart().startsWith(">");
     const list: PaletteItem[] = [];
 
     // Commands
@@ -131,17 +132,12 @@
       });
     }
 
-    const combined = [...actions, ...list];
-    if (!q) return combined.slice(0, 30);
-
-    return combined
-      .filter(
-        (item) =>
-          searchable(item.label).includes(q) ||
-          searchable(item.detail).includes(q) ||
-          searchable(item.badge).includes(q),
-      )
-      .slice(0, 30);
+    return bestMatches(
+      onlyActions ? actions : [...actions, ...list],
+      onlyActions ? query.trimStart().slice(1) : query,
+      (item) => [item.label, item.detail, item.badge],
+      30,
+    );
   });
 
   function execute(item: PaletteItem): void {
@@ -149,15 +145,20 @@
     item.run();
   }
 
+  function choose(idx: number): void {
+    selectedIdx = Math.max(0, Math.min(items.length - 1, idx));
+    document.getElementById(`palette-${selectedIdx}`)?.scrollIntoView({ block: "nearest" });
+  }
+
   function handleKeydown(e: KeyboardEvent): void {
     if (e.key === "Escape") {
       store.commandPaletteOpen = false;
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      selectedIdx = Math.min(items.length - 1, selectedIdx + 1);
+      choose(selectedIdx + 1);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      selectedIdx = Math.max(0, selectedIdx - 1);
+      choose(selectedIdx - 1);
     } else if (e.key === "Enter" && items[selectedIdx]) {
       e.preventDefault();
       execute(items[selectedIdx]);
@@ -181,18 +182,26 @@
         type="text"
         placeholder={tr("Type a host, snippet, or command…")}
         bind:value={query}
-        oninput={() => (selectedIdx = 0)}
+        oninput={() => choose(0)}
         onkeydown={handleKeydown}
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="palette-results"
+        aria-activedescendant={items.length > 0 ? `palette-${selectedIdx}` : undefined}
       />
 
-      <div class="results">
+      <div class="results" id="palette-results" role="listbox" aria-label={tr("Command Palette")}>
         {#if items.length === 0}
           <div class="empty">{tr("No matching commands or hosts.")}</div>
         {:else}
           {#each items as item, idx (item.id)}
             <button
+              id={`palette-${idx}`}
+              role="option"
+              aria-selected={idx === selectedIdx}
+              tabindex="-1"
               class={["row", idx === selectedIdx && "active"]}
-              onmouseenter={() => (selectedIdx = idx)}
+              onmousemove={() => (selectedIdx = idx)}
               onclick={() => execute(item)}
             >
               <div class="row-copy">
