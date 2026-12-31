@@ -233,7 +233,7 @@
   }
 
   .hk-val {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: 12px;
     color: var(--text-primary);
     word-break: break-all;
