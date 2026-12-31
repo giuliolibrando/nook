@@ -98,7 +98,7 @@
   }
 
   .line strong {
-    width: 84px;
+    width: 96px;
     flex-shrink: 0;
     font-size: 12.8px;
     font-weight: 500;
@@ -107,7 +107,7 @@
 
   .line.wide-label strong {
     width: auto;
-    min-width: 84px;
+    min-width: 96px;
   }
 
   .line strong.inner {
