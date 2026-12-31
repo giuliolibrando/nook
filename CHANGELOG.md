@@ -56,6 +56,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - The command palette puts the closest names first, finds words in any order, and keeps the chosen row in view; `>` lists
   the commands only.
 - Sorted by name, `web2` comes before `web10`.
+- On Windows, the SFTP browser no longer lists the folders that Windows hides and nobody may open.
 - Notices appear at the right, no longer over the line of the terminal where you type.
 - On Windows, Nook opens two seconds sooner when it may share terminals with an AI assistant.
 - The window of an AWS, Azure or Google Cloud machine names the field that is still empty as the field itself is called.

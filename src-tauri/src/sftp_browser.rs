@@ -74,6 +74,10 @@ pub(crate) fn list_local_dir(path: Option<String>) -> Result<DirListingDto, Stri
         let name = entry.file_name().to_string_lossy().into_owned();
         let entry_path = entry.path();
         let symlink_meta = std::fs::symlink_metadata(&entry_path).ok();
+        #[cfg(windows)]
+        if symlink_meta.as_ref().is_some_and(belongs_to_windows) {
+            continue;
+        }
         let meta = std::fs::metadata(&entry_path).ok();
 
         let is_symlink = symlink_meta
@@ -113,6 +117,15 @@ pub(crate) fn list_local_dir(path: Option<String>) -> Result<DirListingDto, Stri
         entries,
         unreadable: false,
     })
+}
+
+/// Whether Windows keeps a file for itself, as File Explorer tells: it is both hidden and of the
+/// system. Such are the old names of the folders of a user, which nobody may open.
+#[cfg(windows)]
+fn belongs_to_windows(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN_AND_SYSTEM: u32 = 0x2 | 0x4;
+    meta.file_attributes() & HIDDEN_AND_SYSTEM == HIDDEN_AND_SYSTEM
 }
 
 /// Creates a local directory.
@@ -1074,6 +1087,27 @@ fn format_local_permissions(meta: &std::fs::Metadata) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn the_files_that_windows_keeps_for_itself_are_not_listed() {
+        let dir = std::env::temp_dir().join(format!("nook-sftp-hidden-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create");
+        for name in ["mine", "hidden", "system"] {
+            std::fs::write(dir.join(name), "").expect("write");
+        }
+        for (name, flags) in [("hidden", &["+h"][..]), ("system", &["+h", "+s"])] {
+            let done = std::process::Command::new("attrib")
+                .args(flags)
+                .arg(dir.join(name))
+                .status();
+            assert!(done.expect("attrib").success());
+        }
+        let listed = list_local_dir(Some(dir.display().to_string())).expect("listing");
+        let names: Vec<_> = listed.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["hidden", "mine"]);
+        std::fs::remove_dir_all(&dir).expect("clean");
+    }
 
     #[test]
     fn a_folder_that_cannot_be_opened_is_told_in_plain_words() {
