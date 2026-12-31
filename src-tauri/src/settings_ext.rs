@@ -1195,7 +1195,8 @@ mod update_version_tests {
     fn only_the_end_of_a_long_log_is_read() {
         let tmp = crate::e2e_crud_tests::TempConfigDir::new("long-log");
         let path = tmp.cm.config_dir().join("long.log");
-        let text: String = (0..60_000).map(|n| format!("line {n}\n")).collect();
+        let lines: Vec<String> = (0..60_000).map(|n| format!("line {n}")).collect();
+        let text = lines.join("\n");
         std::fs::write(&path, &text).expect("write");
         let (size, tail) = super::last_lines(&path).expect("read");
         assert_eq!(size, text.len() as u64);
