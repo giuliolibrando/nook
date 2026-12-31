@@ -3184,6 +3184,7 @@
     "There are no files to copy": "Нет файлов для копирования",
     "There is no directory {}": "Папки {} нет",
     "There is no docker command on {}": "На {} нет команды docker",
+    "There is no folder \"{}\" on the server": "На сервере нет папки \"{}\"",
     "There is nothing to export here": "Здесь нечего экспортировать",
     "These files were not dropped here": "Эти файлы перетащены не сюда",
     "this computer": "этом компьютере",

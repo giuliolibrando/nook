@@ -3019,6 +3019,7 @@
     "There are no files to copy": "コピーするファイルがありません",
     "There is no directory {}": "フォルダー {} はありません",
     "There is no docker command on {}": "{} に docker コマンドがありません",
+    "There is no folder \"{}\" on the server": "サーバーにフォルダー \"{}\" はありません",
     "There is nothing to export here": "ここにはエクスポートするものがありません",
     "These files were not dropped here": "これらのファイルはここにドロップされたものではありません",
     "this computer": "このコンピューター",

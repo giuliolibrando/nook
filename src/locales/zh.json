@@ -3019,6 +3019,7 @@
     "There are no files to copy": "没有要复制的文件",
     "There is no directory {}": "没有目录 {}",
     "There is no docker command on {}": "{} 上没有 docker 命令",
+    "There is no folder \"{}\" on the server": "服务器上没有文件夹 \"{}\"",
     "There is nothing to export here": "此处没有可导出的内容",
     "These files were not dropped here": "这些文件不是拖放到此处的",
     "this computer": "这台电脑",

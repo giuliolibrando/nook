@@ -368,7 +368,10 @@ pub(crate) async fn list_remote_dir(
         Some(dir) => format!("cd {}\npwd\nls -la\n", quote_sftp_arg(dir)?),
         None => "pwd\nls -la\n".to_string(),
     };
-    let output = session.run_batch(vault, &batch).await?;
+    let output = session
+        .run_batch(vault, &batch)
+        .await
+        .map_err(|error| folder_error(dir.as_deref(), error))?;
     let resolved_path = extract_pwd_from_output(&output)
         .or(dir)
         .unwrap_or_else(|| "/".to_string());
@@ -381,6 +384,22 @@ pub(crate) async fn list_remote_dir(
         path: resolved_path,
         entries,
     })
+}
+
+/// In plain words why `cd` refused a folder, or the error as it is.
+fn folder_error(dir: Option<&str>, error: String) -> String {
+    let refused = ["stat remote: ", "Couldn't stat remote file: ", "realpath "]
+        .iter()
+        .any(|start| error.starts_with(start) || error.contains(&format!(" — {start}")));
+    match dir {
+        Some(dir) if refused && error.ends_with("No such file or directory") => {
+            format!("There is no folder \"{dir}\" on the server")
+        }
+        Some(dir) if refused && error.ends_with("Permission denied") => {
+            format!("The server does not let you read the folder \"{dir}\"")
+        }
+        _ => error,
+    }
 }
 
 /// Creates a directory on the remote host via SFTP.
@@ -1051,6 +1070,21 @@ fn format_local_permissions(meta: &std::fs::Metadata) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_that_cannot_be_opened_is_told_in_plain_words() {
+        let told = |error: &str| folder_error(Some("/srv/x"), error.to_string());
+        assert_eq!(
+            told("stat remote: No such file or directory"),
+            "There is no folder \"/srv/x\" on the server"
+        );
+        assert_eq!(
+            told("Welcome — Couldn't stat remote file: Permission denied"),
+            "The server does not let you read the folder \"/srv/x\""
+        );
+        let other = "Identity file /k not accessible: No such file or directory";
+        assert_eq!(told(other), other);
+    }
 
     #[test]
     fn parse_sftp_ls_handles_dirs_files_symlinks_and_spaces() {

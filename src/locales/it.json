@@ -3074,6 +3074,7 @@
     "There are no files to copy": "Non ci sono file da copiare",
     "There is no directory {}": "La cartella {} non esiste",
     "There is no docker command on {}": "Su {} non c'è il comando docker",
+    "There is no folder \"{}\" on the server": "Sul server non c'è la cartella \"{}\"",
     "There is nothing to export here": "Qui non c'è nulla da esportare",
     "These files were not dropped here": "Questi file non sono stati trascinati qui",
     "this computer": "questo computer",
