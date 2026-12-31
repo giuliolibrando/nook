@@ -133,4 +133,12 @@ describe("the commands of a recording", () => {
   it("are marked by one line that is not a command of its own", () => {
     expect(shellIntegration()).toMatch(/^ eval "\$\(echo [\w+/=]+ \| base64 -d\)"\r$/);
   });
+
+  it("are marked by a line that removes itself from the screen, when all of it is there", () => {
+    const script = (rows: number): string =>
+      atob(/echo ([\w+/=]+)/.exec(shellIntegration({ column: 8, cols: 80, rows }))![1]);
+    const length = shellIntegration({ column: 8, cols: 80, rows: 40 }).length - 1;
+    expect(script(40)).toContain(`\\033[${Math.floor((8 + length) / 80) + 1}A\\033[J`);
+    expect(script(10)).not.toContain("033[J");
+  });
 });

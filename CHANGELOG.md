@@ -51,6 +51,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - A folder that cannot be opened in the SFTP browser no longer hides the one that was shown.
 - A folder the server does not let you read is no longer shown as empty in the SFTP browser, nor left out of a download without a word.
 - What the server refuses in the SFTP browser is told in plain words, in your language.
+- **Track Exit Codes** no longer leaves a long coded line in the terminal.
 - Notices appear at the right, no longer over the line of the terminal where you type.
 - On Windows, Nook opens two seconds sooner when it may share terminals with an AI assistant.
 - The window of an AWS, Azure or Google Cloud machine names the field that is still empty as the field itself is called.

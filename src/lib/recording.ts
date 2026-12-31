@@ -353,10 +353,26 @@ eval 'precmd_functions=(__nook_a $precmd_functions __nook_b); preexec_functions+
 fi
 `;
 
+/** Where the cursor of a terminal is, and the size of the terminal. */
+export interface TerminalPlace {
+  column: number;
+  cols: number;
+  rows: number;
+}
+
 /**
  * The line that makes the bash or zsh of a terminal mark its commands, until it ends. It writes no
- * file, and the space before it keeps it out of the history of most shells.
+ * file, and the space before it keeps it out of the history of most shells. From the `place` of the
+ * prompt it knows how many rows it takes, and removes them from the screen.
  */
-export function shellIntegration(): string {
-  return ` eval "$(echo ${btoa(INTEGRATION.trim())} | base64 -d)"\r`;
+export function shellIntegration(place?: TerminalPlace): string {
+  const line = (up: number): string => {
+    // Two digits, so that the length does not depend on the number.
+    const clear = `\nprintf '\\033[${String(up).padStart(2, "0")}A\\033[J'`;
+    return ` eval "$(echo ${btoa(INTEGRATION.trim() + (up ? clear : ""))} | base64 -d)"`;
+  };
+  if (!place) return `${line(0)}\r`;
+  const up = Math.floor((place.column + line(1).length) / place.cols) + 1;
+  // What is above the screen can no longer be removed.
+  return `${line(up < Math.min(place.rows, 100) ? up : 0)}\r`;
 }

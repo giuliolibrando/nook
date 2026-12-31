@@ -157,7 +157,7 @@ import {
   type TabWindowState,
   type TerminalViewState,
 } from "./tabWindows";
-import { shellIntegration } from "./recording";
+import { shellIntegration, type TerminalPlace } from "./recording";
 import type { FileTransfer } from "./fileTransfers.svelte";
 import { dialogs } from "./dialogs.svelte";
 import { environmentFrom, groupEnvironments } from "./environment";
@@ -189,6 +189,7 @@ interface TerminalHandle {
   getView?: () => TerminalViewState | undefined;
   /** What is on the screen now, as output that draws it. */
   getScreen?: () => string;
+  getPlace?: () => TerminalPlace | undefined;
 }
 
 /** The error of an encrypted export that is opened without its passphrase. */
@@ -5130,7 +5131,7 @@ class NookStore {
     const target = this.findTab(tabId);
     if (!target?.sessionId) return;
     try {
-      await writePty(target.sessionId, shellIntegration());
+      await writePty(target.sessionId, shellIntegration(this.terminalHandles.get(tabId)?.getPlace?.()));
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), "error");
     }

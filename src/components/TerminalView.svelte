@@ -612,6 +612,8 @@
       marksPaste: () => term?.modes.bracketedPasteMode ?? false,
       getView,
       getScreen,
+      getPlace: () =>
+        term ? { column: term.buffer.active.cursorX, cols: term.cols, rows: term.rows } : undefined,
       getOutput: () => {
         if (!term) return "";
         const buf = term.buffer.active;
