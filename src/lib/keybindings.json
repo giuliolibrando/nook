@@ -42,9 +42,11 @@
   {
     "id": "terminal",
     "label": "Sessions",
-    "subtitle": "Close tab, find in terminal, reconnect, split view",
+    "subtitle": "Tabs, find in terminal, reconnect, split view",
     "items": [
       { "action": "win.close-tab", "label": "Close Tab", "accels": "<Control>w" },
+      { "action": "win.next-tab", "label": "Next Tab", "accels": "<Control>Tab" },
+      { "action": "win.prev-tab", "label": "Previous Tab", "accels": "<Control><Shift>Tab" },
       {
         "action": "win.find-in-terminal",
         "label": "Find in Terminal",

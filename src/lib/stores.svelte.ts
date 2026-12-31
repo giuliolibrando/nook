@@ -175,6 +175,7 @@ import {
   SELECTED_CONNECTION_ACTIONS,
   formatAccel,
   matchAction,
+  neverForTerminal,
 } from "./shortcuts";
 
 /** Starts the error of an edit that can be repeated with `force` (`BLOCKED` in vault_move.rs). */
@@ -1161,6 +1162,11 @@ class NookStore {
     if (this.settings.ui_terminal_passthrough_ctrl) return false;
     const action = this.shortcutAction(e);
     return action !== null && !SELECTED_CONNECTION_ACTIONS.has(action);
+  }
+
+  /** The same for a key pressed in a terminal. */
+  takesKeyFromTerminal(e: KeyboardEvent): boolean {
+    return this.takesKeyFromSession(e) || neverForTerminal(e, this.shortcutAction(e), this.platform);
   }
 
   /** The shortcut of an action, to show next to it; empty when it has none. */
@@ -3259,6 +3265,19 @@ class NookStore {
     this.selectTab(tabId);
     if (!this.findTab(tabId)) return;
     this.focusRequest = { tabId, nonce: (this.focusRequest?.nonce ?? 0) + 1 };
+  }
+
+  /** The tab on screen; of a split view, the one the user is working in. */
+  focusedTabId(): string {
+    const inSecondary = this.splitMode !== "none" && this.focusedPane === "secondary";
+    return (inSecondary && this.secondaryTabId) || this.activeTabId;
+  }
+
+  /** Goes to the tab after the one on screen, or before it with -1; after the last comes the first. */
+  focusNextTab(step: 1 | -1): void {
+    const at = this.tabs.findIndex((t) => t.id === this.focusedTabId());
+    const next = this.tabs.at((at + step) % this.tabs.length);
+    if (next) this.focusTab(next.id);
   }
 
   toggleSplit(mode: "right" | "down"): void {

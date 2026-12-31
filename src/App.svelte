@@ -175,15 +175,8 @@
   }
 
   function closeFocusedTab(): void {
-    if (store.settingsOpen) {
-      store.closeSettings();
-      return;
-    }
-    const target =
-      store.splitMode !== "none" && store.focusedPane === "secondary" && store.secondaryTabId
-        ? store.secondaryTabId
-        : store.activeTabId;
-    void store.closeTab(target);
+    if (store.settingsOpen) store.closeSettings();
+    else void store.closeTab(store.focusedTabId());
   }
 
   function handleMenuAction(action: MenuAction): void {
@@ -262,14 +255,11 @@
   }
 
   /** What the shortcuts do in a window that only has moved tabs. */
-  const TAB_WINDOW_ACTIONS = new Set(["win.lock", "win.find-in-terminal", "win.reconnect-pane", "win.close-tab"]);
+  const TAB_WINDOW_ACTIONS = new Set(["win.lock", "win.find-in-terminal", "win.reconnect-pane", "win.close-tab", "win.next-tab", "win.prev-tab"]);
 
   /** The session the user is working in. */
   function focusedSession(): AppTab | null | undefined {
-    const targetId =
-      store.splitMode !== "none" && store.focusedPane === "secondary" && store.secondaryTabId
-        ? store.secondaryTabId
-        : store.activeTabId;
+    const targetId = store.focusedTabId();
     const targetTab = store.tabs.find((t) => t.id === targetId);
     return targetTab?.kind === "workspace" ? store.activePane(targetTab) : targetTab;
   }
@@ -334,6 +324,12 @@
       }
       case "win.close-tab":
         closeFocusedTab();
+        return true;
+      case "win.next-tab":
+        store.focusNextTab(1);
+        return true;
+      case "win.prev-tab":
+        store.focusNextTab(-1);
         return true;
       default:
         return false;

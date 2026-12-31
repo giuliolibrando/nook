@@ -571,7 +571,7 @@
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon(openLink, linkEvents));
     // Unless keys are meant for the session, those of the app go on to its own handler.
-    term.attachCustomKeyEventHandler((e) => e.type !== "keydown" || !store.takesKeyFromSession(e));
+    term.attachCustomKeyEventHandler((e) => e.type !== "keydown" || !store.takesKeyFromTerminal(e));
     term.open(containerEl);
     term.onTitleChange((title) => remoteFolder.onTitle(title));
     term.parser.registerOscHandler(7, (uri) => {

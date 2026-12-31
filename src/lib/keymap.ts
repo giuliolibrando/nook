@@ -174,12 +174,17 @@ const MODIFIER_CODE_TO_X11: Readonly<Record<string, number>> = {
   AltRight: 0xffea,
 };
 
+/** The name of the key pressed. With Shift, WebKit on Linux has none for Tab. */
+export function keyName(e: KeyboardEvent): string {
+  return e.key === "Unidentified" && e.code === "Tab" ? "Tab" : e.key;
+}
+
 /** Maps a DOM `KeyboardEvent` to an X11/RFB keysym for VNC. */
 export function domKeyToX11Keysym(e: KeyboardEvent): number | null {
   const modSym = MODIFIER_CODE_TO_X11[e.code];
   if (modSym !== undefined) return modSym;
 
-  const specialSym = SPECIAL_KEY_TO_X11[e.key];
+  const specialSym = SPECIAL_KEY_TO_X11[keyName(e)];
   if (specialSym !== undefined) return specialSym;
 
   if (e.key.length === 1) {

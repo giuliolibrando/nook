@@ -1,5 +1,6 @@
 import defaults from "./keybindings.json";
 import { tr } from "./i18n.svelte";
+import { keyName } from "./keymap";
 import type { KeybindingGroupDto, KeybindingItemDto } from "./types";
 
 /** The shortcuts of the app; the backend reads the same file. */
@@ -21,6 +22,9 @@ export const SELECTED_CONNECTION_ACTIONS: ReadonlySet<string> = new Set([
   "win.move-to-group",
   "win.duplicate-connection",
 ]);
+
+/** Shortcuts to go through the tabs; Ctrl+Tab does nothing in a shell, so terminals never keep them. */
+export const TAB_ACTIONS: ReadonlySet<string> = new Set(["win.next-tab", "win.prev-tab"]);
 
 /** Names used by GTK for keys that a browser calls differently. */
 const KEY_ALIASES: Readonly<Record<string, string>> = {
@@ -83,7 +87,7 @@ const sameAccel = (a: Accel, b: Accel): boolean =>
 /** The key pressed; `null` for a modifier alone and for AltGr, which types characters. */
 function accelOf(e: KeyboardEvent, isMac: boolean): Accel | null {
   if (!e.key || MODIFIER_KEYS.has(e.key) || e.getModifierState("AltGraph")) return null;
-  let key = e.key.toLowerCase();
+  let key = keyName(e).toLowerCase();
   // Option changes the character on macOS: the shortcut is the letter printed on the key.
   const letter = /^(?:Key|Digit)(.)$/.exec(e.code)?.[1].toLowerCase();
   if (isMac && e.altKey && letter && !/^[a-z0-9]$/.test(key)) key = letter;
@@ -99,7 +103,7 @@ export function recordAccel(e: KeyboardEvent, isMac: boolean): string | null {
     accel.mod && "<Control>",
     accel.shift && "<Shift>",
     accel.alt && "<Alt>",
-    name ?? (accel.key.length === 1 ? accel.key : e.key),
+    name ?? (accel.key.length === 1 ? accel.key : keyName(e)),
   ]
     .filter(Boolean)
     .join("");
@@ -153,7 +157,19 @@ export function formatAccel(raw: string, isMac: boolean): string {
   if (!accel) return "";
   const key = accel.key === " " ? tr("Space") : accel.key.charAt(0).toUpperCase() + accel.key.slice(1);
   if (isMac) {
-    return `${accel.alt ? "⌥" : ""}${accel.shift ? "⇧" : ""}${accel.mod ? "⌘" : ""}${key}`;
+    // macOS keeps Command+Tab for itself.
+    const mod = accel.key === "tab" ? "⌃" : "⌘";
+    return `${accel.alt ? "⌥" : ""}${accel.shift ? "⇧" : ""}${accel.mod ? mod : ""}${key}`;
   }
   return `${accel.mod ? "Ctrl+" : ""}${accel.alt ? "Alt+" : ""}${accel.shift ? "Shift+" : ""}${key}`;
+}
+
+/** Alt+F4 on Windows, that a page must leave alone for the window to close. */
+function closesWindow(e: KeyboardEvent): boolean {
+  return e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && e.key === "F4";
+}
+
+/** Whether a terminal leaves a key press alone, whatever the user has chosen for the shortcuts. */
+export function neverForTerminal(e: KeyboardEvent, action: string | null, platform: string): boolean {
+  return (action !== null && TAB_ACTIONS.has(action)) || (platform === "windows" && closesWindow(e));
 }

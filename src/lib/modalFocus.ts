@@ -1,4 +1,5 @@
 import { tick } from "svelte";
+import { keyName } from "./keymap";
 
 interface OpenModal {
   node: HTMLElement;
@@ -41,7 +42,7 @@ function focusableIn(node: HTMLElement): HTMLElement[] {
 
 /** Moves the focus by itself, because WebKit on macOS skips the buttons and then leaves the page. */
 function handleTab(e: KeyboardEvent): void {
-  if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+  if (keyName(e) !== "Tab" || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
   const top = topmost();
   if (!top) return;
   const from = document.activeElement;

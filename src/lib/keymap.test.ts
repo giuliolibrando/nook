@@ -108,6 +108,12 @@ describe("keymap — mouse button mappings", () => {
   });
 });
 
+it("knows Tab also when it has no name, as with Shift on Linux", () => {
+  const press = (code: string) => new KeyboardEvent("keydown", { key: "Unidentified", code, shiftKey: true });
+  expect(domKeyToX11Keysym(press("Tab"))).toBe(0xff09);
+  expect(domKeyToX11Keysym(press("KeyA"))).toBeNull();
+});
+
 describe("WheelNotches", () => {
   const scroll = (wheel: WheelNotches, timeStamp: number, deltaY: number, deltaX = 0) =>
     wheel.add({ deltaX, deltaY, deltaMode: 0, timeStamp });

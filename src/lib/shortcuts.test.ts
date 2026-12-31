@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_KEYBINDINGS, accelProblem, formatAccel, matchAction, recordAccel } from "./shortcuts";
+import { DEFAULT_KEYBINDINGS, accelProblem, formatAccel, matchAction, neverForTerminal, recordAccel } from "./shortcuts";
 import type { KeybindingGroupDto } from "./types";
 
 const press = (key: string, init: KeyboardEventInit = {}): KeyboardEvent =>
@@ -48,6 +48,23 @@ describe("shortcuts", () => {
     expect(recordAccel(press("F6"), false)).toBe("F6");
   });
 
+  it("leave a few keys to the window also from a terminal", () => {
+    const left = (e: KeyboardEvent, platform: string): boolean =>
+      neverForTerminal(e, matchAction(DEFAULT_KEYBINDINGS, e, false), platform);
+    expect(left(press("F4", { altKey: true }), "windows")).toBe(true);
+    expect(left(press("F4", { altKey: true, ctrlKey: true }), "windows")).toBe(false);
+    expect(left(press("F4", { altKey: true }), "linux")).toBe(false);
+    expect(left(press("Tab", { ctrlKey: true }), "linux")).toBe(true);
+    expect(left(press("Tab"), "linux")).toBe(false);
+    expect(left(press("w", { ctrlKey: true }), "linux")).toBe(false);
+  });
+
+  it("know the Tab key also when it has no name", () => {
+    const tab = press("Unidentified", { code: "Tab", ctrlKey: true, shiftKey: true });
+    expect(matchAction(DEFAULT_KEYBINDINGS, tab, false)).toBe("win.prev-tab");
+    expect(recordAccel(tab, false)).toBe("<Control><Shift>Tab");
+  });
+
   it("ignore the characters typed with AltGr", () => {
     const at = press("@", { code: "KeyQ", ctrlKey: true, altKey: true, modifierAltGraph: true });
     expect(matchAction(DEFAULT_KEYBINDINGS, at, false)).toBeNull();
@@ -68,6 +85,7 @@ describe("shortcuts", () => {
   it("are shown as the platform writes them", () => {
     expect(formatAccel("<Control><Shift>q|<Control><Alt>q", true)).toBe("⇧⌘Q");
     expect(formatAccel("<Control><Shift>q", false)).toBe("Ctrl+Shift+Q");
+    expect(formatAccel("<Control>Tab", true)).toBe("⌃Tab");
     expect(formatAccel("", false)).toBe("");
   });
 });

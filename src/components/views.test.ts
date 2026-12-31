@@ -903,6 +903,30 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
     store.keybindings = defaults;
   });
 
+  it("go through the tabs, also of a split view", async () => {
+    const before = { tabs: store.tabs, active: store.activeTabId };
+    const tab = (id: string) => ({ id, kind: "welcome" as const, title: id, protocol: "", status: "connected" as const });
+    store.tabs = [tab("a"), tab("b"), tab("c")];
+    store.activeTabId = "b";
+    render(App);
+    const press = (shiftKey = false) => fireEvent.keyDown(window, { key: "Tab", ctrlKey: true, shiftKey });
+    await press();
+    expect(store.activeTabId).toBe("c");
+    await press();
+    expect(store.activeTabId).toBe("a");
+    await press(true);
+    expect(store.activeTabId).toBe("c");
+
+    Object.assign(store, { splitMode: "right", secondaryTabId: "a", focusedPane: "secondary" });
+    await press();
+    expect([store.activeTabId, store.secondaryTabId]).toEqual(["c", "b"]);
+    await press();
+    expect([store.focusedTabId(), store.focusedPane]).toEqual(["c", "primary"]);
+    Object.assign(store, { splitMode: "none", secondaryTabId: null, focusedPane: "primary" });
+    store.tabs = before.tabs;
+    store.activeTabId = before.active;
+  });
+
   it("a session keeps its keys unless the app may take them", async () => {
     const keydown = (key: string) =>
       new KeyboardEvent("keydown", { key, ctrlKey: true });
