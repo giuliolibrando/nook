@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { wholeCharacters } from "../lib/typedText";
   import { useCharWidths } from "../lib/charWidths";
   import { rich, tr, trBackend } from "../lib/i18n.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
@@ -591,10 +592,13 @@
     containerEl.addEventListener("paste", onHostPaste, true);
     removePasteListener = () => containerEl?.removeEventListener("paste", onHostPaste, true);
 
-    term.onData((data) => {
+    const whole = wholeCharacters();
+    term.onData((typed) => {
       const sid = activeSessionId ?? tab.sessionId;
       // The questions in old output were answered when it was new.
       if (!sid || replaying) return;
+      const data = whole(typed);
+      if (!data) return;
       sendInput(sid, data);
       const paste = textOfPaste(data);
       if (paste !== null) store.broadcastPaste(tab.id, paste);
