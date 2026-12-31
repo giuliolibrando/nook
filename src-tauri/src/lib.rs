@@ -347,14 +347,14 @@ fn save_connection_cmd(input: SaveConnectionInput) -> Result<InventorySnapshot, 
     save_connection(input)
 }
 
-/// Deletes a saved connection by ID.
+/// Deletes saved connections by ID.
 #[tauri::command]
-async fn delete_connection_cmd(
+async fn delete_connections_cmd(
     vault: State<'_, VaultState>,
-    connection_id: String,
+    connection_ids: Vec<String>,
 ) -> Result<Edited<InventorySnapshot>, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    Box::pin(vault_move::delete_connection(&vault, &cm, &connection_id)).await
+    Box::pin(vault_move::delete_connections(&vault, &cm, &connection_ids)).await
 }
 
 /// Creates a new connection group.
@@ -408,20 +408,20 @@ async fn delete_group_cmd(
     Box::pin(vault_move::delete_group(&vault, &cm, &group_id, force)).await
 }
 
-/// Moves a connection to a different group or reorders it before another connection.
+/// Moves connections to a different group or reorders them before another connection.
 #[tauri::command]
-async fn move_connection_cmd(
+async fn move_connections_cmd(
     vault: State<'_, VaultState>,
-    connection_id: String,
+    connection_ids: Vec<String>,
     target_group_id: Option<String>,
     before_connection_id: Option<String>,
     force: Option<bool>,
 ) -> Result<Edited<InventorySnapshot>, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    Box::pin(vault_move::move_connection(
+    Box::pin(vault_move::move_connections(
         &vault,
         &cm,
-        &connection_id,
+        &connection_ids,
         target_group_id,
         before_connection_id,
         force.unwrap_or(false),
@@ -2661,12 +2661,12 @@ pub fn run() {
         Box::new(tauri::generate_handler![
             get_inventory,
             save_connection_cmd,
-            delete_connection_cmd,
+            delete_connections_cmd,
             create_group_cmd,
             set_group_expanded_cmd,
             update_group_cmd,
             delete_group_cmd,
-            move_connection_cmd,
+            move_connections_cmd,
             get_snippets,
             save_snippet_cmd,
             delete_snippet_cmd,

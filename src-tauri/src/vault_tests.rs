@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::conn_detail::get_connection_detail_with_cm;
 use crate::vault::VaultState;
 use crate::vault_move::{
-    BLOCKED, GroupEdit, delete_connection, delete_group, move_connection, rename_connection,
+    BLOCKED, GroupEdit, delete_connections, delete_group, move_connections, rename_connection,
     save_connection_detail, update_group,
 };
 use crate::vault_remember;
@@ -315,10 +315,17 @@ async fn the_password_follows_renames_and_moves() {
                 "RustConn/Live/db (ssh)",
             ),
             3 => (
-                move_connection(&f.vault, &f.cm, &id, None, None, false)
-                    .await
-                    .expect("move")
-                    .vault_warning,
+                move_connections(
+                    &f.vault,
+                    &f.cm,
+                    std::slice::from_ref(&id),
+                    None,
+                    None,
+                    false,
+                )
+                .await
+                .expect("move")
+                .vault_warning,
                 "RustConn/db (ssh)",
             ),
             _ => {
@@ -345,7 +352,7 @@ async fn the_password_follows_renames_and_moves() {
         old_key = new_key;
     }
 
-    let deleted = delete_connection(&f.vault, &f.cm, &id)
+    let deleted = delete_connections(&f.vault, &f.cm, std::slice::from_ref(&id))
         .await
         .expect("delete");
     assert_eq!(deleted.vault_warning, None);
@@ -370,7 +377,7 @@ async fn an_entry_another_connection_reads_is_not_removed() {
 
     let f = Fixture::keyring(&[a.clone(), c.clone()], &[]);
     f.keyring.store("web (ssh)", &shared).await.expect("seed");
-    delete_connection(&f.vault, &f.cm, &a.id.to_string())
+    delete_connections(&f.vault, &f.cm, &[a.id.to_string()])
         .await
         .expect("delete");
     assert_eq!(f.password(&c).await.as_deref(), Some("shared"));
@@ -391,9 +398,16 @@ async fn a_locked_vault_blocks_a_rename_until_the_user_insists() {
     assert_eq!(f.names(), ["web"]);
 
     // An edit that keeps the name of the entry needs no vault.
-    move_connection(&f.vault, &f.cm, &id, None, None, false)
-        .await
-        .expect("move");
+    move_connections(
+        &f.vault,
+        &f.cm,
+        std::slice::from_ref(&id),
+        None,
+        None,
+        false,
+    )
+    .await
+    .expect("move");
 
     let forced = rename_connection(&f.vault, &f.cm, &id, "db", true)
         .await
@@ -456,7 +470,7 @@ async fn deleting_with_a_locked_vault_says_the_password_is_still_there() {
     let f = Fixture::portable(std::slice::from_ref(&conn)).await;
     f.store(&conn, "pw").await.expect("store");
     f.lock().await;
-    let deleted = delete_connection(&f.vault, &f.cm, &conn.id.to_string())
+    let deleted = delete_connections(&f.vault, &f.cm, &[conn.id.to_string()])
         .await
         .expect("delete");
     assert!(f.names().is_empty());

@@ -13,7 +13,7 @@ use crate::folder_source::{
     FolderDto, SourceKind, apply_session_settings, get_folder, host_key_launch, probe_folder,
     save_folder, set_device_login, set_device_protocol,
 };
-use crate::inventory::move_connection_with_cm;
+use crate::inventory::move_connections_with_cm;
 use crate::kubernetes::find_target;
 use crate::vault::VaultState;
 
@@ -91,8 +91,16 @@ async fn a_folder_of_a_private_network_keeps_what_its_devices_are_opened_with() 
     assert_eq!((opened.protocol, opened.port), (ProtocolType::Rdp, 3389));
     assert_eq!(opened.username.as_deref(), Some("Administrator"));
     // A refresh would list it a second time.
-    assert!(move_connection_with_cm(&tmp.cm, &device_id, None, None).is_err());
-    move_connection_with_cm(&tmp.cm, &device_id, Some(id.clone()), None).unwrap();
+    assert!(
+        move_connections_with_cm(&tmp.cm, std::slice::from_ref(&device_id), None, None).is_err()
+    );
+    move_connections_with_cm(
+        &tmp.cm,
+        std::slice::from_ref(&device_id),
+        Some(id.clone()),
+        None,
+    )
+    .unwrap();
 
     assert!(set_device_login(&tmp.cm, &device_id, true).is_err());
     set_device_protocol(&tmp.cm, &device_id, "ssh").unwrap();

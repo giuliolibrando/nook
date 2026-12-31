@@ -19,7 +19,7 @@ import {
   copyConnectionPasswordNative,
   copyTextNative,
   createGroup,
-  deleteConnection,
+  deleteConnections,
   deleteGroup,
   deleteScript,
   deleteSnippet,
@@ -41,7 +41,7 @@ import {
   jumpHostConnectionIds,
   lockVaultBackend,
   lockVaultProfile,
-  moveConnection,
+  moveConnections,
   openExternalUrl,
   refreshDynamicFolder,
   checkFolderHostKeys,
@@ -1464,7 +1464,7 @@ class NookStore {
       if (!ok) return;
     }
     try {
-      const snap = await deleteConnection(conn.id);
+      const snap = await deleteConnections([conn.id]);
       this.applyInventory(snap);
       if (this.selectedConnectionId === conn.id) {
         this.selectedConnectionId = null;
@@ -1499,15 +1499,37 @@ class NookStore {
         break;
       }
     }
-    const ids = new Set(this.connections.map((c) => c.id));
-    this.selectedConnectionIds = this.selectedConnectionIds.filter((id) => ids.has(id));
-    if (this.lastSelectedId && !ids.has(this.lastSelectedId)) this.lastSelectedId = null;
+    this.keepExistingSelected();
 
     const problems = [...new Set(warnings), ...(failure ? [failure] : [])];
     if (count > 0 || problems.length > 0) {
       this.showToast([...(count > 0 ? [done(count)] : []), ...problems].join("\n"), problems.length > 0 ? "error" : undefined);
     }
     return count === connections.length;
+  }
+
+  /** Changes several connections with one call, all or none. `edit` returns `null` if the user cancelled. */
+  private async editAtOnce(
+    edit: () => Promise<(InventorySnapshot & VaultWarning) | null>,
+    done: string,
+  ): Promise<boolean> {
+    try {
+      const snap = await edit();
+      if (!snap) return false;
+      this.applyInventory(snap);
+      this.keepExistingSelected();
+      this.showEdited(done, snap);
+      return true;
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    }
+  }
+
+  private keepExistingSelected(): void {
+    const ids = new Set(this.connections.map((c) => c.id));
+    this.selectedConnectionIds = this.selectedConnectionIds.filter((id) => ids.has(id));
+    if (this.lastSelectedId && !ids.has(this.lastSelectedId)) this.lastSelectedId = null;
   }
 
   /**
@@ -1593,13 +1615,9 @@ class NookStore {
       danger: true,
     });
     if (!ok) return;
-    await this.editSeveral(
-      connections,
-      async (conn) => {
-        const snap = await deleteConnection(conn.id);
-        return { inventory: snap, vault_warning: snap.vault_warning };
-      },
-      (n) => trn(n, "Deleted {n} connection", "Deleted {n} connections"),
+    await this.editAtOnce(
+      () => deleteConnections(connections.map((c) => c.id)),
+      trn(connections.length, "Deleted {n} connection", "Deleted {n} connections"),
     );
   }
 
@@ -1625,17 +1643,12 @@ class NookStore {
     targetGroupId: string | null,
     beforeId: string | null = null,
   ): Promise<boolean> {
-    const ok = await this.editSeveral(
-      connections,
-      async (conn) => {
-        const snap = await this.editWithPasswords((...force) =>
-          moveConnection(conn.id, targetGroupId, beforeId, ...force),
-        );
-        return snap && { inventory: snap, vault_warning: snap.vault_warning };
-      },
-      (n) => trn(n, "Moved {n} connection", "Moved {n} connections"),
+    const ids = connections.map((c) => c.id);
+    const ok = await this.editAtOnce(
+      () => this.editWithPasswords((...force) => moveConnections(ids, targetGroupId, beforeId, ...force)),
+      trn(connections.length, "Moved {n} connection", "Moved {n} connections"),
     );
-    if (targetGroupId) this.expandedGroups = { ...this.expandedGroups, [targetGroupId]: true };
+    if (ok && targetGroupId) this.expandedGroups = { ...this.expandedGroups, [targetGroupId]: true };
     return ok;
   }
 
@@ -2343,7 +2356,7 @@ class NookStore {
   ): Promise<boolean> {
     try {
       const snap = await this.editWithPasswords((...force) =>
-        moveConnection(connectionId, targetGroupId, beforeConnectionId, ...force),
+        moveConnections([connectionId], targetGroupId, beforeConnectionId, ...force),
       );
       if (!snap) return false;
       this.applyInventory(snap);

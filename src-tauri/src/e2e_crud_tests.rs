@@ -27,12 +27,12 @@ use crate::folder_source::save_folder;
 use crate::folder_source_tests::script_folder;
 use crate::importers::run_import_source_with_cm;
 use crate::inventory::{
-    SaveConnectionInput, add_connections_to_favorites_with_cm, append_history_with_cm,
-    connection_command_preview_with_cm, create_group_with_cm, delete_group_with_cm,
-    duplicate_connection_range_with_cm, duplicate_connection_with_cm, move_connection_with_cm,
-    rename_connection_with_cm, resolve_connection_launch_with_cm,
-    resolve_connection_tool_launch_with_cm, save_connection_with_cm,
-    toggle_connection_favorite_with_cm, update_group_with_cm,
+    InventorySnapshot, SaveConnectionInput, add_connections_to_favorites_with_cm,
+    append_history_with_cm, connection_command_preview_with_cm, create_group_with_cm,
+    delete_connections_with_cm, delete_group_with_cm, duplicate_connection_range_with_cm,
+    duplicate_connection_with_cm, move_connections_with_cm, rename_connection_with_cm,
+    resolve_connection_launch_with_cm, resolve_connection_tool_launch_with_cm,
+    save_connection_with_cm, toggle_connection_favorite_with_cm, update_group_with_cm,
 };
 use crate::ops::refresh_dynamic_folder_with_cm;
 use crate::settings_ext::{
@@ -456,32 +456,31 @@ fn connection_org_move_reorder_rename_favorite_duplicate_and_range() {
     .connection_id;
 
     // Move c2 before c1 inside Alpha -> c2 gets lower sort_order than c1
-    let reordered = move_connection_with_cm(
+    let reordered = move_connections_with_cm(
         &tmp.cm,
-        &c2,
+        std::slice::from_ref(&c2),
         Some(g1.groups[0].id.clone()),
         Some(c1.clone()),
     )
     .expect("reorder");
-    let order_c1 = reordered
-        .connections
-        .iter()
-        .find(|c| c.id == c1)
-        .expect("c1")
-        .sort_order;
-    let order_c2 = reordered
-        .connections
-        .iter()
-        .find(|c| c.id == c2)
-        .expect("c2")
-        .sort_order;
+    let order_of = |id: &str| {
+        let found = reordered.connections.iter().find(|c| c.id == id);
+        found.expect("connection").sort_order
+    };
+    let (order_c1, order_c2) = (order_of(&c1), order_of(&c2));
     assert!(
         order_c2 < order_c1,
         "expected c2 ({order_c2}) < c1 ({order_c1})"
     );
 
     // Move c1 to Beta, rename, toggle favorite
-    let moved = move_connection_with_cm(&tmp.cm, &c1, Some(beta_id.clone()), None).expect("move");
+    let moved = move_connections_with_cm(
+        &tmp.cm,
+        std::slice::from_ref(&c1),
+        Some(beta_id.clone()),
+        None,
+    )
+    .expect("move");
     assert_eq!(
         moved
             .connections
@@ -1505,7 +1504,7 @@ async fn vault_state_portable_lifecycle_unlock_store_check_resolve_lock_delete()
 async fn validation_guards_quick_crud_and_manager_unknown_session_errors() {
     use crate::desktop::DesktopManager;
     use crate::inventory::{
-        SaveConnectionInput, delete_connection_with_cm, parse_quick_connect,
+        SaveConnectionInput, delete_connections_with_cm, parse_quick_connect,
         save_connection_with_cm,
     };
     use crate::pty::PtyManager;
@@ -1571,9 +1570,10 @@ async fn validation_guards_quick_crud_and_manager_unknown_session_errors() {
     assert_eq!(created.connections.len(), 1);
     let cid = created.connections[0].id.clone();
 
-    let after_delete = delete_connection_with_cm(&tmp.cm, &cid).expect("delete conn");
+    let after_delete =
+        delete_connections_with_cm(&tmp.cm, std::slice::from_ref(&cid)).expect("delete conn");
     assert!(after_delete.connections.is_empty());
-    assert!(delete_connection_with_cm(&tmp.cm, &cid).is_err());
+    assert!(delete_connections_with_cm(&tmp.cm, std::slice::from_ref(&cid)).is_err());
 
     // 3. Quick Connect parser edge cases (IPv6, Telnet URI, empty target)
     let ipv6 = parse_quick_connect("ops@[::1]:2222").expect("ipv6 ssh");
@@ -2423,4 +2423,40 @@ fn wake_up_sends_the_packet_of_the_connection() {
         packet[..size],
         [[0xFF; 6].as_slice(), &mac.repeat(16)].concat()
     );
+}
+
+#[test]
+fn several_connections_are_moved_and_deleted_together() {
+    let tmp = TempConfigDir::new("several");
+    let group = create_group_with_cm(&tmp.cm, "Alpha", None, None, None).expect("group");
+    let group = group.groups[0].id.clone();
+    let connections: Vec<_> = ["a", "b", "c", "d"]
+        .map(|name| Connection::new_ssh(name.to_string(), "h".to_string(), 22))
+        .into();
+    tmp.cm.save_connections(&connections).expect("save");
+    let id = |at: usize| connections[at].id.to_string();
+    let in_group = |snapshot: &InventorySnapshot| {
+        let mut found: Vec<_> = snapshot
+            .connections
+            .iter()
+            .filter(|c| c.group_id.as_deref() == Some(group.as_str()))
+            .collect();
+        found.sort_by_key(|c| c.sort_order);
+        found.iter().map(|c| c.name.clone()).collect::<Vec<_>>()
+    };
+    let to_group = |ids: &[String], before: Option<String>| {
+        move_connections_with_cm(&tmp.cm, ids, Some(group.clone()), before)
+    };
+
+    let moved = to_group(&[id(3), id(0)], None).expect("move");
+    assert_eq!(in_group(&moved), ["d", "a"]);
+    let moved = to_group(&[id(2), id(1)], Some(id(0))).expect("move");
+    assert_eq!(in_group(&moved), ["d", "c", "b", "a"]);
+
+    // One that is gone: nothing changes.
+    let gone = uuid::Uuid::new_v4().to_string();
+    assert!(delete_connections_with_cm(&tmp.cm, &[id(0), gone.clone()]).is_err());
+    assert!(move_connections_with_cm(&tmp.cm, &[id(0), gone], None, None).is_err());
+    let left = delete_connections_with_cm(&tmp.cm, &[id(0), id(2)]).expect("delete");
+    assert_eq!(in_group(&left), ["d", "b"]);
 }

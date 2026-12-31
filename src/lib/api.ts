@@ -214,10 +214,10 @@ export async function saveConnection(input: SaveConnectionInput): Promise<Invent
   return invoke<InventorySnapshot>("save_connection_cmd", { input });
 }
 
-export async function deleteConnection(
-  connectionId: string,
+export async function deleteConnections(
+  connectionIds: string[],
 ): Promise<InventorySnapshot & VaultWarning> {
-  return invoke<InventorySnapshot & VaultWarning>("delete_connection_cmd", { connectionId });
+  return invoke<InventorySnapshot & VaultWarning>("delete_connections_cmd", { connectionIds });
 }
 
 export async function createGroup(
@@ -1071,14 +1071,14 @@ export async function deleteGroup(
   return invoke<InventorySnapshot & VaultWarning>("delete_group_cmd", { groupId, force });
 }
 
-export async function moveConnection(
-  connectionId: string,
+export async function moveConnections(
+  connectionIds: string[],
   targetGroupId: string | null,
   beforeConnectionId: string | null = null,
   force = false,
 ): Promise<InventorySnapshot & VaultWarning> {
-  return invoke<InventorySnapshot & VaultWarning>("move_connection_cmd", {
-    connectionId,
+  return invoke<InventorySnapshot & VaultWarning>("move_connections_cmd", {
+    connectionIds,
     targetGroupId,
     beforeConnectionId,
     force,

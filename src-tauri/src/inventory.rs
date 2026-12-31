@@ -540,23 +540,35 @@ pub(crate) fn save_connection_with_cm(
     load_inventory_with_cm(config_manager)
 }
 
-/// Deletes a connection by ID and persists `connections.toml`.
-pub(crate) fn delete_connection_with_cm(
+fn parse_connection_ids(connection_ids: &[String]) -> Result<Vec<Uuid>, String> {
+    connection_ids
+        .iter()
+        .map(|id| Uuid::parse_str(id).map_err(|e| format!("Invalid connection ID: {e}")))
+        .collect()
+}
+
+/// Fails when one of the connections is no longer there, so that all are changed or none.
+fn check_all_exist(connections: &[Connection], ids: &[Uuid]) -> Result<(), String> {
+    let known: HashSet<Uuid> = connections.iter().map(|c| c.id).collect();
+    ids.iter()
+        .find(|id| !known.contains(id))
+        .map_or(Ok(()), |id| Err(format!("Connection not found: {id}")))
+}
+
+/// Deletes connections by ID and writes `connections.toml` once.
+pub(crate) fn delete_connections_with_cm(
     config_manager: &ConfigManager,
-    connection_id: &str,
+    connection_ids: &[String],
 ) -> Result<InventorySnapshot, String> {
-    let target_id =
-        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let ids = parse_connection_ids(connection_ids)?;
     let _lock = config_write_lock();
     let mut connections = config_manager
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
 
-    let before = connections.len();
-    connections.retain(|c| c.id != target_id);
-    if connections.len() == before {
-        return Err(format!("Connection not found: {connection_id}"));
-    }
+    check_all_exist(&connections, &ids)?;
+    let ids: HashSet<Uuid> = ids.into_iter().collect();
+    connections.retain(|c| !ids.contains(&c.id));
 
     config_manager
         .save_connections(&connections)
@@ -794,16 +806,15 @@ pub(crate) fn check_may_move(connection: &Connection, group: Option<Uuid>) -> Re
     Ok(())
 }
 
-/// Moves a connection to a target group (or root when `None`) and optionally reorders it
-/// right before `before_connection_id`.
-pub(crate) fn move_connection_with_cm(
+/// Moves connections to a target group (or root when `None`), in the order given and right
+/// before `before_connection_id` if there is one. Writes `connections.toml` once.
+pub(crate) fn move_connections_with_cm(
     cm: &ConfigManager,
-    connection_id: &str,
+    connection_ids: &[String],
     target_group_id: Option<String>,
     before_connection_id: Option<String>,
 ) -> Result<InventorySnapshot, String> {
-    let conn_uuid =
-        Uuid::parse_str(connection_id).map_err(|e| format!("Invalid connection ID: {e}"))?;
+    let ids = parse_connection_ids(connection_ids)?;
     let group_uuid = match non_empty(target_group_id) {
         Some(raw) => Some(Uuid::parse_str(&raw).map_err(|e| format!("Invalid group ID: {e}"))?),
         None => None,
@@ -820,31 +831,32 @@ pub(crate) fn move_connection_with_cm(
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
 
-    let moving = connections
-        .iter_mut()
-        .find(|c| c.id == conn_uuid)
-        .ok_or_else(|| format!("Connection not found: {connection_id}"))?;
-    check_may_move(moving, group_uuid)?;
-    moving.group_id = group_uuid;
-    moving.updated_at = Utc::now();
+    check_all_exist(&connections, &ids)?;
+    let moving: HashSet<Uuid> = ids.iter().copied().collect();
+    let now = Utc::now();
+    for connection in connections.iter_mut().filter(|c| moving.contains(&c.id)) {
+        check_may_move(connection, group_uuid)?;
+        connection.group_id = group_uuid;
+        connection.updated_at = now;
+    }
 
-    // Collect siblings in the target group (sorted by existing sort_order, then name),
-    // move `conn_uuid` into the requested slot, and assign clean sequential sort_order values.
-    let mut siblings: Vec<(Uuid, i32, String)> = connections
+    // The others in the target group (sorted by existing sort_order, then name), with the moved
+    // ones in the requested slot, get clean sequential sort_order values.
+    let mut siblings: Vec<&Connection> = connections
         .iter()
-        .filter(|c| c.group_id == group_uuid && c.id != conn_uuid)
-        .map(|c| (c.id, c.sort_order, c.name.clone()))
+        .filter(|c| c.group_id == group_uuid && !moving.contains(&c.id))
         .collect();
-    siblings.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.2.cmp(&b.2)));
+    siblings.sort_by(|a, b| (a.sort_order, &a.name).cmp(&(b.sort_order, &b.name)));
+    let mut order: Vec<Uuid> = siblings.iter().map(|c| c.id).collect();
+    let slot = before_uuid
+        .and_then(|before| order.iter().position(|id| *id == before))
+        .unwrap_or(order.len());
+    order.splice(slot..slot, ids);
 
-    let insert_idx = before_uuid
-        .and_then(|bid| siblings.iter().position(|(id, _, _)| *id == bid))
-        .unwrap_or(siblings.len());
-    siblings.insert(insert_idx, (conn_uuid, 0, String::new()));
-
-    for (idx, (id, _, _)) in siblings.iter().enumerate() {
-        if let Some(conn) = connections.iter_mut().find(|c| c.id == *id) {
-            conn.sort_order = i32::try_from(idx).unwrap_or(i32::MAX);
+    let places: HashMap<Uuid, usize> = order.into_iter().zip(0..).collect();
+    for connection in &mut connections {
+        if let Some(place) = places.get(&connection.id) {
+            connection.sort_order = i32::try_from(*place).unwrap_or(i32::MAX);
         }
     }
 

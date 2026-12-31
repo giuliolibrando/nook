@@ -7,6 +7,7 @@
 //! moved, nothing is changed and the error starts with [`BLOCKED`]; the user can then
 //! repeat the edit with `force`, which leaves that password where it is and says so.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use rustconn_core::config::{AppSettings, ConfigManager, SecretBackendType, SecretSettings};
@@ -27,10 +28,10 @@ use crate::conn_detail::{
 use crate::folder_source::store_password;
 use crate::group_login::GroupLoginDto;
 use crate::inventory::{
-    InventorySnapshot, check_may_move, delete_connection_with_cm, delete_group_with_cm, edit_group,
-    move_connection_with_cm, rename_connection_with_cm, update_group_with_cm,
+    InventorySnapshot, check_may_move, delete_connections_with_cm, delete_group_with_cm,
+    edit_group, move_connections_with_cm, rename_connection_with_cm, update_group_with_cm,
 };
-use crate::vault::{VaultState, find_connection, load_config};
+use crate::vault::{VaultState, load_config};
 
 /// Starts the error of an edit the user may repeat with `force`; the frontend looks for it.
 pub(crate) const BLOCKED: &str = "vault-move-blocked: ";
@@ -225,6 +226,9 @@ fn same_vault(a: &SecretSettings, b: &SecretSettings) -> bool {
     }
 }
 
+/// How many connections a message names.
+const MOST_NAMES: usize = 5;
+
 const fn is_vault(source: &PasswordSource) -> bool {
     matches!(source, PasswordSource::Vault)
 }
@@ -412,30 +416,34 @@ pub(crate) async fn rename_connection(
     .await
 }
 
-pub(crate) async fn move_connection(
+pub(crate) async fn move_connections(
     vault: &VaultState,
     cm: &ConfigManager,
-    connection_id: &str,
+    connection_ids: &[String],
     target_group_id: Option<String>,
     before_connection_id: Option<String>,
     force: bool,
 ) -> Result<Edited<InventorySnapshot>, String> {
-    let id = parse_id(Some(connection_id));
+    let ids = parse_ids(connection_ids);
     let group = parse_id(target_group_id.as_deref());
     edit(
         vault,
         cm,
         force,
         |connections, _| {
-            if let Some(c) = connections.iter_mut().find(|c| Some(c.id) == id) {
+            for c in connections.iter_mut().filter(|c| ids.contains(&c.id)) {
                 check_may_move(c, group)?;
                 c.group_id = group;
             }
             Ok(())
         },
-        || move_connection_with_cm(cm, connection_id, target_group_id, before_connection_id),
+        || move_connections_with_cm(cm, connection_ids, target_group_id, before_connection_id),
     )
     .await
+}
+
+fn parse_ids(ids: &[String]) -> HashSet<Uuid> {
+    ids.iter().filter_map(|id| parse_id(Some(id))).collect()
 }
 
 /// The editable fields of a group, without its login.
@@ -565,37 +573,27 @@ pub(crate) async fn save_connection_detail(
     .await
 }
 
-/// Deletes a connection, then its password unless another connection uses the entry.
+/// Deletes connections, then their passwords unless another connection uses the entry.
 ///
 /// In this order because a connection that is gone with its password left behind is
 /// something to report, while a connection that stays without its password is a loss.
-pub(crate) async fn delete_connection(
+pub(crate) async fn delete_connections(
     vault: &VaultState,
     cm: &ConfigManager,
-    connection_id: &str,
+    connection_ids: &[String],
 ) -> Result<Edited<InventorySnapshot>, String> {
     let before = load_config(cm);
-    let result = delete_connection_with_cm(cm, connection_id)?;
-    let vault_warning = match (before, parse_id(Some(connection_id))) {
-        (Ok((connections, groups, settings)), Some(id)) => {
-            let connection = find_connection(&connections, id)?;
-            if is_vault(&connection.password_source) {
-                let (connections, groups) = (&connections, &groups);
-                forget_password(vault, connection, connections, groups, &settings)
-                    .await
-                    .err()
-                    .map(|e| {
-                        format!(
-                            "The password of \"{}\" was not removed from the vault: {e}",
-                            connection.name
-                        )
-                    })
-            } else {
-                None
-            }
+    let result = delete_connections_with_cm(cm, connection_ids)?;
+    let vault_warning = match before {
+        Ok((connections, groups, settings)) => {
+            let ids = parse_ids(connection_ids);
+            let gone: Vec<&Connection> = connections
+                .iter()
+                .filter(|c| ids.contains(&c.id) && is_vault(&c.password_source))
+                .collect();
+            forget_passwords(vault, &gone, &ids, &connections, &groups, &settings).await
         }
-        (Err(e), _) => Some(format!("A stored password was not removed: {e}")),
-        (_, None) => None,
+        Err(e) => Some(format!("A stored password was not removed: {e}")),
     };
     Ok(Edited {
         result,
@@ -603,10 +601,40 @@ pub(crate) async fn delete_connection(
     })
 }
 
+/// Removes the passwords of `gone`; returns the ones that stay in their vault, and why.
+async fn forget_passwords(
+    vault: &VaultState,
+    gone: &[&Connection],
+    ids: &HashSet<Uuid>,
+    connections: &[Connection],
+    groups: &[ConnectionGroup],
+    settings: &AppSettings,
+) -> Option<String> {
+    if gone.is_empty() {
+        return None;
+    }
+    let ids: Vec<Uuid> = ids.iter().copied().collect();
+    let in_use = KeysInUse::by_others(connections, groups, &ids);
+    let mut kept: Vec<&str> = Vec::new();
+    let mut reason = None;
+    for connection in gone {
+        if let Err(e) = forget_password(vault, connection, &in_use, groups, settings).await {
+            kept.push(&connection.name);
+            reason.get_or_insert(e);
+        }
+    }
+    if kept.len() > MOST_NAMES {
+        kept.truncate(MOST_NAMES);
+        kept.push("…");
+    }
+    let names = kept.join("\", \"");
+    reason.map(|e| format!("The password of \"{names}\" was not removed from the vault: {e}"))
+}
+
 async fn forget_password(
     vault: &VaultState,
     connection: &Connection,
-    connections: &[Connection],
+    in_use: &KeysInUse,
     groups: &[ConnectionGroup],
     settings: &AppSettings,
 ) -> Result<(), String> {
@@ -617,9 +645,8 @@ async fn forget_password(
             settings,
         )
         .await?;
-    let in_use = KeysInUse::by_others(connections, groups, &[connection.id]);
     store
-        .remove(&store.keys(connection, groups), &in_use)
+        .remove(&store.keys(connection, groups), in_use)
         .await
         .map(|_| ())
         .map_err(|e| format!("{label}: {e}"))

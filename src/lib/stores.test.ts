@@ -11,14 +11,14 @@ vi.mock("./api", async (importOriginal) => {
     getSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
     getWorkspacesJson: vi.fn().mockResolvedValue(null),
     setGroupExpanded: vi.fn().mockResolvedValue(undefined),
-    deleteConnection: vi.fn().mockResolvedValue({
+    deleteConnections: vi.fn().mockResolvedValue({
       config_dir: "/tmp",
       platform: "macos",
       groups: [],
       connections: [],
       warnings: [],
     }),
-    moveConnection: vi.fn(),
+    moveConnections: vi.fn(),
     getConnectionDetail: vi.fn(),
     saveConnectionDetail: vi.fn(),
     deleteGroup: vi.fn().mockResolvedValue({
@@ -572,12 +572,12 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
 
     await answering(() => store.removeConnection(conn), false);
     await answering(() => store.deleteGroupById(grp), false);
-    expect(api.deleteConnection).not.toHaveBeenCalled();
+    expect(api.deleteConnections).not.toHaveBeenCalled();
     expect(api.deleteGroup).not.toHaveBeenCalled();
 
     await answering(() => store.removeConnection(conn), true);
     await answering(() => store.deleteGroupById(grp), true);
-    expect(api.deleteConnection).toHaveBeenCalledWith("c-del");
+    expect(api.deleteConnections).toHaveBeenCalledWith(["c-del"]);
     expect(api.deleteGroup).toHaveBeenCalledWith("g-del");
   });
 
@@ -1135,14 +1135,14 @@ describe("NookStore — several connections at once", () => {
 
   it("moves all of them when one is dragged, in the order of the sidebar", async () => {
     const api = await import("./api");
-    vi.mocked(api.moveConnection).mockImplementation(async () => inventory(store.connections));
+    vi.mocked(api.moveConnections).mockImplementation(async () => inventory(store.connections));
     store.selectConnection("d", plain);
     store.selectConnection("b", { ...plain, ctrlKey: true });
     await store.dropConnections("b", "closed");
-    expect(vi.mocked(api.moveConnection).mock.calls.map((c) => c[0])).toEqual(["b", "d"]);
-    vi.mocked(api.moveConnection).mockClear();
+    expect(vi.mocked(api.moveConnections).mock.calls.map((c) => c[0])).toEqual([["b", "d"]]);
+    vi.mocked(api.moveConnections).mockClear();
     await store.dropConnections("a", null);
-    expect(vi.mocked(api.moveConnection).mock.calls.map((c) => c[0])).toEqual(["a"]);
+    expect(vi.mocked(api.moveConnections).mock.calls.map((c) => c[0])).toEqual([["a"]]);
   });
 
   it("changes only the given fields, and stops at the first failure", async () => {
@@ -1202,6 +1202,6 @@ describe("NookStore — several connections at once", () => {
     store.selectConnection("b", { ...plain, shiftKey: true });
     const shown = await answering(() => store.removeConnections(store.selectedConnections()), false);
     expect(shown).toHaveLength(1);
-    expect(api.deleteConnection).not.toHaveBeenCalled();
+    expect(api.deleteConnections).not.toHaveBeenCalled();
   });
 });

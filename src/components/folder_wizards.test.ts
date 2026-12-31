@@ -224,7 +224,7 @@ describe("Private network wizard", () => {
     expect(login).toHaveBeenCalledWith("on", true);
 
     // The folder would list them again.
-    const remove = vi.spyOn(api, "deleteConnection");
+    const remove = vi.spyOn(api, "deleteConnections");
     await store.removeConnection(device("on"));
     expect(remove).not.toHaveBeenCalled();
   });

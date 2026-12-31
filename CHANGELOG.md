@@ -19,6 +19,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - Lists with thousands of connections open and are searched without a pause, with half the memory.
 - Output is shown faster, most of all that of PowerShell on Windows, and Ctrl+C stops a long one at once.
 - A folder with thousands of files opens at once in the SFTP browser.
+- Deleting or moving many servers together takes a moment, and changes all of them or none.
 - A search in the output of a terminal takes half the time.
 - Remote desktops are drawn faster, and use next to no processor time while their tab is hidden.
 - A server that is turned off is told after the time chosen in the settings, 3 seconds: before, it took 13 with SSH and 30

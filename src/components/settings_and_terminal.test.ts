@@ -119,7 +119,7 @@ const mocked = vi.hoisted(() => {
       files_count: 5,
     }),
     resetAllSettings: vi.fn().mockImplementation(async () => ({})),
-    moveConnection: vi.fn().mockResolvedValue({
+    moveConnections: vi.fn().mockResolvedValue({
       config_dir: "/tmp",
       platform: "macos",
       groups: [],
@@ -203,7 +203,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     pickImportFile: vi.fn(),
     restoreSettingsArchive: vi.fn(),
     resetAllSettings: vi.fn().mockResolvedValue({ ...actual.DEFAULT_SETTINGS }),
-    moveConnection: mocked.moveConnection,
+    moveConnections: mocked.moveConnections,
     onPtyData: mocked.onPtyData,
     onPtyExit: mocked.onPtyExit,
     startMonitoring: mocked.startMonitoring,
@@ -479,7 +479,7 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
 
     await fireEvent.drop(row1);
     await vi.waitFor(() => {
-      expect(mocked.moveConnection).toHaveBeenCalledWith("c-2", "g-1", "c-1");
+      expect(mocked.moveConnections).toHaveBeenCalledWith(["c-2"], "g-1", "c-1");
     });
   });
 
