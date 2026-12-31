@@ -106,6 +106,8 @@ jobs:
         shell: bash
         env:
           BUNDLES: ${{ matrix.bundles }}
+          # With CI on, Tauri leaves the window of the .dmg without its background and places.
+          CI: ${{ runner.os != 'macOS' }}
           # The packages add the repositories to the system: only once these are there, and only
           # for x86_64, the one they are for.
           ADD_REPOSITORY: ${{ matrix.name == 'Linux-x86_64' && vars.LINUX_REPOSITORIES == 'true' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}

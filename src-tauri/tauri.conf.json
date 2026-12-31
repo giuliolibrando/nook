@@ -41,6 +41,14 @@
     "category": "Utility",
     "shortDescription": "Remote connection manager",
     "longDescription": "Remote connection manager for SSH, RDP, VNC, SPICE, Kubernetes and more.",
+    "macOS": {
+      "dmg": {
+        "background": "dmg/background.tiff",
+        "windowSize": { "width": 660, "height": 428 },
+        "appPosition": { "x": 162, "y": 232 },
+        "applicationFolderPosition": { "x": 498, "y": 232 }
+      }
+    },
     "linux": {
       "deb": { "section": "net", "depends": ["openssh-client", "libssl3t64 | libssl3", "xdg-utils"] },
       "rpm": { "depends": ["openssh-clients", "libssl.so.3()(64bit)", "xdg-utils"] }
