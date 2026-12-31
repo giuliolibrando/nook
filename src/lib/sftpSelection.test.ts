@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_SELECTION, selectionAfterClick } from "./sftpSelection";
+import { NO_SELECTION, rowAfterKey, selectionAfterClick } from "./sftpSelection";
 
 const shown = ["a", "b", "c", "d", "e"];
 const plain = { toggle: false, range: false };
@@ -30,4 +30,15 @@ describe("selectionAfterClick", () => {
     const gone = { paths: ["x"], anchor: "x" };
     expect(selectionAfterClick(gone, shown, "c", range)).toEqual({ paths: ["c"], anchor: "c" });
   });
+});
+
+it("moves with the arrows from the end of the range that is free", () => {
+  const shown = ["a", "b", "c", "d"];
+  const at = (paths: string[], anchor: string, key: string) => rowAfterKey({ paths, anchor }, shown, key);
+  expect(rowAfterKey(NO_SELECTION, shown, "ArrowDown")).toBe(0);
+  expect([at(["b"], "b", "ArrowDown"), at(["b"], "b", "ArrowUp")]).toEqual([2, 0]);
+  expect([at(["a"], "a", "ArrowUp"), at(["d"], "d", "ArrowDown")]).toEqual([0, 3]);
+  expect(at(["b", "c"], "b", "ArrowDown")).toBe(3);
+  expect(at(["b", "c"], "c", "ArrowUp")).toBe(0);
+  expect([at(["b"], "b", "End"), at(["b"], "b", "x")]).toEqual([3, null]);
 });

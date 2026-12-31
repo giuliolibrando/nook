@@ -26,9 +26,10 @@
   import { dialogs } from "../lib/dialogs.svelte";
   import { copyDropped, entriesOfDrop, hasFiles, type Dropped } from "../lib/droppedFiles";
   import { joinLocalPath, joinRemotePath } from "../lib/paths";
-  import { NO_SELECTION, selectionAfterClick, type PaneSelection } from "../lib/sftpSelection";
+  import FileTable, { type SortCol } from "./FileTable.svelte";
+  import { NO_SELECTION, rowAfterKey, selectionAfterClick, type PaneSelection } from "../lib/sftpSelection";
   import { store } from "../lib/stores.svelte";
-  import { confirmOverwrite, formatSize, progressPercent, progressStatus, skippedNote } from "../lib/transfer";
+  import { confirmOverwrite, progressPercent, progressStatus, skippedNote } from "../lib/transfer";
   import type {
     AppTab,
     DirListingDto,
@@ -47,7 +48,6 @@
   } from "./sftp/SftpOverlays.svelte";
 
   type PaneSide = "local" | "remote";
-  type SortCol = "name" | "size" | "modified";
 
   interface ContextMenuState {
     x: number;
@@ -97,7 +97,7 @@
   );
 
   let rootEl = $state<HTMLDivElement | null>(null);
-  /** Whether the last click was in this browser: more than one can be on screen. */
+  /** Whether the user is working in this browser: more than one can be on screen. */
   let hasFocus = false;
   let transfer = $state<RunningTransfer | null>(null);
 
@@ -123,7 +123,9 @@
 
   // Only one pane has a selection at a time
   let selectedSide = $state<PaneSide>("local");
-  let selection = $state<PaneSelection>(NO_SELECTION);
+  let selection = $state.raw<PaneSelection>(NO_SELECTION);
+  let localTable = $state<FileTable>();
+  let remoteTable = $state<FileTable>();
 
   // Drag & drop between panes
   let dragSource = $state<{ side: PaneSide; entries: FileEntryDto[] } | null>(null);
@@ -139,6 +141,9 @@
   let editorState = $state<SftpEditorState | null>(null);
   let chmodState = $state<SftpChmodState | null>(null);
   let propertiesState = $state<SftpPropertiesState | null>(null);
+
+  /** `file2` comes before `file10`. */
+  const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
   function filterAndSort(
     entries: FileEntryDto[],
@@ -160,7 +165,7 @@
         if (diff !== 0) return diff * dir;
         return a.modified.localeCompare(b.modified) * dir;
       }
-      return a.name.toLowerCase().localeCompare(b.name.toLowerCase()) * dir;
+      return byName.compare(a.name, b.name) * dir;
     });
   }
 
@@ -173,9 +178,10 @@
   );
 
   /** What is selected and on screen: a row hidden by the filter is not acted on. */
+  const selectedPaths = $derived(new Set(selection.paths));
   const selectedEntries = $derived(
     (selectedSide === "local" ? visibleLocalEntries : visibleRemoteEntries).filter((e) =>
-      selection.paths.includes(e.path),
+      selectedPaths.has(e.path),
     ),
   );
   const singleSelected = $derived(selectedEntries.length === 1);
@@ -185,7 +191,7 @@
   );
 
   function isSelected(side: PaneSide, entry: FileEntryDto): boolean {
-    return selectedSide === side && selection.paths.includes(entry.path);
+    return selectedSide === side && selectedPaths.has(entry.path);
   }
 
   function selectOnly(side: PaneSide, entry: FileEntryDto): void {
@@ -206,7 +212,8 @@
 
   function forgetMissing(side: PaneSide, listing: DirListingDto): void {
     if (selectedSide !== side) return;
-    const paths = selection.paths.filter((p) => listing.entries.some((e) => e.path === p));
+    const listed = new Set(listing.entries.map((e) => e.path));
+    const paths = selection.paths.filter((p) => listed.has(p));
     selection = { ...selection, paths };
   }
 
@@ -237,8 +244,40 @@
     }
   }
 
-  function entrySize(entry: FileEntryDto): string {
-    return entry.is_dir ? "—" : formatSize(entry.size);
+  /** Opens a folder, or a file to read or edit it. */
+  function openEntry(side: PaneSide, entry: FileEntryDto): void {
+    if (entry.is_dir) {
+      void (side === "local" ? refreshLocal(entry.path) : refreshRemote(entry.path));
+    } else if (side === "remote" && entry.is_symlink && remote) {
+      void sftpListRemote(remote, entry.path)
+        .then((res) => {
+          remoteListing = res;
+          remotePathInput = res.path;
+          selection = NO_SELECTION;
+        })
+        .catch(() => openViewEdit("remote", entry));
+    } else {
+      void openViewEdit(side, entry);
+    }
+  }
+
+  /** The keyboard is in the list of a side: its keys act there. */
+  function enterList(side: PaneSide): void {
+    hasFocus = true;
+    if (selectedSide === side) return;
+    selectedSide = side;
+    selection = NO_SELECTION;
+  }
+
+  /** Moves the selection with the arrows; with Shift it grows. */
+  function moveSelection(e: KeyboardEvent): void {
+    const shown = selectedSide === "local" ? visibleLocalEntries : visibleRemoteEntries;
+    const paths = shown.map((entry) => entry.path);
+    const to = rowAfterKey(selection, paths, e.key);
+    if (to === null) return;
+    e.preventDefault();
+    selection = selectionAfterClick(selection, paths, paths[to], { toggle: false, range: e.shiftKey });
+    (selectedSide === "local" ? localTable : remoteTable)?.reveal(to);
   }
 
 
@@ -593,6 +632,12 @@
       selection = { paths: shown.map((entry) => entry.path), anchor: shown[0]?.path ?? null };
       return;
     }
+    if (e.key === "Enter" && tag !== "button" && singleSelected) {
+      e.preventDefault();
+      openEntry(selectedSide, selectedEntries[0]);
+      return;
+    }
+    if (!e.metaKey && !e.ctrlKey && !e.altKey) moveSelection(e);
     const deletes = e.key === "Delete" || (e.metaKey && e.key === "Backspace");
     if (deletes && selectedEntries.length > 0 && !transferBusy) {
       e.preventDefault();
@@ -759,10 +804,13 @@
         {/if}
       </div>
 
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (the arrows and the other keys act on the list) -->
       <div
         class="table-wrap"
         role="region"
+        tabindex="0"
         aria-label={tr("Local file list")}
+        onfocus={() => enterList("local")}
         oncontextmenu={(e) => openPaneContextMenu(e, "local")}
       >
         {#if localError}
@@ -772,90 +820,22 @@
         {:else if visibleLocalEntries.length === 0}
           <div class="pane-msg">{tr("Empty folder")}</div>
         {:else}
-          <table>
-            <colgroup>
-              <col class="col-name" />
-              <col class="col-size" />
-              <col class="col-mod" />
-              <col class="col-perm" />
-            </colgroup>
-            <thead>
-              <tr>
-                <th>
-                  <button type="button" class="th-sort" onclick={() => toggleSort("local", "name")}>
-                    {tr("Name")}
-                  </button>
-                </th>
-                <th class="num">
-                  <button
-                    type="button"
-                    class="th-sort num"
-                    onclick={() => toggleSort("local", "size")}
-                  >
-                    {tr("Size")}
-                  </button>
-                </th>
-                <th>
-                  <button
-                    type="button"
-                    class="th-sort"
-                    onclick={() => toggleSort("local", "modified")}
-                  >
-                    {tr("Modified")}
-                  </button>
-                </th>
-                <th>{tr("Permissions")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each visibleLocalEntries as entry (entry.path)}
-                <tr
-                  class={[isSelected("local", entry) && "selected"]}
-                  aria-selected={isSelected("local", entry)}
-                  draggable="true"
-                  ondragstart={() => startRowDrag("local", entry)}
-                  ondragend={() => {
-                    dragSource = null;
-                    dragOverSide = null;
-                  }}
-                  onclick={(e) => handleRowClick(e, "local", entry)}
-                  ondblclick={() => {
-                    if (entry.is_dir) {
-                      void refreshLocal(entry.path);
-                    } else {
-                      void openViewEdit("local", entry);
-                    }
-                  }}
-                  oncontextmenu={(e) => openRowContextMenu(e, "local", entry)}
-                >
-                  <td class="name-cell" title={entry.path}>
-                    <span class="entry-ico" aria-hidden="true">
-                      {#if entry.is_dir}
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-                          <path
-                            d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h2.8l1.3 1.5h4.9a1.3 1.3 0 0 1 1.3 1.3v5.9a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.3Z"
-                            stroke-linejoin="round"
-                          />
-                        </svg>
-                      {:else}
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-                          <path
-                            d="M4 2.2h5.2l3 3v8.6a.9.9 0 0 1-.9.9H4a.9.9 0 0 1-.9-.9V3.1a.9.9 0 0 1 .9-.9Z"
-                            stroke-linejoin="round"
-                          />
-                          <path d="M9.2 2.2v3h3" stroke-linejoin="round" />
-                        </svg>
-                      {/if}
-                    </span>
-                    <span class="entry-name">{entry.name}</span>
-                  </td>
-                  <td class="num meta-cell">{entrySize(entry)}</td>
-                  <td class="meta-cell">{entry.modified}</td>
-                  <td class="mono meta-cell">{entry.permissions}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+          <FileTable
+            bind:this={localTable}
+            entries={visibleLocalEntries}
+            folder={localListing?.path}
+            sort={localSort}
+            isSelected={(entry) => isSelected("local", entry)}
+            onsort={(col) => toggleSort("local", col)}
+            onselect={(e, entry) => handleRowClick(e, "local", entry)}
+            onopen={(entry) => openEntry("local", entry)}
+            onmenu={(e, entry) => openRowContextMenu(e, "local", entry)}
+            ondrag={(entry) => startRowDrag("local", entry)}
+            ondragend={() => {
+              dragSource = null;
+              dragOverSide = null;
+            }}
+          />
         {/if}
       </div>
     </section>
@@ -941,10 +921,13 @@
         {/if}
       </div>
 
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (the arrows and the other keys act on the list) -->
       <div
         class="table-wrap"
         role="region"
+        tabindex="0"
         aria-label={tr("Remote file list")}
+        onfocus={() => enterList("remote")}
         oncontextmenu={(e) => openPaneContextMenu(e, "remote")}
       >
         {#if remoteError}
@@ -960,102 +943,22 @@
         {:else if visibleRemoteEntries.length === 0}
           <div class="pane-msg">{tr("Empty directory")}</div>
         {:else}
-          <table>
-            <colgroup>
-              <col class="col-name" />
-              <col class="col-size" />
-              <col class="col-mod" />
-              <col class="col-perm" />
-            </colgroup>
-            <thead>
-              <tr>
-                <th>
-                  <button
-                    type="button"
-                    class="th-sort"
-                    onclick={() => toggleSort("remote", "name")}
-                  >
-                    {tr("Name")}
-                  </button>
-                </th>
-                <th class="num">
-                  <button
-                    type="button"
-                    class="th-sort num"
-                    onclick={() => toggleSort("remote", "size")}
-                  >
-                    {tr("Size")}
-                  </button>
-                </th>
-                <th>
-                  <button
-                    type="button"
-                    class="th-sort"
-                    onclick={() => toggleSort("remote", "modified")}
-                  >
-                    {tr("Modified")}
-                  </button>
-                </th>
-                <th>{tr("Permissions")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each visibleRemoteEntries as entry (entry.path)}
-                <tr
-                  class={[isSelected("remote", entry) && "selected"]}
-                  aria-selected={isSelected("remote", entry)}
-                  draggable="true"
-                  ondragstart={() => startRowDrag("remote", entry)}
-                  ondragend={() => {
-                    dragSource = null;
-                    dragOverSide = null;
-                  }}
-                  onclick={(e) => handleRowClick(e, "remote", entry)}
-                  ondblclick={() => {
-                    if (entry.is_dir) {
-                      void refreshRemote(entry.path);
-                    } else if (entry.is_symlink && remote) {
-                      void sftpListRemote(remote, entry.path)
-                        .then((res) => {
-                          remoteListing = res;
-                          remotePathInput = res.path;
-                          selection = NO_SELECTION;
-                        })
-                        .catch(() => openViewEdit("remote", entry));
-                    } else {
-                      void openViewEdit("remote", entry);
-                    }
-                  }}
-                  oncontextmenu={(e) => openRowContextMenu(e, "remote", entry)}
-                >
-                  <td class="name-cell" title={entry.path}>
-                    <span class="entry-ico" aria-hidden="true">
-                      {#if entry.is_dir}
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-                          <path
-                            d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h2.8l1.3 1.5h4.9a1.3 1.3 0 0 1 1.3 1.3v5.9a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.3Z"
-                            stroke-linejoin="round"
-                          />
-                        </svg>
-                      {:else}
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-                          <path
-                            d="M4 2.2h5.2l3 3v8.6a.9.9 0 0 1-.9.9H4a.9.9 0 0 1-.9-.9V3.1a.9.9 0 0 1 .9-.9Z"
-                            stroke-linejoin="round"
-                          />
-                          <path d="M9.2 2.2v3h3" stroke-linejoin="round" />
-                        </svg>
-                      {/if}
-                    </span>
-                    <span class="entry-name">{entry.name}</span>
-                  </td>
-                  <td class="num meta-cell">{entrySize(entry)}</td>
-                  <td class="meta-cell">{entry.modified}</td>
-                  <td class="mono meta-cell">{entry.permissions}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+          <FileTable
+            bind:this={remoteTable}
+            entries={visibleRemoteEntries}
+            folder={remoteListing?.path}
+            sort={remoteSort}
+            isSelected={(entry) => isSelected("remote", entry)}
+            onsort={(col) => toggleSort("remote", col)}
+            onselect={(e, entry) => handleRowClick(e, "remote", entry)}
+            onopen={(entry) => openEntry("remote", entry)}
+            onmenu={(e, entry) => openRowContextMenu(e, "remote", entry)}
+            ondrag={(entry) => startRowDrag("remote", entry)}
+            ondragend={() => {
+              dragSource = null;
+              dragOverSide = null;
+            }}
+          />
         {/if}
       </div>
     </section>
@@ -1680,160 +1583,14 @@
     background: var(--bg-app);
   }
 
-  table {
-    width: 100%;
-    table-layout: fixed;
-    border-collapse: collapse;
-    font-size: 12.5px;
+  /* A selected row is enough to show where the keyboard is. */
+  .table-wrap:focus-visible {
+    outline: none;
   }
 
-  .col-name {
-    width: auto;
-  }
-
-  .col-size {
-    width: 74px;
-  }
-
-  .col-mod {
-    width: 136px;
-  }
-
-  .col-perm {
-    width: 96px;
-  }
-
-  /* The name stays readable: the others leave the room to it. */
-  @container (max-width: 470px) {
-    .col-perm,
-    th:nth-child(4),
-    td:nth-child(4) {
-      display: none;
-    }
-  }
-
-  @container (max-width: 360px) {
-    .col-mod,
-    th:nth-child(3),
-    td:nth-child(3) {
-      display: none;
-    }
-  }
-
-  thead th {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    background: var(--bg-chrome);
-    color: var(--text-muted);
-    font-weight: 500;
-    font-size: 11.5px;
-    text-align: left;
-    padding: 7px 10px;
-    border-bottom: 1px solid var(--border-subtle);
-    white-space: nowrap;
-  }
-
-  thead th.num {
-    text-align: right;
-  }
-
-  .th-sort {
-    background: none;
-    border: none;
-    padding: 0;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-  }
-
-  .th-sort.num {
-    margin-left: auto;
-  }
-
-  .th-sort:hover {
-    color: var(--text-primary);
-  }
-
-  tbody tr {
-    cursor: default;
-    border-bottom: 1px solid var(--border-subtle);
-    transition: background-color 0.08s ease;
-  }
-
-  tbody tr:hover {
-    background: var(--bg-hover);
-  }
-
-  tbody tr.selected {
-    background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
-    box-shadow:
-      inset 0 1px 0 color-mix(in srgb, var(--accent-blue) 45%, transparent),
-      inset 0 -1px 0 color-mix(in srgb, var(--accent-blue) 45%, transparent);
-  }
-
-  tbody tr.selected:hover {
-    background: color-mix(in srgb, var(--accent-blue) 24%, transparent);
-  }
-
-  td {
-    padding: 6px 10px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--text-primary);
-  }
-
-  .name-cell {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .entry-ico {
-    width: 15px;
-    height: 15px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-secondary);
-    flex-shrink: 0;
-  }
-
-  .entry-ico svg {
-    width: 14px;
-    height: 14px;
-  }
-
-  .entry-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--text-primary);
-  }
-
-  .num {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .meta-cell {
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  tbody tr.selected .meta-cell,
-  tbody tr.selected .entry-name,
-  tbody tr.selected .entry-ico {
-    color: var(--text-primary);
-  }
-
-  .mono {
-    font-family: var(--font-mono);
-    font-size: 11.5px;
+  .table-wrap:focus-visible:not(:has(tr[aria-selected="true"])) {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
   }
 
   .pane-msg {

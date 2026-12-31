@@ -295,6 +295,23 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
       return view;
     }
 
+    it("is used with the keyboard", async () => {
+      await openBrowser();
+      const selected = () => [...document.querySelectorAll("tr.selected .entry-name")].map((e) => e.textContent);
+      const press = (key: string, shiftKey = false) => fireEvent.keyDown(document.activeElement!, { key, shiftKey });
+      screen.getByRole("region", { name: "Remote file list" }).focus();
+      await press("ArrowDown");
+      expect(selected()).toEqual(["logs"]);
+      mockedApi.sftpListRemote.mockResolvedValueOnce({ path: "/home/ops/logs", parent: "/home/ops", entries: [a, b, c] });
+      await press("Enter");
+      await vi.waitFor(() => expect(screen.queryByText("logs")).toBeNull());
+      await press("End");
+      await press("ArrowUp", true);
+      expect(selected()).toEqual(["b.txt", "c.txt"]);
+      screen.getByRole("region", { name: "Local file list" }).focus();
+      await vi.waitFor(() => expect(selected()).toEqual([]));
+    });
+
     it("downloads a selection, shows its progress and cancels it", async () => {
       let report: (p: SftpTransferProgressDto) => void = () => {};
       let finish: (r: SftpTransferResultDto) => void = () => {};

@@ -9,11 +9,13 @@ What users notice in each version. The complete notes are on the [releases page]
 - The arrow keys go from the search field to the servers found, and Enter opens one.
 - The window opens where it was closed, with the same size.
 - Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous tab.
+- In the SFTP browser the arrow keys move through the files and Enter opens one; an arrow shows how the list is sorted.
 
 ### Faster and lighter
 - Nook starts faster, above all on Linux, and the program is smaller.
 - Lists with thousands of connections open and are searched without a pause, with half the memory.
 - Output is shown faster, most of all that of PowerShell on Windows, and Ctrl+C stops a long one at once.
+- A folder with thousands of files opens at once in the SFTP browser.
 - Remote desktops are drawn faster, and use next to no processor time while their tab is hidden.
 - A server that is turned off is told after the time chosen in the settings, 3 seconds: before, it took 13 with SSH and 30
   with RDP and VNC.
@@ -43,6 +45,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - With the **Slate Dark** theme the terminal is always dark.
 - The button that has the keyboard focus is clearly visible in every theme.
 - The path in the SFTP browser can be read in a narrow window too.
+- In the SFTP browser `file2` comes before `file10`, and a folder is shown from its first file.
 - Searches ignore accents: `citta` finds `Città`.
 - MobaXterm sessions keep the accents in their names.
 - An RDP server that does not answer is reported in the chosen language, with what to check.
