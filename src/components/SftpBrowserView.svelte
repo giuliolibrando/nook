@@ -287,6 +287,14 @@
     return shown.includes(value) ? value : value.trim();
   }
 
+  /** A folder that cannot be opened leaves the one before on screen: the files that are shown are
+   *  the ones the buttons act on. Whether this was such a case. */
+  function staysWhere(listing: DirListingDto | null, path: string | null, message: string): boolean {
+    if (!listing || !path || path === listing.path) return false;
+    store.showToast(message, "error");
+    return true;
+  }
+
   async function refreshLocal(path: string | null = localListing?.path ?? null): Promise<void> {
     localLoading = true;
     localError = null;
@@ -296,7 +304,9 @@
       localPathInput = res.path;
       forgetMissing("local", res);
     } catch (err) {
-      localError = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? err.message : String(err);
+      if (staysWhere(localListing, path, message)) localPathInput = localListing?.path ?? "";
+      else localError = message;
     } finally {
       localLoading = false;
     }
@@ -314,7 +324,9 @@
       remotePathInput = res.path;
       forgetMissing("remote", res);
     } catch (err) {
-      remoteError = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? err.message : String(err);
+      if (staysWhere(remoteListing, path, message)) remotePathInput = remoteListing?.path ?? "";
+      else remoteError = message;
       // Later it may just be a folder that cannot be read.
       if (!remoteListing) store.updateTabState(tab.id, { status: "exited" });
     } finally {

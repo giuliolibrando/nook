@@ -307,6 +307,19 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
       shown.mockRestore();
     });
 
+    it("keeps the folder on screen when another cannot be opened", async () => {
+      await openBrowser();
+      const toast = vi.spyOn(store, "showToast").mockImplementation(() => {});
+      mockedApi.sftpListRemote.mockRejectedValueOnce(new Error("Permission denied"));
+      const field = screen.getByLabelText<HTMLInputElement>("Remote directory path");
+      await fireEvent.input(field, { target: { value: "/root" } });
+      await fireEvent.submit(field.closest("form")!);
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith("Permission denied", "error"));
+      expect(screen.getByText("a.txt")).toBeTruthy();
+      expect(field.value).toBe("/home/ops");
+      toast.mockRestore();
+    });
+
     it("is used with the keyboard", async () => {
       await openBrowser();
       const selected = () => [...document.querySelectorAll("tr.selected .entry-name")].map((e) => e.textContent);
