@@ -1535,7 +1535,7 @@
   .script-type-pill.active {
     background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
     border-color: var(--accent-blue);
-    color: #fff;
+    color: var(--text-primary);
   }
 
   .list {

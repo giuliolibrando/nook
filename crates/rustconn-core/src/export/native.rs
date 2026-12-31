@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufReader, BufWriter};
+use std::io::BufWriter;
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -217,20 +217,20 @@ impl NativeExport {
         Ok(Self::migrate(export))
     }
 
-    /// Import from a file using buffered I/O
-    ///
-    /// Streams JSON from a `BufReader` instead of reading the entire file into
-    /// a `String`, reducing peak memory usage by ~50% for large imports.
+    /// Import from a file
     ///
     /// # Errors
     ///
     /// Returns an error if file reading, parsing, or version validation fails.
     pub fn from_file(path: &Path) -> Result<Self, NativeImportError> {
-        let file = fs::File::open(path)
+        let bytes = fs::read(path)
             .map_err(|e| NativeImportError::FileRead(format!("{}: {}", path.display(), e)))?;
-        let reader = BufReader::new(file);
-        let export: Self =
-            serde_json::from_reader(reader).map_err(|e| NativeImportError::Parse(e.to_string()))?;
+        // An editor on Windows may have saved it with a byte-order mark or as UTF-16.
+        let export: Self = match crate::import::decode_text(&bytes) {
+            Some(text) => serde_json::from_str(&text),
+            None => serde_json::from_slice(&bytes),
+        }
+        .map_err(|e| NativeImportError::Parse(e.to_string()))?;
 
         if export.version > NATIVE_FORMAT_VERSION {
             return Err(NativeImportError::UnsupportedVersion(export.version));

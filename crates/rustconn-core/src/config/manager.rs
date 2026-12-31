@@ -775,6 +775,20 @@ impl ConfigManager {
     /// Returns [`ConfigError::Write`] if the file cannot be read or the copy
     /// cannot be written; the caller must then leave the file alone.
     pub fn backup_connections_file(&self, tag: &str) -> ConfigResult<PathBuf> {
+        self.copy_connections_file(tag, Existing::Refuse)
+    }
+
+    /// Copies `connections.toml` to `connections.toml.<tag>.bak` (owner-only) in the place of
+    /// the copy made the last time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Write`] like [`Self::backup_connections_file`].
+    pub fn refresh_connections_backup(&self, tag: &str) -> ConfigResult<PathBuf> {
+        self.copy_connections_file(tag, Existing::Replace)
+    }
+
+    fn copy_connections_file(&self, tag: &str, existing: Existing) -> ConfigResult<PathBuf> {
         let path = self.config_dir.join(CONNECTIONS_FILE);
         let backup = self
             .config_dir
@@ -789,7 +803,7 @@ impl ConfigManager {
                 )));
             }
         };
-        match version_skew::write_owner_only(&backup, &bytes, Existing::Refuse) {
+        match version_skew::write_owner_only(&backup, &bytes, existing) {
             Ok(()) => Ok(backup),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(backup),
             Err(e) => Err(ConfigError::Write(format!(

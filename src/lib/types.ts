@@ -778,6 +778,8 @@ export interface PlannedChange {
 }
 
 export interface PlannedConnection {
+  /** Why an update leaves the saved one as it is. */
+  kept?: string | null;
   key: ImportKey;
   username: string | null;
   /** The jump host it goes through. */

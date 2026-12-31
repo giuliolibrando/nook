@@ -84,6 +84,7 @@ pub use remmina::RemminaImporter;
 pub use royalts::RoyalTsImporter;
 pub use securecrt::SecureCrtImporter;
 pub use ssh_config::SshConfigImporter;
+pub(crate) use traits::decode_text;
 pub use traits::{
     ImportResult, ImportSource, ImportStatistics, ImportWarning, SkippedEntry, SkippedField,
     SkippedFieldReason,

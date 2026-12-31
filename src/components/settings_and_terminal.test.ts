@@ -700,11 +700,12 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
 
     // Stream base64 "hello" (`aGVsbG8=`) into PTY listener -> decoded bytes written to xterm
     mocked.getPtyDataCb()?.({ session_id: "sess-1", data_b64: "aGVsbG8=", seq: 0 });
-    expect(mocked.xtermWrites).toHaveLength(1);
+    await vi.waitFor(() => expect(mocked.xtermWrites).toHaveLength(1));
     expect(new TextDecoder().decode(mocked.xtermWrites[0])).toBe("hello");
 
-    // Click Monitor button and push live Metrics + SystemInfo events
-    await fireEvent.click(screen.getByRole("button", { name: /Monitor/i }));
+    // Push live Metrics + SystemInfo events once the monitor runs, by itself or by its button
+    const monitor = screen.getByRole("button", { name: /Monitor/i });
+    if (!monitor.classList.contains("active")) await fireEvent.click(monitor);
     await vi.waitFor(() => {
       expect(mocked.getMonitorCb()).not.toBeNull();
     });

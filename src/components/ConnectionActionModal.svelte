@@ -5,7 +5,7 @@
   import { getSshAgentInfo, readConnectionSessionLogs } from "../lib/api";
   import { hasSshOptions, store } from "../lib/stores.svelte";
   import type { AvailableKeyFileDto, SessionLogsDto, SshFlags } from "../lib/types";
-  import { modalFocus } from "../lib/modalFocus";
+  import { focusFirstField, modalFocus } from "../lib/modalFocus";
 
   const modal = $derived(store.connectionActionModal);
   const conn = $derived(modal?.connection ?? null);
@@ -231,6 +231,7 @@
   <div class="backdrop" {@attach modalFocus} onclick={close}>
     <div
       class={["dialog", modal.kind === "session_log" && "wide"]}
+      {@attach (el) => focusFirstField(() => el.querySelector<HTMLElement>("input, select, textarea"))}
       onclick={(e) => e.stopPropagation()}
     >
       {#if modal.kind === "rename"}

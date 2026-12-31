@@ -50,7 +50,7 @@ pub(super) fn read_import_file(path: &Path, source_name: &str) -> Result<String,
 /// Programs on Windows often save UTF-8 with a byte-order mark, which would hide
 /// the first word of the file, or UTF-16. The mark decides; without one the file
 /// is UTF-8.
-pub(super) fn decode_text(bytes: &[u8]) -> Option<String> {
+pub(crate) fn decode_text(bytes: &[u8]) -> Option<String> {
     match bytes {
         [0xFF, 0xFE, rest @ ..] => decode_utf16(rest, u16::from_le_bytes),
         [0xFE, 0xFF, rest @ ..] => decode_utf16(rest, u16::from_be_bytes),

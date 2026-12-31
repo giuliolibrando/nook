@@ -9,7 +9,9 @@ use std::path::Path;
 
 use uuid::Uuid;
 
-use super::traits::{ImportResult, ImportSource, SkippedEntry, read_import_file};
+use super::traits::{
+    ImportResult, ImportSource, SkippedEntry, decode_text, decode_windows_1252, read_import_bytes,
+};
 use crate::error::ImportError;
 use crate::models::{
     Connection, ConnectionGroup, KubernetesConfig, ProtocolConfig, ProtocolType, RdpConfig,
@@ -86,7 +88,7 @@ impl CsvImporter {
         let mut groups: HashMap<String, Uuid> = HashMap::new();
 
         let mut rdr = csv::ReaderBuilder::new()
-            .delimiter(self.options.delimiter)
+            .delimiter(self.delimiter_of(content))
             .has_headers(self.options.has_header)
             .flexible(true)
             .from_reader(content.as_bytes());
@@ -101,6 +103,27 @@ impl CsvImporter {
         }
 
         result
+    }
+
+    /// The delimiter of the options, unless the header only makes sense with another one: Excel
+    /// writes semicolons where the comma is the decimal separator, and `.tsv` files have tabs.
+    fn delimiter_of(&self, content: &str) -> u8 {
+        let own = self.options.delimiter;
+        if self.options.mapping.is_some() || !self.options.has_header {
+            return own;
+        }
+        let makes_sense = |delimiter: &u8| {
+            csv::ReaderBuilder::new()
+                .delimiter(*delimiter)
+                .flexible(true)
+                .from_reader(content.as_bytes())
+                .headers()
+                .is_ok_and(|headers| auto_map_headers(headers).is_some())
+        };
+        [own, b',', b';', b'\t']
+            .into_iter()
+            .find(makes_sense)
+            .unwrap_or(own)
     }
 
     /// Resolves column mapping from options or auto-detects from headers.
@@ -280,7 +303,9 @@ impl ImportSource for CsvImporter {
     }
 
     fn import_from_path(&self, path: &Path) -> Result<ImportResult, ImportError> {
-        let content = read_import_file(path, "CSV file")?;
+        let bytes = read_import_bytes(path, "CSV file")?;
+        // Excel on Windows writes the accents of the system language.
+        let content = decode_text(&bytes).unwrap_or_else(|| decode_windows_1252(&bytes));
         Ok(self.parse_csv(&content))
     }
 }
@@ -405,4 +430,26 @@ fn resolve_group_path(
         source_name: "CSV".to_string(),
         reason: format!("group path is empty or contains no valid segments: {path:?}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_of_excel_and_tsv_files_are_read() {
+        let file = std::env::temp_dir().join(format!("nook-csv-{}.csv", Uuid::new_v4()));
+        for bytes in [
+            &b"name;host;port;description\nweb;192.0.2.1;2222;citt\xe0, uno\n"[..],
+            b"name\thost\tport\tdescription\nweb\t192.0.2.1\t2222\tcitt\xc3\xa0, uno\n",
+            b"name,host,port,description\nweb,192.0.2.1,2222,\"citt\xc3\xa0, uno\"\n",
+        ] {
+            std::fs::write(&file, bytes).expect("write");
+            let result = CsvImporter::new().import_from_path(&file).expect("import");
+            let conn = &result.connections[0];
+            assert_eq!((conn.host.as_str(), conn.port), ("192.0.2.1", 2222));
+            assert_eq!(conn.description.as_deref(), Some("città, uno"));
+        }
+        std::fs::remove_file(file).expect("remove");
+    }
 }

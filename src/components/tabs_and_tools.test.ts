@@ -347,6 +347,8 @@ describe("Activity monitor", () => {
     store.toast = null;
     const view = render(TerminalView, { props: { tab: store.tabs[0], visible: true } });
     await vi.waitFor(() => expect(mockedApi.onPtyData).toHaveBeenCalled());
+    // The session is attached.
+    await new Promise((done) => setTimeout(done, 20));
     const show = (visible: boolean) => view.rerender({ tab: store.tabs[0], visible });
     const output = () =>
       mockedApi.onPtyData.mock.calls[0][0]({ session_id: "s-1", data_b64: btoa("x"), seq: 0 });

@@ -32,6 +32,7 @@
   import { RemoteFolder } from "../lib/remoteFolder";
   import { sshFailure, type SshFailure } from "../lib/sshFailure";
   import { store } from "../lib/stores.svelte";
+  import { seenOn } from "../lib/contrast";
   import { isTerminalReply, pasted, textOfPaste } from "../lib/terminalInput";
   import TerminalFindBar from "./TerminalFindBar.svelte";
   import { isCloudProtocol, isProxyTab } from "../lib/protocol";
@@ -249,8 +250,14 @@
     const palette = await resolveTerminalTheme(themeName, store.isDark);
     if (!palette || !term) return;
     const bg = connDetail?.theme_bg?.trim() || groupColors.background || palette.background;
-    const fg = connDetail?.theme_fg?.trim() || groupColors.foreground || palette.foreground;
-    const cursor = connDetail?.theme_cursor?.trim() || groupColors.cursor || palette.cursor;
+    // Those of the theme are made for its own background.
+    const own = bg !== palette.background;
+    const fg =
+      connDetail?.theme_fg?.trim() ||
+      groupColors.foreground ||
+      (own ? seenOn(bg, palette.foreground, "#e4e4e7", "#18181b") : palette.foreground);
+    const cursor =
+      connDetail?.theme_cursor?.trim() || groupColors.cursor || (own ? seenOn(bg, palette.cursor, fg) : palette.cursor);
     terminalBg = bg;
     term.options.theme = {
       background: bg,
@@ -712,6 +719,8 @@
     };
 
     activeSessionId = sessionId;
+    // What comes before the session is attached is in what it replays.
+    held = [];
 
     unlistenData = await onPtyData((ev) => {
       if (ev.session_id !== activeSessionId) return;
@@ -731,7 +740,7 @@
 
     const attachToSession = async (sid: string) => {
       try {
-        held = [];
+        held ??= [];
         const snap = await attachPty(sid);
         if (snap.replay) {
           await replay(snap.chunks_b64, writeChunk);
@@ -749,7 +758,9 @@
         }
       } catch {
         // Non-fatal if session already closed before mount completed.
+        const late = held ?? [];
         held = null;
+        for (const ev of late) writeChunk(ev.data_b64, ev.seq);
       }
     };
 
@@ -964,6 +975,25 @@
     requestAnimationFrame(() => syncSize());
   });
 
+  // The colors of the connection itself, after it was edited.
+  const saved = $derived(store.connections.find((c) => c.id === tab.connectionId));
+  let savedBefore: typeof saved;
+  $effect(() => {
+    const now = saved;
+    if (now === savedBefore) return;
+    const first = !savedBefore;
+    savedBefore = now;
+    if (!now || first || !isTauriRuntime()) return;
+    getConnectionDetail(now.id)
+      .then((detail) => {
+        if (!connDetail) return;
+        const { theme_bg, theme_fg, theme_cursor } = detail;
+        connDetail = { ...connDetail, theme_bg, theme_fg, theme_cursor };
+        return applyTerminalColorTheme(store.settings.terminal_color_theme);
+      })
+      .catch(() => {});
+  });
+
   $effect(() => {
     if (visible && term) {
       requestAnimationFrame(() => {
@@ -1003,8 +1033,12 @@
   onpointerdown={() => {
     if (ctxMenu) ctxMenu = null;
   }}
-  onkeydown={(e) => {
-    if (e.key === "Escape" && ctxMenu) ctxMenu = null;
+  onkeydowncapture={(e) => {
+    // Before the terminal, which would keep the key for itself.
+    if (e.key !== "Escape" || !ctxMenu) return;
+    e.preventDefault();
+    e.stopPropagation();
+    ctxMenu = null;
   }}
 />
 
@@ -1688,7 +1722,8 @@
     flex-shrink: 0;
     padding: 4px 14px;
     gap: 10px;
-    background: rgba(241, 92, 92, 0.12);
+    /* Not transparent: the terminal behind has colors of its own. */
+    background: color-mix(in srgb, var(--status-red) 12%, var(--bg-surface));
     border-top: 1px solid rgba(241, 92, 92, 0.35);
     display: flex;
     align-items: center;
@@ -1698,7 +1733,7 @@
   }
 
   .exited-bar.well {
-    background: var(--bg-hover);
+    background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-surface);
     border-top-color: var(--border-subtle);
   }
 

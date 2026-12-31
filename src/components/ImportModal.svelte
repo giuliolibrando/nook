@@ -70,21 +70,41 @@
   function valueText(json: string | null): string {
     if (json === null) return tr("(None)");
     const value: unknown = JSON.parse(json);
+    if (typeof value === "boolean") return value ? tr("On") : tr("Off");
     if (Array.isArray(value) && value.every((v) => typeof v === "string")) return visibleText(value.join(", ") || tr("(None)"));
     return visibleText(typeof value === "string" ? value : json);
   }
 
   function changeText({ field, before, after }: PlannedChange): string {
     if (before === after) return tr("(changed, not shown)");
-    if (field === "jump_host_id") {
-      const name = (id: string | null) => store.connections.find((c) => id?.includes(c.id))?.name ?? null;
-      return `${visibleText(name(before) ?? tr("(None)"))} → ${visibleText(name(after) ?? tr("(None)"))}`;
-    }
+    if (field === "auth_method") return `${authText(before)} → ${authText(after)}`;
     return `${valueText(before)} → ${valueText(after)}`;
   }
 
+  function authText(json: string | null): string {
+    const known: Record<string, string> = { '"password"': tr("Password"), '"public_key"': tr("Public Key") };
+    return known[json ?? ""] ?? valueText(json);
+  }
+
   const fieldName = (field: string): string =>
-    ({ description: tr("Description"), tags: tr("Tags"), key_path: tr("SSH key file"), jump_host_id: tr("Jump Host") })[field] ?? field.replaceAll("_", " ");
+    ({
+      description: tr("Description"),
+      tags: tr("Tags"),
+      key_path: tr("SSH key file"),
+      jump_host_id: tr("Jump Host"),
+      auth_method: tr("Authentication"),
+      agent_forwarding: tr("Agent Forwarding"),
+      x11_forwarding: tr("X11 Forwarding"),
+      compression: tr("Compression"),
+      use_control_master: tr("Connection Multiplexing"),
+      startup_command: tr("Startup Command"),
+      proxy_jump: tr("ProxyJump"),
+      proxy_command: tr("ProxyCommand"),
+      port_forwards: tr("Port Forwarding"),
+      keep_alive_interval: tr("Keep-Alive Interval"),
+      keep_alive_count_max: tr("Keep-Alive Count"),
+      custom_options: tr("Options"),
+    })[field] ?? field.replaceAll("_", " ");
 
   const reportCounts = $derived<[string, number][]>(
     report
@@ -376,11 +396,12 @@
                 <span class="plan-text">
                   <strong title={visibleText(item.key.name)}>{visibleText(item.key.name)}</strong>
                   <small>
-                    {protocolLabel(item.key.protocol)} · {visibleText(plannedAddress(item))}{item.key.folder ? ` · ${visibleText(item.key.folder)}` : ""}{item.via ? ` · ${tr("through {host}", { host: visibleText(item.via) })}` : ""}
+                    {protocolLabel(item.key.protocol)} · {visibleText(plannedAddress(item))}{item.key.folder && !item.existing ? ` · ${visibleText(item.key.folder)}` : ""}{item.via ? ` · ${tr("through {host}", { host: visibleText(item.via) })}` : ""}
                   </small>
                   {#each item.changes ?? [] as change (change.field)}
                     <small class="plan-note">{fieldName(change.field)}: {changeText(change)}</small>
                   {/each}
+                  {#if item.existing && item.kept}<small class="plan-note">{trBackend(item.kept)}</small>{/if}
                   {#if item.refused}<small class="problem">{trBackend(item.refused)}</small>{/if}
                 </span>
                 {#if item.existing}
@@ -552,6 +573,10 @@
                 type="text"
                 placeholder={tr("/path/to/export-file…")}
                 bind:value={manualPath}
+                {@attach (el) => {
+                  el.scrollIntoView?.({ block: "nearest" });
+                  el.focus();
+                }}
                 onkeydown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();

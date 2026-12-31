@@ -11,6 +11,12 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Fixed
 - The monitoring of a slow server no longer catches up on the missed checks all at once.
+- On Windows, a session starts again also when its terminal is full of text, and a shell that ends well is no longer shown as failed.
+- An import reads the CSV files of Excel with semicolons or accents, `.tsv` files, exports saved again by an editor on Windows, and a path pasted in quotation marks.
+- The colors of a connection reach its open terminal at once, and the bar of an ended session can be read on every background.
+- The connections stay in the list when the file of the groups cannot be read.
+- Rename, Move and the other small windows put the cursor in the first field.
+- A terminal moved to a new window no longer shows its first line twice.
 
 ## [0.10.1](https://github.com/giuliolibrando/nook/releases/tag/v0.10.1) – 2026-12-31
 

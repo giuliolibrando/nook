@@ -432,7 +432,7 @@ describe("Svelte 5 Component UI Tests", () => {
 
     expect(await screen.findByText("SSH key file: (None) → /k")).toBeTruthy();
     expect(screen.getByText("Tags: (None) → a, b")).toBeTruthy();
-    expect(screen.getByText("startup command: (changed, not shown)")).toBeTruthy();
+    expect(screen.getByText("Startup Command: (changed, not shown)")).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /same\.lan/ }).disabled).toBe(true);
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /web\.lan/ }).checked).toBe(false);
     await fireEvent.click(screen.getByRole("checkbox", { name: /Update those already here/ }));

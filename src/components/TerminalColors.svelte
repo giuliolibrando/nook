@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { resolveTerminalTheme } from "../lib/api";
   import { tr } from "../lib/i18n.svelte";
+  import { store } from "../lib/stores.svelte";
   import type { TerminalColorsDto } from "../lib/types";
 
   interface Props {
@@ -11,10 +13,23 @@
 
   let { colors, inherited, onchange }: Props = $props();
 
+  /** Those of the terminal theme in use. */
+  let theme = $state({ background: "#111113", foreground: "#e4e4e7", cursor: "#ff5200" });
+  $effect(() => {
+    void resolveTerminalTheme(store.settings.terminal_color_theme, store.isDark)
+      .then((palette) => {
+        if (palette) theme = palette;
+      })
+      .catch(() => {});
+  });
+
+  /** A color as it was typed; the # is often left out. */
+  const typed = (text: string): string | null => (/^[0-9a-f]{6}$/i.test(text) ? `#${text}` : text || null);
+
   const fields = $derived([
-    { key: "background" as const, label: tr("Background"), usual: "#111113" },
-    { key: "foreground" as const, label: tr("Foreground"), usual: "#e4e4e7" },
-    { key: "cursor" as const, label: tr("Cursor"), usual: "#ff5200" },
+    { key: "background" as const, label: tr("Background"), usual: theme.background },
+    { key: "foreground" as const, label: tr("Foreground"), usual: theme.foreground },
+    { key: "cursor" as const, label: tr("Cursor"), usual: theme.cursor },
   ]);
 
   /** What the color button can show: it knows no transparency. */
@@ -42,7 +57,7 @@
           aria-label={label}
           placeholder={inherited[key] ?? usual}
           value={colors[key] ?? ""}
-          oninput={(e) => onchange({ ...colors, [key]: e.currentTarget.value || null })}
+          oninput={(e) => onchange({ ...colors, [key]: typed(e.currentTarget.value.trim()) })}
         />
       </div>
     </div>

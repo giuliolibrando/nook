@@ -836,6 +836,7 @@ fn plan_updates(
     matched: Vec<(usize, Uuid, Connection)>,
     saved: &[Connection],
     final_ids: &HashMap<Uuid, Uuid>,
+    names: &HashMap<Uuid, String>,
     planned: &mut [PlannedConnection],
     wanted: &Wanted,
 ) -> Vec<(usize, Connection)> {
@@ -847,19 +848,33 @@ fn plan_updates(
             continue;
         };
         let jump_host = |jump| final_ids.get(&jump).copied().filter(|found| *found != id);
-        let Ok(update) = update_saved(&saved[index], &conn, jump_host) else {
-            continue;
+        let update = match update_saved(&saved[index], &conn, jump_host) {
+            Ok(update) => update,
+            Err(reason) => {
+                planned[plan].kept = Some(reason.to_string());
+                continue;
+            }
         };
         // The source may have it twice.
         if !seen.insert(id) {
             continue;
         }
+        // The user knows jump hosts by their names.
+        let to_show = |field: &str, value: Option<String>| {
+            if field != "jump_host_id" {
+                return value;
+            }
+            let id: Uuid = serde_json::from_str(&value?).ok()?;
+            names
+                .get(&id)
+                .map(|name| serde_json::Value::from(name.as_str()).to_string())
+        };
         let changes = update.changes.into_iter();
         planned[plan].changes = changes
             .map(|change| PlannedChange {
+                before: to_show(&change.field, change.before),
+                after: to_show(&change.field, change.after),
                 field: change.field,
-                before: change.before,
-                after: change.after,
             })
             .collect();
         if matches!(wanted, Wanted::Only(keys) if keys.contains(&planned[plan].key)) {
@@ -979,6 +994,14 @@ fn split_passwords(
     (left_out, passwords)
 }
 
+/// A path as it was pasted: Windows copies one from Explorer in quotation marks.
+fn unquoted(path: &str) -> &str {
+    let path = path.trim();
+    path.strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(path)
+}
+
 /// The passwords that still have to go to the vault, by the connection or group they are of.
 type LeftPasswords = Vec<(Uuid, Credentials)>;
 
@@ -995,7 +1018,7 @@ fn merge_source(
     allowed: &[ImportedCommands],
 ) -> Result<(ImportAppliedDto, LeftPasswords), String> {
     let path_opt = file_path
-        .map(str::trim)
+        .map(unquoted)
         .filter(|s| !s.is_empty())
         .map(Path::new);
     let ImportedFile {
@@ -1019,7 +1042,10 @@ fn merge_source(
     // Connections that are already here, by id or by name and address.
     let key = |c: &Connection| (c.name.to_lowercase(), c.host.to_lowercase(), c.port);
     let mut by_id: HashMap<Uuid, &Connection> = existing_conns.iter().map(|c| (c.id, c)).collect();
-    let by_key: HashMap<_, Uuid> = existing_conns.iter().map(|c| (key(c), c.id)).collect();
+    let mut by_key: HashMap<_, Vec<&Connection>> = HashMap::new();
+    for conn in &existing_conns {
+        by_key.entry(key(conn)).or_default().push(conn);
+    }
     let mut final_ids = HashMap::new();
     let mut skipped_duplicates = 0usize;
     let mut to_add: Vec<Connection> = Vec::new();
@@ -1050,6 +1076,7 @@ fn merge_source(
             via: jump_host_of(&conn, &result.groups, &names),
             existing: None,
             changes: Vec::new(),
+            kept: None,
             refused: None,
         };
         if let Some(same) = by_id.remove(&conn.id) {
@@ -1064,11 +1091,16 @@ fn merge_source(
                     conn.name, conn.host, same.name, same.host
                 ));
             }
-        } else if let Some(same) = by_key.get(&key(&conn)) {
+        } else if let Some(alike) = by_key.get(&key(&conn)) {
+            // They may differ only in the login.
+            let same = alike
+                .iter()
+                .find(|saved| saved.username == conn.username)
+                .unwrap_or(&alike[0]);
             plan.existing = Some(conn.name.clone());
-            final_ids.insert(conn.id, *same);
+            final_ids.insert(conn.id, same.id);
             skipped_duplicates += 1;
-            matched.push((planned.len(), *same, conn));
+            matched.push((planned.len(), same.id, conn));
         } else if let Err(reason) =
             refuse_option_as_destination(&conn.host, conn.username.as_deref())
         {
@@ -1078,12 +1110,21 @@ fn merge_source(
         } else if matches!(wanted, Wanted::Only(keys) if !keys.contains(&plan.key)) {
             leaves_out = true;
         } else {
+            // It can be the jump host of one that is updated.
+            final_ids.insert(conn.id, conn.id);
             to_add.push(conn);
         }
         planned.push(plan);
     }
     result.connections = to_add;
-    let updates = plan_updates(matched, &existing_conns, &final_ids, &mut planned, wanted);
+    let updates = plan_updates(
+        matched,
+        &existing_conns,
+        &final_ids,
+        &names,
+        &mut planned,
+        wanted,
+    );
     skipped_duplicates -= updates.len();
     // Nor do folders come along that nobody chose.
     leaves_out |= result.connections.is_empty() && !updates.is_empty();
@@ -1135,7 +1176,7 @@ fn merge_source(
             .map_err(|e| format!("Failed to save groups: {e}"))?;
     }
     if !updates.is_empty() {
-        cm.backup_connections_file("pre-import-update")
+        cm.refresh_connections_backup("pre-import-update")
             .map_err(|e| format!("Failed to save connections: {e}"))?;
     }
     for (index, updated) in &updates {
@@ -1278,6 +1319,73 @@ mod tests {
         assert!(tmp.cm.config_dir().join(copy).is_file());
         let again = import(Wanted::Preview, &[]).preview.expect("a preview");
         assert!(again.connections[0].changes.is_empty());
+    }
+
+    #[test]
+    fn an_update_finds_the_twin_with_the_login_and_a_jump_host_of_the_same_file() {
+        use super::{Wanted, merge_source};
+        let tmp = TempConfigDir::new("import-update-twins");
+        let twin = |user: &str| {
+            let mut conn = ssh("dup", "192.0.2.1");
+            conn.username = Some(user.into());
+            conn
+        };
+        tmp.cm
+            .save_connections(&[twin("u1"), twin("u2")])
+            .expect("saved");
+        let jump = ssh("bastion", "192.0.2.9");
+        let mut first = twin("u1");
+        first.description = Some("first".into());
+        first.set_jump_host_id(jump.id);
+        let mut second = twin("u2");
+        second.description = Some("second".into());
+        let mut export = NativeExport::new();
+        export.connections = vec![first, second, twin("u3"), jump];
+        let file = tmp.path.join("export.rcn");
+        export.to_file(&file).expect("export");
+        // As an editor on Windows saves it, and as Explorer copies its path.
+        let text = std::fs::read_to_string(&file).expect("read");
+        std::fs::write(&file, format!("\u{feff}{text}")).expect("write");
+        let quoted = format!("\"{}\"", file.display());
+        let import = |wanted: Wanted| {
+            merge_source(
+                &tmp.cm,
+                "rustconn_native",
+                Some(&quoted),
+                None,
+                &wanted,
+                &[],
+            )
+            .expect("import")
+            .0
+        };
+
+        let plan = import(Wanted::Preview)
+            .preview
+            .expect("a preview")
+            .connections;
+        let hop = plan[0].changes.iter().find(|c| c.field == "jump_host_id");
+        let hop = hop.expect("a jump host").after.clone();
+        assert_eq!(hop.as_deref(), Some("\"bastion (192.0.2.9)\""));
+        assert_eq!(plan[2].kept.as_deref(), Some("it has another login"));
+        let chosen = [0, 1, 3].map(|i| plan[i].key.clone()).to_vec();
+        let done = import(Wanted::Only(chosen.clone()));
+        assert_eq!((done.updated_count, done.imported_count), (2, 1));
+        let after = tmp.cm.load_connections().expect("connections");
+        assert_eq!(after[0].description.as_deref(), Some("first"));
+        assert_eq!(after[1].description.as_deref(), Some("second"));
+        assert_eq!(after[0].jump_host_id(), Some(after[2].id));
+
+        // The copy is of what was there right before the last update.
+        export.connections[1].description = Some("again".into());
+        export.to_file(&file).expect("export");
+        import(Wanted::Only(chosen));
+        let copy = tmp
+            .cm
+            .config_dir()
+            .join("connections.toml.pre-import-update.bak");
+        let copy = std::fs::read_to_string(copy).expect("copy");
+        assert!(copy.contains("bastion") && copy.contains("second") && !copy.contains("again"));
     }
 
     #[test]

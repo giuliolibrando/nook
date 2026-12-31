@@ -66,9 +66,12 @@ impl FieldChange {
 /// Why an import leaves a saved connection as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotUpdated {
-    /// Another login, or a protocol that keeps the address in its settings.
+    /// Another login.
+    #[error("it has another login")]
+    OtherLogin,
+    /// A protocol that keeps the address in its settings.
     #[error("it may be another connection")]
-    NotTheSame,
+    NoAddress,
     /// The settings of one protocol mean nothing to another.
     #[error("the saved one uses another protocol")]
     OtherProtocol,
@@ -108,8 +111,11 @@ pub fn update_saved(
         return Err(NotUpdated::Managed);
     }
     let login = |c: &Connection| c.username.clone().filter(|name| !name.is_empty());
-    if !has_address(saved) || login(imported).is_some_and(|name| Some(name) != login(saved)) {
-        return Err(NotUpdated::NotTheSame);
+    if !has_address(saved) {
+        return Err(NotUpdated::NoAddress);
+    }
+    if login(imported).is_some_and(|name| Some(name) != login(saved)) {
+        return Err(NotUpdated::OtherLogin);
     }
 
     // Every field is named, so that one added to `Connection` does not compile
@@ -299,6 +305,8 @@ fn masked(key: &str, value: &Value) -> Value {
             .collect(),
         _ if hidden => Value::from(MASK),
         Value::Array(items) => items.iter().map(|item| masked(key, item)).collect(),
+        // One of a few names, of which one is "password".
+        Value::String(_) if key == "auth_method" => value.clone(),
         Value::String(text) if holds_login(text) => Value::from(MASK),
         _ => value.clone(),
     }
@@ -386,7 +394,7 @@ mod tests {
         };
         let mut other = file.clone();
         other.username = Some("root".into());
-        assert_eq!(refused(&saved, &other), NotUpdated::NotTheSame);
+        assert_eq!(refused(&saved, &other), NotUpdated::OtherLogin);
         let rdp = Connection::new_rdp("web".into(), "web.example.com".into(), 22);
         assert_eq!(refused(&saved, &rdp), NotUpdated::OtherProtocol);
         saved.is_dynamic = true;
@@ -404,5 +412,7 @@ mod tests {
             assert!(holds_login(text), "{text}");
         }
         assert!(!holds_login("/home/me/.ssh/id_ed25519"));
+        let method = Value::from("password");
+        assert_eq!(masked("auth_method", &method), method);
     }
 }

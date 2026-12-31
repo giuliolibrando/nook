@@ -13,7 +13,9 @@ use std::time::{Duration, SystemTime};
 use chrono::Local;
 use chrono::format::StrftimeItems;
 use data_encoding::BASE64;
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{
+    Child, ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{broadcast, watch};
@@ -673,6 +675,72 @@ pub(crate) struct PtyCommand {
 pub(crate) type SharedMaster = Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>;
 pub(crate) type SharedChild = Arc<Mutex<Box<dyn Child + Send + Sync>>>;
 
+/// Shares `child`, which from then on remembers the exit code it was first seen with.
+///
+/// On Windows a program that is still shutting down when its console closes ends with another
+/// code, the one for a program that was stopped.
+pub(crate) fn share_child(child: Box<dyn Child + Send + Sync>) -> SharedChild {
+    Arc::new(Mutex::new(Box::new(EndedOnce { child, ended: None })))
+}
+
+#[derive(Debug)]
+struct EndedOnce {
+    child: Box<dyn Child + Send + Sync>,
+    ended: Option<ExitStatus>,
+}
+
+impl ChildKiller for EndedOnce {
+    fn kill(&mut self) -> std::io::Result<()> {
+        self.child.kill()
+    }
+
+    fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+        self.child.clone_killer()
+    }
+}
+
+impl Child for EndedOnce {
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        if self.ended.is_none() {
+            self.ended = self.child.try_wait()?;
+        }
+        Ok(self.ended.clone())
+    }
+
+    fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        if let Some(status) = self.try_wait()? {
+            return Ok(status);
+        }
+        let status = self.child.wait()?;
+        self.ended = Some(status.clone());
+        Ok(status)
+    }
+
+    fn process_id(&self) -> Option<u32> {
+        self.child.process_id()
+    }
+
+    #[cfg(windows)]
+    fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+        self.child.as_raw_handle()
+    }
+}
+
+/// Keeps the row of a cursor position report (`ESC [ row ; column R`) inside the `rows` that the
+/// terminal was opened with.
+///
+/// A new Windows console asks where the cursor is, and never starts when the answer is below its
+/// last row. That happens when a session starts again in a terminal that already has text.
+fn cursor_report_within(data: &str, rows: u16) -> Option<String> {
+    let (row, column) = data
+        .strip_prefix("\u{1b}[")?
+        .strip_suffix('R')?
+        .split_once(';')?;
+    let row: u16 = row.parse().ok()?;
+    let column: u16 = column.parse().ok()?;
+    (row > rows).then(|| format!("\u{1b}[{rows};{column}R"))
+}
+
 /// Closes the terminal when its program ends.
 ///
 /// The output of a Windows pseudoconsole has no end of its own: without this, the reader waits
@@ -802,6 +870,8 @@ struct PtySession {
     share: Option<SharedSessionMeta>,
     replies: Option<SharedReplies>,
     recording: RecordingSlot,
+    /// The rows that the terminal had when it was opened.
+    opened_rows: u16,
 }
 
 type SharedReplies = Arc<Mutex<AutoReplies>>;
@@ -1145,7 +1215,7 @@ impl PtyManager {
             size: (cols.max(10), rows.max(4)),
             ..PtyStreamState::default()
         }));
-        let child_arc = Arc::new(Mutex::new(child));
+        let child_arc = share_child(child);
         let master = Arc::new(Mutex::new(Some(pair.master)));
         let recording = RecordingSlot::default();
         let not_recording = record_in.and_then(|dir| {
@@ -1175,6 +1245,7 @@ impl PtyManager {
                     share: None,
                     replies: replies.clone(),
                     recording: recording.clone(),
+                    opened_rows: rows.max(4),
                 },
             );
         }
@@ -1346,6 +1417,10 @@ impl PtyManager {
         let session = guard
             .get(session_id)
             .ok_or_else(|| format!("PTY session not found: {session_id}"))?;
+        let within = cfg!(windows)
+            .then(|| cursor_report_within(data, session.opened_rows))
+            .flatten();
+        let data = within.as_deref().unwrap_or(data);
         // First, so that it comes before the answer of the program.
         session.recording.input(data);
         let sent = session.input.send(data);
@@ -1909,6 +1984,55 @@ mod share_tests {
         assert!(pick_shared(shared[..3].iter().copied(), "mail").is_err());
         // An ID wins over the names.
         assert_eq!(pick_shared(shared.iter().copied(), "web"), Ok("web"));
+    }
+}
+
+#[cfg(test)]
+mod windows_console_tests {
+    use super::*;
+
+    #[test]
+    fn a_cursor_report_stays_inside_the_terminal() {
+        assert_eq!(
+            cursor_report_within("\u{1b}[40;7R", 30).as_deref(),
+            Some("\u{1b}[30;7R")
+        );
+        for data in ["\u{1b}[30;7R", "\u{1b}[A", "R", "ls -R\r", "\u{1b}[40R"] {
+            assert_eq!(cursor_report_within(data, 30), None, "{data:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_exit_code_stays() {
+        #[derive(Debug)]
+        struct Stopped(u32);
+        impl ChildKiller for Stopped {
+            fn kill(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+                Box::new(Self(self.0))
+            }
+        }
+        impl Child for Stopped {
+            fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+                self.0 += 1;
+                Ok(Some(ExitStatus::with_exit_code(self.0)))
+            }
+            fn wait(&mut self) -> std::io::Result<ExitStatus> {
+                unreachable!("it has ended")
+            }
+            fn process_id(&self) -> Option<u32> {
+                None
+            }
+            #[cfg(windows)]
+            fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+                None
+            }
+        }
+        let child = share_child(Box::new(Stopped(2)));
+        assert_eq!(wait_for_exit(&child), Some(3));
+        assert_eq!(wait_for_exit(&child), Some(3));
     }
 }
 

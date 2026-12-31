@@ -417,6 +417,8 @@ pub(crate) struct PlannedConnection {
     pub(crate) existing: Option<String>,
     /// What an update of that one changes. Empty when it cannot be updated.
     pub(crate) changes: Vec<PlannedChange>,
+    /// Why an update leaves that one as it is.
+    pub(crate) kept: Option<String>,
     /// Why it cannot be imported.
     pub(crate) refused: Option<String>,
 }

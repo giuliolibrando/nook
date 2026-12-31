@@ -2968,10 +2968,12 @@ class NookStore {
     const byGroup = new Map<string, ConnectionDto[]>();
     const ungrouped: ConnectionDto[] = [];
 
+    // When the groups could not be read, what is in them is shown without them.
+    const known = new Set(this.groups.map((g) => g.id));
     for (const conn of this.connections) {
       if (isHidden(conn)) continue;
       if (!matchesFilter(conn)) continue;
-      if (conn.group_id) {
+      if (conn.group_id && known.has(conn.group_id)) {
         const list = byGroup.get(conn.group_id) ?? [];
         list.push(conn);
         byGroup.set(conn.group_id, list);
@@ -3179,27 +3181,30 @@ class NookStore {
   }
 
   private spawn(
+    tabId: string,
     launch: SessionLaunch,
     launchId: string,
     password: string | null,
   ): Promise<SpawnedSession> {
+    // A terminal that already has text keeps its size: the program may ask where the cursor is.
+    const { cols, rows } = this.terminalHandles.get(tabId)?.getPlace?.() ?? { cols: 100, rows: 30 };
     switch (launch.kind) {
       case "local":
-        return spawnLocalShell(100, 30);
+        return spawnLocalShell(cols, rows);
       case "bitwarden_login":
-        return spawnBitwardenLogin(launch.profileId, 100, 30);
+        return spawnBitwardenLogin(launch.profileId, cols, rows);
       case "connection":
         return spawnConnection(
           launch.connectionId,
-          100,
-          30,
+          cols,
+          rows,
           launchId,
           launch.asSsh,
           launch.container,
           launch.logs,
         );
       case "quick":
-        return spawnQuickConnect(launch.target, 100, 30, launch.protocol, password);
+        return spawnQuickConnect(launch.target, cols, rows, launch.protocol, password);
       case "tool":
         return spawnConnectionTool(launch.connectionId, launch.toolKind, launch.arg, 110, 32);
     }
@@ -3216,7 +3221,7 @@ class NookStore {
     this.patchTab(tabId, { status: "connecting", error: undefined });
     const isCurrent = (): boolean => this.pendingLaunches.get(tabId) === launchId;
     try {
-      const spawned = await this.spawn(launch, launchId, password);
+      const spawned = await this.spawn(tabId, launch, launchId, password);
       if (!isCurrent()) {
         // Closed or cancelled meanwhile.
         await closePty(spawned.session_id).catch(() => {});
