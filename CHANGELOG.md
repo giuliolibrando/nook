@@ -2,6 +2,11 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
+## Unreleased
+
+### Fixed
+- The form of a Kubernetes cluster asks for the host when it is missing, and no longer for a pod.
+
 ## [0.11.0](https://github.com/giuliolibrando/nook/releases/tag/v0.11.0) – 2026-12-31
 
 ### Added

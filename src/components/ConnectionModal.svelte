@@ -181,7 +181,7 @@
   const missing = $derived.by((): string | null => {
     if (loadingDetail) return null;
     if (cloudMissing) return cloudMissing;
-    if (hostMissing) return hostField[0];
+    if (hostMissing) return cluster ? tr("Host") : hostField[0];
     return finalName ? null : tr("Name");
   });
   const hasAddress = $derived(!isCloud && !["serial", "zerotrust", "kubernetes"].includes(draft.protocol.toLowerCase()));

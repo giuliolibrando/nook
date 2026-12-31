@@ -130,6 +130,7 @@ describe("Kubernetes wizard", () => {
     await fireEvent.input(screen.getByLabelText("Connection name"), { target: { value: "Prod" } });
     const next = screen.getByRole<HTMLButtonElement>("button", { name: "Next ›" });
     expect(next.disabled).toBe(true);
+    expect(screen.getByText("Still needed: Host")).toBeTruthy();
     await fireEvent.input(screen.getByLabelText("Host"), { target: { value: "k8s.lan" } });
     await fireEvent.change(screen.getByLabelText("SSH login with"), {
       target: { value: "password" },
