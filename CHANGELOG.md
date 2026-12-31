@@ -16,6 +16,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - The colors of a connection reach its open terminal at once, and the bar of an ended session can be read on every background.
 - The connections stay in the list when the file of the groups cannot be read.
 - Rename, Move and the other small windows put the cursor in the first field.
+- On Windows, Ctrl+Shift+C copies from the terminal, and a PowerShell script written in Nook keeps its accents.
 - A terminal moved to a new window no longer shows its first line twice.
 
 ## [0.10.1](https://github.com/giuliolibrando/nook/releases/tag/v0.10.1) – 2026-12-31

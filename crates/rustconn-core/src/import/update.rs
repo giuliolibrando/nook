@@ -222,7 +222,13 @@ fn merge_protocol(
 ) -> Option<ProtocolConfig> {
     let mut merged = object(saved)?;
     let unset = object(&default_protocol_config(protocol))?;
-    for (key, mut value) in object(file)? {
+    let file = object(file)?;
+    // An SSH config is always read as "public key": without a key that says nothing.
+    let brings_key = file.get("key_path").is_some_and(|path| !path.is_null());
+    for (key, mut value) in file {
+        if key == "auth_method" && value == "public_key" && !brings_key {
+            continue;
+        }
         if unset.get(&key) == Some(&value)
             || key == "jump_host_id"
             || LOGIN_KEYS.contains(&key.as_str())
@@ -340,7 +346,7 @@ fn holds_login(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Environment, PasswordSource, SshConfig};
+    use crate::models::{Environment, PasswordSource, SshAuthMethod, SshConfig};
 
     fn ssh(name: &str) -> Connection {
         Connection::new_ssh(name.into(), "web.example.com".into(), 22)
@@ -366,10 +372,20 @@ mod tests {
         file.tags = vec!["remmina:Servers".into(), "linux".into(), "prod".into()];
         config(&mut file).key_path = Some("/k".into());
 
+        config(&mut file).auth_method = SshAuthMethod::PublicKey;
+
+        let mut without = file.clone();
+        config(&mut without).key_path = None;
+        without.tags.clear();
+        assert_eq!(
+            update_saved(&saved, &without, |_| None).unwrap_err(),
+            NotUpdated::Unchanged
+        );
+
         let update = update_saved(&saved, &file, |_| None).unwrap();
         let mut fields: Vec<&str> = update.changes.iter().map(|c| c.field.as_str()).collect();
         fields.sort_unstable();
-        assert_eq!(fields, ["key_path", "tags"]);
+        assert_eq!(fields, ["auth_method", "key_path", "tags"]);
         let mut same = update.connection;
         assert_eq!(same.tags, ["prod", "linux"]);
         assert!(config(&mut same).x11_forwarding);

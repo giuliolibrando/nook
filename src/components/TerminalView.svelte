@@ -584,7 +584,16 @@
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon(openLink, linkEvents));
     // Unless keys are meant for the session, those of the app go on to its own handler.
-    term.attachCustomKeyEventHandler((e) => e.type !== "keydown" || !store.takesKeyFromTerminal(e));
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown") return true;
+      const copies = e.code === "KeyC" && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
+      if (copies && store.platform !== "macos" && term?.hasSelection()) {
+        e.preventDefault();
+        void copySelection();
+        return false;
+      }
+      return !store.takesKeyFromTerminal(e);
+    });
     term.open(containerEl);
     term.onTitleChange((title) => remoteFolder.onTitle(title));
     term.parser.registerOscHandler(7, (uri) => {

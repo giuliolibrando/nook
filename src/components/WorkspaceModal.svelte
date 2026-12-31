@@ -7,7 +7,7 @@
   import { groupPaths } from "../lib/groupPaths";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto, CustomLayoutNode, WorkspaceLayout } from "../lib/types";
-  import { modalFocus } from "../lib/modalFocus";
+  import { focusFirstField, modalFocus } from "../lib/modalFocus";
   import { FormGuard } from "../lib/unsaved";
 
   interface LayoutDef {
@@ -224,6 +224,7 @@
               placeholder={tr("e.g., Development Cluster")}
               bind:value={name}
               required
+              {@attach (el) => focusFirstField(() => el)}
               onkeydown={(e) => {
                 if (e.key === "Enter" && name.trim()) {
                   e.preventDefault();

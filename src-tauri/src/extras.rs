@@ -1107,6 +1107,33 @@ pub(crate) struct SaveScriptInput {
     pub(crate) create: bool,
 }
 
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
+/// The text of a script as its file holds it.
+///
+/// The PowerShell of Windows takes a file without a byte-order mark for one in the code page of
+/// the system, and garbles its accents. Elsewhere the mark would hide the first line of a script.
+fn script_text(filename: &str, content: String, windows: bool) -> String {
+    let powershell = Path::new(filename)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ps1"));
+    if windows && powershell && !content.is_ascii() && !content.starts_with(BYTE_ORDER_MARK) {
+        format!("{BYTE_ORDER_MARK}{content}")
+    } else {
+        content
+    }
+}
+
+#[test]
+fn powershell_scripts_with_accents_get_a_byte_order_mark_on_windows() {
+    let text = |name, content: &str, windows| script_text(name, content.to_string(), windows);
+    assert_eq!(text("a.ps1", "è", true), "\u{feff}è");
+    assert_eq!(text("a.ps1", "\u{feff}è", true), "\u{feff}è");
+    assert_eq!(text("a.ps1", "e", true), "e");
+    assert_eq!(text("a.ps1", "è", false), "è");
+    assert_eq!(text("a.py", "è", true), "è");
+}
+
 fn script_kind_for_path(path: &Path) -> Option<&'static str> {
     let ext = path
         .extension()
@@ -1186,6 +1213,7 @@ pub(crate) fn load_scripts_with_cm(cm: &ConfigManager) -> Vec<ScriptDto> {
             }
             let kind = script_kind_for_path(&path)?;
             let content = fs::read_to_string(&path).ok()?;
+            let content = content.trim_start_matches(BYTE_ORDER_MARK).to_string();
             Some(ScriptDto {
                 id: name.to_string(),
                 kind: kind.to_string(),
@@ -1212,6 +1240,7 @@ pub(crate) fn save_script_with_cm(
     let dir = cm.config_dir().join("scripts");
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create scripts directory: {e}"))?;
     let path = dir.join(&filename);
+    let content = script_text(&filename, input.content, cfg!(windows));
     let mut options = fs::OpenOptions::new();
     if input.create {
         options.write(true).create_new(true);
@@ -1220,7 +1249,7 @@ pub(crate) fn save_script_with_cm(
     }
     options
         .open(&path)
-        .and_then(|mut file| std::io::Write::write_all(&mut file, input.content.as_bytes()))
+        .and_then(|mut file| std::io::Write::write_all(&mut file, content.as_bytes()))
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
                 format!("A script named '{filename}' already exists. Choose another name")
