@@ -174,6 +174,8 @@ where
     tokio::spawn(async move {
         let mut computer = MetricsComputer::new();
         let mut ticker = tokio::time::interval(interval);
+        // After a command that ran into its timeout: one check, not all the missed ones in a row.
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut sysinfo_fetched = false;
         let mut consecutive_errors: u32 = 0;
         // Default to Linux; flipped to RouterOS the first time the Linux metrics
