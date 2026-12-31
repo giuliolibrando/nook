@@ -549,7 +549,7 @@
   }
 
   .ws-star {
-    color: #f5b942;
+    color: var(--status-amber);
     font-size: 11px;
     flex-shrink: 0;
   }
@@ -617,7 +617,7 @@
   }
 
   .wctx-ico.star {
-    color: #f5b942;
+    color: var(--status-amber);
   }
 
   .wctx-svg {

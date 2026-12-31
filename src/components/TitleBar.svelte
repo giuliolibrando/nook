@@ -667,7 +667,7 @@
   .tab-badge.broadcast {
     background: rgba(255, 82, 0, 0.14);
     border: 1px solid rgba(255, 107, 43, 0.42);
-    color: #ff7324;
+    color: color-mix(in srgb, var(--accent-orange) 65%, var(--text-primary));
   }
 
   .tab-badge.rec {

@@ -479,7 +479,7 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    color: #d98236;
+    color: var(--status-amber);
     font-size: 12.5px;
     font-weight: 500;
   }

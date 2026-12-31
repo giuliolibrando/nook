@@ -506,7 +506,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: #f5b942;
+    color: var(--status-amber);
     font-size: 14px;
     flex-shrink: 0;
   }

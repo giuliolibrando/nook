@@ -222,8 +222,8 @@
   }
 
   .dlg-btn.danger {
-    background: var(--status-red);
-    border-color: var(--status-red);
+    background: #dc2626;
+    border-color: #dc2626;
     color: #ffffff;
   }
 </style>

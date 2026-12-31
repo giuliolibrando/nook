@@ -59,8 +59,8 @@
   --accent-blue-hover: #1d4ed8;
   --accent-orange: #ff5200;
 
-  --status-green: #16a34a;
-  --status-amber: #d97706;
+  --status-green: #15803d;
+  --status-amber: #b45309;
   --status-red: #dc2626;
 }
 
@@ -87,7 +87,7 @@
 
   --status-green: #38d399;
   --status-amber: #f5b942;
-  --status-red: #f15c5c;
+  --status-red: #f77f7f;
 }
 
 :root[data-compact="true"] {
