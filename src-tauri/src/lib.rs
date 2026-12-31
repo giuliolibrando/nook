@@ -2879,9 +2879,17 @@ pub fn run() {
         .setup(move |app| {
             #[cfg(target_os = "linux")]
             remote_display::calm();
-            let share_bridge = TerminalShareBridge::new(app.handle().clone(), pty_for_share);
-            share_bridge.set_enabled(load_settings().is_ok_and(|s| s.shares_with_ai()));
-            app.manage(share_bridge);
+            app.manage(TerminalShareBridge::new(
+                app.handle().clone(),
+                pty_for_share,
+            ));
+            // Not here: it first looks for another window that listens, and on Windows a closed
+            // port takes two seconds to say so, with the window still empty.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let shares = load_settings().is_ok_and(|s| s.shares_with_ai());
+                handle.state::<TerminalShareBridge>().set_enabled(shares);
+            });
             if let Some(window) = app.get_webview_window("main") {
                 window_place::restore(&window);
                 tab_windows::fit(&window);
