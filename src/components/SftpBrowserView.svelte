@@ -818,7 +818,7 @@
         {:else if localLoading && !localListing}
           <div class="pane-msg">{tr("Loading local directory…")}</div>
         {:else if visibleLocalEntries.length === 0}
-          <div class="pane-msg">{tr("Empty folder")}</div>
+          <div class="pane-msg">{localFilter.trim() ? tr("No results") : tr("Empty folder")}</div>
         {:else}
           <FileTable
             bind:this={localTable}
@@ -941,7 +941,7 @@
         {:else if remoteLoading && !remoteListing}
           <div class="pane-msg">{tr("Connecting via SFTP…")}</div>
         {:else if visibleRemoteEntries.length === 0}
-          <div class="pane-msg">{tr("Empty directory")}</div>
+          <div class="pane-msg">{remoteFilter.trim() ? tr("No results") : tr("Empty folder")}</div>
         {:else}
           <FileTable
             bind:this={remoteTable}
