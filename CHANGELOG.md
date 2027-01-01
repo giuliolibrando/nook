@@ -2,7 +2,7 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
-## Unreleased
+## [0.12.1](https://github.com/giuliolibrando/nook/releases/tag/v0.12.1) – 2027-01-02
 
 ### Changed
 - When an RDP or VNC session does not start, Nook says why in plain words, such as a wrong password, a locked account or a password that has expired, and in the language of the interface.
