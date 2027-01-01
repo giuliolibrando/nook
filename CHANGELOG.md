@@ -13,6 +13,7 @@ What users notice in each version. The complete notes are on the [releases page]
 - A recent entry whose connection was deleted opens the same computer again, or says that the connection no longer exists, in place of an empty Quick Connect.
 - In the file browser, links to folders on the server open as folders.
 - AI assistants no longer see port 0 for pods.
+- Nook offers to sign in to AWS again also when an `aws login` session can no longer be renewed.
 - On macOS, a window whose content ends unexpectedly is loaded again and no longer stays empty. On every system, a window that is still empty after ten seconds is loaded once more.
 
 ## [0.12.0](https://github.com/giuliolibrando/nook/releases/tag/v0.12.0) – 2027-01-01

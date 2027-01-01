@@ -30,6 +30,21 @@ const AWS_MARKERS: &[&str] = &[
     "aws login",
 ];
 
+/// What the AWS CLI says when it cannot renew an `aws login` session: both have to be there, as
+/// each alone is also in errors that a new sign-in does not cure. Compared without white space.
+const AWS_GRANT_MARKERS: &[&str] = &["createoauth2token", "authorizationgrant"];
+
+/// Errors of the same call that a new sign-in does not cure. Compared without white space.
+const AWS_OTHER_ERRORS: &[&str] = &[
+    "server_error",
+    "service_quota_exceeded",
+    "error:conflict",
+    "resource_not_found",
+    "insufficient_permissions",
+    "toomanyrequestserror",
+    "internalserverexception",
+];
+
 /// AWS markers that mean the profile is an IAM Identity Center (SSO) profile.
 const AWS_SSO_MARKERS: &[&str] = &["aws sso login", "sso token", "sso session", "from sso"];
 
@@ -137,6 +152,14 @@ impl CloudLogin {
     }
 }
 
+/// Whether AWS refused to renew the session. A narrow terminal breaks the message even inside a
+/// word, so white space does not count.
+fn is_refused_aws_grant(tail: &str) -> bool {
+    let text: String = tail.split_whitespace().collect();
+    AWS_GRANT_MARKERS.iter().all(|m| text.contains(m))
+        && !AWS_OTHER_ERRORS.iter().any(|m| text.contains(m))
+}
+
 /// Returns the login command when the output shows the provider's credentials expired.
 ///
 /// Only the last few lines of `output` are inspected. Returns `None` when no
@@ -150,7 +173,7 @@ pub fn expired_credentials_login(config: &ZeroTrustConfig, output: &str) -> Opti
 
     match &config.provider_config {
         ZeroTrustProviderConfig::AwsSsm(cfg) => {
-            if !seen(AWS_MARKERS) {
+            if !seen(AWS_MARKERS) && !is_refused_aws_grant(&tail) {
                 return None;
             }
             let mut args = if seen(AWS_SSO_MARKERS) {
@@ -490,5 +513,25 @@ mod tests {
                 "x; rm -rf ~",
             ]
         );
+    }
+
+    #[test]
+    fn a_session_that_aws_cannot_renew_asks_to_sign_in() {
+        let said = "aws: [ERROR]: An error occurred (ValidationException) when calling the \
+                    CreateOAuth2T\r\noken operation: The provided authorization gr\r\nant is \
+                    invalid, expired, revoked, or malformed\n\nerror: INVALID_REQUEST\n";
+        let login = expired_credentials_login(&aws("dev"), said).expect("sign-in");
+        assert_eq!(login.command_line(), "aws login --profile dev");
+
+        for other in [
+            "calling the CreateOAuth2Token operation: invalid code verifier\nerror: INVALID_REQUEST",
+            "calling the CreateOAuth2Token operation: the authorization grant failed\nerror: INSUFFICIENT_PERMISSIONS",
+            "calling the CreateOAuth2Token operation: the authorization grant failed\nTooManyRequestsError",
+        ] {
+            assert!(
+                expired_credentials_login(&aws("dev"), other).is_none(),
+                "{other}"
+            );
+        }
     }
 }
