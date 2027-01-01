@@ -214,10 +214,6 @@
       <span class="credit-key">{tr("Open Source Acknowledgements:")}</span>
       <strong>RustConn, Svelte, Tauri 2</strong>
     </p>
-    <p class="credit-line">
-      {tr("Nook is a separate project with an interface of its own. Its engine comes from RustConn, modified by {who}.", { who: "Giulio Librando" })}
-      RustConn © 2024-2026 Anton Isaiev, Ukraine.
-    </p>
     <div class="credits-links">
       <button
         type="button"
@@ -257,6 +253,9 @@
         <span>{tr("License (GPL 3.0)")}</span>
       </button>
     </div>
+    <p class="credit-small">
+      RustConn © 2024-2026 Anton Isaiev, Ukraine · {tr("modified by {who}", { who: "Giulio Librando" })}
+    </p>
   </div>
 </div>
 
@@ -421,6 +420,12 @@
   .credit-line strong {
     color: var(--text-primary);
     font-weight: 500;
+  }
+
+  .credit-small {
+    margin: 2px 0 0;
+    font-size: 11px;
+    color: var(--text-muted);
   }
 
   .credits-links {
