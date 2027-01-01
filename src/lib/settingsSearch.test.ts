@@ -5,13 +5,14 @@ import settingsOps from "../components/settings/SettingsOps.svelte?raw";
 import settingsShortcuts from "../components/settings/SettingsShortcuts.svelte?raw";
 import settingsSync from "../components/settings/SettingsSync.svelte?raw";
 import settingsAppLock from "../components/settings/SettingsAppLock.svelte?raw";
+import environmentList from "../components/settings/EnvironmentList.svelte?raw";
 import settingsAbout from "../components/settings/SettingsAbout.svelte?raw";
 import { describe, expect, it } from "vitest";
 import { markMatches, searchSettings, SETTING_ENTRIES } from "./settingsSearch";
 import { setLanguage } from "./i18n.svelte";
 import type { KeybindingGroupDto } from "./types";
 
-const PAGES = [settingsView, settingsClientsTools, settingsSecretsAgent, settingsOps, settingsShortcuts, settingsSync, settingsAppLock, settingsAbout];
+const PAGES = [settingsView, environmentList, settingsClientsTools, settingsSecretsAgent, settingsOps, settingsShortcuts, settingsSync, settingsAppLock, settingsAbout];
 
 /** Texts of the pages that name no setting. */
 const NOT_SETTINGS = ["No keys loaded", "Last backup created"];

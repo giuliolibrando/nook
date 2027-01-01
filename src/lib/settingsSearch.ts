@@ -65,7 +65,7 @@ export const SETTING_ENTRIES: SettingEntry[] = [
   ]),
   ...card("general", "Environment Labels", [
     ["Show as", "environment production staging development label full name short letter bar hidden"],
-    ["Label colors", "environment production staging development color colour"],
+    ["Label colors & environments", "production staging development color colour add rename delete order"],
   ]),
   ...card("general", "Tabs & Startup", [
     ["Double-click always opens new session", "start a second session instead of focusing an already-open tab"],

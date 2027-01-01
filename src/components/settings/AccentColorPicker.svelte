@@ -3,9 +3,13 @@
   interface Props {
     value: string;
     onchange?: (hex: string) => void;
+    /** What the color is of, when it is not the accent. Then there is one button, without the presets. */
+    label?: string;
+    /** Goes back to the default color, when this is another one. */
+    onreset?: () => void;
   }
 
-  let { value = $bindable("#2f6df6"), onchange }: Props = $props();
+  let { value = $bindable("#2f6df6"), onchange, label, onreset }: Props = $props();
 
   const PRESETS = [
     { hex: "#2f6df6", get name() { return tr("Blue"); } },
@@ -156,7 +160,7 @@
   function applyColor(hex: string, commit = true, fromPicker = false): void {
     const clean = hex.toLowerCase();
     value = clean;
-    if (fromPicker && !isPresetColor(clean)) {
+    if (fromPicker && !label && !isPresetColor(clean)) {
       saveCustomColor(clean);
     }
     if (commit) onchange?.(clean);
@@ -260,6 +264,19 @@
     hexInputEl?.select();
   }
 
+  /** Puts the colors of a single button over the page, since the card around it cuts what goes beyond it. */
+  function placeOver(node: HTMLElement): void {
+    if (!label || !rootEl) return;
+    const button = rootEl.getBoundingClientRect();
+    const { width, height } = node.getBoundingClientRect();
+    const below = button.bottom + 6;
+    const top = below + height > window.innerHeight - 8 ? button.top - height - 6 : below;
+    node.style.position = "fixed";
+    node.style.right = "auto";
+    node.style.left = `${Math.max(8, button.right - width)}px`;
+    node.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+  }
+
   function handleWindowPointerDown(e: PointerEvent): void {
     if (!open || !rootEl) return;
     if (!rootEl.contains(e.target as Node)) {
@@ -268,71 +285,85 @@
   }
 </script>
 
-<svelte:window onpointerdown={handleWindowPointerDown} />
+<svelte:window
+  onpointerdown={handleWindowPointerDown}
+  onresize={() => label && (open = false)}
+  onscrollcapture={() => label && (open = false)}
+/>
 
 <div class="accent-picker" bind:this={rootEl}>
-  <div class="swatch-row" role="radiogroup" aria-label={tr("Accent color")}>
-    {#each PRESETS as preset (preset.hex)}
-      <button
-        type="button"
-        role="radio"
-        aria-checked={normalizedValue === preset.hex}
-        aria-label={preset.name}
-        title={preset.name}
-        class={["swatch-dot", normalizedValue === preset.hex && "selected"]}
-        style={`background: ${preset.hex};`}
-        onclick={() => {
-          applyColor(preset.hex, true);
-          open = false;
-        }}
-      >
-        {#if normalizedValue === preset.hex}
-          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2.5 6.3 4.8 8.6 9.5 3.6" />
-          </svg>
-        {/if}
-      </button>
-    {/each}
-
-    {#if effectiveCustomColor}
-      <button
-        type="button"
-        role="radio"
-        aria-checked={normalizedValue === effectiveCustomColor}
-        aria-label={tr("Custom {effectiveCustomColor}", { effectiveCustomColor: effectiveCustomColor.toUpperCase() })}
-        title={tr("Custom ({effectiveCustomColor})", { effectiveCustomColor: effectiveCustomColor.toUpperCase() })}
-        class={["swatch-dot", normalizedValue === effectiveCustomColor && "selected"]}
-        style={`background: ${effectiveCustomColor};`}
-        onclick={() => {
-          applyColor(effectiveCustomColor, true, false);
-          open = false;
-        }}
-      >
-        {#if normalizedValue === effectiveCustomColor}
-          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2.5 6.3 4.8 8.6 9.5 3.6" />
-          </svg>
-        {/if}
-      </button>
-    {/if}
-
-    <button
-      type="button"
-      class={["swatch-dot wheel-btn", open && "selected"]}
-      aria-label={tr("Custom accent color")}
-      aria-expanded={open}
-      title={tr("Custom color picker")}
-      onclick={() => (open = !open)}
-    >
-      <span class="wheel-inner"></span>
+  {#if label}
+    <button type="button" class="one-btn" aria-label={label} title={label} aria-expanded={open} onclick={() => (open = !open)}>
+      <span class="one-color" style:background={normalizedValue}></span>
+      <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m2.5 4.3 3.5 3.5 3.5-3.5" />
+      </svg>
     </button>
-  </div>
+  {:else}
+    <div class="swatch-row" role="radiogroup" aria-label={tr("Accent color")}>
+      {#each PRESETS as preset (preset.hex)}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={normalizedValue === preset.hex}
+          aria-label={preset.name}
+          title={preset.name}
+          class={["swatch-dot", normalizedValue === preset.hex && "selected"]}
+          style={`background: ${preset.hex};`}
+          onclick={() => {
+            applyColor(preset.hex, true);
+            open = false;
+          }}
+        >
+          {#if normalizedValue === preset.hex}
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 6.3 4.8 8.6 9.5 3.6" />
+            </svg>
+          {/if}
+        </button>
+      {/each}
+
+      {#if effectiveCustomColor}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={normalizedValue === effectiveCustomColor}
+          aria-label={tr("Custom {effectiveCustomColor}", { effectiveCustomColor: effectiveCustomColor.toUpperCase() })}
+          title={tr("Custom ({effectiveCustomColor})", { effectiveCustomColor: effectiveCustomColor.toUpperCase() })}
+          class={["swatch-dot", normalizedValue === effectiveCustomColor && "selected"]}
+          style={`background: ${effectiveCustomColor};`}
+          onclick={() => {
+            applyColor(effectiveCustomColor, true, false);
+            open = false;
+          }}
+        >
+          {#if normalizedValue === effectiveCustomColor}
+            <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 6.3 4.8 8.6 9.5 3.6" />
+            </svg>
+          {/if}
+        </button>
+      {/if}
+
+      <button
+        type="button"
+        class={["swatch-dot wheel-btn", open && "selected"]}
+        aria-label={tr("Custom accent color")}
+        aria-expanded={open}
+        title={tr("Custom color picker")}
+        onclick={() => (open = !open)}
+      >
+        <span class="wheel-inner"></span>
+      </button>
+    </div>
+  {/if}
 
   {#if open}
     <div
       class="cp-popover"
+      {@attach placeOver}
       role="dialog"
-      aria-label={tr("Custom accent color picker")}
+      aria-label={label ?? tr("Custom accent color picker")}
       tabindex="-1"
       onkeydown={(e) => {
         if (e.key === "Escape") open = false;
@@ -398,15 +429,17 @@
           />
           <span class="cp-hex-preview" style={`background: ${normalizedValue};`}></span>
         </div>
-        <button
-          type="button"
-          class="cp-icon-btn"
-          title={tr("Save as custom accent color")}
-          aria-label={tr("Save as custom accent color")}
-          onclick={saveCurrentCustomSwatch}
-        >
-          +
-        </button>
+        {#if !label}
+          <button
+            type="button"
+            class="cp-icon-btn"
+            title={tr("Save as custom accent color")}
+            aria-label={tr("Save as custom accent color")}
+            onclick={saveCurrentCustomSwatch}
+          >
+            +
+          </button>
+        {/if}
       </div>
 
       <div class="cp-rgb-row">
@@ -457,6 +490,19 @@
           ></button>
         {/each}
       </div>
+
+      {#if onreset}
+        <button
+          type="button"
+          class="cp-reset"
+          onclick={() => {
+            open = false;
+            onreset();
+          }}
+        >
+          {tr("Use the default color")}
+        </button>
+      {/if}
     </div>
   {/if}
 </div>
@@ -494,6 +540,42 @@
 
   .swatch-dot.selected {
     box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 3.5px var(--text-secondary);
+  }
+
+  .one-btn {
+    height: 26px;
+    padding: 0 7px 0 4px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    color: var(--text-secondary);
+  }
+
+  .one-btn:hover {
+    background: var(--bg-active-row);
+  }
+
+  .one-color {
+    width: 22px;
+    height: 16px;
+    border-radius: 3px;
+  }
+
+  .cp-reset {
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-app);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+  }
+
+  .cp-reset:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
   }
 
   .wheel-btn {

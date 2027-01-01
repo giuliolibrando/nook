@@ -31,6 +31,7 @@ mod e2e_crud_tests;
 mod e2e_extended_tests;
 #[cfg(test)]
 mod e2e_tests;
+mod environments;
 mod exporters;
 mod extras;
 mod folder_source;
@@ -439,6 +440,16 @@ async fn change_connections_cmd(
 ) -> Result<InventorySnapshot, String> {
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
     connection_change::change_connections_with_cm(&cm, &connection_ids, &change)
+}
+
+/// Gives another environment, or none, to all that has `from`.
+#[tauri::command]
+async fn replace_environment_cmd(
+    from: String,
+    to: Option<String>,
+) -> Result<InventorySnapshot, String> {
+    let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
+    environments::replace_with_cm(&cm, &from, to.as_deref())
 }
 
 /// Loads saved snippets.
@@ -2731,6 +2742,7 @@ pub fn run() {
             delete_group_cmd,
             move_connections_cmd,
             change_connections_cmd,
+            replace_environment_cmd,
             get_snippets,
             save_snippet_cmd,
             delete_snippet_cmd,

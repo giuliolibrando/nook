@@ -326,6 +326,14 @@ export interface PolicyDto {
   vaults: string[] | null;
 }
 
+export interface EnvironmentEntry {
+  /** As a connection stores it. */
+  name: string;
+  /** What the user chose, or else what Nook has for it. */
+  short?: string | null;
+  color?: string | null;
+}
+
 export interface SettingsDto {
   config_dir: string;
   policy: PolicyDto;
@@ -353,8 +361,8 @@ export interface SettingsDto {
   ui_sidebar_row_margin: number;
   ui_sidebar_font_size: "small" | "medium" | "large" | string;
   ui_environment_labels: "full" | "short" | "letter" | "bar" | "hidden";
-  /** The colors that the user chose, by environment in lower case. */
-  ui_environment_colors: Record<string, string>;
+  /** The environments to choose from, in the order of the user. Production is always one of them. */
+  ui_environments: EnvironmentEntry[];
   ui_compact_ui: boolean;
   ui_compact_auto: boolean;
   ui_reveal_session_toolbar_on_hover: boolean;

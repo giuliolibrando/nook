@@ -9,7 +9,7 @@
   const form = $derived(store.settings.ui_environment_labels);
   const name = $derived(environmentName(environment));
   const title = $derived(tr("Environment: {name}", { name }));
-  const color = $derived(environmentColor(environment, store.settings.ui_environment_colors));
+  const color = $derived(environmentColor(environment, store.settings.ui_environments));
   const production = $derived(environment === "production");
 </script>
 
@@ -24,7 +24,7 @@
     role={form === "letter" ? "img" : null}
     {title}
   >
-    {form === "full" ? name : form === "letter" ? environmentLetter(name) : environmentTag(environment)}
+    {form === "full" ? name : form === "letter" ? environmentLetter(name) : environmentTag(environment, store.settings.ui_environments)}
   </span>
 {/if}
 

@@ -119,7 +119,7 @@ export const DEFAULT_SETTINGS: SettingsDto = {
   ui_sidebar_row_margin: 7,
   ui_sidebar_font_size: "medium",
   ui_environment_labels: "short",
-  ui_environment_colors: {},
+  ui_environments: [{ name: "production" }, { name: "staging" }, { name: "development" }],
   ui_compact_ui: false,
   ui_compact_auto: false,
   ui_reveal_session_toolbar_on_hover: true,
@@ -1134,6 +1134,11 @@ export async function changeConnections(
     connectionIds,
     change: { username, port, add_tags: addTags, remove_tags: removeTags, ...ssh },
   });
+}
+
+/** Gives another environment, or none, to all the connections and groups that have `from`. */
+export async function replaceEnvironment(from: string, to: string | null): Promise<InventorySnapshot> {
+  return invoke<InventorySnapshot>("replace_environment_cmd", { from, to });
 }
 
 export async function detectClientsTools(): Promise<ClientsToolsDto> {

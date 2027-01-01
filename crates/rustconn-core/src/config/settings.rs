@@ -2,7 +2,6 @@
 //!
 //! This module defines the application-wide settings stored in config.toml.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use secrecy::SecretString;
@@ -1541,6 +1540,19 @@ pub enum SessionToolbarHandlePosition {
 /// Maximum number of search history entries to persist
 const MAX_SEARCH_HISTORY_ENTRIES: usize = 20;
 
+/// An environment that connections and groups can have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvironmentEntry {
+    /// As a connection stores it: `production`, `staging`, `development` or a label of the user.
+    pub name: String,
+    /// What the user wants to see as its short name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short: Option<String>,
+    /// The color that the user chose, as `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
 /// How the environment of a connection, such as production, is shown next to its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1734,9 +1746,9 @@ pub struct UiSettings {
     /// How the environment of a connection or group is shown next to its name.
     #[serde(default)]
     pub environment_labels: EnvironmentLabels,
-    /// The colors that the user chose, as `#rrggbb`, by environment in lower case.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub environment_colors: BTreeMap<String, String>,
+    /// The environments to choose from, in the order of the user. Empty for the usual three.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub environments: Vec<EnvironmentEntry>,
     /// Send single-Ctrl terminal control shortcuts (Ctrl+F/P/N/W/H/M/I) to the
     /// focused terminal/viewer instead of the application accelerators.
     ///
@@ -1988,7 +2000,7 @@ impl Default for UiSettings {
             sidebar_row_margin: default_sidebar_row_margin(),
             sidebar_font_size: SidebarFontSize::default(),
             environment_labels: EnvironmentLabels::default(),
-            environment_colors: BTreeMap::new(),
+            environments: Vec::new(),
             terminal_passthrough_ctrl: true,
             window_title_shows_connection: false,
             window_title_shows_path: false,

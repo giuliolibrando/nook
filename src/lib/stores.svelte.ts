@@ -44,6 +44,7 @@ import {
   lockVaultProfile,
   changeConnections,
   moveConnections,
+  replaceEnvironment,
   openExternalUrl,
   refreshDynamicFolder,
   checkFolderHostKeys,
@@ -105,6 +106,7 @@ import type {
   ConnectionDetailDto,
   ConnectionDto,
   ConnectionSecretInfoDto,
+  EnvironmentEntry,
   ExpandedScript,
   LibraryDraft,
   ConnectionToolKind,
@@ -165,7 +167,7 @@ import {
 import { shellIntegration, type TerminalPlace } from "./recording";
 import type { FileTransfer } from "./fileTransfers.svelte";
 import { dialogs } from "./dialogs.svelte";
-import { ENVIRONMENTS, environmentFrom, groupEnvironments } from "./environment";
+import { environmentFrom, groupEnvironments } from "./environment";
 import { isDesktopProtocol, isProxyTab } from "./protocol";
 import {
   closeServerBrowser,
@@ -302,15 +304,14 @@ class NookStore {
   private readonly environmentsOfConnections = $derived(
     new Map(this.connections.map((c) => [c.id, environmentFrom(c.environment) ?? this.environmentOfGroup(c.group_id)])),
   );
-  /** The known environments, and the labels of the user that a connection or a group has. */
-  readonly environmentsInUse = $derived.by(() => {
-    const found = new Map<string, string>(ENVIRONMENTS.map((known) => [known, known]));
+  /** The environments in the order of the user, and then those that only a connection or a group has. */
+  readonly environments = $derived.by((): EnvironmentEntry[] => {
+    const found = new Map(this.settings.ui_environments.map((entry) => [entry.name.toLowerCase(), entry]));
     for (const { environment } of [...this.groups, ...this.connections]) {
-      const label = environmentFrom(environment);
-      if (label && !found.has(label.toLowerCase())) found.set(label.toLowerCase(), label);
+      const name = environmentFrom(environment);
+      if (name && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), { name });
     }
-    const [production, staging, development, ...own] = found.values();
-    return [production, staging, development, ...own.sort((a, b) => a.localeCompare(b))];
+    return [...found.values()];
   });
   refreshingGroups = $state<Record<string, boolean>>({});
 
@@ -1682,6 +1683,18 @@ class NookStore {
       () => changeConnections(changed.map((c) => c.id), change),
       trn(changed.length, "Updated {n} connection", "Updated {n} connections"),
     );
+  }
+
+  /** Whether a connection or a group has this environment of its own. */
+  usesEnvironment(name: string): boolean {
+    return [...this.groups, ...this.connections].some(
+      ({ environment }) => environmentFrom(environment)?.toLowerCase() === name.toLowerCase(),
+    );
+  }
+
+  /** Gives another environment, or none, to all that has `from`. */
+  async replaceEnvironment(from: string, to: string | null): Promise<boolean> {
+    return this.editAtOnce(() => replaceEnvironment(from, to), to ? tr("Environment renamed") : tr("Environment deleted"));
   }
 
   /** Offers to unlock the vault that a new password of a group goes to. */

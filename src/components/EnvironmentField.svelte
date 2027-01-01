@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ENVIRONMENTS, MAX_ENVIRONMENT_LENGTH, environmentFrom, environmentName } from "../lib/environment";
+  import { MAX_ENVIRONMENT_LENGTH, environmentFrom, environmentName } from "../lib/environment";
   import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
 
@@ -14,9 +14,10 @@
 
   let custom = $state(false);
 
-  const known = $derived(environmentFrom(value));
+  const named = $derived(environmentFrom(value));
+  const listed = $derived(store.environments.find((e) => e.name.toLowerCase() === named?.toLowerCase())?.name);
   const inherited = $derived(store.environmentOfGroup(groupId));
-  const isCustom = $derived(custom || (known !== null && !(ENVIRONMENTS as readonly string[]).includes(known)));
+  const isCustom = $derived(custom || (named !== null && !listed));
 
   function choose(choice: string): void {
     custom = choice === "custom";
@@ -28,14 +29,14 @@
   <select
     class="cm-select lg"
     aria-label={tr("Environment")}
-    value={isCustom ? "custom" : (known ?? "")}
+    value={isCustom ? "custom" : (listed ?? "")}
     onchange={(e) => choose(e.currentTarget.value)}
   >
     <option value="">
       {inherited ? tr("{value} (from the group above)", { value: environmentName(inherited) }) : tr("None")}
     </option>
-    {#each ENVIRONMENTS as environment (environment)}
-      <option value={environment}>{environmentName(environment)}</option>
+    {#each store.environments as { name } (name)}
+      <option value={name}>{environmentName(name)}</option>
     {/each}
     <option value="custom">{tr("Other…")}</option>
   </select>

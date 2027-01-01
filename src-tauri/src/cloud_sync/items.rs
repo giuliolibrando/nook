@@ -93,7 +93,7 @@ const SETTINGS: &[(&str, &[&str])] = &[
             "sidebar_row_margin",
             "sidebar_font_size",
             "environment_labels",
-            "environment_colors",
+            "environments",
             "tab_title_format",
             "window_title_shows_connection",
             "window_title_shows_path",

@@ -1,6 +1,5 @@
 <script lang="ts">
-  import EnvironmentBadge from "./EnvironmentBadge.svelte";
-  import { environmentColor, environmentName } from "../lib/environment";
+  import EnvironmentList from "./settings/EnvironmentList.svelte";
   import ManagedNote from "./ManagedNote.svelte";
   import { LANGUAGES, rich, SYSTEM_LANGUAGE, tr } from "../lib/i18n.svelte";
   import { onDestroy, onMount } from "svelte";
@@ -16,7 +15,7 @@
     type SettingEntry,
   } from "../lib/settingsSearch";
   import { store } from "../lib/stores.svelte";
-  import type { HighlightRuleDto, SettingsDto } from "../lib/types";
+  import type { EnvironmentEntry, HighlightRuleDto, SettingsDto } from "../lib/types";
   import McpSetup from "./McpSetup.svelte";
   import AccentColorPicker from "./settings/AccentColorPicker.svelte";
   import FontFamilySelect from "./settings/FontFamilySelect.svelte";
@@ -177,10 +176,9 @@
     }
   }
 
-  function setEnvironmentColor(environment: string, color: string | null): void {
-    const { [environment.toLowerCase()]: _, ...others } = draft.ui_environment_colors;
-    draft.ui_environment_colors = color ? { ...others, [environment.toLowerCase()]: color } : others;
-    void commitSettings();
+  async function setEnvironments(list: EnvironmentEntry[]): Promise<void> {
+    draft.ui_environments = list;
+    await commitSettings();
   }
 
   /** While only assistants have access, the first switch shows on, but people are not let in until this is turned on. */
@@ -517,39 +515,7 @@
             </select>
           </div>
 
-          {#if draft.ui_environment_labels !== "hidden"}
-            <div class="s-row under env-row">
-              <div class="s-meta">
-                <strong>{tr("Label colors")}</strong>
-                <span>{tr("Labels of your own are here once a connection or a group has them")}</span>
-              </div>
-              <ul class="env-colors">
-                {#each store.environmentsInUse as environment (environment)}
-                  <li>
-                    <EnvironmentBadge {environment} />
-                    <span class="env-name">{environmentName(environment)}</span>
-                    {#if Object.hasOwn(draft.ui_environment_colors, environment.toLowerCase())}
-                      <button
-                        type="button"
-                        class="env-reset"
-                        aria-label={tr("Use the default color for {name}", { name: environmentName(environment) })}
-                        title={tr("Use the default color for {name}", { name: environmentName(environment) })}
-                        onclick={() => setEnvironmentColor(environment, null)}>{tr("Reset")}</button
-                      >
-                    {/if}
-                    <input
-                      type="color"
-                      class="color-pick"
-                      aria-label={tr("Color of {name}", { name: environmentName(environment) })}
-                      title={tr("Color of {name}", { name: environmentName(environment) })}
-                      value={environmentColor(environment, draft.ui_environment_colors)}
-                      onchange={(e) => setEnvironmentColor(environment, e.currentTarget.value)}
-                    />
-                  </li>
-                {/each}
-              </ul>
-            </div>
-          {/if}
+          <EnvironmentList onchange={setEnvironments} />
         </div>
 
         <div class="s-card">
@@ -1706,46 +1672,6 @@
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
     cursor: pointer;
-  }
-
-  .s-row.env-row {
-    align-items: flex-start;
-  }
-
-  .env-colors {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    width: 260px;
-    max-width: 100%;
-  }
-
-  .env-colors li {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .env-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12.5px;
-    color: var(--text-secondary);
-  }
-
-  .env-reset {
-    font-size: 11.5px;
-    color: var(--text-muted);
-  }
-
-  .env-reset:hover {
-    color: var(--text-primary);
   }
 
   .rules-empty {

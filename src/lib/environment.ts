@@ -1,5 +1,5 @@
 import { tr } from "./i18n.svelte";
-import type { GroupDto } from "./types";
+import type { EnvironmentEntry, GroupDto } from "./types";
 
 /** As stored: one of these three, or a label of the user. */
 export const ENVIRONMENTS = ["production", "staging", "development"] as const;
@@ -33,8 +33,16 @@ export function environmentName(environment: string): string {
   return environment;
 }
 
+/** What `list` says of an environment. */
+function entryOf(environment: string, list: EnvironmentEntry[]): EnvironmentEntry | undefined {
+  const key = environment.toLowerCase();
+  return list.find((entry) => entry.name.toLowerCase() === key);
+}
+
 /** What fits next to a name. */
-export function environmentTag(environment: string): string {
+export function environmentTag(environment: string, list: EnvironmentEntry[] = []): string {
+  const short = entryOf(environment, list)?.short;
+  if (short) return short;
   if (environment === "production") return "PROD";
   if (environment === "staging") return "STAGE";
   if (environment === "development") return "DEV";
@@ -51,10 +59,11 @@ const COLORS: Record<string, string> = { production: "#c62828", staging: "#d9770
 /** For the labels of the user. None is like those above, or the red of an error. */
 const OTHER_COLORS = ["#2f6df6", "#a855f7", "#db2777", "#0891b2", "#64748b"];
 
-/** The color of an environment: that of `chosen`, or else one that is always the same for it. */
-export function environmentColor(environment: string, chosen: Record<string, string> = {}): string {
+/** The color of an environment: that of `list`, or else one that is always the same for it. */
+export function environmentColor(environment: string, list: EnvironmentEntry[] = []): string {
   const key = environment.toLowerCase();
-  if (Object.hasOwn(chosen, key)) return chosen[key];
+  const color = entryOf(environment, list)?.color;
+  if (color) return color;
   if (Object.hasOwn(COLORS, key)) return COLORS[key];
   const sum = Array.from(key).reduce((total, letter) => (total * 31 + (letter.codePointAt(0) ?? 0)) % 9973, 7);
   return OTHER_COLORS[sum % OTHER_COLORS.length];
