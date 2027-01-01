@@ -26,6 +26,7 @@ use tokio::net::TcpStream;
 use super::super::audio::RustConnAudioBackend;
 use super::super::clipboard::RustConnClipboardBackend;
 use super::super::clipboard_channel::ClipboardChannel;
+use super::super::failure::error_chain;
 #[cfg(feature = "gfx-h264")]
 use super::super::gfx_handler::{RustConnGfxHandler, try_load_openh264};
 use super::super::kerberos::{KerberosSettings, kerberos_settings_for};
@@ -1180,6 +1181,9 @@ async fn connect_once(
                     protocol = "rdp",
                     error = %e,
                     error_kind = %kind,
+                    // `Display` stops at the PDU name ("[ClientNewLicenseRequest] custom
+                    // error"); the cause behind it is only in the sources.
+                    error_chain = %error_chain(&e),
                     "IronRDP connect_finalize failed"
                 );
                 return Err(map_connector_error(
@@ -1276,7 +1280,7 @@ enum Finalized {
     deprecated,
     reason = "`Config` still has the `enable_audio_playback` field; `audio_playback_mode` overrides it"
 )]
-fn build_connector_config(config: &RdpClientConfig) -> Config {
+pub(super) fn build_connector_config(config: &RdpClientConfig) -> Config {
     // Always use UsernamePassword credentials
     // If username or password is missing, use empty strings
     // The server will prompt for credentials if needed
