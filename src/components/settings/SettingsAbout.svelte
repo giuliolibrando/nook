@@ -53,11 +53,11 @@
           <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
             <path
               d="M7 24V14.5C7 9.8 10.8 6 15.5 6H16.5C21.2 6 25 9.8 25 14.5V24"
-              stroke="#ff5200"
+              stroke="#ffffff"
               stroke-width="4.2"
               stroke-linecap="round"
             />
-            <circle cx="16" cy="21" r="2.6" fill="#ff5200" />
+            <circle cx="16" cy="21" r="2.6" fill="#ffffff" />
           </svg>
         </div>
         <div class="app-meta">
@@ -287,8 +287,7 @@
     width: 40px;
     height: 40px;
     border-radius: 10px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
+    background: linear-gradient(#ff8a33, #f04a00);
     display: inline-flex;
     align-items: center;
     justify-content: center;
