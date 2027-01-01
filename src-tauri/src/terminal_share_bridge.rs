@@ -573,12 +573,12 @@ fn send(
         protocol,
         ..
     } = pty.check_shared_writable(session)?;
-    // Among all the connections an assistant can reach by itself, a production system is asked
-    // about every time.
+    // Among all the connections an assistant can reach by itself, one in a protected environment
+    // is asked about every time.
     // One that is not saved, as of Quick Connect, may be one too; a shell of this computer is not.
     let every_time = access.gives_all.load(Ordering::SeqCst)
         && match pty.connection_of_shared(&session_id) {
-            Some(id) => ai_connections::is_production(&id),
+            Some(id) => ai_connections::is_protected(&id),
             None => protocol != "local",
         };
     let already_allowed = !every_time
@@ -658,7 +658,7 @@ fn open_in_window(
     request_id: &str,
     answer: &mpsc::Receiver<Result<String, String>>,
 ) -> Result<String, String> {
-    if ai_connections::is_production(&found.id) {
+    if ai_connections::is_protected(&found.id) {
         let agent = format_agent_subject(peer, client);
         let host = if found.host.is_empty() {
             String::new()

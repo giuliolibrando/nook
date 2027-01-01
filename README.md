@@ -42,7 +42,7 @@
 - **RDP:** the sound of the remote computer, folders of yours as drives in the session, picture quality, one-way clipboard, and the admin session. Drop files on the session and paste them on the remote computer, or save here the ones you copy there.
 - **SPICE:** the desktop of a virtual machine, with TLS, a proxy, a shared folder and USB devices. It opens in `remote-viewer`, from the virt-viewer package, which you install yourself.
 - **Port knocking:** for a server that opens its SSH port only after a sequence of TCP or UDP knocks.
-- **Environments:** mark connections and groups as Production, Staging, Development or a name of your own, shown in the sidebar and in the tab. In production Nook asks before it pastes several lines, runs a script or broadcasts what you type.
+- **Environments:** mark connections and groups as Production, Staging, Development or a name of your own, shown in the sidebar and in the tab. In those you protect, Production to begin with, Nook asks before it pastes several lines, runs a script or broadcasts what you type.
 - **App Lock:** if you want, ask for a password when Nook starts and after a time without use, while the sessions keep running.
 - **Diagnosis:** when a connection does not work, check what it needs one step at a time, from the name of the server to the login, with advice on what is wrong.
 - **Wake-on-LAN:** turn on the computer of a connection from its menu.

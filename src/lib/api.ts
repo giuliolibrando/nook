@@ -119,7 +119,7 @@ export const DEFAULT_SETTINGS: SettingsDto = {
   ui_sidebar_row_margin: 7,
   ui_sidebar_font_size: "medium",
   ui_environment_labels: "short",
-  ui_environments: [{ name: "production" }, { name: "staging" }, { name: "development" }],
+  ui_environments: [{ name: "production", protected: true }, { name: "staging" }, { name: "development" }],
   ui_compact_ui: false,
   ui_compact_auto: false,
   ui_reveal_session_toolbar_on_hover: true,

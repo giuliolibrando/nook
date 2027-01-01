@@ -1,5 +1,5 @@
 //! The environment label of a connection or group: production, staging, development or one of
-//! the user's own. Nook asks before risky actions in production.
+//! the user's own. Nook asks before risky actions in those that are protected.
 //!
 //! It is stored as one string, and only when it is set.
 

@@ -19,6 +19,7 @@ fn entry(environment: &Environment) -> EnvironmentEntry {
         name: environment.as_stored().to_string(),
         short: None,
         color: None,
+        protected: false,
     }
 }
 
@@ -29,17 +30,17 @@ fn usual() -> Vec<EnvironmentEntry> {
         Environment::Development,
     ]
     .iter()
-    .map(entry)
+    .map(|environment| EnvironmentEntry {
+        protected: *environment == Environment::Production,
+        ..entry(environment)
+    })
     .collect()
 }
 
 /// The environments to show. What is stored may come from another computer, or from an edited file.
 ///
-/// Production is always there: the questions before risky actions depend on it.
+/// At least one is always protected: production, or the first one when that is not there.
 pub(crate) fn listed(stored: &[EnvironmentEntry]) -> Vec<EnvironmentEntry> {
-    if stored.is_empty() {
-        return usual();
-    }
     let mut seen = HashSet::new();
     let mut list: Vec<_> = stored
         .iter()
@@ -64,16 +65,37 @@ pub(crate) fn listed(stored: &[EnvironmentEntry]) -> Vec<EnvironmentEntry> {
                     .as_ref()
                     .map(|color| color.trim().to_lowercase())
                     .filter(|color| is_valid_hex_color(color)),
+                protected: e.protected,
                 ..entry(&environment)
             })
         })
         .take(MOST)
         .collect();
-    let production = entry(&Environment::Production);
-    if !list.iter().any(|e| e.name == production.name) {
-        list.insert(0, production);
+    if list.is_empty() {
+        return usual();
+    }
+    if !list.iter().any(|e| e.protected) {
+        let production = Environment::Production.as_stored();
+        let at = list.iter().position(|e| e.name == production);
+        list[at.unwrap_or(0)].protected = true;
     }
     list
+}
+
+/// The environments in which Nook asks before risky actions.
+pub(crate) struct Protected(Vec<EnvironmentEntry>);
+
+impl Protected {
+    pub(crate) fn new(stored: &[EnvironmentEntry]) -> Self {
+        Self(listed(stored))
+    }
+
+    /// Production is protected also while it is not in the list, as when an import brings it back.
+    pub(crate) fn has(&self, environment: &Environment) -> bool {
+        let name = environment.as_stored().to_lowercase();
+        let listed = self.0.iter().find(|e| e.name.to_lowercase() == name);
+        listed.map_or(*environment == Environment::Production, |e| e.protected)
+    }
 }
 
 /// What to keep of the list of the user: nothing while it is the usual one.
@@ -90,14 +112,19 @@ pub(crate) fn replace_with_cm(
 ) -> Result<InventorySnapshot, String> {
     let from = Environment::from_label(from);
     let to = to.map_or(Environment::Inherit, Environment::from_label);
-    if from == Environment::Production {
-        return Err("Production cannot be renamed or deleted".to_string());
-    }
     let is_from = |e: &Environment| {
         !e.is_inherit() && e.as_stored().to_lowercase() == from.as_stored().to_lowercase()
     };
 
     let _lock = config_write_lock();
+    if to.is_inherit() {
+        let settings = cm
+            .load_settings()
+            .map_err(|e| format!("Settings could not be read: {e}"))?;
+        if Protected::new(&settings.ui.environments).has(&from) {
+            return Err("A protected environment cannot be deleted".to_string());
+        }
+    }
     let mut connections = cm
         .load_connections()
         .map_err(|e| format!("Failed to load connections: {e}"))?;
@@ -154,11 +181,12 @@ mod tests {
             name: name.into(),
             short: Some(short.into()),
             color: Some(color.into()),
+            protected: false,
         }
     }
 
     #[test]
-    fn the_list_is_clean_and_always_has_production() {
+    fn the_list_is_clean_and_one_is_always_protected() {
         let list = listed(&[
             given("QA\u{202e} Lab", " QA ", "#AABBCC"),
             given("qa lab", "x", "#000000"),
@@ -166,10 +194,15 @@ mod tests {
             given("inherit", "x", "red"),
         ]);
         let names: Vec<_> = list.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["production", "QA Lab", "staging"]);
-        assert_eq!(list[1].short.as_deref(), Some("QA"));
-        assert_eq!(list[1].color.as_deref(), Some("#aabbcc"));
-        assert_eq!((&list[2].short, &list[2].color), (&None, &None));
+        assert_eq!(names, ["QA Lab", "staging"]);
+        assert_eq!(list[0].short.as_deref(), Some("QA"));
+        assert_eq!(list[0].color.as_deref(), Some("#aabbcc"));
+        assert_eq!((&list[1].short, &list[1].color), (&None, &None));
+        assert_eq!((list[0].protected, list[1].protected), (true, false));
+        // A list from before the choice protects production.
+        let old = listed(&[given("staging", "", ""), given("prod", "", "")]);
+        assert_eq!((old[0].protected, old[1].protected), (false, true));
+        assert_eq!(listed(&[given(" ", "", "")]), usual());
         // A short name that is also a name of Nook stays as it was written.
         assert_eq!(
             listed(&[given("production", "Live", "")])[0].short,
@@ -208,6 +241,22 @@ mod tests {
         // Nothing is not an environment to replace.
         replace_with_cm(&tmp.cm, "", Some("Tests")).expect("nothing");
         assert_eq!(found(), ["", "production", ""]);
-        replace_with_cm(&tmp.cm, "prod", None).expect_err("production stays");
+        replace_with_cm(&tmp.cm, "prod", None).expect_err("protected");
+        replace_with_cm(&tmp.cm, "prod", Some("Shop")).expect("renamed");
+        assert_eq!(found(), ["", "Shop", ""]);
+    }
+
+    #[test]
+    fn what_is_protected_is_what_the_user_chose() {
+        let mut lab = given("Lab", "", "");
+        lab.protected = true;
+        let chosen = Protected::new(&[given("staging", "", ""), lab]);
+        let has = |label: &str| chosen.has(&Environment::from_label(label));
+        assert!(has("LAB"));
+        assert!(!has("staging") && !has("other") && !has(""));
+        // Not in the list, so nobody has chosen not to protect it.
+        assert!(has("prod"));
+        let without = Protected::new(&[given("production", "", ""), chosen.0[1].clone()]);
+        assert!(!without.has(&Environment::Production));
     }
 }

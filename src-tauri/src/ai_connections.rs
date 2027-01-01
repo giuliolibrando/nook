@@ -8,6 +8,8 @@ use rustconn_core::models::{
 use rustconn_core::terminal_share::OpenableConnection;
 use uuid::Uuid;
 
+use crate::environments::Protected;
+
 /// The most connections in one answer: a longer one would fill what the assistant can read.
 const MAX_LISTED: usize = 200;
 
@@ -18,19 +20,28 @@ const WITHOUT_TERMINAL: [&str; 5] = ["rdp", "vnc", "spice", "web", "sftp"];
 pub(crate) struct Saved {
     connections: Vec<Connection>,
     groups: Vec<ConnectionGroup>,
+    protected: Protected,
 }
 
 impl Saved {
     pub(crate) fn load() -> Result<Self, String> {
         let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
         let unreadable = |e| format!("The connections could not be read: {e}");
+        let settings = cm
+            .load_settings()
+            .map_err(|e| format!("Settings could not be read: {e}"))?;
         Ok(Self::new(
             cm.load_connections().map_err(unreadable)?,
             cm.load_groups().map_err(unreadable)?,
+            Protected::new(&settings.ui.environments),
         ))
     }
 
-    fn new(connections: Vec<Connection>, mut groups: Vec<ConnectionGroup>) -> Self {
+    fn new(
+        connections: Vec<Connection>,
+        mut groups: Vec<ConnectionGroup>,
+        protected: Protected,
+    ) -> Self {
         // A cluster keeps its label with its own settings, and its pods take it from there.
         for group in groups.iter_mut().filter(|g| g.environment.is_inherit()) {
             let cluster = group.dynamic_folder.as_ref();
@@ -44,6 +55,7 @@ impl Saved {
         Self {
             connections,
             groups,
+            protected,
         }
     }
 
@@ -119,24 +131,26 @@ impl Saved {
         }
     }
 
-    /// Whether the connection is a production system. One that is not found may be.
-    fn is_production(&self, id: &str) -> bool {
+    /// Whether the environment of the connection is protected. That of one not found may be.
+    fn is_protected(&self, id: &str) -> bool {
         let id = Uuid::parse_str(id).ok();
         self.connections
             .iter()
             .find(|c| Some(c.id) == id)
-            .is_none_or(|c| self.environment(c) == Environment::Production)
+            .is_none_or(|c| self.protected.has(&self.environment(c)))
     }
 }
 
-/// Whether the saved connection with this ID is a production system. When that cannot be told, it
-/// is taken for one.
-pub(crate) fn is_production(id: &str) -> bool {
-    Saved::load().map_or(true, |saved| saved.is_production(id))
+/// Whether the saved connection with this ID is in a protected environment. When that cannot be
+/// told, it is taken for one that is.
+pub(crate) fn is_protected(id: &str) -> bool {
+    Saved::load().map_or(true, |saved| saved.is_protected(id))
 }
 
 #[cfg(test)]
 mod tests {
+    use rustconn_core::config::EnvironmentEntry;
+
     use super::*;
 
     fn saved() -> Saved {
@@ -154,7 +168,7 @@ mod tests {
         let desktop = Connection::new_rdp("desk".into(), "192.0.2.5".into(), 3389);
         let mut connections = vec![one, lab, desktop];
         connections.extend(twins);
-        Saved::new(connections, vec![root, web])
+        Saved::new(connections, vec![root, web], Protected::new(&[]))
     }
 
     #[test]
@@ -181,7 +195,7 @@ mod tests {
         let connections = (0..MAX_LISTED + 7)
             .map(|n| Connection::new_ssh(format!("s{n}"), "192.0.2.1".into(), 22))
             .collect();
-        let saved = Saved::new(connections, Vec::new());
+        let saved = Saved::new(connections, Vec::new(), Protected::new(&[]));
         let (found, more) = saved.list("");
         assert_eq!((found.len(), more), (MAX_LISTED, 7));
     }
@@ -208,19 +222,29 @@ mod tests {
         let mut pod = Connection::new_ssh("pod-1".into(), String::new(), 22);
         pod.group_id = Some(namespace.id);
         let id = pod.id.to_string();
-        let saved = Saved::new(vec![pod], vec![cluster, namespace]);
-        assert!(saved.is_production(&id));
+        let saved = Saved::new(vec![pod], vec![cluster, namespace], Protected::new(&[]));
+        assert!(saved.is_protected(&id));
         assert_eq!(saved.find("pod-1").expect("pod").environment, "production");
     }
 
     #[test]
-    fn a_production_system_is_known_by_its_groups_and_so_is_what_is_not_found() {
-        let saved = saved();
-        let is = |n: usize| saved.is_production(&saved.connections[n].id.to_string());
-        assert!(is(0));
-        assert!(!is(1));
-        assert!(!is(3));
-        assert!(saved.is_production(&Uuid::new_v4().to_string()));
-        assert!(saved.is_production("x"));
+    fn a_protected_system_is_known_by_its_groups_and_so_is_what_is_not_found() {
+        let mut saved = saved();
+        let is = |saved: &Saved, n: usize| saved.is_protected(&saved.connections[n].id.to_string());
+        assert!(is(&saved, 0));
+        assert!(!is(&saved, 1));
+        assert!(!is(&saved, 3));
+        assert!(saved.is_protected(&Uuid::new_v4().to_string()));
+        assert!(saved.is_protected("x"));
+
+        let choice = |name: &str, protected: bool| EnvironmentEntry {
+            name: name.into(),
+            short: None,
+            color: None,
+            protected,
+        };
+        saved.protected = Protected::new(&[choice("production", false), choice("staging", true)]);
+        assert!(!is(&saved, 0));
+        assert!(is(&saved, 1));
     }
 }

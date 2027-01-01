@@ -1406,7 +1406,7 @@
           <div class="cm-row">
             <div class="cm-meta">
               <strong>{tr("Environment")}</strong>
-              <span>{tr("In production Nook asks before it pastes several lines, runs scripts or broadcasts")}</span>
+              <span>{tr("In protected environments Nook asks before it pastes several lines, runs scripts or broadcasts")}</span>
             </div>
             <EnvironmentField bind:value={draft.environment} groupId={draft.group_id} />
           </div>

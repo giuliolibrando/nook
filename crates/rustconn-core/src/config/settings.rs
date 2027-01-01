@@ -1551,6 +1551,9 @@ pub struct EnvironmentEntry {
     /// The color that the user chose, as `#rrggbb`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Whether to ask before risky actions there. One that is protected cannot be deleted.
+    #[serde(default)]
+    pub protected: bool,
 }
 
 /// How the environment of a connection, such as production, is shown next to its name.

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { seenOn } from "../lib/contrast";
-  import { environmentColor, environmentLetter, environmentName, environmentTag } from "../lib/environment";
+  import { environmentColor, environmentLetter, environmentName, environmentTag, isProtected } from "../lib/environment";
   import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
 
@@ -10,16 +10,16 @@
   const name = $derived(environmentName(environment));
   const title = $derived(tr("Environment: {name}", { name }));
   const color = $derived(environmentColor(environment, store.settings.ui_environments));
-  const production = $derived(environment === "production");
+  const solid = $derived(isProtected(environment, store.settings.ui_environments));
 </script>
 
 {#if form === "bar"}
   <span class="env-bar" style:background={color} role="img" aria-label={title} {title}></span>
 {:else if form !== "hidden"}
   <span
-    class={["env-badge", production && "solid", form === "letter" && "letter"]}
+    class={["env-badge", solid && "solid", form === "letter" && "letter"]}
     style:--env={color}
-    style:color={production ? seenOn(color, "#ffffff", "#111113") : null}
+    style:color={solid ? seenOn(color, "#ffffff", "#111113") : null}
     aria-label={form === "letter" ? title : null}
     role={form === "letter" ? "img" : null}
     {title}

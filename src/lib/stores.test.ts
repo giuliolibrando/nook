@@ -512,7 +512,7 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     expect(api.writePty).toHaveBeenCalledWith("s-a", "sudo reboot\r");
   });
 
-  it("asks before scripts, broadcasts and pastes that reach a production system", async () => {
+  it("asks before scripts, broadcasts and pastes that reach a protected system", async () => {
     const api = await import("./api");
     vi.clearAllMocks();
     const { groups, connections, tabs, activeTabId, settings } = store;
@@ -555,12 +555,22 @@ describe("NookStore — Settings workspace view, Split View, and Tab operations"
     const lines = { ...snippet, command: "one\ntwo" };
     expect(await answering(() => store.runSnippetInActiveTerminal(lines, false), false)).toHaveLength(1);
 
-    // A terminal that becomes a production one leaves a broadcast that nobody confirmed.
+    // A terminal that becomes a protected one leaves a broadcast that nobody confirmed.
     expect(store.tabs[1].broadcast).toBe(true);
     const live = store.connections.map((c) => ({ ...c, environment: "production" }));
     const inside = store as unknown as { applyInventory(snap: unknown): void };
     inside.applyInventory({ config_dir: "", platform: "macos", groups: store.groups, connections: live, warnings: [] });
     expect(store.tabs[1].broadcast).toBe(false);
+
+    // So does one whose environment the user protects, and one that is no longer protected is not asked about.
+    inside.applyInventory({ config_dir: "", platform: "macos", groups: store.groups, connections, warnings: [] });
+    store.connections = [makeConn({ id: "c-dev", name: "dev", protocol: "ssh", environment: "development" }), makeConn({ id: "c-prod", name: "db", protocol: "ssh", environment: "production" })];
+    store.tabs = store.tabs.map((t) => ({ ...t, broadcast: t.id === "t-dev" }));
+    const ui_environments = [{ name: "production", protected: false }, { name: "development", protected: true }];
+    vi.mocked(api.getSettings).mockResolvedValueOnce({ ...store.settings, ui_environments });
+    await store.loadSettings();
+    expect(store.tabs.find((t) => t.id === "t-dev")?.broadcast).toBe(false);
+    expect([store.asksBeforePaste("t-prod"), store.asksBeforePaste("t-dev")]).toEqual([false, true]);
     Object.assign(store, { groups, connections, tabs, activeTabId, settings });
   });
 

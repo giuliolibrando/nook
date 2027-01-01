@@ -167,7 +167,7 @@ import {
 import { shellIntegration, type TerminalPlace } from "./recording";
 import type { FileTransfer } from "./fileTransfers.svelte";
 import { dialogs } from "./dialogs.svelte";
-import { environmentFrom, groupEnvironments } from "./environment";
+import { environmentFrom, groupEnvironments, isProtected } from "./environment";
 import { isDesktopProtocol, isProxyTab } from "./protocol";
 import {
   closeServerBrowser,
@@ -309,7 +309,9 @@ class NookStore {
     const found = new Map(this.settings.ui_environments.map((entry) => [entry.name.toLowerCase(), entry]));
     for (const { environment } of [...this.groups, ...this.connections]) {
       const name = environmentFrom(environment);
-      if (name && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), { name });
+      if (name && !found.has(name.toLowerCase())) {
+        found.set(name.toLowerCase(), { name, protected: isProtected(name, []) });
+      }
     }
     return [...found.values()];
   });
@@ -625,10 +627,10 @@ class NookStore {
   private applyInventory(snap: InventorySnapshot): void {
     this.configDir = snap.config_dir;
     this.platform = snap.platform;
-    const typesTo = this.sessionTabs().filter((t) => t.broadcast && !this.isProduction(t));
-    this.groups = snap.groups;
-    this.connections = snap.connections;
-    this.stopBroadcastTo(typesTo.filter((t) => this.isProduction(t)));
+    this.guardBroadcast(() => {
+      this.groups = snap.groups;
+      this.connections = snap.connections;
+    });
 
     const expanded: Record<string, boolean> = { ...this.expandedGroups };
     for (const g of snap.groups) {
@@ -650,7 +652,14 @@ class NookStore {
     }
   }
 
-  /** Terminals that have become production ones while they were part of a broadcast nobody confirmed. */
+  /** Makes a change after which some terminals may be protected, and takes those out of the broadcast. */
+  private guardBroadcast(change: () => void): void {
+    const typesTo = this.sessionTabs().filter((t) => t.broadcast && !this.isProtected(t));
+    change();
+    this.stopBroadcastTo(typesTo.filter((t) => this.isProtected(t)));
+  }
+
+  /** Terminals that have become protected while they were part of a broadcast nobody confirmed. */
   private stopBroadcastTo(terminals: AppTab[]): void {
     if (terminals.length === 0) return;
     const ids = new Set(terminals.map((t) => t.id));
@@ -660,7 +669,7 @@ class NookStore {
       const panes = t.workspacePanes.map((p) => ({ ...p, tab: off(p.tab) }));
       return { ...t, broadcast: panes.some((p) => p.tab.broadcast), workspacePanes: panes };
     });
-    this.showToast(tr("Now in production, and no longer part of the broadcast: {names}", { names: terminals.map((t) => t.title).join(", ") }));
+    this.showToast(tr("Now protected, and no longer part of the broadcast: {names}", { names: terminals.map((t) => t.title).join(", ") }));
   }
 
   /** The cluster that a pod of the inventory, or a namespace, belongs to. */
@@ -1195,7 +1204,8 @@ class NookStore {
   async loadSettings(): Promise<void> {
     try {
       const gaveAll = this.givesAllToAi;
-      this.settings = await getSettings();
+      const settings = await getSettings();
+      this.guardBroadcast(() => (this.settings = settings));
       this.followSharing(gaveAll);
       this.settingsError = null;
     } catch (err) {
@@ -1829,7 +1839,7 @@ class NookStore {
     command: string,
     target: { title: string; connectionId?: string | null },
   ): Promise<boolean> {
-    if (this.isProduction(target)) return this.confirmProductionRun(snippet.name, target.title, command);
+    if (this.isProtected(target)) return this.confirmProtectedRun(snippet.name, target.title, command);
     if (!snippet.confirm_before_run) return true;
     return dialogs.confirm({
       title: tr("Run snippet \"{name}\"?", { name: snippet.name }),
@@ -1853,12 +1863,12 @@ class NookStore {
     const marksPaste = this.marksPaste(target.id);
     if (
       !execute &&
-      (!marksPaste || this.isProduction(target)) &&
+      (!marksPaste || this.isProtected(target)) &&
       /[\r\n]/.test(resolvedCommand) &&
       !(await dialogs.confirm({
         title: tr("Insert \"{name}\"?", { name: snippet.name }),
         message: marksPaste
-          ? tr("{target} is a production system.", { target: target.title })
+          ? tr("{target} is in a protected environment.", { target: target.title })
           : tr("The program in this terminal cannot tell inserted text from typing: it would run every line except the last."),
         detail: resolvedCommand,
         confirmLabel: tr("Insert Anyway"),
@@ -1900,8 +1910,8 @@ class NookStore {
         session?.connectionId && session.protocol !== "local"
           ? this.connections.find((c) => c.id === session.connectionId)
           : undefined;
-      if (activeConn && this.isProduction({ connectionId: activeConn.id })) {
-        if (!(await this.confirmProductionRun(script.id, activeConn.name, script.content))) return;
+      if (activeConn && this.isProtected({ connectionId: activeConn.id })) {
+        if (!(await this.confirmProtectedRun(script.id, activeConn.name, script.content))) return;
       }
 
       let localTab =
@@ -1964,7 +1974,7 @@ class NookStore {
       this.showToast(tr("Open a terminal or SSH session first to run scripts"), "error");
       return;
     }
-    if (this.isProduction(target) && !(await this.confirmProductionRun(script.id, target.title, script.content))) return;
+    if (this.isProtected(target) && !(await this.confirmProtectedRun(script.id, target.title, script.content))) return;
 
     try {
       const isLocal = target.protocol === "local" || !target.connectionId;
@@ -2011,7 +2021,8 @@ class NookStore {
   async persistSettings(next: SettingsDto, silent = false): Promise<boolean> {
     try {
       const gaveAll = this.givesAllToAi;
-      this.settings = await saveSettings(next);
+      const settings = await saveSettings(next);
+      this.guardBroadcast(() => (this.settings = settings));
       this.applyAppearanceSettings(this.settings);
       this.followSharing(gaveAll);
       if (!silent) {
@@ -2027,7 +2038,8 @@ class NookStore {
   async resetSettingsToDefaults(): Promise<boolean> {
     try {
       const gaveAll = this.givesAllToAi;
-      this.settings = await resetAllSettings();
+      const settings = await resetAllSettings();
+      this.guardBroadcast(() => (this.settings = settings));
       this.applyAppearanceSettings(this.settings);
       this.followSharing(gaveAll);
       await this.loadKeybindings();
@@ -2189,39 +2201,41 @@ class NookStore {
     return this.environmentsOfConnections.get(connectionId ?? "") ?? null;
   }
 
-  isProduction(tab: { connectionId?: string | null } | null | undefined): boolean {
-    return this.environmentOf(tab?.connectionId) === "production";
+  /** Whether the environment of the terminal is one in which Nook asks before risky actions. */
+  isProtected(tab: { connectionId?: string | null } | null | undefined): boolean {
+    const environment = this.environmentOf(tab?.connectionId);
+    return environment !== null && isProtected(environment, this.settings.ui_environments);
   }
 
   /** Whether text of several lines has to be confirmed before it goes to a terminal, and to those it broadcasts to. */
   asksBeforePaste(tabId: string): boolean {
-    return this.settings.terminal_confirm_multiline_paste || this.productionAmong(tabId).length > 0;
+    return this.settings.terminal_confirm_multiline_paste || this.protectedAmong(tabId).length > 0;
   }
 
-  /** The production systems among a terminal and those it broadcasts to. */
-  productionAmong(tabId: string): string[] {
+  /** The protected systems among a terminal and those it broadcasts to. */
+  protectedAmong(tabId: string): string[] {
     const own = this.findTab(tabId);
-    return [...(own ? [own] : []), ...this.broadcastTargets(tabId)].filter((t) => this.isProduction(t)).map((t) => t.title);
+    return [...(own ? [own] : []), ...this.broadcastTargets(tabId)].filter((t) => this.isProtected(t)).map((t) => t.title);
   }
 
-  private confirmProductionRun(name: string, target: string, command?: string): Promise<boolean> {
+  private confirmProtectedRun(name: string, target: string, command?: string): Promise<boolean> {
     return dialogs.confirm({
-      title: tr("Run \"{name}\" in production?", { name }),
-      message: tr("{target} is a production system.", { target }),
+      title: tr("Run \"{name}\" on a protected system?", { name }),
+      message: tr("{target} is in a protected environment.", { target }),
       detail: command,
       confirmLabel: tr("Run"),
       danger: true,
     });
   }
 
-  /** Asks before typing goes to several terminals at once with a production system among them. */
+  /** Asks before typing goes to several terminals at once with a protected system among them. */
   private async confirmBroadcast(terminals: AppTab[]): Promise<boolean> {
-    const production = terminals.filter((t) => this.isProduction(t));
-    if (terminals.length < 2 || production.length === 0) return true;
+    const guarded = terminals.filter((t) => this.isProtected(t));
+    if (terminals.length < 2 || guarded.length === 0) return true;
     return dialogs.confirm({
-      title: tr("Broadcast to production?"),
-      message: trn(terminals.length, "What you type will go to {n} terminal at once, also to these production systems:", "What you type will go to {n} terminals at once, also to these production systems:"),
-      detail: production.map((t) => t.title).join("\n"),
+      title: tr("Broadcast to protected systems?"),
+      message: trn(terminals.length, "What you type will go to {n} terminal at once, also to these protected systems:", "What you type will go to {n} terminals at once, also to these protected systems:"),
+      detail: guarded.map((t) => t.title).join("\n"),
       confirmLabel: tr("Broadcast"),
       danger: true,
     });

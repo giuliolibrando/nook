@@ -26,9 +26,9 @@
     const sessionId = active?.session_id;
     return sessionId ? store.sessionTabs().find((t) => t.sessionId === sessionId) : undefined;
   });
-  /** The production system that the request is about. */
-  const production = $derived(
-    active?.production ?? (terminal && store.isProduction(terminal) ? terminal.title : null),
+  /** The protected system that the request is about. */
+  const guarded = $derived(
+    active?.production ?? (terminal && store.isProtected(terminal) ? terminal.title : null),
   );
   /** The workspace the terminal is in, as several of its windows may ask at once. */
   const workspace = $derived(terminal ? store.workspaceOf(terminal.id) : undefined);
@@ -136,8 +136,8 @@
         <pre class="cmd-body">{#if active.kind !== "open"}<span class="cmd-prompt">$ </span>{/if}{cleanedDetail}</pre>
       </div>
 
-      {#if production}
-        <p class="mcp-note production">{tr("{target} is a production system.", { target: visibleText(production) })}</p>
+      {#if guarded}
+        <p class="mcp-note guarded">{tr("{target} is in a protected environment.", { target: visibleText(guarded) })}</p>
       {/if}
 
       {#if active.allow_all_supported}
@@ -292,7 +292,7 @@
     user-select: none;
   }
 
-  .mcp-note.production {
+  .mcp-note.guarded {
     color: var(--status-red);
     font-weight: 600;
   }

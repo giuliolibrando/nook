@@ -71,7 +71,7 @@ describe("The list of environments", () => {
     expect(store.settings.ui_environments[1].color).toBe("#d97706");
   });
 
-  it("asks before it deletes one that is used, and never deletes production", async () => {
+  it("asks before it deletes one that is used, and never deletes a protected one", async () => {
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Delete Production" }).disabled).toBe(true);
     await fireEvent.click(screen.getByRole("button", { name: "Delete Staging" }));
     await vi.waitFor(() => expect(names()).toEqual(["production", "development", "QA Lab"]));
@@ -83,6 +83,39 @@ describe("The list of environments", () => {
     expect(store.replaceEnvironment).toHaveBeenCalledWith("QA Lab", null);
   });
 
+  it("protects the ones that the user chooses, and always at least one", async () => {
+    const lock = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name: `Protect ${name}` });
+    const chosen = () => store.settings.ui_environments.filter((e) => e.protected).map((e) => e.name);
+    expect(lock("Production").disabled).toBe(true);
+    await fireEvent.click(lock("Staging"));
+    await vi.waitFor(() => expect(chosen()).toEqual(["production", "staging"]));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Delete Staging" }).disabled).toBe(true);
+
+    // Taking the protection away asks first.
+    await fireEvent.click(lock("Production"));
+    await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
+    expect(chosen()).toEqual(["production", "staging"]);
+    dialogs.accept();
+    await vi.waitFor(() => expect(chosen()).toEqual(["staging"]));
+    expect(lock("Staging").disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Delete Production" }).disabled).toBe(false);
+  });
+
+  it("keeps a protected one protected while it is renamed", async () => {
+    store.connections = [{ id: "c", name: "web", environment: "production" } as ConnectionDto];
+    vi.mocked(store.replaceEnvironment).mockImplementation(async () => {
+      const chosen = store.settings.ui_environments.filter((e) => e.protected).map((e) => e.name);
+      expect(chosen).toEqual(["production", "Shop"]);
+      store.connections = [{ id: "c", name: "web", environment: "Shop" } as ConnectionDto];
+      return true;
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Edit Production" }));
+    await fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Shop" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(names()).toEqual(["Shop", "staging", "development"]));
+    expect(store.settings.ui_environments[0].protected).toBe(true);
+  });
+
   it("is ordered with the keyboard too", async () => {
     await fireEvent.keyDown(screen.getByRole("button", { name: /^Move Staging/ }), { key: "ArrowUp" });
     await vi.waitFor(() => expect(names()).toEqual(["staging", "production", "development", "QA Lab"]));
@@ -91,7 +124,7 @@ describe("The list of environments", () => {
   it("gives one a color, and takes it back", async () => {
     await fireEvent.click(screen.getByRole("button", { name: "Color of QA Lab" }));
     await fireEvent.click(screen.getByRole("button", { name: "Select #ef4444" }));
-    await vi.waitFor(() => expect(store.settings.ui_environments.at(-1)).toEqual({ name: "QA Lab", color: "#ef4444" }));
+    await vi.waitFor(() => expect(store.settings.ui_environments.at(-1)).toMatchObject({ name: "QA Lab", color: "#ef4444" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Use the default color" }));
     await vi.waitFor(() => expect(store.settings.ui_environments.at(-1)?.color).toBeNull());
   });

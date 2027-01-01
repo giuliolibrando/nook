@@ -332,6 +332,8 @@ export interface EnvironmentEntry {
   /** What the user chose, or else what Nook has for it. */
   short?: string | null;
   color?: string | null;
+  /** Nook asks before risky actions there, and it cannot be deleted. */
+  protected?: boolean;
 }
 
 export interface SettingsDto {
@@ -361,7 +363,7 @@ export interface SettingsDto {
   ui_sidebar_row_margin: number;
   ui_sidebar_font_size: "small" | "medium" | "large" | string;
   ui_environment_labels: "full" | "short" | "letter" | "bar" | "hidden";
-  /** The environments to choose from, in the order of the user. Production is always one of them. */
+  /** The environments to choose from, in the order of the user. At least one is protected. */
   ui_environments: EnvironmentEntry[];
   ui_compact_ui: boolean;
   ui_compact_auto: boolean;
@@ -949,7 +951,7 @@ export interface McpApprovalRequestEvent {
   allow_all_supported: boolean;
   /** The terminal the request is about, if it is about one. */
   session_id?: string | null;
-  /** The name of the production system it is about, when that is not a terminal yet. */
+  /** The name of the protected system it is about, when that is not a terminal yet. */
   production?: string | null;
 }
 

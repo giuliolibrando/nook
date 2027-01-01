@@ -234,7 +234,7 @@
       <div class="field environment">
         <span>{tr("Environment")}</span>
         <EnvironmentField bind:value={environment} groupId={parentId || null} />
-        <small>{tr("In production Nook asks before it pastes several lines, runs scripts or broadcasts")}</small>
+        <small>{tr("In protected environments Nook asks before it pastes several lines, runs scripts or broadcasts")}</small>
       </div>
 
       <label class="field">

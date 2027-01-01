@@ -163,7 +163,7 @@
     }
   }
 
-  async function commitSettings(): Promise<void> {
+  async function commitSettings(): Promise<boolean> {
     const payload: SettingsDto = {
       ...draft,
       network_proxy_jump: draft.network_proxy_jump?.trim() || null,
@@ -174,11 +174,12 @@
     if (ok) {
       syncedVersion = JSON.stringify(store.settings);
     }
+    return ok;
   }
 
-  async function setEnvironments(list: EnvironmentEntry[]): Promise<void> {
+  function setEnvironments(list: EnvironmentEntry[]): Promise<boolean> {
     draft.ui_environments = list;
-    await commitSettings();
+    return commitSettings();
   }
 
   /** While only assistants have access, the first switch shows on, but people are not let in until this is turned on. */
@@ -195,7 +196,7 @@
         title: tr("Give AI access to all connections?"),
         message: [
           tr("AI assistants will be able to see and open every saved connection, not only the open ones, and to read every terminal, local ones too. This can be a security risk: what a server shows can mislead an assistant, and what it reads is sent to the company that runs it."),
-          tr("Every program of your user account can use this access. Opening a connection also runs its tasks and automatic commands. Nook still asks before anything is typed, and before a production system is opened."),
+          tr("Every program of your user account can use this access. Opening a connection also runs its tasks and automatic commands. Nook still asks before anything is typed, and before a system in a protected environment is opened."),
         ].join("\n\n"),
         confirmLabel: tr("Give Access"),
         danger: true,
@@ -499,7 +500,7 @@
           <div class="s-row">
             <div class="s-meta">
               <strong>{tr("Show as")}</strong>
-              <span>{tr("Next to the names of connections, groups and tabs. Nook asks before risky actions in production whatever you choose.")}</span>
+              <span>{tr("Next to the names of connections, groups and tabs. Nook asks before risky actions in the protected ones whatever you choose.")}</span>
             </div>
             <select
               aria-label={tr("Show as")}

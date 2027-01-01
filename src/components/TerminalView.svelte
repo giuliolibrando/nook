@@ -1379,14 +1379,14 @@
         <div class="paste-head">
           <strong>{tr("Paste {pendingPasteLines} lines into {title}?", { pendingPasteLines, title: tab.title })}</strong>
           <span>{tr("Multi-line text may immediately execute commands in the active shell.")}</span>
-          {#each store.productionAmong(tab.id) as target}
-            <span class="paste-production">{tr("{target} is a production system.", { target })}</span>
+          {#each store.protectedAmong(tab.id) as target}
+            <span class="paste-protected">{tr("{target} is in a protected environment.", { target })}</span>
           {/each}
         </div>
         <pre class="paste-preview">{pendingPasteText}</pre>
         <div class="paste-actions">
           <button type="button" class="paste-btn" onclick={cancelPendingPaste}>{tr("Cancel")}</button>
-          <button type="button" class={["paste-btn primary", store.productionAmong(tab.id).length > 0 && "danger"]} onclick={confirmPendingPaste}>
+          <button type="button" class={["paste-btn primary", store.protectedAmong(tab.id).length > 0 && "danger"]} onclick={confirmPendingPaste}>
             {tr("Paste")}
           </button>
         </div>
@@ -1552,7 +1552,7 @@
     word-break: break-all;
   }
 
-  .paste-head .paste-production {
+  .paste-head .paste-protected {
     color: var(--status-red);
     font-weight: 600;
   }

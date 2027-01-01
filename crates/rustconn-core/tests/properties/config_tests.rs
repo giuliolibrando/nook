@@ -643,6 +643,7 @@ fn arb_full_settings() -> impl Strategy<Value = AppSettings> {
                             name: "QA Lab".into(),
                             short: None,
                             color: Some("#06b6d4".into()),
+                            protected: true,
                         }],
                         terminal_passthrough_ctrl: true,
                         window_title_shows_connection: false,

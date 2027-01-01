@@ -39,6 +39,11 @@ function entryOf(environment: string, list: EnvironmentEntry[]): EnvironmentEntr
   return list.find((entry) => entry.name.toLowerCase() === key);
 }
 
+/** Whether Nook asks before risky actions there. Production is protected also while it is not in `list`. */
+export function isProtected(environment: string, list: EnvironmentEntry[]): boolean {
+  return entryOf(environment, list)?.protected ?? environment === "production";
+}
+
 /** What fits next to a name. */
 export function environmentTag(environment: string, list: EnvironmentEntry[] = []): string {
   const short = entryOf(environment, list)?.short;

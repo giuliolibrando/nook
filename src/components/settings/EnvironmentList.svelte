@@ -8,8 +8,8 @@
   import AccentColorPicker from "./AccentColorPicker.svelte";
 
   interface Props {
-    /** Saves the new list. */
-    onchange: (list: EnvironmentEntry[]) => Promise<void>;
+    /** Saves the new list, and says whether it could. */
+    onchange: (list: EnvironmentEntry[]) => Promise<boolean>;
   }
 
   let { onchange }: Props = $props();
@@ -22,7 +22,7 @@
 
   const list = $derived(dragged?.list ?? store.environments);
 
-  const isProduction = $derived(editing?.old?.name === "production");
+  const protectedCount = $derived(store.environments.filter((e) => e.protected).length);
 
   const problem = $derived.by(() => {
     if (!editing) return null;
@@ -33,7 +33,7 @@
     return same && same !== editing.old ? tr("There is already an environment with this name") : null;
   });
 
-  function change(name: string, next: Partial<EnvironmentEntry>): Promise<void> {
+  function change(name: string, next: Partial<EnvironmentEntry>): Promise<boolean> {
     return onchange(store.environments.map((e) => (e.name === name ? { ...e, ...next } : e)));
   }
 
@@ -85,12 +85,37 @@
     const { old } = editing;
     const short = editing.short.trim() || null;
     editing = null;
-    if (!old) return onchange([...store.environments, { name, short }]);
+    if (!old) {
+      await onchange([...store.environments, { name, short }]);
+      return;
+    }
     // Taken before the connections change, since they can add to the list.
     const before = store.environments;
-    if (name !== old.name && store.usesEnvironment(old.name) && !(await store.replaceEnvironment(old.name, name))) return;
-    const color = name === old.name ? old.color : environmentColor(old.name, before);
-    await onchange(before.map((entry) => (entry.name === old.name ? { name, short, color } : entry)));
+    const renamed = { ...old, name, short, color: name === old.name ? old.color : environmentColor(old.name, before) };
+    const after = before.map((entry) => (entry.name === old.name ? renamed : entry));
+    const isOther = name.toLowerCase() !== old.name.toLowerCase();
+    if (name !== old.name && store.usesEnvironment(old.name)) {
+      // Both names are there meanwhile, so that what is protected is never without it.
+      if (isOther && !(await onchange(before.flatMap((e) => (e.name === old.name ? [e, renamed] : [e]))))) return;
+      if (!(await store.replaceEnvironment(old.name, name))) {
+        if (isOther) await onchange(before);
+        return;
+      }
+    }
+    await onchange(after);
+  }
+
+  async function toggleProtection(entry: EnvironmentEntry): Promise<void> {
+    if (entry.protected) {
+      const ok = await dialogs.confirm({
+        title: tr("Stop protecting \"{name}\"?", { name: environmentName(entry.name) }),
+        message: tr("Nook will no longer ask there before it pastes several lines, runs scripts or broadcasts, and AI assistants will have fewer limits."),
+        confirmLabel: tr("Stop Protecting"),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    await change(entry.name, { protected: !entry.protected });
   }
 
   async function remove(entry: EnvironmentEntry): Promise<void> {
@@ -119,7 +144,7 @@
 <div class="s-row env-head">
   <div class="s-meta">
     <strong>{tr("Label colors & environments")}</strong>
-    <span>{tr("Manage environments and colors. Nook asks before risky actions only in Production.")}</span>
+    <span>{tr("Manage environments and colors. Nook asks before risky actions, and limits AI assistants, in those with a closed lock.")}</span>
   </div>
   <button type="button" class="add" onclick={() => (editing = { old: null, name: "", short: "" })}>
     <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
@@ -167,10 +192,28 @@
       </button>
       <button
         type="button"
+        class={["tool icon", entry.protected && "locked"]}
+        aria-pressed={Boolean(entry.protected)}
+        disabled={entry.protected && protectedCount < 2}
+        aria-label={tr("Protect {name}", { name: environmentName(entry.name) })}
+        title={!entry.protected
+          ? tr("Not protected: click to protect it")
+          : protectedCount < 2
+            ? tr("Protected. At least one environment has to be")
+            : tr("Protected: click to stop protecting it")}
+        onclick={() => void toggleProtection(entry)}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.2" y="7.2" width="9.6" height="6.3" rx="1.3" fill={entry.protected ? "currentColor" : "none"} />
+          <path d={entry.protected ? "M5.3 7.2V5a2.7 2.7 0 0 1 5.4 0v2.2" : "M5.3 7.2V4.6a2.7 2.7 0 0 1 5.2-1"} />
+        </svg>
+      </button>
+      <button
+        type="button"
         class="tool icon"
-        disabled={entry.name === "production"}
+        disabled={entry.protected}
         aria-label={tr("Delete {name}", { name: environmentName(entry.name) })}
-        title={entry.name === "production" ? tr("Production stays: Nook needs it to know where to ask first") : tr("Delete")}
+        title={entry.protected ? tr("Protected environments cannot be deleted") : tr("Delete")}
         onclick={() => void remove(entry)}
       >
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -196,12 +239,10 @@
       <h3 id="env-dialog-title">{editing.old ? tr("Edit Environment") : tr("Add Environment")}</h3>
       <label>
         <span>{tr("Name")}</span>
-        <input type="text" maxlength={MAX_ENVIRONMENT_LENGTH} disabled={isProduction} bind:value={editing.name} />
+        <input type="text" maxlength={MAX_ENVIRONMENT_LENGTH} bind:value={editing.name} />
       </label>
       {#if problem}
         <p class="problem" role="alert">{problem}</p>
-      {:else if isProduction}
-        <p>{tr("The name stays: Nook needs it to know where to ask first.")}</p>
       {:else if editing.old}
         <p>{tr("The connections and groups that have it get the new name.")}</p>
       {/if}
@@ -313,6 +354,14 @@
     color: var(--text-primary);
     font-size: 12px;
     font-weight: 500;
+  }
+
+  .tool.locked:disabled {
+    opacity: 1;
+  }
+
+  .tool.locked {
+    color: var(--accent-blue);
   }
 
   .tool.icon {
