@@ -41,6 +41,25 @@ export function environmentTag(environment: string): string {
   return environment;
 }
 
+/** The first letter, for where there is room for no more. */
+export function environmentLetter(environment: string): string {
+  return (Array.from(environment)[0] ?? "").toUpperCase();
+}
+
+const COLORS: Record<string, string> = { production: "#c62828", staging: "#d97706", development: "#0f9d58" };
+
+/** For the labels of the user. None is like those above, or the red of an error. */
+const OTHER_COLORS = ["#2f6df6", "#a855f7", "#db2777", "#0891b2", "#64748b"];
+
+/** The color of an environment: that of `chosen`, or else one that is always the same for it. */
+export function environmentColor(environment: string, chosen: Record<string, string> = {}): string {
+  const key = environment.toLowerCase();
+  if (Object.hasOwn(chosen, key)) return chosen[key];
+  if (Object.hasOwn(COLORS, key)) return COLORS[key];
+  const sum = Array.from(key).reduce((total, letter) => (total * 31 + (letter.codePointAt(0) ?? 0)) % 9973, 7);
+  return OTHER_COLORS[sum % OTHER_COLORS.length];
+}
+
 /** The environment that each group gives to what is in it: its own, or that of the nearest group above. */
 export function groupEnvironments(groups: GroupDto[]): Map<string, string> {
   const byId = new Map(groups.map((group) => [group.id, group]));

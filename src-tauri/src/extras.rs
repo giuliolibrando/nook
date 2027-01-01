@@ -1,15 +1,15 @@
 //! Snippets, Connection History, Settings, and SSH Config Import backed by `rustconn-core`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use rustconn_core::activity_monitor::MonitorMode;
 use rustconn_core::config::{
-    AppSettings, ColorScheme, ConfigManager, RendererPreference, SIDEBAR_ROW_MARGIN_MAX,
-    SIDEBAR_ROW_MARGIN_MIN, SessionToolbarHandlePosition, SidebarFontSize, StartupAction,
-    TabTitleFormat, clamp_sidebar_width,
+    AppSettings, ColorScheme, ConfigManager, EnvironmentLabels, RendererPreference,
+    SIDEBAR_ROW_MARGIN_MAX, SIDEBAR_ROW_MARGIN_MIN, SessionToolbarHandlePosition, SidebarFontSize,
+    StartupAction, TabTitleFormat, clamp_sidebar_width,
 };
 use rustconn_core::import::{ImportSource, SshConfigImporter};
 use rustconn_core::models::{HighlightRule, Snippet};
@@ -120,6 +120,10 @@ pub(crate) struct SettingsDto {
     pub(crate) ui_sidebar_row_margin: u32,
     #[serde(default = "default_sidebar_font_size")]
     pub(crate) ui_sidebar_font_size: String,
+    #[serde(default)]
+    pub(crate) ui_environment_labels: EnvironmentLabels,
+    #[serde(default)]
+    pub(crate) ui_environment_colors: BTreeMap<String, String>,
     #[serde(default)]
     pub(crate) ui_compact_ui: bool,
     #[serde(default)]
@@ -768,6 +772,8 @@ pub(crate) fn load_settings_with_cm(cm: &ConfigManager) -> SettingsDto {
         ui_sidebar_drag_resize: s.ui.sidebar_drag_resize,
         ui_sidebar_row_margin: s.ui.sidebar_row_margin,
         ui_sidebar_font_size: sidebar_font_to_str(s.ui.sidebar_font_size).to_string(),
+        ui_environment_labels: s.ui.environment_labels,
+        ui_environment_colors: environment_colors(&s.ui.environment_colors),
         ui_compact_ui: s.ui.compact_ui,
         ui_compact_auto: s.ui.compact_auto,
         ui_reveal_session_toolbar_on_hover: s.ui.reveal_session_toolbar_on_hover,
@@ -866,6 +872,36 @@ fn is_valid_hex_color(raw: &str) -> bool {
         && trimmed[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// The colors that can be shown. They may come from another computer, or from an edited file.
+fn environment_colors(colors: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    const MOST: usize = 200;
+    colors
+        .iter()
+        .map(|(name, color)| (name.trim().to_lowercase(), color.trim().to_lowercase()))
+        .filter(|(name, color)| {
+            (1..=64).contains(&name.chars().count()) && is_valid_hex_color(color)
+        })
+        .take(MOST)
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn only_real_colors_of_environments_are_kept() {
+    let given = [
+        ("Production ", "#AA00FF"),
+        ("qa", "url(https://example.com)"),
+        ("lab", "red"),
+        ("", "#ffffff"),
+    ];
+    let given = given.map(|(name, color)| (name.to_string(), color.to_string()));
+    let kept = environment_colors(&given.into());
+    assert_eq!(
+        kept,
+        [("production".to_string(), "#aa00ff".to_string())].into()
+    );
+}
+
 fn apply_ui_settings(current: &mut AppSettings, input: &SettingsDto) {
     current.ui.color_scheme = str_to_color_scheme(&input.ui_color_scheme);
     let accent = input.ui_accent_color.trim();
@@ -897,6 +933,8 @@ fn apply_ui_settings(current: &mut AppSettings, input: &SettingsDto) {
         .ui_sidebar_row_margin
         .clamp(SIDEBAR_ROW_MARGIN_MIN, SIDEBAR_ROW_MARGIN_MAX);
     current.ui.sidebar_font_size = str_to_sidebar_font(&input.ui_sidebar_font_size);
+    current.ui.environment_labels = input.ui_environment_labels;
+    current.ui.environment_colors = environment_colors(&input.ui_environment_colors);
     current.ui.compact_ui = input.ui_compact_ui;
     current.ui.compact_auto = input.ui_compact_auto;
     current.ui.reveal_session_toolbar_on_hover = input.ui_reveal_session_toolbar_on_hover;

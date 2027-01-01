@@ -352,6 +352,9 @@ export interface SettingsDto {
   ui_sidebar_drag_resize: boolean;
   ui_sidebar_row_margin: number;
   ui_sidebar_font_size: "small" | "medium" | "large" | string;
+  ui_environment_labels: "full" | "short" | "letter" | "bar" | "hidden";
+  /** The colors that the user chose, by environment in lower case. */
+  ui_environment_colors: Record<string, string>;
   ui_compact_ui: boolean;
   ui_compact_auto: boolean;
   ui_reveal_session_toolbar_on_hover: boolean;

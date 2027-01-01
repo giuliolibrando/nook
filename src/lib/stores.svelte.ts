@@ -165,7 +165,7 @@ import {
 import { shellIntegration, type TerminalPlace } from "./recording";
 import type { FileTransfer } from "./fileTransfers.svelte";
 import { dialogs } from "./dialogs.svelte";
-import { environmentFrom, groupEnvironments } from "./environment";
+import { ENVIRONMENTS, environmentFrom, groupEnvironments } from "./environment";
 import { isDesktopProtocol, isProxyTab } from "./protocol";
 import {
   closeServerBrowser,
@@ -302,6 +302,16 @@ class NookStore {
   private readonly environmentsOfConnections = $derived(
     new Map(this.connections.map((c) => [c.id, environmentFrom(c.environment) ?? this.environmentOfGroup(c.group_id)])),
   );
+  /** The known environments, and the labels of the user that a connection or a group has. */
+  readonly environmentsInUse = $derived.by(() => {
+    const found = new Map<string, string>(ENVIRONMENTS.map((known) => [known, known]));
+    for (const { environment } of [...this.groups, ...this.connections]) {
+      const label = environmentFrom(environment);
+      if (label && !found.has(label.toLowerCase())) found.set(label.toLowerCase(), label);
+    }
+    const [production, staging, development, ...own] = found.values();
+    return [production, staging, development, ...own.sort((a, b) => a.localeCompare(b))];
+  });
   refreshingGroups = $state<Record<string, boolean>>({});
 
   snippets = $state<SnippetDto[]>([]);

@@ -638,6 +638,8 @@ fn arb_full_settings() -> impl Strategy<Value = AppSettings> {
                         compact_auto: false,
                         sidebar_row_margin: 7,
                         sidebar_font_size: rustconn_core::config::SidebarFontSize::Medium,
+                        environment_labels: rustconn_core::config::EnvironmentLabels::Bar,
+                        environment_colors: [("qa lab".to_string(), "#06b6d4".to_string())].into(),
                         terminal_passthrough_ctrl: true,
                         window_title_shows_connection: false,
                         window_title_shows_path: false,

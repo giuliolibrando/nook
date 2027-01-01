@@ -2,6 +2,7 @@
 //!
 //! This module defines the application-wide settings stored in config.toml.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use secrecy::SecretString;
@@ -1540,6 +1541,23 @@ pub enum SessionToolbarHandlePosition {
 /// Maximum number of search history entries to persist
 const MAX_SEARCH_HISTORY_ENTRIES: usize = 20;
 
+/// How the environment of a connection, such as production, is shown next to its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentLabels {
+    /// The whole name.
+    Full,
+    /// A short form, such as PROD.
+    #[default]
+    Short,
+    /// The first letter.
+    Letter,
+    /// A bar in the color of the environment.
+    Bar,
+    /// Nothing at all.
+    Hidden,
+}
+
 /// UI settings
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[expect(
@@ -1713,6 +1731,12 @@ pub struct UiSettings {
     /// apply a CSS class scoped to the row label only.
     #[serde(default)]
     pub sidebar_font_size: SidebarFontSize,
+    /// How the environment of a connection or group is shown next to its name.
+    #[serde(default)]
+    pub environment_labels: EnvironmentLabels,
+    /// The colors that the user chose, as `#rrggbb`, by environment in lower case.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub environment_colors: BTreeMap<String, String>,
     /// Send single-Ctrl terminal control shortcuts (Ctrl+F/P/N/W/H/M/I) to the
     /// focused terminal/viewer instead of the application accelerators.
     ///
@@ -1963,6 +1987,8 @@ impl Default for UiSettings {
             compact_auto: false,
             sidebar_row_margin: default_sidebar_row_margin(),
             sidebar_font_size: SidebarFontSize::default(),
+            environment_labels: EnvironmentLabels::default(),
+            environment_colors: BTreeMap::new(),
             terminal_passthrough_ctrl: true,
             window_title_shows_connection: false,
             window_title_shows_path: false,

@@ -1,17 +1,35 @@
 <script lang="ts">
-  import { environmentName, environmentTag } from "../lib/environment";
+  import { seenOn } from "../lib/contrast";
+  import { environmentColor, environmentLetter, environmentName, environmentTag } from "../lib/environment";
   import { tr } from "../lib/i18n.svelte";
+  import { store } from "../lib/stores.svelte";
 
   let { environment }: { environment: string } = $props();
+
+  const form = $derived(store.settings.ui_environment_labels);
+  const name = $derived(environmentName(environment));
+  const title = $derived(tr("Environment: {name}", { name }));
+  const color = $derived(environmentColor(environment, store.settings.ui_environment_colors));
+  const production = $derived(environment === "production");
 </script>
 
-<span class={["env-badge", environment]} title={tr("Environment: {name}", { name: environmentName(environment) })}>
-  {environmentTag(environment)}
-</span>
+{#if form === "bar"}
+  <span class="env-bar" style:background={color} role="img" aria-label={title} {title}></span>
+{:else if form !== "hidden"}
+  <span
+    class={["env-badge", production && "solid", form === "letter" && "letter"]}
+    style:--env={color}
+    style:color={production ? seenOn(color, "#ffffff", "#111113") : null}
+    aria-label={form === "letter" ? title : null}
+    role={form === "letter" ? "img" : null}
+    {title}
+  >
+    {form === "full" ? name : form === "letter" ? environmentLetter(name) : environmentTag(environment)}
+  </span>
+{/if}
 
 <style>
   .env-badge {
-    --env: var(--text-muted);
     flex-shrink: 0;
     max-width: 90px;
     overflow: hidden;
@@ -27,16 +45,22 @@
     color: color-mix(in srgb, var(--env) 60%, var(--text-primary));
   }
 
-  .env-badge.production {
-    background: #c62828;
-    color: #fff;
+  .env-badge.solid {
+    background: var(--env);
   }
 
-  .env-badge.staging {
-    --env: #d97706;
+  .env-badge.letter {
+    min-width: 15px;
+    padding: 1px 3px;
+    text-align: center;
+    letter-spacing: 0;
   }
 
-  .env-badge.development {
-    --env: #0f9d58;
+  /* Upright, so that it is not taken for the dot that says whether a session is open or failed. */
+  .env-bar {
+    flex-shrink: 0;
+    width: 4px;
+    height: 13px;
+    border-radius: 1.5px;
   }
 </style>

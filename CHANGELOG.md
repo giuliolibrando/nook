@@ -6,6 +6,7 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Added
 - A setting, off by default, gives AI assistants access to all connections: they see and open every saved connection that has a terminal, and read every terminal, without sharing them one by one. Nook warns before it is turned on, still asks before anything is typed, and asks before a production system is opened. The setting is not synced and does not come with a backup.
+- In Settings you choose how environments are shown next to the names: full name, short name, one letter, a colored bar, or not at all. Each one, also your own, can have its color.
 
 ### Changed
 - In the menu of a tab, **Track Exit Codes** is now **Add Exit Codes to Recordings**, next to the recording itself. **Terminal Theme…** is gone from there, since it changed every terminal: the theme is in Settings, and each connection and group can have its own colors.

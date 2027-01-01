@@ -21,10 +21,10 @@ pub use manager::{
     rustconn_config_dir, set_config_dir_override,
 };
 pub use settings::{
-    AppSettings, BackendProfilesFile, ColorScheme, ConnectionSettings, KeyringRevocations,
-    LoggingSettings, NetworkSettings, QuickConnectHistoryItem, RendererPreference,
-    SIDEBAR_ROW_MARGIN_MAX, SIDEBAR_ROW_MARGIN_MIN, SIDEBAR_WIDTH_DEFAULT, SIDEBAR_WIDTH_MAX,
-    SIDEBAR_WIDTH_MIN, SecretBackendProfile, SecretBackendType, SecretSettings,
+    AppSettings, BackendProfilesFile, ColorScheme, ConnectionSettings, EnvironmentLabels,
+    KeyringRevocations, LoggingSettings, NetworkSettings, QuickConnectHistoryItem,
+    RendererPreference, SIDEBAR_ROW_MARGIN_MAX, SIDEBAR_ROW_MARGIN_MIN, SIDEBAR_WIDTH_DEFAULT,
+    SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, SecretBackendProfile, SecretBackendType, SecretSettings,
     SessionRestoreSettings, SessionToolbarHandlePosition, SidebarAutoAction, SidebarFontSize,
     StartupAction, TabTitleFormat, TerminalSettings, UiSettings, clamp_sidebar_width,
     default_secret_backend, remove_profile_data_dir, sidebar_action_on_session_closed,
