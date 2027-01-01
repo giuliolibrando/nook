@@ -1005,6 +1005,8 @@ export interface FileEntryDto {
   path: string;
   is_dir: boolean;
   is_symlink: boolean;
+  /** A link on the server that leads to a folder, which its listing does not say. */
+  links_to_folder?: boolean;
   size: number;
   modified: string;
   modified_ts?: number;

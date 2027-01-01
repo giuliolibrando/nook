@@ -5,7 +5,7 @@
 <script lang="ts">
   import { tr } from "../lib/i18n.svelte";
   import { rowWindow } from "../lib/rowWindow";
-  import { formatSize } from "../lib/transfer";
+  import { actsAsFolder, formatSize } from "../lib/transfer";
   import type { FileEntryDto } from "../lib/types";
 
   interface Props {
@@ -118,7 +118,7 @@
         >
           <td class="name-cell" title={entry.path}>
             <span class="entry-ico" aria-hidden="true">
-              {#if entry.is_dir}
+              {#if actsAsFolder(entry)}
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
                   <path
                     d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h2.8l1.3 1.5h4.9a1.3 1.3 0 0 1 1.3 1.3v5.9a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.3Z"
@@ -137,7 +137,7 @@
             </span>
             <span class="entry-name">{entry.name}</span>
           </td>
-          <td class="num meta-cell">{entry.is_dir ? "—" : formatSize(entry.size)}</td>
+          <td class="num meta-cell">{actsAsFolder(entry) ? "—" : formatSize(entry.size)}</td>
           <td class="meta-cell">{entry.modified}</td>
           <td class="mono meta-cell">{entry.permissions}</td>
         </tr>

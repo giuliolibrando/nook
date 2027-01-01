@@ -488,6 +488,16 @@ pub(crate) async fn check_host_keys(
     }
     for index in (0..total).rev() {
         let mut args = through(&hops[index + 1..], index + 1, total);
+        if index + 1 == total {
+            args.extend(hops[index].own_args(total));
+        } else {
+            args.extend(
+                hops[index]
+                    .options
+                    .iter()
+                    .flat_map(|option| ["-o".to_string(), option.clone()]),
+            );
+        }
         args.extend(destination_args(&hops[index].spec));
         let mut hop = probe(&args, env, pending).await?;
         if hop.status != HostKeyStatus::Known {

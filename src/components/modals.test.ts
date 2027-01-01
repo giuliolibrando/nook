@@ -332,6 +332,18 @@ describe("Svelte 5 Remaining Modals & Panels UI Tests", () => {
     await fireEvent.click(screen.getByText("prod-api"));
     expect(store.activeTabId).toBe("pty-1");
 
+    // Its connection is gone: the same computer is reached without it.
+    const quick = vi.spyOn(store, "openQuickConnect").mockResolvedValue(true);
+    await store.openFromHistory(store.history[0]);
+    expect(quick).toHaveBeenCalledWith("root@10.0.0.20", "ssh");
+    // What was deleted with it is needed here.
+    const toast = vi.spyOn(store, "showToast").mockImplementation(() => {});
+    await store.openFromHistory({ ...store.history[0], protocol: "kubernetes" });
+    expect(toast).toHaveBeenCalledWith('"db-primary" no longer exists', "error");
+    expect(quick).toHaveBeenCalledTimes(1);
+    quick.mockRestore();
+    toast.mockRestore();
+
     await fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     await vi.waitFor(() => {
       expect(store.history).toHaveLength(0);

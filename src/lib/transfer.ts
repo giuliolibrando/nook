@@ -1,6 +1,6 @@
 import { dialogs } from "./dialogs.svelte";
 import { tr, trn } from "./i18n.svelte";
-import type { SftpTransferProgressDto } from "./types";
+import type { FileEntryDto, SftpTransferProgressDto } from "./types";
 
 const MAX_LISTED_CONFLICTS = 12;
 
@@ -57,4 +57,9 @@ export function skippedNote(skipped: number): string {
 
 export function describeNames(names: string[]): string {
   return names.length === 1 ? `"${names[0]}"` : trn(names.length, "{n} item", "{n} items");
+}
+
+/** Whether an entry is opened and copied as a folder. Only deleting tells a link from its folder. */
+export function actsAsFolder(entry: FileEntryDto): boolean {
+  return entry.is_dir || entry.links_to_folder === true;
 }

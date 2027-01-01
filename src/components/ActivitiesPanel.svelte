@@ -1,8 +1,7 @@
 <script lang="ts">
   import { formatLocale, rich, tr, trBackend } from "../lib/i18n.svelte";
   import { cancelFileTransfer, type FileTransfer } from "../lib/fileTransfers.svelte";
-  import { addressOf, isDesktopProtocol, isProxyTab as isTunnelTab, protocolLabel } from "../lib/protocol";
-  import { quickTarget } from "../lib/quickTarget";
+  import { addressOf, isProxyTab as isTunnelTab, protocolLabel } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, HistoryDto } from "../lib/types";
 
@@ -109,26 +108,6 @@
     } catch {
       return "";
     }
-  }
-
-  async function reconnectHistory(item: HistoryDto): Promise<void> {
-    if (!item.is_quick_connect) {
-      const existing = store.connections.find((c) => c.id === item.connection_id);
-      if (existing) {
-        await store.openConnection(existing);
-        return;
-      }
-    }
-    const proto = item.protocol.toLowerCase();
-    if (isDesktopProtocol(proto)) {
-      const defaultPort = proto === "rdp" ? 3389 : 5900;
-      const target = quickTarget(item.host, item.port === defaultPort ? null : item.port, item.username);
-      store.openQuickDesktop(proto, target);
-      return;
-    }
-    const defaultPort = proto === "telnet" ? 23 : 22;
-    const target = quickTarget(item.host, item.port === defaultPort ? null : item.port, item.username);
-    await store.openQuickConnect(target, proto);
   }
 
   /** How a past session ended: its duration, or why there was none. */
@@ -349,7 +328,7 @@
             {#each store.history as item (item.id)}
               <button
                 class="history-row"
-                onclick={() => void reconnectHistory(item)}
+                onclick={() => void store.openFromHistory(item)}
                 title={tr("Click to reconnect")}
               >
                 <div class="row-text">

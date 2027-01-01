@@ -102,6 +102,10 @@ impl Protocol for SshProtocol {
 
         // Delegate SSH-specific args to SshConfig::build_command_args()
         cmd.extend(ssh_config.build_command_args());
+        // `ssh` refuses a command next to a `RemoteCommand` of `~/.ssh/config`.
+        if ssh_config.startup_command.is_some() {
+            cmd.extend(["-o", "RemoteCommand=none"].map(String::from));
+        }
 
         // user@host or just host
         let destination = if let Some(ref user) = connection.username {

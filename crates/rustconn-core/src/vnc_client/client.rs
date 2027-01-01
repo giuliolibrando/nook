@@ -349,7 +349,7 @@ async fn run_vnc_client(
         .await
         .map_err(|e| {
             let msg = e.to_string();
-            if msg.contains("Unknown VNC security type") || msg.contains("unknown security type") {
+            if is_unsupported_security(&msg) {
                 VncClientError::UnsupportedSecurityType(msg)
             } else {
                 VncClientError::ConnectionFailed(msg)
@@ -358,7 +358,7 @@ async fn run_vnc_client(
         .finish()
         .map_err(|e| {
             let msg = e.to_string();
-            if msg.contains("Unknown VNC security type") || msg.contains("unknown security type") {
+            if is_unsupported_security(&msg) {
                 VncClientError::UnsupportedSecurityType(msg)
             } else {
                 VncClientError::AuthenticationFailed(msg)
@@ -861,6 +861,18 @@ impl Drop for VncClient {
             let _ = tx.try_send(VncClientCommand::Disconnect);
         }
     }
+}
+
+/// Whether the server offers only security types that the library does not know. `vnc-rs` writes
+/// "Unknow".
+fn is_unsupported_security(message: &str) -> bool {
+    [
+        "Unknow VNC security type",
+        "Unknown VNC security type",
+        "unknown security type",
+    ]
+    .iter()
+    .any(|known| message.contains(known))
 }
 
 #[cfg(test)]

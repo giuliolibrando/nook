@@ -10,6 +10,7 @@
     sftpDeleteLocal,
     sftpDeleteRemote,
     sftpListLocal,
+    sftpLinkedFolders,
     sftpListRemote,
     sftpMkdirLocal,
     sftpMkdirRemote,
@@ -29,7 +30,7 @@
   import FileTable, { type SortCol } from "./FileTable.svelte";
   import { NO_SELECTION, rowAfterKey, selectionAfterClick, type PaneSelection } from "../lib/sftpSelection";
   import { store } from "../lib/stores.svelte";
-  import { confirmOverwrite, progressPercent, progressStatus, skippedNote } from "../lib/transfer";
+  import { actsAsFolder, confirmOverwrite, progressPercent, progressStatus, skippedNote } from "../lib/transfer";
   import type {
     AppTab,
     DirListingDto,
@@ -158,7 +159,8 @@
     });
     const dir = sort.asc ? 1 : -1;
     return filtered.sort((a, b) => {
-      if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+      const isFolder = actsAsFolder(a);
+      if (isFolder !== actsAsFolder(b)) return isFolder ? -1 : 1;
       if (sort.col === "size") return (a.size - b.size) * dir;
       if (sort.col === "modified") {
         const diff = (a.modified_ts ?? 0) - (b.modified_ts ?? 0);
@@ -246,13 +248,12 @@
 
   /** Opens a folder, or a file to read or edit it. */
   function openEntry(side: PaneSide, entry: FileEntryDto): void {
-    if (entry.is_dir) {
+    if (actsAsFolder(entry)) {
       void (side === "local" ? refreshLocal(entry.path) : refreshRemote(entry.path));
     } else if (side === "remote" && entry.is_symlink && remote) {
       void sftpListRemote(remote, entry.path)
         .then((res) => {
-          remoteListing = res;
-          remotePathInput = res.path;
+          showRemote(res);
           selection = NO_SELECTION;
         })
         .catch(() => openViewEdit("remote", entry));
@@ -312,6 +313,26 @@
     }
   }
 
+  function showRemote(listing: DirListingDto): void {
+    // Until the server has answered again, a link is what it was before.
+    const known = new Set(remoteListing?.entries.filter((e) => e.links_to_folder).map((e) => e.path));
+    remoteListing = markFolders(listing, known);
+    remotePathInput = listing.path;
+    const links = listing.entries.filter((e) => e.is_symlink).map((e) => e.path);
+    if (!remote || links.length === 0) return;
+    // Afterwards: each link is a question to the server, and the files need not wait for it.
+    void sftpLinkedFolders(remote, links)
+      .then((folders) => {
+        if (remoteListing?.path === listing.path) remoteListing = markFolders(remoteListing, new Set(folders));
+      })
+      .catch((err) => console.warn("The links could not be followed", err));
+  }
+
+  function markFolders(listing: DirListingDto, folders: Set<string>): DirListingDto {
+    const entries = listing.entries.map((e) => (e.is_symlink ? { ...e, links_to_folder: folders.has(e.path) } : e));
+    return { ...listing, entries };
+  }
+
   async function refreshRemote(path: string | null = remoteListing?.path ?? null): Promise<void> {
     if (!remote) return;
     remoteLoading = true;
@@ -320,8 +341,7 @@
     try {
       const res = await sftpListRemote(remote, path);
       store.updateTabState(tab.id, { status: "connected" });
-      remoteListing = res;
-      remotePathInput = res.path;
+      showRemote(res);
       forgetMissing("remote", res);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -355,7 +375,7 @@
       return;
     }
     const browser = remote;
-    const items = entries.map(({ path, is_dir, size }) => ({ path, is_dir, size }));
+    const items = entries.map((e) => ({ path: e.path, is_dir: actsAsFolder(e), size: e.size }));
     const run = async (overwrite: boolean): Promise<SftpTransferResultDto> => {
       const id = crypto.randomUUID();
       transfer = { id, direction, label: describeEntries(entries), progress: null, cancelling: false };
@@ -415,7 +435,7 @@
   });
 
   async function openViewEdit(side: PaneSide, entry: FileEntryDto): Promise<void> {
-    if (entry.is_dir || transferBusy) return;
+    if (actsAsFolder(entry) || transferBusy) return;
     transferBusy = true;
     transferNote = tr("Opening {name}…", { name: entry.name });
     try {
@@ -460,7 +480,7 @@
     try {
       if (side === "local") {
         await sftpOpenLocal(entry.path);
-      } else if (remote && !entry.is_dir) {
+      } else if (remote && !actsAsFolder(entry)) {
         await sftpOpenRemote(remote, entry.path);
       }
     } catch (err) {
@@ -493,6 +513,7 @@
           if (p.side === "local") {
             for (const entry of p.entries) await sftpDeleteLocal(entry.path);
           } else if (remote) {
+            // `is_dir` is false for a link: only the link goes, not what is in its folder.
             const items = p.entries.map(({ path, is_dir, size }) => ({ path, is_dir, size }));
             await sftpDeleteRemote(remote, items);
           }
@@ -1101,7 +1122,7 @@
           type="button"
           class="ctx-item"
           role="menuitem"
-          disabled={!singleSelected || ctxEntry.is_dir || transferBusy}
+          disabled={!singleSelected || actsAsFolder(ctxEntry) || transferBusy}
           onclick={() => {
             const target = ctxEntry;
             const side = ctxSide;
@@ -1119,7 +1140,7 @@
           type="button"
           class="ctx-item"
           role="menuitem"
-          disabled={!singleSelected || (ctxSide === "remote" && ctxEntry.is_dir) || transferBusy}
+          disabled={!singleSelected || (ctxSide === "remote" && actsAsFolder(ctxEntry)) || transferBusy}
           onclick={() => {
             const target = ctxEntry;
             const side = ctxSide;

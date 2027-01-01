@@ -51,6 +51,7 @@ const mockedApi = vi.hoisted(() => ({
       },
     ],
   }),
+  sftpLinkedFolders: vi.fn().mockResolvedValue([]),
   sftpTransfer: vi.fn(),
   beginDrop: vi.fn(),
   addDroppedPart: vi.fn().mockResolvedValue(undefined),
@@ -146,6 +147,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     copyTextNative: mockedApi.copyTextNative,
     sftpListLocal: mockedApi.sftpListLocal,
     sftpListRemote: mockedApi.sftpListRemote,
+    sftpLinkedFolders: mockedApi.sftpLinkedFolders,
     sftpTransfer: mockedApi.sftpTransfer,
     sftpRenameLocal: mockedApi.sftpRenameLocal,
     sftpCancelTransfer: mockedApi.sftpCancelTransfer,
@@ -318,6 +320,25 @@ describe("Svelte 5 Views, Sub-panels & Full App Shell Integration", () => {
       expect(screen.getByText("a.txt")).toBeTruthy();
       expect(field.value).toBe("/home/ops");
       toast.mockRestore();
+    });
+
+    it("opens a link to a folder as a folder", async () => {
+      const link = { ...entry("current"), is_symlink: true };
+      mockedApi.sftpLinkedFolders.mockResolvedValueOnce([link.path]);
+      mockedApi.sftpListRemote.mockResolvedValueOnce({ path: "/home/ops", parent: "/home", entries: [link] });
+      render(SftpBrowserView, {
+        props: {
+          tab: { id: "sftp-link", kind: "sftp", title: "SFTP", connectionId: "conn-1", protocol: "sftp", status: "connected" },
+          visible: true,
+        },
+      });
+      const name = await screen.findByText("current");
+      await vi.waitFor(() => expect(mockedApi.sftpLinkedFolders).toHaveBeenCalled());
+      await new Promise((done) => setTimeout(done));
+      mockedApi.sftpListRemote.mockResolvedValueOnce({ path: link.path, parent: "/home/ops", entries: [a] });
+      await fireEvent.dblClick(name);
+      await screen.findByText("a.txt");
+      expect(mockedApi.sftpListRemote.mock.lastCall).toContain(link.path);
     });
 
     it("is used with the keyboard", async () => {

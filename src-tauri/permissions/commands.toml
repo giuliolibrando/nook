@@ -91,6 +91,7 @@ commands.allow = [
   "sftp_mkdir_local_cmd",
   "sftp_delete_local_cmd",
   "sftp_rename_local_cmd",
+  "sftp_linked_folders_cmd",
   "sftp_list_remote_cmd",
   "sftp_transfer_cmd",
   "begin_drop_cmd",

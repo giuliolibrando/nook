@@ -740,7 +740,7 @@ pub struct SerialConfig {
 }
 
 /// Direction of an SSH port forward
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PortForwardDirection {
     /// Local port forwarding (`-L`): binds a local port and forwards traffic

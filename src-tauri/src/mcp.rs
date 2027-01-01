@@ -358,7 +358,11 @@ fn call(
 fn describe_connection(connection: &OpenableConnection) -> String {
     let mut about = vec![connection.protocol.clone()];
     if !connection.host.is_empty() {
-        about.push(format!("{}:{}", connection.host, connection.port));
+        // A pod or a serial device has no port.
+        about.push(match connection.port {
+            0 => connection.host.clone(),
+            port => format!("{}:{port}", connection.host),
+        });
     }
     if !connection.group.is_empty() {
         about.push(format!("in {}", connection.group));
@@ -522,6 +526,12 @@ mod tests {
             describe_connection(&connection),
             "web fake (ssh), id 8 (ssh, 192.0.2.1:22, in Shop/Web, production), id 7"
         );
+        let pod = OpenableConnection {
+            host: "shop/api".into(),
+            port: 0,
+            ..connection
+        };
+        assert!(describe_connection(&pod).contains("(ssh, shop/api, in "));
     }
 
     #[test]

@@ -33,7 +33,7 @@ const backend = import.meta.glob<string>(
 
 /** The parts of the engine whose errors reach the user as they are. */
 const engine = import.meta.glob<string>(
-  "../../crates/rustconn-core/src/{host_check,dynamic_folder,docker,mesh,proxmox,kubernetes,models/dynamic_folder,models/history,import/csv_import,import/update}.rs",
+  "../../crates/rustconn-core/src/{embedded_client_error,rdp_client/failure,rdp_client/client/session,rdp_client/client/connection,vnc_client/client,host_check,dynamic_folder,docker,mesh,proxmox,kubernetes,models/dynamic_folder,models/history,import/csv_import,import/ssh_config,import/update}.rs",
   { eager: true, query: "?raw", import: "default" },
 );
 
@@ -97,7 +97,8 @@ function engineErrors(): string[] {
       rustStrings(body).filter((s) => /format!\(\s*$/.test(s.before) || /^\s*\.to_string\(\)/.test(s.after)),
     );
     const declared = rustStrings(source).filter((s) => /#\[error\($/.test(s.before));
-    return [...explained, ...declared].map((s) => s.text).filter((t) => t.replaceAll("{}", "").trim().includes(" "));
+    const ofDesktops = rustStrings(source).filter((s) => /(Rdp|Vnc)ClientError::\w+\(\s*(format!\(\s*)?$/.test(s.before));
+    return [...explained, ...declared, ...ofDesktops].map((s) => s.text).filter((t) => t.replaceAll("{}", "").trim().includes(" "));
   });
 }
 
@@ -112,6 +113,10 @@ const NOT_TRANSLATED = [
   /^`\w+` is |^There is no tool named|to another question$|turned off in its settings$|^Could not talk to Nook|^The user has just refused|^Approval request timed out/,
   /^No connection with a terminal|its id$|^The connection was not opened$|^The connections could not be read: \{\}$|^Command denied by user$|^The user did not allow it$/,
   /^Nook is (still )?opening|^Could not ask the window|^The session ended as soon as it was opened$/,
+  // `desktop_errors.rs` says it in other words, or only a developer can use it.
+  /^IronRDP |^Failed to connect to \{\}: |^Unsupported security type/,
+  // The SPICE viewer is another program.
+  /^Native SPICE|^USB redirection error|^Shared folder error/,
   /panicked|event bridge|command channel|PTY (input|reader) thread/,
 ];
 
@@ -144,10 +149,11 @@ describe("translations", () => {
     const errors = strings
       .filter((s) => /(Err\(|\|\w*\| \{?|ok_or\(|refused\()\s*(format!\(\s*)?$/.test(s.before))
       .map((s) => s.text)
-      .filter((t) => t.replaceAll("{}", "").trim().includes(" "))
-      .filter((t) => !NOT_TRANSLATED.some((pattern) => pattern.test(t)));
+      .filter((t) => t.replaceAll("{}", "").trim().includes(" "));
     const texts = new Set([...strings, ...Object.values(engine).flatMap(rustStrings)].map((s) => s.text));
-    const needed = new Set([...errors, ...engineErrors()]);
+    const needed = new Set(
+      [...errors, ...engineErrors()].filter((t) => !NOT_TRANSLATED.some((pattern) => pattern.test(t))),
+    );
     expect([...needed].filter((t) => !(t in catalog.backend))).toEqual([]);
     expect(Object.keys(catalog.backend).filter((t) => !texts.has(t))).toEqual([]);
     const count = (text: string): number => (text.match(/\{\d*\}/g) ?? []).length;

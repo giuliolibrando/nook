@@ -108,7 +108,7 @@ pub(crate) struct PortForwardDto {
 impl From<&PortForward> for PortForwardDto {
     fn from(forward: &PortForward) -> Self {
         Self {
-            direction: forward.direction.clone(),
+            direction: forward.direction,
             local_port: forward.local_port,
             remote_host: forward.remote_host.clone(),
             remote_port: forward.remote_port,
@@ -251,7 +251,7 @@ fn port_forwards(
             host.to_string()
         };
         forwards.push(PortForward {
-            direction: dto.direction.clone(),
+            direction: dto.direction,
             local_port: dto.local_port,
             remote_host: if dynamic { String::new() } else { host },
             remote_port: if dynamic { 0 } else { dto.remote_port },

@@ -1092,7 +1092,7 @@ fn pump_rdp_events(
                     });
                 }
                 RdpClientEvent::Error(msg) | RdpClientEvent::ConnectionLost(msg) => {
-                    let msg = explain_unreachable(msg);
+                    let msg = crate::desktop_errors::explain(msg);
                     last_error = Some(msg.clone());
                     let _ = on_event.send(DesktopEvent::Error { message: msg });
                 }
@@ -1215,7 +1215,7 @@ fn pump_vnc_events(
                     let _ = on_event.send(DesktopEvent::ClipboardText { text });
                 }
                 VncClientEvent::Error(msg) => {
-                    let msg = explain_unreachable(msg);
+                    let msg = crate::desktop_errors::explain(msg);
                     last_error = Some(msg.clone());
                     let _ = on_event.send(DesktopEvent::Error { message: msg });
                 }
@@ -1238,39 +1238,9 @@ fn pump_vnc_events(
     client.disconnect();
 }
 
-/// Tells the user what to check when nothing answers at the address.
-fn explain_unreachable(message: String) -> String {
-    let unreachable = message
-        .strip_prefix("Connection failed: Failed to connect to ")
-        .and_then(|rest| rest.split_once(": "));
-    match unreachable {
-        Some((server, reason)) => format!(
-            "Could not connect to {server}. Check the address and the port, and that the computer is on ({reason})"
-        ),
-        None => message,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_server_that_does_not_answer_is_told_in_plain_words() {
-        let raw =
-            "Connection failed: Failed to connect to [::1]:3389: Connection refused (os error 111)";
-        let told = super::explain_unreachable(raw.to_string());
-        assert!(
-            told.starts_with("Could not connect to [::1]:3389. "),
-            "{told}"
-        );
-        assert!(
-            told.ends_with("(Connection refused (os error 111))"),
-            "{told}"
-        );
-        let other = "Authentication failed".to_string();
-        assert_eq!(super::explain_unreachable(other.clone()), other);
-    }
 
     #[test]
     fn encode_frame_rect_swaps_bgra_to_opaque_rgba() {

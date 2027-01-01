@@ -169,6 +169,7 @@ import type { FileTransfer } from "./fileTransfers.svelte";
 import { dialogs } from "./dialogs.svelte";
 import { environmentFrom, groupEnvironments, isProtected } from "./environment";
 import { isDesktopProtocol, isProxyTab } from "./protocol";
+import { quickTarget } from "./quickTarget";
 import {
   closeServerBrowser,
   focusServerBrowser,
@@ -4508,6 +4509,29 @@ class NookStore {
       password,
     );
     return started;
+  }
+
+  /** Opens what an entry of the history is about, also when its connection was deleted. */
+  async openFromHistory(item: HistoryDto): Promise<void> {
+    const protocol = item.protocol.toLowerCase();
+    if (protocol === "local") {
+      await this.openLocalShell();
+      return;
+    }
+    const saved = item.is_quick_connect ? undefined : this.connections.find((c) => c.id === item.connection_id);
+    if (saved) {
+      await this.openConnection(saved);
+      return;
+    }
+    const usual = { ssh: 22, mosh: 22, telnet: 23, rdp: 3389, vnc: 5900, spice: 5900 }[protocol];
+    // The others need settings that were deleted with the connection.
+    if (usual === undefined || !item.host.trim()) {
+      this.showToast(tr("\"{name}\" no longer exists", { name: item.connection_name }), "error");
+      return;
+    }
+    const target = quickTarget(item.host, item.port === usual ? null : item.port, item.username);
+    if (isDesktopProtocol(protocol)) this.openQuickDesktop(protocol, target);
+    else await this.openQuickConnect(target, protocol);
   }
 
   private tabOfSession(sessionId: string): AppTab | undefined {

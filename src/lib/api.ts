@@ -840,6 +840,11 @@ export async function sftpListRemote(
   return invoke<DirListingDto>("sftp_list_remote_cmd", { ...browser, path });
 }
 
+/** Which of these links on the server lead to a folder. */
+export async function sftpLinkedFolders(browser: SftpBrowserRef, links: string[]): Promise<string[]> {
+  return invoke<string[]>("sftp_linked_folders_cmd", { ...browser, links });
+}
+
 /**
  * Copies files and folders into `destDir` on the other side, reporting progress. Without
  * `overwrite`, nothing is copied when something is already there, and the result says what.

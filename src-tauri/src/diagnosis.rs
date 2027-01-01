@@ -270,8 +270,15 @@ async fn ssh_entry(launch: &LaunchCommand) -> Entry {
     let first_hop = launch
         .jump_context
         .as_ref()
-        .and_then(|jump| jump.chain.hops.last());
-    let args = first_hop.map_or_else(|| launch.ssh_args(), |spec| destination_args(spec));
+        .and_then(|jump| jump.hops.last());
+    let args = first_hop.map_or_else(
+        || launch.ssh_args(),
+        |hop| {
+            let mut args = hop.own_args(1);
+            args.extend(destination_args(&hop.spec));
+            args
+        },
+    );
     match direct_address(&args).await {
         Some((host, port)) => Entry::To { host, port },
         None => Entry::OwnRoute,

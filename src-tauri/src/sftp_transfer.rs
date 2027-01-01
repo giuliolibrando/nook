@@ -1334,6 +1334,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_link_to_a_folder_is_told_from_one_to_a_file() {
+        let Some(f) = Fixture::new() else { return };
+        fs::create_dir(f.remote.join("real")).expect("folder");
+        fs::write(f.remote.join("real/inside"), "text").expect("write");
+        for (to, name) in [
+            ("real", "one"),
+            ("real", "t*wo [x] è"),
+            ("real/inside", "file"),
+            ("gone", "broken"),
+        ] {
+            std::os::unix::fs::symlink(to, f.remote.join(name)).expect("link");
+        }
+        let path = |name: &str| f.remote.join(name).display().to_string();
+        let links = ["file", "one", "broken", "t*wo [x] è"].map(path).to_vec();
+        let found = crate::sftp_browser::linked_folders(&f.session, &f.vault, links).await;
+        assert_eq!(found, Ok(vec![path("one"), path("t*wo [x] è")]));
+
+        // Chosen by the user, it is copied like the folder it leads to.
+        let chosen = TransferItem {
+            path: path("one"),
+            is_dir: true,
+            size: 0,
+        };
+        let to = f.local.to_str().expect("text");
+        let copied = transfer(
+            &f.session,
+            &f.vault,
+            "t",
+            Direction::Download,
+            vec![chosen],
+            to,
+            false,
+            |_| {},
+        )
+        .await;
+        assert_eq!(copied.expect("download").files_done, 1);
+        assert_eq!(names(&f.local.join("one")), ["inside"]);
+    }
+
+    #[tokio::test]
     async fn a_link_on_the_server_is_not_replaced() {
         let Some(f) = Fixture::new() else { return };
         fs::write(f.local.join("conf"), "new").expect("write");

@@ -5,6 +5,7 @@
 //! works uniformly on macOS, Linux, and Windows without extra native C libraries.
 
 use std::ffi::OsStr;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -401,6 +402,37 @@ pub(crate) async fn list_remote_dir(
         entries,
         unreadable: unread.is_some(),
     })
+}
+
+/// The most links of one folder that are looked at: each takes a few questions to the server.
+const MAX_LINKS: usize = 200;
+
+/// Which of `links` lead to a folder: those `cd` can enter.
+pub(crate) async fn linked_folders(
+    session: &SftpSession,
+    vault: &VaultState,
+    mut links: Vec<String>,
+) -> Result<Vec<String>, String> {
+    links.truncate(MAX_LINKS);
+    let mut batch = String::new();
+    for link in &links {
+        // From `/` each time, because a `cd` that fails stays where it was.
+        let _ = writeln!(batch, "cd /\n-cd {}\npwd", quote_sftp_arg(link)?);
+    }
+    let (output, _) = session.run_listing(vault, &batch).await?;
+    let places: Vec<_> = output
+        .lines()
+        .filter_map(|line| line.strip_prefix("Remote working directory: "))
+        .collect();
+    if places.len() != links.len() {
+        return Err("The server sent a folder listing that Nook cannot read".to_string());
+    }
+    Ok(links
+        .into_iter()
+        .zip(places)
+        .filter(|(_, place)| *place != "/")
+        .map(|(link, _)| link)
+        .collect())
 }
 
 /// In plain words why `cd` refused a folder, or the error as it is.

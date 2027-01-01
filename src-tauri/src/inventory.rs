@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::config_write::config_write_lock;
 use crate::group_login::GroupLoginDto;
+use crate::jump_proxy::JumpHop;
 use crate::kubernetes::{PodSession, PodView, find_target, pod_session};
 use crate::vault::{parse_password_source, password_source_to_str};
 use crate::vault_move::GroupEdit;
@@ -163,7 +164,8 @@ const fn default_true() -> bool {
 pub(crate) struct JumpLaunchContext {
     pub(crate) chain: JumpChain,
     pub(crate) hop_connections: Vec<Option<Connection>>,
-    pub(crate) hop_identity_files: Vec<Option<PathBuf>>,
+    /// The hops with their keys and options, still without passwords.
+    pub(crate) hops: Vec<JumpHop>,
 }
 
 /// Resolved command and environment to spawn in a PTY session.
@@ -1925,28 +1927,70 @@ pub(crate) fn build_jump_launch_context(
              its group or in Settings"
         ));
     }
-    let chain = resolve_jump_chain(connection, connections, groups, network);
+    let mut chain = resolve_jump_chain(connection, connections, groups, network);
     if chain.is_empty() {
         return Ok(None);
     }
-    let hop_connections: Vec<Option<Connection>> = chain
-        .hop_ids
-        .iter()
-        .map(|opt_id| opt_id.and_then(|id| connections.iter().find(|c| c.id == id).cloned()))
-        .collect();
-    let hop_identity_files: Vec<Option<PathBuf>> = hop_connections
-        .iter()
-        .map(|opt_conn| {
-            opt_conn
-                .as_ref()
-                .and_then(|c| resolve_ssh_key_path(c, groups))
-        })
-        .collect();
+    let mut hop_connections = Vec::new();
+    let mut hops = Vec::new();
+    for (spec, id) in chain.hops.iter().zip(&chain.hop_ids) {
+        let saved = id.and_then(|id| connections.iter().find(|c| c.id == id));
+        let hop = saved.map_or_else(JumpHop::default, |saved| jump_hop_of(saved, groups));
+        let has_own_route = hop.proxy_command.is_some();
+        hops.push(JumpHop {
+            spec: spec.clone(),
+            ..hop
+        });
+        hop_connections.push(saved.cloned());
+        // As for a connection: its `ProxyCommand` is the route to it, whatever jump host it names.
+        if has_own_route {
+            break;
+        }
+    }
+    chain.hops.truncate(hops.len());
+    chain.hop_ids.truncate(hops.len());
     Ok(Some(JumpLaunchContext {
         chain,
         hop_connections,
-        hop_identity_files,
+        hops,
     }))
+}
+
+/// A saved connection as a jump host, with the key and the options it has when it is opened itself.
+fn jump_hop_of(connection: &Connection, groups: &[ConnectionGroup]) -> JumpHop {
+    let identity = resolve_ssh_key_path(connection, groups);
+    let Some(mut config) = effective_ssh_config(connection, groups) else {
+        return JumpHop {
+            identity,
+            ..JumpHop::default()
+        };
+    };
+    let proxy_command = config.proxy_command.take();
+    config.proxy_jump = None;
+    config.key_path = None;
+    config.key_source = rustconn_core::models::SshKeySource::Default;
+    // What is left are pairs of `-o` and an option.
+    let mut options: Vec<String> = config
+        .login_args()
+        .into_iter()
+        .filter(|arg| arg != "-o")
+        .collect();
+    options.sort();
+    if let Some(socket) = resolve_ssh_agent_socket(connection, groups)
+        && !socket.trim().is_empty()
+        && !socket.contains('"')
+    {
+        options.push(format!(
+            "IdentityAgent=\"{}\"",
+            socket.trim().replace('%', "%%")
+        ));
+    }
+    JumpHop {
+        identity,
+        options,
+        proxy_command,
+        ..JumpHop::default()
+    }
 }
 
 fn build_ssh_launch(

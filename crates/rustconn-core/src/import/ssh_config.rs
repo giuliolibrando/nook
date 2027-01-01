@@ -12,12 +12,27 @@ use uuid::Uuid;
 use super::normalize::split_words;
 use super::traits::{ImportResult, ImportSource, SkippedEntry, read_import_file};
 use crate::error::ImportError;
-use crate::models::{Connection, ProtocolConfig, SshAuthMethod, SshConfig, SshKeySource};
+use crate::models::{
+    Connection, PortForward, PortForwardDirection, ProtocolConfig, SshAuthMethod, SshConfig,
+    SshKeySource,
+};
 use crate::tracing::span_names;
 
 /// Maximum `Include` recursion depth. Matches OpenSSH's own limit and guards
 /// against include cycles (a glob that matches its own file).
 const MAX_INCLUDE_DEPTH: u8 = 16;
+
+/// The options that `ssh` adds up, instead of using only the first one. Their values are kept one
+/// per line.
+const FORWARDS: [(&str, PortForwardDirection); 3] = [
+    ("localforward", PortForwardDirection::Local),
+    ("remoteforward", PortForwardDirection::Remote),
+    ("dynamicforward", PortForwardDirection::Dynamic),
+];
+
+fn is_forward(key: &str) -> bool {
+    FORWARDS.iter().any(|(name, _)| *name == key)
+}
 
 /// Importer for SSH config files.
 ///
@@ -193,13 +208,22 @@ impl SshConfigImporter {
                 Block::Skipped => continue,
             };
             // ssh passes the rest of the line to the shell, quotes included.
-            let value = if key_lower == "proxycommand" {
+            let value = if matches!(key_lower.as_str(), "proxycommand" | "remotecommand") {
                 value.to_string()
             } else {
                 words.join(" ")
             };
             // The first value of an option is the one ssh uses.
-            if !value.is_empty() {
+            if value.is_empty() {
+                continue;
+            }
+            if is_forward(&key_lower) {
+                let all = options.entry(key_lower).or_default();
+                if !all.is_empty() {
+                    all.push('\n');
+                }
+                all.push_str(&value);
+            } else {
                 options.entry(key_lower).or_insert(value);
             }
         }
@@ -281,7 +305,11 @@ impl SshConfigImporter {
         }
         let mut merged = defaults.clone();
         for (k, v) in host_options {
-            merged.insert(k.clone(), v.clone());
+            let value = match defaults.get(k) {
+                Some(more) if is_forward(k) => format!("{v}\n{more}"),
+                _ => v.clone(),
+            };
+            merged.insert(k.clone(), value);
         }
         merged
     }
@@ -388,6 +416,19 @@ impl SshConfigImporter {
             .get("compression")
             .is_some_and(|v| v.to_lowercase() == "yes");
 
+        let mut left_out = Vec::new();
+        let port_forwards = Self::port_forwards(options, &mut left_out);
+        let startup_command =
+            Self::remote_command(options, host_pattern, &hostname, port, &mut left_out);
+        // The host itself is imported, so the entry is named after the option.
+        for option in left_out {
+            result.add_skipped(SkippedEntry::with_location(
+                format!("{option} ({host_pattern})"),
+                "This form of the option is not supported",
+                source_path,
+            ));
+        }
+
         // Build SSH config
         let ssh_config = SshConfig {
             auth_method,
@@ -406,8 +447,8 @@ impl SshConfigImporter {
             x11_forwarding,
             compression,
             custom_options: self.extract_recognized_options(options),
-            startup_command: None,
-            port_forwards: Vec::new(),
+            startup_command,
+            port_forwards,
             waypipe: false,
             ssh_agent_socket: None,
             keep_alive_interval: options
@@ -438,6 +479,58 @@ impl SshConfigImporter {
 
         result.add_connection(connection);
     }
+
+    /// The command of a host. One that cannot be imported is told in `left_out`.
+    fn remote_command(
+        options: &HashMap<String, String>,
+        alias: &str,
+        host: &str,
+        port: u16,
+        left_out: &mut Vec<String>,
+    ) -> Option<String> {
+        let command = options.get("remotecommand")?;
+        if command.eq_ignore_ascii_case("none") {
+            return None;
+        }
+        let user = options.get("user").map(String::as_str);
+        let expanded = expand_remote_command(command, alias, host, port, user);
+        if expanded.is_none() {
+            left_out.push(format!("RemoteCommand {command}"));
+        }
+        expanded
+    }
+
+    /// The port forwards of a host. What a connection cannot hold is told in `left_out`.
+    fn port_forwards(
+        options: &HashMap<String, String>,
+        left_out: &mut Vec<String>,
+    ) -> Vec<PortForward> {
+        let mut forwards = Vec::new();
+        if options
+            .get("clearallforwardings")
+            .is_some_and(|v| v.eq_ignore_ascii_case("yes"))
+        {
+            return forwards;
+        }
+        for (key, direction) in FORWARDS {
+            for value in options.get(key).into_iter().flat_map(|all| all.lines()) {
+                match parse_forward(direction, value) {
+                    Some(forward) if forwards.contains(&forward) => {}
+                    Some(forward) => forwards.push(forward),
+                    None => left_out.push(format!(
+                        "{} {value}",
+                        match direction {
+                            PortForwardDirection::Local => "LocalForward",
+                            PortForwardDirection::Remote => "RemoteForward",
+                            PortForwardDirection::Dynamic => "DynamicForward",
+                        }
+                    )),
+                }
+            }
+        }
+        forwards
+    }
+
     /// Extracts recognized SSH options as custom_options for the connection
     #[expect(
         clippy::unused_self,
@@ -507,6 +600,90 @@ impl SshConfigImporter {
         );
         Ok(())
     }
+}
+
+/// Splits `host:port`, where an IPv6 address is in brackets. Older files have a `/` between them.
+fn split_host_port(text: &str) -> Option<(&str, u16)> {
+    let (host, port) = match text.strip_prefix('[') {
+        Some(rest) => {
+            let (host, port) = rest.split_once(']')?;
+            (host, port.strip_prefix([':', '/'])?)
+        }
+        None => text.rsplit_once([':', '/'])?,
+    };
+    let port = port.parse().ok().filter(|port| *port != 0)?;
+    Some((host, port))
+}
+
+/// Reads the value of a forward: `[address:]port host:port`, or `[address:]port` for a SOCKS proxy.
+///
+/// `None` for what a [`PortForward`] cannot say: a Unix socket, and an address to listen on that is
+/// not the one `ssh` uses by itself. Without it the port would be open to others, or not to those
+/// it was for.
+fn parse_forward(direction: PortForwardDirection, value: &str) -> Option<PortForward> {
+    let mut words = value.split_whitespace();
+    let listen = words.next()?;
+    let target = words.next();
+    if words.next().is_some() {
+        return None;
+    }
+    let local_port = if let Ok(port) = listen.parse::<u16>() {
+        port
+    } else {
+        let (address, port) = split_host_port(listen)?;
+        if !matches!(address, "localhost" | "127.0.0.1" | "::1") {
+            return None;
+        }
+        port
+    };
+    if local_port == 0 {
+        return None;
+    }
+    let (remote_host, remote_port) = match (direction, target) {
+        (PortForwardDirection::Dynamic, None) => (String::new(), 0),
+        (PortForwardDirection::Local | PortForwardDirection::Remote, Some(target)) => {
+            let (host, port) = split_host_port(target).filter(|(host, _)| !host.is_empty())?;
+            if host.contains('/') {
+                return None;
+            }
+            (host.to_string(), port)
+        }
+        _ => return None,
+    };
+    Some(PortForward {
+        direction,
+        local_port,
+        remote_host,
+        remote_port,
+    })
+}
+
+/// Replaces the `%` tokens of a `RemoteCommand`, which `ssh` does not do for a command it is given
+/// as an argument. `None` if there is one whose value only `ssh` knows.
+fn expand_remote_command(
+    command: &str,
+    alias: &str,
+    host: &str,
+    port: u16,
+    user: Option<&str>,
+) -> Option<String> {
+    let mut out = String::with_capacity(command.len());
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next()? {
+            '%' => out.push('%'),
+            'h' => out.push_str(host),
+            'n' if !alias.contains(' ') => out.push_str(alias),
+            'p' => out.push_str(&port.to_string()),
+            'r' => out.push_str(user?),
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 
 /// The block of the config file a line belongs to.
@@ -636,6 +813,65 @@ impl ImportSource for SshConfigImporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forwards_and_the_remote_command_are_imported() {
+        let result = SshConfigImporter::new().parse_config(
+            "LocalForward 9000 all:9000\n\
+             Host db\n  HostName db.example\n  Port 2200\n  User ops\n\
+             \x20 LocalForward 5432 localhost:5432\n\
+             \x20 LocalForward 127.0.0.1:8080 [2001:db8::1]:80\n\
+             \x20 LocalForward 0.0.0.0:8081 web:80\n\
+             \x20 LocalForward 5433 /run/db.sock\n\
+             \x20 RemoteForward 2222 localhost:22\n\
+             \x20 RemoteForward 1081\n\
+             \x20 DynamicForward 1080\n\
+             \x20 RemoteCommand tmux new -A -s \"%r on %h:%p\" 100%%\n\
+             Host none\n  RemoteCommand none\n  ClearAllForwardings yes\n\
+             Host odd\n  RemoteCommand echo %C\n",
+            "config",
+        );
+        let ssh = |index: usize| match &result.connections[index].protocol_config {
+            ProtocolConfig::Ssh(config) => config,
+            other => panic!("{other:?}"),
+        };
+        let args: Vec<String> = ssh(0)
+            .port_forwards
+            .iter()
+            .map(|forward| forward.to_ssh_arg().join(" "))
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "-L 5432:localhost:5432",
+                "-L 8080:[2001:db8::1]:80",
+                "-L 9000:all:9000",
+                "-R 2222:localhost:22",
+                "-D 1080",
+            ]
+        );
+        assert_eq!(
+            ssh(0).startup_command.as_deref(),
+            Some("tmux new -A -s \"ops on db.example:2200\" 100%")
+        );
+        assert_eq!(ssh(1).startup_command, None);
+        assert!(ssh(1).port_forwards.is_empty());
+        assert_eq!(ssh(2).startup_command, None);
+        let left_out: Vec<&str> = result
+            .skipped
+            .iter()
+            .map(|s| s.identifier.as_str())
+            .collect();
+        assert_eq!(
+            left_out,
+            [
+                "LocalForward 0.0.0.0:8081 web:80 (db)",
+                "LocalForward 5433 /run/db.sock (db)",
+                "RemoteForward 1081 (db)",
+                "RemoteCommand echo %C (odd)",
+            ]
+        );
+    }
 
     #[test]
     fn test_parse_simple_host() {

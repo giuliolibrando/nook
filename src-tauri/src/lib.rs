@@ -24,6 +24,7 @@ mod config_write;
 mod conn_detail;
 mod connection_change;
 mod desktop;
+mod desktop_errors;
 mod diagnosis;
 mod dropped_files;
 #[cfg(test)]
@@ -133,10 +134,10 @@ use settings_ext::{
     restore_settings_archive, save_workspaces_json, set_keybinding_override, start_ssh_agent,
 };
 use sftp_browser::{
-    DirListingDto, chmod_local, chmod_remote, delete_local, list_local_dir, list_remote_dir,
-    mkdir_local, mkdir_remote, open_external_url, open_local_path, open_remote_file,
-    read_local_file, read_remote_file, rename_local, rename_remote, write_local_file,
-    write_remote_file,
+    DirListingDto, chmod_local, chmod_remote, delete_local, linked_folders, list_local_dir,
+    list_remote_dir, mkdir_local, mkdir_remote, open_external_url, open_local_path,
+    open_remote_file, read_local_file, read_remote_file, rename_local, rename_remote,
+    write_local_file, write_remote_file,
 };
 use sftp_errors::plain_error;
 use sftp_session::SftpSessions;
@@ -621,12 +622,8 @@ pub(crate) async fn resolve_jump_hops(
         return Ok(JumpHops::default());
     };
     let mut resolved = JumpHops::default();
-    for (index, spec) in jump.chain.hops.iter().enumerate() {
-        let mut hop = JumpHop {
-            spec: spec.clone(),
-            identity: jump.hop_identity_files.get(index).cloned().flatten(),
-            askpass: None,
-        };
+    for (index, hop) in jump.hops.iter().enumerate() {
+        let mut hop = hop.clone();
         let password = match jump.hop_connections.get(index).and_then(Option::as_ref) {
             Some(conn) => vault
                 .resolve_for_connection(conn, groups, settings)
@@ -674,10 +671,8 @@ pub(crate) async fn prepare_ssh_askpass_and_proxy(
         hops,
         passwords: jump_passwords,
     } = resolve_jump_hops(launch.jump_context.as_ref(), &groups, &settings, vault).await?;
-    let needs_proxy_isolation = target_password.is_some()
-        || hops
-            .iter()
-            .any(|hop| hop.askpass.is_some() || hop.identity.is_some());
+    let needs_proxy_isolation =
+        target_password.is_some() || hops.iter().any(JumpHop::needs_proxy_command);
     if needs_proxy_isolation && !hops.is_empty() {
         strip_proxy_jump_args(&mut launch.args);
         let proxy = nested_proxy_command(&hops, 0, hops.len(), false);
@@ -1601,6 +1596,19 @@ async fn sftp_list_remote_cmd(
 ) -> Result<DirListingDto, String> {
     let session = sessions.get(&browser_id, &connection_id)?;
     list_remote_dir(&session, &vault, path).await
+}
+
+/// Tells which links on the server lead to a folder.
+#[tauri::command]
+async fn sftp_linked_folders_cmd(
+    sessions: State<'_, SftpSessions>,
+    vault: State<'_, VaultState>,
+    browser_id: String,
+    connection_id: String,
+    links: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let session = sessions.get(&browser_id, &connection_id)?;
+    linked_folders(&session, &vault, links).await
 }
 
 /// Copies the selected files and folders to or from the server, reporting progress.
@@ -2819,6 +2827,7 @@ pub fn run() {
             sftp_mkdir_local_cmd,
             sftp_delete_local_cmd,
             sftp_rename_local_cmd,
+            sftp_linked_folders_cmd,
             sftp_list_remote_cmd,
             sftp_transfer_cmd,
             begin_drop_cmd,
@@ -2942,6 +2951,7 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder
+        .on_web_content_process_terminate(reload_dead_page)
         .menu(app_menu::build)
         .on_menu_event(|app, event| app_menu::handle_event(app, &event));
 
@@ -3007,6 +3017,26 @@ pub fn run() {
             tauri::RunEvent::Exit => cleanup_all_runtime_resources(app_handle),
             _ => {}
         });
+}
+
+/// macOS can end the process that draws a page, as when memory is short, and the window would stay
+/// empty until Nook is started again.
+#[cfg(target_os = "macos")]
+fn reload_dead_page(webview: &tauri::Webview) {
+    static LAST: std::sync::Mutex<Vec<(String, std::time::Instant)>> =
+        std::sync::Mutex::new(Vec::new());
+    tracing::error!(label = webview.label(), "The process of the page ended");
+    let Ok(mut last) = LAST.lock() else { return };
+    // A page that ends it each time is not loaded forever.
+    last.retain(|(_, at)| at.elapsed() < std::time::Duration::from_secs(5));
+    if last.iter().any(|(label, _)| label == webview.label()) {
+        return;
+    }
+    last.push((webview.label().to_string(), std::time::Instant::now()));
+    drop(last);
+    if let Err(err) = webview.reload() {
+        tracing::error!(%err, "The page could not be loaded again");
+    }
 }
 
 #[cfg(test)]

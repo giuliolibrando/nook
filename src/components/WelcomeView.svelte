@@ -18,7 +18,7 @@
     subtitle: string;
     timeLabel: string;
     conn: ConnectionDto | null;
-    isLocal: boolean;
+    entry: HistoryDto;
   }
 
   function formatRelativeTime(iso: string): string {
@@ -60,7 +60,7 @@
         subtitle,
         timeLabel: formatRelativeTime(h.started_at),
         conn,
-        isLocal,
+        entry: h,
       });
       if (out.length >= 6) break;
     }
@@ -89,15 +89,6 @@
     return trn(count, "{label} · {n} pane", "{label} · {n} panes", { label });
   }
 
-  function openRecent(item: RecentItem): void {
-    if (item.conn) {
-      void store.openConnection(item.conn);
-    } else if (item.isLocal) {
-      void store.openLocalShell();
-    } else {
-      store.quickConnectOpen = true;
-    }
-  }
 </script>
 
 <section class="welcome">
@@ -182,7 +173,7 @@
               <button
                 type="button"
                 class="item-row"
-                onclick={() => openRecent(item)}
+                onclick={() => void store.openFromHistory(item.entry)}
               >
                 <span class="item-ico" aria-hidden="true">
                   {#if item.conn}

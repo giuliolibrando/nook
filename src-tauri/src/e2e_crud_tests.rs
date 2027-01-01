@@ -1712,6 +1712,70 @@ fn ssh_startup_command_allocates_pty_and_jump_host_id_resolves_proxy_jump() {
 }
 
 #[test]
+fn a_saved_jump_host_keeps_its_own_options_and_route() {
+    use rustconn_core::models::{Connection, ProtocolConfig, SshConfig};
+
+    let tmp = TempConfigDir::new("jump_host_options");
+    let ssh = |name: &str, config: SshConfig| {
+        let host = format!("{name}.example");
+        Connection::new(name.to_string(), host, 22, ProtocolConfig::Ssh(config))
+    };
+    let far = ssh("far", SshConfig::default());
+    let near = SshConfig {
+        jump_host_id: Some(far.id),
+        custom_options: [("HostKeyAlgorithms", "+ssh-rsa"), ("RemoteCommand", "bad")]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .into(),
+        ssh_agent_socket: Some("/run/my agent".to_string()),
+        ..SshConfig::default()
+    };
+    let near = ssh("near", near);
+    let proxied = ssh(
+        "proxied",
+        SshConfig {
+            proxy_command: Some("nc %h %p".to_string()),
+            jump_host_id: Some(far.id),
+            ..SshConfig::default()
+        },
+    );
+    let through = |name: &str, jump: &Connection| {
+        ssh(
+            name,
+            SshConfig {
+                jump_host_id: Some(jump.id),
+                ..SshConfig::default()
+            },
+        )
+    };
+    let (one, two) = (through("one", &near), through("two", &proxied));
+    let (one_id, two_id) = (one.id.to_string(), two.id.to_string());
+    tmp.cm
+        .save_connections(&[far, near, proxied, one, two])
+        .expect("save connections");
+
+    let hops_of = |id: &str| {
+        let launch = resolve_connection_launch_with_cm(&tmp.cm, id).expect("launch");
+        launch.jump_context.expect("jump hosts").hops
+    };
+    let hops = hops_of(&one_id);
+    assert_eq!(hops.len(), 2);
+    assert_eq!(
+        hops[0].options,
+        [
+            "HostKeyAlgorithms=+ssh-rsa",
+            "IdentityAgent=\"/run/my agent\""
+        ]
+    );
+    assert!(hops[0].needs_proxy_command());
+    assert!(!hops[1].needs_proxy_command());
+
+    // Its command is the whole way to it, as when it is opened itself.
+    let hops = hops_of(&two_id);
+    assert_eq!(hops.len(), 1);
+    assert_eq!(hops[0].proxy_command.as_deref(), Some("nc %h %p"));
+}
+
+#[test]
 fn secret_backend_system_keyring_override_in_bitwarden_group() {
     use rustconn_core::config::{SecretBackendProfile, SecretBackendType};
     use rustconn_core::secret::resolve_secret_backend;
