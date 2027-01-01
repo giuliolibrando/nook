@@ -4,6 +4,8 @@ import { dialogs } from "../lib/dialogs.svelte";
 import { store } from "../lib/stores.svelte";
 import type { ConnectionDto, SettingsDto } from "../lib/types";
 import EnvironmentBadge from "./EnvironmentBadge.svelte";
+import EnvironmentDialog from "./EnvironmentDialog.svelte";
+import EnvironmentField from "./EnvironmentField.svelte";
 import SettingsView from "./SettingsView.svelte";
 
 const before = store.settings;
@@ -46,6 +48,7 @@ describe("The list of environments", () => {
       store.connections = store.connections.map((c) => (c.environment === from ? { ...c, environment: to } : c));
       return true;
     });
+    render(EnvironmentDialog);
     render(SettingsView);
   });
   afterEach(() => vi.restoreAllMocks());
@@ -127,5 +130,39 @@ describe("The list of environments", () => {
     await vi.waitFor(() => expect(store.settings.ui_environments.at(-1)).toMatchObject({ name: "QA Lab", color: "#ef4444" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Use the default color" }));
     await vi.waitFor(() => expect(store.settings.ui_environments.at(-1)?.color).toBeNull());
+  });
+});
+
+describe("The environment of a connection or group", () => {
+  const field = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Environment" });
+  const options = () => [...field().options].map((o) => o.textContent?.trim());
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is one of those that there are", async () => {
+    render(EnvironmentField, { value: "staging" });
+    expect(options()).toEqual(["None", "Production", "Staging", "Development", "QA Lab", "Add Environment…"]);
+    expect(field().value).toBe("staging");
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("can be a new one, with the dialog of the settings", async () => {
+    vi.spyOn(store, "persistSettings").mockImplementation(async (next: SettingsDto) => {
+      store.settings = next;
+      return true;
+    });
+    render(EnvironmentDialog);
+    render(EnvironmentField, { value: "staging" });
+    await fireEvent.change(field(), { target: { value: "+" } });
+    expect(field().value).toBe("staging");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(field().value).toBe("staging");
+
+    await fireEvent.change(field(), { target: { value: "+" } });
+    await fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Demo" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await vi.waitFor(() => expect(field().value).toBe("Demo"));
+    expect(store.settings.ui_environments.at(-1)?.name).toBe("Demo");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

@@ -1,8 +1,7 @@
 <script lang="ts">
   import { dialogs } from "../../lib/dialogs.svelte";
-  import { MAX_ENVIRONMENT_LENGTH, environmentColor, environmentFrom, environmentName, environmentTag } from "../../lib/environment";
+  import { environmentColor, environmentName } from "../../lib/environment";
   import { tr } from "../../lib/i18n.svelte";
-  import { modalFocus } from "../../lib/modalFocus";
   import { store } from "../../lib/stores.svelte";
   import type { EnvironmentEntry } from "../../lib/types";
   import AccentColorPicker from "./AccentColorPicker.svelte";
@@ -16,22 +15,11 @@
 
   /** The order on screen while a row is dragged. */
   let dragged = $state<{ name: string; list: EnvironmentEntry[] } | null>(null);
-  /** What the dialog edits; `old` is null for a new one. */
-  let editing = $state<{ old: EnvironmentEntry | null; name: string; short: string } | null>(null);
   let listElement = $state<HTMLUListElement | null>(null);
 
   const list = $derived(dragged?.list ?? store.environments);
 
   const protectedCount = $derived(store.environments.filter((e) => e.protected).length);
-
-  const problem = $derived.by(() => {
-    if (!editing) return null;
-    const name = environmentFrom(editing.name);
-    if (!name) return "";
-    if (name.toLowerCase() === "inherit") return tr("This name cannot be used");
-    const same = store.environments.find((e) => e.name.toLowerCase() === name.toLowerCase());
-    return same && same !== editing.old ? tr("There is already an environment with this name") : null;
-  });
 
   function change(name: string, next: Partial<EnvironmentEntry>): Promise<boolean> {
     return onchange(store.environments.map((e) => (e.name === name ? { ...e, ...next } : e)));
@@ -78,17 +66,10 @@
     if (to >= 0 && to < store.environments.length) void onchange(moved(store.environments, name, to));
   }
 
-  async function submit(e: Event): Promise<void> {
-    e.preventDefault();
-    const name = environmentFrom(editing?.name);
-    if (!editing || !name || problem !== null) return;
-    const { old } = editing;
-    const short = editing.short.trim() || null;
-    editing = null;
-    if (!old) {
-      await onchange([...store.environments, { name, short }]);
-      return;
-    }
+  async function edit(old: EnvironmentEntry): Promise<void> {
+    const edited = await store.askForEnvironment(old);
+    if (!edited) return;
+    const { name, short } = edited;
     // Taken before the connections change, since they can add to the list.
     const before = store.environments;
     const renamed = { ...old, name, short, color: name === old.name ? old.color : environmentColor(old.name, before) };
@@ -132,21 +113,12 @@
   }
 </script>
 
-<svelte:window
-  onkeydown={(e) => {
-    if (editing && store.escapesForm(e)) {
-      e.preventDefault();
-      editing = null;
-    }
-  }}
-/>
-
 <div class="s-row env-head">
   <div class="s-meta">
     <strong>{tr("Label colors & environments")}</strong>
     <span>{tr("Manage environments and colors. Nook asks before risky actions, and limits AI assistants, in those with a closed lock.")}</span>
   </div>
-  <button type="button" class="add" onclick={() => (editing = { old: null, name: "", short: "" })}>
+  <button type="button" class="add" onclick={() => void store.addEnvironment(onchange)}>
     <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
       <path d="M8 3v10M3 8h10" />
     </svg>
@@ -183,7 +155,7 @@
         type="button"
         class="tool"
         aria-label={tr("Edit {name}", { name: environmentName(entry.name) })}
-        onclick={() => (editing = { old: entry, name: environmentName(entry.name), short: entry.short ?? "" })}
+        onclick={() => void edit(entry)}
       >
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true">
           <path d="M11.2 2.6a1.6 1.6 0 0 1 2.2 2.2L5.6 12.6l-3 .8.8-3 7.8-7.8Z" />
@@ -223,46 +195,6 @@
     </li>
   {/each}
 </ul>
-
-{#if editing}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="backdrop"
-    {@attach modalFocus}
-    onclick={(e) => {
-      if (e.target === e.currentTarget) editing = null;
-    }}
-  >
-    <div role="dialog" aria-modal="true" aria-labelledby="env-dialog-title" tabindex="-1">
-    <form class="dialog" onsubmit={submit}>
-      <h3 id="env-dialog-title">{editing.old ? tr("Edit Environment") : tr("Add Environment")}</h3>
-      <label>
-        <span>{tr("Name")}</span>
-        <input type="text" maxlength={MAX_ENVIRONMENT_LENGTH} bind:value={editing.name} />
-      </label>
-      {#if problem}
-        <p class="problem" role="alert">{problem}</p>
-      {:else if editing.old}
-        <p>{tr("The connections and groups that have it get the new name.")}</p>
-      {/if}
-      <label>
-        <span>{tr("Short name (optional)")}</span>
-        <input
-          type="text"
-          maxlength="8"
-          placeholder={environmentTag(environmentFrom(editing.name) ?? "")}
-          bind:value={editing.short}
-        />
-      </label>
-      <footer>
-        <button type="button" class="s-btn-subtle" onclick={() => (editing = null)}>{tr("Cancel")}</button>
-        <button type="submit" class="s-btn-primary" disabled={problem !== null}>{editing.old ? tr("Save") : tr("Add")}</button>
-      </footer>
-    </form>
-    </div>
-  </div>
-{/if}
 
 <style>
   .add {
@@ -375,82 +307,5 @@
   .tool:disabled {
     opacity: 0.45;
     cursor: not-allowed;
-  }
-
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 115;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-    background: rgba(0, 0, 0, 0.58);
-  }
-
-  .dialog {
-    width: 380px;
-    max-width: 100%;
-    padding: 18px;
-    border-radius: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    background: var(--bg-surface);
-    border: 1px solid var(--border-strong);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
-  }
-
-  .dialog h3 {
-    margin: 0;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  .dialog label {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-secondary);
-  }
-
-  .dialog input {
-    height: 33px;
-    padding: 0 10px;
-    border-radius: 7px;
-    background: var(--bg-app);
-    border: 1px solid var(--border-strong);
-    color: var(--text-primary);
-    font-size: 12.5px;
-    outline: none;
-  }
-
-  .dialog input:focus {
-    border-color: var(--accent-blue);
-  }
-
-  .dialog input:disabled {
-    opacity: 0.55;
-  }
-
-  .dialog p {
-    margin: -4px 0 0;
-    font-size: 11.5px;
-    line-height: 1.45;
-    color: var(--text-muted);
-  }
-
-  .dialog p.problem {
-    color: var(--status-red);
-  }
-
-  .dialog footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    padding-top: 4px;
   }
 </style>

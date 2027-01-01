@@ -43,6 +43,7 @@
   import WorkspaceModal from "./components/WorkspaceModal.svelte";
   import WorkspacesHomeView from "./components/WorkspacesHomeView.svelte";
   import WorkspaceView from "./components/WorkspaceView.svelte";
+  import EnvironmentDialog from "./components/EnvironmentDialog.svelte";
   import DialogHost from "./components/DialogHost.svelte";
   import { isTauriRuntime, markFrontendReady, onMenuAction, onQuitRequested, type MenuAction, quitApp } from "./lib/api";
   import { dialogs } from "./lib/dialogs.svelte";
@@ -511,6 +512,7 @@
       Boolean(store.connectionActionModal) ||
       Boolean(store.tabActionModal) ||
       Boolean(store.vaultUnlockPrompt) ||
+      Boolean(store.environmentPrompt) ||
       store.diagnosing !== null ||
       store.recordingsView !== null ||
       sessionShares.dialogTabId !== null ||
@@ -838,6 +840,7 @@
   <HostKeyModal />
   <ScriptEditorModal />
   <WorkspaceModal />
+  <EnvironmentDialog />
   <DialogHost />
 
   {#if store.pointerDragConn}

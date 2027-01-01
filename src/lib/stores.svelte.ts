@@ -278,6 +278,9 @@ type Login = Pick<ConnectionDto, "id" | "name" | "password_source">;
 /** Whether the password may come from a vault, which can be locked. */
 const usesVault = (login: Login): boolean => login.password_source !== "none" && login.password_source !== "prompt";
 
+/** The names that the user gives to an environment. */
+type EnvironmentAnswer = Pick<EnvironmentEntry, "name" | "short">;
+
 class NookStore {
   configDir = $state("");
   platform = $state("macos");
@@ -316,6 +319,12 @@ class NookStore {
     return [...found.values()];
   });
   refreshingGroups = $state<Record<string, boolean>>({});
+
+  /** The environment that the dialog edits, or null for a new one, while it is open. */
+  environmentPrompt = $state<{
+    old: EnvironmentEntry | null;
+    resolve: (answer: EnvironmentAnswer | null) => void;
+  } | null>(null);
 
   snippets = $state<SnippetDto[]>([]);
   scripts = $state<ScriptDto[]>([]);
@@ -1693,6 +1702,26 @@ class NookStore {
       () => changeConnections(changed.map((c) => c.id), change),
       trn(changed.length, "Updated {n} connection", "Updated {n} connections"),
     );
+  }
+
+  /** Opens the dialog for the names of an environment; `null` means it was cancelled. */
+  askForEnvironment(old: EnvironmentEntry | null): Promise<EnvironmentAnswer | null> {
+    this.answerEnvironment(null);
+    return new Promise((resolve) => (this.environmentPrompt = { old, resolve }));
+  }
+
+  answerEnvironment(answer: EnvironmentAnswer | null): void {
+    const prompt = this.environmentPrompt;
+    this.environmentPrompt = null;
+    prompt?.resolve(answer);
+  }
+
+  /** Adds an environment to the settings with the dialog: its name, or `null` when there is none. */
+  async addEnvironment(
+    save = (ui_environments: EnvironmentEntry[]) => this.persistSettings({ ...this.settings, ui_environments }, true),
+  ): Promise<string | null> {
+    const added = await this.askForEnvironment(null);
+    return added && (await save([...this.environments, added])) ? added.name : null;
   }
 
   /** Whether a connection or a group has this environment of its own. */
@@ -3552,6 +3581,7 @@ class NookStore {
       !dialogs.current &&
       !this.hostKeyPrompt &&
       !this.vaultUnlockPrompt &&
+      !this.environmentPrompt &&
       !this.mcpApprovalOpen
     );
   }
