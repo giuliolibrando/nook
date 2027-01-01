@@ -123,7 +123,7 @@ zune-jpeg = { version = "0.5.15", optional = true }
 ironrdp-connector = { version = "0.13", optional = true }
 ironrdp-session = { version = "0.14", optional = true }
 ironrdp-graphics = { version = "0.11", optional = true }
-ironrdp-pdu = { version = "0.11", optional = true }
+ironrdp-pdu = { version = "0.12", optional = true }
 ironrdp-core = { version = "0.3", optional = true }
 ironrdp-svc = { version = "0.10", optional = true }
 # clipboard redirection
