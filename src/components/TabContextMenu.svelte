@@ -3,6 +3,7 @@
   import { tr } from "../lib/i18n.svelte";
   import { store } from "../lib/stores.svelte";
   import type { AppTab, ConnectionDto } from "../lib/types";
+  import CopyMenuItems from "./CopyMenuItems.svelte";
   import ShareMenuItems from "./ShareMenuItems.svelte";
 
   type SubmenuId =
@@ -615,78 +616,7 @@
           onmouseenter={() => openSub("copy")}
           onmouseleave={scheduleClearSub}
         >
-          {#if isTerminal}
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const id = tab.id;
-                close();
-                void store.copyTabSelection(id);
-              }}
-            >
-              <span class="lbl">{tr("Copy Selection")}</span>
-            </button>
-          {/if}
-
-          {#if conn}
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const host = conn.host;
-                close();
-                void store.copyText(tr("host"), host);
-              }}
-            >
-              <span class="lbl">{tr("Copy Host / IP")}</span>
-            </button>
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const hp = `${conn.host}:${conn.port}`;
-                close();
-                void store.copyText(tr("host:port"), hp);
-              }}
-            >
-              <span class="lbl">{tr("Copy Host:Port")}</span>
-            </button>
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const target = conn;
-                close();
-                void store.copyConnectionPassword(target);
-              }}
-            >
-              <span class="lbl">{tr("Copy Password")}</span>
-            </button>
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const target = conn;
-                close();
-                void store.copyConnectionCommand(target);
-              }}
-            >
-              <span class="lbl">{tr("Copy Connection Command")}</span>
-            </button>
-          {/if}
-
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const title = tab.title;
-              close();
-              void store.copyText(tr("tab title"), title);
-            }}
-          >
-            <span class="lbl">{tr("Copy Tab Title")}</span>
-          </button>
+          <CopyMenuItems {conn} {tab} onclose={close} />
         </div>
       {/if}
     </div>

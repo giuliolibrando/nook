@@ -116,9 +116,15 @@ it.each([
   await screen.findByText("Connect");
   expect(screen.queryByText("Check if Online") !== null).toBe(online);
   await fireEvent.click(screen.getByText("Copy").closest("button")!);
-  await screen.findByText("Copy Host / IP");
-  expect(screen.queryByText("Copy Host:Port") !== null).toBe(online);
-  screen.getByText("Add to Favorites");
+  await screen.findByText("Address");
+  expect(screen.queryByText("Address and Port") !== null).toBe(online);
+  if (online) screen.getByText("host.lan:22");
+  const copied = vi.spyOn(store, "copyText").mockResolvedValue();
+  await fireEvent.click(screen.getByText("Address"));
+  expect(copied).toHaveBeenCalledWith("host", host);
+  copied.mockRestore();
+  store.openConnectionMenu(conn, 10, 10);
+  await screen.findByText("Add to Favorites");
 
   const session = { id: "t", title: "Box", kind: "terminal", connectionId: "c", status: "connected" };
   store.tabs = [session as unknown as (typeof store.tabs)[number]];

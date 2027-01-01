@@ -4,6 +4,7 @@
   import { isCloudProtocol, isProxyTab } from "../lib/protocol";
   import { store } from "../lib/stores.svelte";
   import type { ConnectionDto } from "../lib/types";
+  import CopyMenuItems from "./CopyMenuItems.svelte";
   import ShareMenuItems from "./ShareMenuItems.svelte";
 
   type SubmenuId = "duplicate" | "copy" | "activity" | "share" | "tools" | null;
@@ -534,84 +535,7 @@
           onmouseenter={() => openSub("copy")}
           onmouseleave={scheduleClearSub}
         >
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const host = conn.host;
-              close();
-              void store.copyText(tr("host"), host);
-            }}
-          >
-            <span class="lbl">{tr("Copy Host / IP")}</span>
-            <span class="val-hint">{conn.host}</span>
-          </button>
-
-          {#if !isCloudProtocol(conn.protocol)}
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const hp = `${conn.host}:${conn.port}`;
-                close();
-                void store.copyText(tr("host:port"), hp);
-              }}
-            >
-              <span class="lbl">{tr("Copy Host:Port")}</span>
-              <span class="val-hint">:{conn.port}</span>
-            </button>
-          {/if}
-
-          {#if conn.username}
-            <button
-              type="button"
-              class="ctx-item"
-              onclick={() => {
-                const user = conn.username ?? "";
-                close();
-                void store.copyText(tr("username"), user);
-              }}
-            >
-              <span class="lbl">{tr("Copy Username")}</span>
-              <span class="val-hint">{conn.username}</span>
-            </button>
-          {/if}
-
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const target = conn;
-              close();
-              void store.copyConnectionPassword(target);
-            }}
-          >
-            <span class="lbl">{tr("Copy Password")}</span>
-          </button>
-
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const target = conn;
-              close();
-              void store.copyConnectionCommand(target);
-            }}
-          >
-            <span class="lbl">{tr("Copy Connection Command")}</span>
-          </button>
-
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const name = conn.name;
-              close();
-              void store.copyText(tr("name"), name);
-            }}
-          >
-            <span class="lbl">{tr("Copy Connection Name")}</span>
-          </button>
+          <CopyMenuItems {conn} onclose={close} />
         </div>
       {/if}
     </div>
@@ -1098,16 +1022,6 @@
     color: var(--text-muted);
     line-height: 1;
     flex-shrink: 0;
-  }
-
-  .val-hint {
-    font-size: 11px;
-    font-family: var(--font-mono);
-    color: var(--text-muted);
-    max-width: 96px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .ctx-sep {

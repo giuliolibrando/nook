@@ -9,6 +9,7 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Changed
 - In the menu of a tab, **Track Exit Codes** is now **Add Exit Codes to Recordings**, next to the recording itself. **Terminal Theme…** is gone from there, since it changed every terminal: the theme is in Settings, and each connection and group can have its own colors.
+- The **Copy** menu of a connection and of a tab is shorter, and shows next to each entry what is copied.
 
 ### Fixed
 - The form of a Kubernetes cluster asks for the host when it is missing, and no longer for a pod.
