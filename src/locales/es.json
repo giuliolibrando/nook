@@ -1245,7 +1245,7 @@
     "Nook does not keep the passwords typed in Quick Connect.": "Nook no guarda las contraseñas escritas en la conexión rápida.",
     "Nook does not know this server yet. Compare the SHA-256 fingerprint of its certificate with the real one, if you can, before your password is sent.": "Nook aún no conoce este servidor. Si puedes, compara la huella SHA-256 de su certificado con la real antes de que se envíe tu contraseña.",
     "Nook does not look for updates": "Nook no busca actualizaciones",
-    "Nook is a modified version of RustConn, changed by {who}.": "Nook es una versión modificada de RustConn, a cargo de {who}.",
+    "Nook is a separate project with an interface of its own. Its engine comes from RustConn, modified by {who}.": "Nook es un proyecto independiente con su propia interfaz. Su motor procede de RustConn, modificado por {who}.",
     "Nook is locked": "Nook está bloqueado",
     "Nook is up to date": "Nook está actualizado",
     "Nook logs in over SSH to list the containers, and opens a shell in the one you choose. A user who may not use Docker needs sudo.": "Nook entra por SSH para listar los contenedores y abre una shell en el que elijas. Un usuario que no puede usar Docker necesita sudo.",

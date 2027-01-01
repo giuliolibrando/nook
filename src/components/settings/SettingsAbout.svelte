@@ -2,6 +2,7 @@
   import ManagedNote from "../ManagedNote.svelte";
   import { formatLocale, tr } from "../../lib/i18n.svelte";
   import { store } from "../../lib/stores.svelte";
+  import ReleaseNotes from "./ReleaseNotes.svelte";
   import ToggleSwitch from "./ToggleSwitch.svelte";
 
   interface Props {
@@ -179,7 +180,7 @@
   <div class="s-card-title">{tr("Release Notes (v{appVersion})", { appVersion })}</div>
   <div class="about-block">
     {#if store.updateCheck?.current_notes}
-      <pre class="notes-text">{store.updateCheck.current_notes}</pre>
+      <ReleaseNotes notes={store.updateCheck.current_notes} />
     {:else}
       <p class="notes-hint">
         {tr("The notes of this version are on its release page. They also appear here after a check for updates.")}
@@ -214,7 +215,7 @@
       <strong>RustConn, Svelte, Tauri 2</strong>
     </p>
     <p class="credit-line">
-      {tr("Nook is a modified version of RustConn, changed by {who}.", { who: "Giulio Librando" })}
+      {tr("Nook is a separate project with an interface of its own. Its engine comes from RustConn, modified by {who}.", { who: "Giulio Librando" })}
       RustConn © 2024-2026 Anton Isaiev, Ukraine.
     </p>
     <div class="credits-links">
@@ -447,18 +448,6 @@
   .link-pill:hover {
     background: var(--bg-active-row);
     border-color: var(--accent-blue);
-  }
-
-  .notes-text {
-    margin: 0;
-    max-height: 320px;
-    overflow: auto;
-    font-family: inherit;
-    font-size: 12.5px;
-    line-height: 1.5;
-    color: var(--text-secondary);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 
   .notes-hint {
