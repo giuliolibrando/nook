@@ -254,7 +254,10 @@
       </button>
     </div>
     <p class="credit-small">
-      RustConn © 2024-2026 Anton Isaiev, Ukraine · {tr("modified by {who}", { who: "Giulio Librando" })}
+      {tr("Nook uses {engine}, modified by {who}.", {
+        engine: "rustconn-core © 2024-2026 Anton Isaiev, Ukraine",
+        who: "Giulio Librando",
+      })}
     </p>
   </div>
 </div>
