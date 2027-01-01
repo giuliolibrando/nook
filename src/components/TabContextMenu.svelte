@@ -706,8 +706,7 @@
       }}
     >
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
-        <circle cx="8" cy="8" r="2.2" />
-        <path d="M8 2.3v1.3M8 12.4v1.3M2.3 8h1.3M12.4 8h1.3M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1" stroke-linecap="round" />
+        <path d="M11.2 2.6a1.6 1.6 0 0 1 2.2 2.2L5.6 12.6l-3 .8.8-3 7.8-7.8Z" stroke-linejoin="round" />
       </svg>
       <span class="lbl">{tr("Edit Connection…")}</span>
       <span class="kbd">{store.shortcutLabel("win.edit-connection")}</span>
