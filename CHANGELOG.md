@@ -2,7 +2,7 @@
 
 What users notice in each version. The complete notes are on the [releases page](https://github.com/giuliolibrando/nook/releases).
 
-## Unreleased
+## [0.12.0](https://github.com/giuliolibrando/nook/releases/tag/v0.12.0) – 2027-01-01
 
 ### Added
 - A setting, off by default, gives AI assistants access to all connections: they see and open every saved connection that has a terminal, and read every terminal, without sharing them one by one. Nook warns before it is turned on, still asks before anything is typed, and asks before a system in a protected environment is opened. The setting is not synced and does not come with a backup.
@@ -18,6 +18,11 @@ What users notice in each version. The complete notes are on the [releases page]
 ### Fixed
 - The form of a Kubernetes cluster asks for the host when it is missing, and no longer for a pod.
 - Diagnose looks at the server before the vault, so it says within seconds that a server does not answer, and it no longer waits for minutes on a vault that does not answer either.
+- An RDP session that fails while its desktop changes size ends and says why, and no longer stays on the old picture.
+- An RDP server cannot make Nook use up the memory with an enormous desktop: the limit is 8192x8192.
+
+### Security
+- On Linux, the libraries that talk to the desktop and to its keyring have the fixes for RUSTSEC-2026-0751 and RUSTSEC-2026-0752.
 
 ## [0.11.0](https://github.com/giuliolibrando/nook/releases/tag/v0.11.0) – 2026-12-31
 
