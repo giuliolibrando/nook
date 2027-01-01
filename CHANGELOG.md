@@ -9,6 +9,7 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Fixed
 - The form of a Kubernetes cluster asks for the host when it is missing, and no longer for a pod.
+- Diagnose looks at the server before the vault, so it says within seconds that a server does not answer, and it no longer waits for minutes on a vault that does not answer either.
 
 ## [0.11.0](https://github.com/giuliolibrando/nook/releases/tag/v0.11.0) – 2026-12-31
 

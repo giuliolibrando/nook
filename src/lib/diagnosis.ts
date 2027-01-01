@@ -58,6 +58,16 @@ export function explainFinding({ code, subject, value }: DiagnosisFinding): { te
         text: tr("The name {subject} is not known", { subject }),
         advice: tr("Check how it is written, and whether it needs a VPN or another DNS server."),
       };
+    case "vault_silent":
+      return {
+        text: tr("The vault with the password does not answer"),
+        advice: tr("Its server may be off, or need a VPN. Unlock the vault, then diagnose again."),
+      };
+    case "ssh_config_silent":
+      return {
+        text: tr("ssh does not finish reading its configuration"),
+        advice: tr("A command in the SSH configuration may be waiting for something."),
+      };
     case "port_open":
       return { text: tr("{subject} answers in {value} ms", { subject, value }) };
     case "port_refused":

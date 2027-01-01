@@ -20,6 +20,10 @@ use crate::vault::VaultState;
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(10);
 /// Through a chain of jump hosts that answer slowly.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(40);
+/// A vault may ask several programs in turn, each of which waits long for a server that is off.
+const VAULT_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+/// What is done before or around a login, with the vaults of the jump hosts.
+const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -196,18 +200,24 @@ fn check_ssh_keys(
     None
 }
 
-/// Whether there is a saved password for the connection.
+/// Whether there is a saved password for the connection. `None` when the vault does not answer: the
+/// login would wait for it too.
 async fn check_password(
     vault: &VaultState,
     conn: &Connection,
     groups: &[ConnectionGroup],
     settings: &AppSettings,
     report: &(impl Fn(Finding) + Sync),
-) -> bool {
+) -> Option<bool> {
     if matches!(conn.password_source, PasswordSource::None) {
-        return false;
+        return Some(false);
     }
-    match vault.resolve_for_connection(conn, groups, settings).await {
+    let lookup = Box::pin(vault.resolve_for_connection(conn, groups, settings));
+    let Ok(answer) = tokio::time::timeout(VAULT_TIMEOUT, lookup).await else {
+        report(Finding::failed("vault_silent", ""));
+        return None;
+    };
+    Some(match answer {
         Ok(Some(found)) if found.password.is_some() => {
             report(Finding::ok("password_saved", ""));
             true
@@ -227,7 +237,7 @@ async fn check_password(
             report(Finding::failed("vault_failed", "").output(error));
             false
         }
-    }
+    })
 }
 
 /// What the end of a background login says about it.
@@ -278,7 +288,9 @@ async fn diagnose_ssh(
     let Some((conn, groups, settings)) = launch.vault_context.clone() else {
         return;
     };
-    let entry = ssh_entry(&launch).await;
+    let Ok(entry) = tokio::time::timeout(NETWORK_TIMEOUT, ssh_entry(&launch)).await else {
+        return report(Finding::failed("ssh_config_silent", ""));
+    };
     if launch.jump_context.is_some() {
         crate::strip_proxy_jump_args(&mut launch.args);
     }
@@ -290,7 +302,6 @@ async fn diagnose_ssh(
         report(Finding::ok("through_jump_host", hop.clone()));
     }
     let agent = check_ssh_keys(&conn, &groups, report);
-    let has_password = check_password(vault, &conn, &groups, &settings, report).await;
     match entry {
         Entry::To { host, port } => {
             Box::pin(crate::knock_before_connecting(&launch)).await;
@@ -300,12 +311,18 @@ async fn diagnose_ssh(
         }
         Entry::OwnRoute => report(Finding::note("own_route", conn.host.clone())),
     }
+    // Only now: a server that is off needs no password, and its vault may be off with it.
+    let Some(has_password) = check_password(vault, &conn, &groups, &settings, report).await else {
+        return;
+    };
 
     // The keys that are read here are not offered to the user: that is for the connection itself.
     let pending = PendingHostKeys::default();
-    let key = match crate::check_launch_host_keys(&launch, vault, &pending).await {
-        Ok(key) => key,
-        Err(error) => return report(Finding::failed("host_key_unreadable", "").output(error)),
+    let reading = Box::pin(crate::check_launch_host_keys(&launch, vault, &pending));
+    let key = match tokio::time::timeout(STEP_TIMEOUT, reading).await {
+        Ok(Ok(key)) => key,
+        Err(_) => return report(Finding::failed("host_key_unreadable", "")),
+        Ok(Err(error)) => return report(Finding::failed("host_key_unreadable", "").output(error)),
     };
     let detail = key.detail.clone().unwrap_or_default();
     let host = key.known_hosts_name.clone();
@@ -337,13 +354,14 @@ async fn diagnose_ssh(
         &settings,
         None,
     ));
-    report(match login.await {
-        Ok(ssh) => {
+    report(match tokio::time::timeout(STEP_TIMEOUT, login).await {
+        Err(_) => Finding::failed("login_silent", ""),
+        Ok(Ok(ssh)) => {
             let result = ssh.exec_within("exit 0".to_string(), LOGIN_TIMEOUT).await;
             ssh.close().await;
             login_finding(result, has_password)
         }
-        Err(error) => Finding::failed("login_failed", "").output(error),
+        Ok(Err(error)) => Finding::failed("login_failed", "").output(error),
     });
 }
 
@@ -398,13 +416,19 @@ pub(crate) async fn diagnose_with_cm(
         }
         let groups = cm.load_groups().unwrap_or_default();
         let settings = cm.load_settings().unwrap_or_default();
-        if !matches!(conn.protocol, ProtocolType::Telnet | ProtocolType::Web) {
-            check_password(vault, &conn, &groups, &settings, report).await;
-        }
         Box::pin(crate::port_knock::knock_on_the_way(&conn, &groups, None)).await;
-        if check_entry(&host, port, report).await {
-            report(Finding::note("rest_not_checked", ""));
+        if !check_entry(&host, port, report).await {
+            return Ok(());
         }
+        let takes_password = !matches!(conn.protocol, ProtocolType::Telnet | ProtocolType::Web);
+        if takes_password
+            && check_password(vault, &conn, &groups, &settings, report)
+                .await
+                .is_none()
+        {
+            return Ok(());
+        }
+        report(Finding::note("rest_not_checked", ""));
         return Ok(());
     }
 
@@ -469,6 +493,36 @@ mod tests {
         assert_eq!(codes(&conn, &dir).await, ["name_unknown"]);
         conn.host = String::new();
         assert_eq!(codes(&conn, &dir).await, ["no_host"]);
+    }
+
+    #[tokio::test]
+    async fn the_vault_is_not_asked_about_a_server_that_does_not_answer() {
+        let dir = TempConfigDir::new("diagnosis-vault");
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+            listener.local_addr().expect("address").port()
+        };
+        let mut conn = Connection::new_vnc("v".into(), "127.0.0.1".into(), port);
+        conn.password_source = PasswordSource::Vault;
+        assert_eq!(codes(&conn, &dir).await, ["port_refused"]);
+        conn = Connection::new_ssh("s".into(), "127.0.0.1".into(), port);
+        conn.password_source = PasswordSource::Vault;
+        let found = codes(&conn, &dir).await;
+        assert_eq!(found.last(), Some(&"port_refused"));
+        assert!(!found.iter().any(|code| code.contains("password")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vault_that_does_not_answer_ends_the_diagnosis() {
+        let dir = TempConfigDir::new("diagnosis-slow-vault");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("address").port();
+        let mut conn = Connection::new_vnc("v".into(), "127.0.0.1".into(), port);
+        conn.password_source = PasswordSource::Script("sleep 20".into());
+        let started = Instant::now();
+        assert_eq!(codes(&conn, &dir).await, ["port_open", "vault_silent"]);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[cfg(unix)]
