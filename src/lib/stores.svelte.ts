@@ -278,8 +278,8 @@ type Login = Pick<ConnectionDto, "id" | "name" | "password_source">;
 /** Whether the password may come from a vault, which can be locked. */
 const usesVault = (login: Login): boolean => login.password_source !== "none" && login.password_source !== "prompt";
 
-/** The names that the user gives to an environment. */
-type EnvironmentAnswer = Pick<EnvironmentEntry, "name" | "short">;
+/** What the user chooses for an environment. */
+type EnvironmentAnswer = Pick<EnvironmentEntry, "name" | "short" | "color">;
 
 class NookStore {
   configDir = $state("");
@@ -1704,7 +1704,7 @@ class NookStore {
     );
   }
 
-  /** Opens the dialog for the names of an environment; `null` means it was cancelled. */
+  /** Opens the dialog for the names and the color of an environment; `null` means it was cancelled. */
   askForEnvironment(old: EnvironmentEntry | null): Promise<EnvironmentAnswer | null> {
     this.answerEnvironment(null);
     return new Promise((resolve) => (this.environmentPrompt = { old, resolve }));

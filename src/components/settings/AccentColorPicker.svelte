@@ -286,6 +286,12 @@
 </script>
 
 <svelte:window
+  onkeydowncapture={(e) => {
+    if (!open || e.key !== "Escape") return;
+    // For the colors only, and not for the dialog they are in.
+    e.preventDefault();
+    open = false;
+  }}
   onpointerdown={handleWindowPointerDown}
   onresize={() => label && (open = false)}
   onscrollcapture={() => label && (open = false)}
@@ -366,7 +372,10 @@
       aria-label={label ?? tr("Custom accent color picker")}
       tabindex="-1"
       onkeydown={(e) => {
-        if (e.key === "Escape") open = false;
+        // Enter confirms the number, and not the form around the colors.
+        if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+        e.preventDefault();
+        e.target.blur();
       }}
     >
       <div

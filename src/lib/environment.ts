@@ -74,6 +74,16 @@ export function environmentColor(environment: string, list: EnvironmentEntry[] =
   return OTHER_COLORS[sum % OTHER_COLORS.length];
 }
 
+/** More colors for new environments, once those above are taken. */
+const MORE_COLORS = ["#0d9488", "#a16207", "#6366f1", "#9a5b4e", "#65a30d"];
+
+/** The first color that no environment of `list` has or, when all are taken, the one that the fewest have. */
+export function freeEnvironmentColor(list: EnvironmentEntry[]): string {
+  const taken = list.map((entry) => environmentColor(entry.name, list));
+  const times = (color: string): number => taken.filter((t) => t === color).length;
+  return [...OTHER_COLORS, ...MORE_COLORS].reduce((best, color) => (times(color) < times(best) ? color : best));
+}
+
 /** The environment that each group gives to what is in it: its own, or that of the nearest group above. */
 export function groupEnvironments(groups: GroupDto[]): Map<string, string> {
   const byId = new Map(groups.map((group) => [group.id, group]));

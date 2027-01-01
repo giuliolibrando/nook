@@ -61,7 +61,7 @@ describe("The list of environments", () => {
     await fireEvent.input(name, { target: { value: "Demo" } });
     await fireEvent.input(screen.getByRole("textbox", { name: /Short name/ }), { target: { value: "DM" } });
     await fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    await vi.waitFor(() => expect(store.settings.ui_environments.at(-1)).toEqual({ name: "Demo", short: "DM" }));
+    await vi.waitFor(() => expect(store.settings.ui_environments.at(-1)).toMatchObject({ name: "Demo", short: "DM" }));
   });
 
   it("renames one where it is used, and it keeps its place and color", async () => {
@@ -164,5 +164,27 @@ describe("The environment of a connection or group", () => {
     await vi.waitFor(() => expect(field().value).toBe("Demo"));
     expect(store.settings.ui_environments.at(-1)?.name).toBe("Demo");
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(store.settings.ui_environments.at(-1)?.color).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it("has the color that was chosen for it, and Escape closes the colors first", async () => {
+    vi.spyOn(store, "persistSettings").mockImplementation(async (next: SettingsDto) => {
+      store.settings = next;
+      return true;
+    });
+    render(EnvironmentDialog);
+    render(EnvironmentField, { value: null });
+    await fireEvent.change(field(), { target: { value: "+" } });
+    const colors = () => screen.getByRole("button", { name: "Color" });
+    await fireEvent.click(colors());
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(colors().getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.click(colors());
+    const code = screen.getAllByRole("textbox").find((box) => (box as HTMLInputElement).value.startsWith("#"))!;
+    expect(await fireEvent.keyDown(code, { key: "Enter" })).toBe(false);
+    await fireEvent.click(screen.getByRole("button", { name: "Select #f5b942" }));
+    await fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Demo" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await vi.waitFor(() => expect(store.settings.ui_environments.at(-1)).toMatchObject({ name: "Demo", color: "#f5b942" }));
   });
 });

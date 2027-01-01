@@ -340,6 +340,7 @@
     "collapse the sidebar when opening a session and reveal it when all close": "сворачивать боковую панель при открытии сеанса и показывать когда все закрыты",
     "Collect CPU, RAM, disk and network metrics via SSH": "Собирать показатели CPU, RAM, диска и сети по SSH",
     "Collecting host metrics…": "Сбор показателей хоста…",
+    "Color": "Цвет",
     "Color hue": "Оттенок",
     "Color of {name}": "Цвет: {name}",
     "Color saturation and brightness": "Насыщенность и яркость",

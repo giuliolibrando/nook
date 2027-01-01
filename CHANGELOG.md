@@ -6,7 +6,7 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Added
 - A setting, off by default, gives AI assistants access to all connections: they see and open every saved connection that has a terminal, and read every terminal, without sharing them one by one. Nook warns before it is turned on, still asks before anything is typed, and asks before a system in a protected environment is opened. The setting is not synced and does not come with a backup.
-- In Settings you choose how environments are shown next to the names: full name, short name, one letter, a colored bar, or not at all. There you also add environments, rename or delete them everywhere at once, and choose their order, color and short name. Connections and groups choose among them, and can add one right there.
+- In Settings you choose how environments are shown next to the names: full name, short name, one letter, a colored bar, or not at all. There you also add environments, rename or delete them everywhere at once, and choose their order, color and short name. Connections and groups choose among them, and can add one right there. A new one starts with a color that no other has.
 - A lock next to each environment chooses which ones are protected, until now only Production. There Nook asks before it pastes several lines, runs a script or snippet, or broadcasts what you type, and AI assistants have their limits. One that is protected cannot be deleted, and at least one always is.
 
 ### Changed

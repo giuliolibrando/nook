@@ -331,6 +331,7 @@
     "collapse the sidebar when opening a session and reveal it when all close": "打开会话时折叠侧边栏 全部关闭后重新显示",
     "Collect CPU, RAM, disk and network metrics via SSH": "通过 SSH 收集 CPU、内存、磁盘和网络指标",
     "Collecting host metrics…": "正在收集主机指标…",
+    "Color": "颜色",
     "Color hue": "色相",
     "Color of {name}": "{name} 的颜色",
     "Color saturation and brightness": "饱和度和亮度",

@@ -331,6 +331,7 @@
     "collapse the sidebar when opening a session and reveal it when all close": "セッションを開くとサイドバーを折りたたみ すべて閉じると再表示する",
     "Collect CPU, RAM, disk and network metrics via SSH": "CPU、RAM、ディスク、ネットワークの情報を SSH で収集",
     "Collecting host metrics…": "ホストの情報を収集中…",
+    "Color": "色",
     "Color hue": "色相",
     "Color of {name}": "{name} の色",
     "Color saturation and brightness": "彩度と明度",

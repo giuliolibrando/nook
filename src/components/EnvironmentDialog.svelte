@@ -1,19 +1,32 @@
 <script lang="ts">
-  import { MAX_ENVIRONMENT_LENGTH, environmentFrom, environmentName, environmentTag } from "../lib/environment";
+  import { untrack } from "svelte";
+  import {
+    MAX_ENVIRONMENT_LENGTH,
+    environmentColor,
+    environmentFrom,
+    environmentName,
+    environmentTag,
+    freeEnvironmentColor,
+  } from "../lib/environment";
   import { tr } from "../lib/i18n.svelte";
   import { focusFirstField, modalFocus } from "../lib/modalFocus";
   import { store } from "../lib/stores.svelte";
+  import AccentColorPicker from "./settings/AccentColorPicker.svelte";
 
   const prompt = $derived(store.environmentPrompt);
 
   let name = $state("");
   let short = $state("");
+  /** `null` for the one that comes from the name. */
+  let color = $state<string | null>(null);
   let nameField = $state<HTMLInputElement | null>(null);
 
   $effect(() => {
     if (!prompt) return;
     name = prompt.old ? environmentName(prompt.old.name) : "";
     short = prompt.old?.short ?? "";
+    // The list may change while the dialog is open, and the choice stays.
+    color = prompt.old ? (prompt.old.color ?? null) : untrack(() => freeEnvironmentColor(store.environments));
     focusFirstField(() => nameField);
   });
 
@@ -27,7 +40,7 @@
 
   function submit(e: Event): void {
     e.preventDefault();
-    if (stored && problem === null) store.answerEnvironment({ name: stored, short: short.trim() || null });
+    if (stored && problem === null) store.answerEnvironment({ name: stored, short: short.trim() || null, color });
   }
 </script>
 
@@ -65,6 +78,15 @@
           <span>{tr("Short name (optional)")}</span>
           <input type="text" maxlength="8" placeholder={environmentTag(stored ?? "")} bind:value={short} />
         </label>
+        <div class="color">
+          <span>{tr("Color")}</span>
+          <AccentColorPicker
+            value={color ?? environmentColor(prompt.old?.name ?? stored ?? "")}
+            label={tr("Color")}
+            onchange={(chosen) => (color = chosen)}
+            onreset={prompt.old && color ? () => (color = null) : undefined}
+          />
+        </div>
         <footer>
           <button type="button" onclick={() => store.answerEnvironment(null)}>{tr("Cancel")}</button>
           <button type="submit" class="primary" disabled={problem !== null}>{prompt.old ? tr("Save") : tr("Add")}</button>
@@ -115,7 +137,16 @@
     color: var(--text-secondary);
   }
 
-  .dialog input {
+  .color {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  .dialog label input {
     height: 33px;
     padding: 0 10px;
     border-radius: 7px;
@@ -126,12 +157,8 @@
     outline: none;
   }
 
-  .dialog input:focus {
+  .dialog label input:focus {
     border-color: var(--accent-blue);
-  }
-
-  .dialog input:disabled {
-    opacity: 0.55;
   }
 
   .dialog p {

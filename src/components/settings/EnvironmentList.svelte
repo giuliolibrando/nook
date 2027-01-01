@@ -72,7 +72,10 @@
     const { name, short } = edited;
     // Taken before the connections change, since they can add to the list.
     const before = store.environments;
-    const renamed = { ...old, name, short, color: name === old.name ? old.color : environmentColor(old.name, before) };
+    // One whose color comes from its name keeps it under the new one.
+    const keepsColor = !old.color && name !== old.name;
+    const color = edited.color ?? (keepsColor ? environmentColor(old.name, before) : null);
+    const renamed = { ...old, name, short, color };
     const after = before.map((entry) => (entry.name === old.name ? renamed : entry));
     const isOther = name.toLowerCase() !== old.name.toLowerCase();
     if (name !== old.name && store.usesEnvironment(old.name)) {

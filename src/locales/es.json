@@ -334,6 +334,7 @@
     "collapse the sidebar when opening a session and reveal it when all close": "contraer la barra lateral al abrir una sesión y mostrarla cuando se cierren todas",
     "Collect CPU, RAM, disk and network metrics via SSH": "Recoger datos de CPU, RAM, disco y red por SSH",
     "Collecting host metrics…": "Recogiendo datos del host…",
+    "Color": "Color",
     "Color hue": "Tono del color",
     "Color of {name}": "Color de {name}",
     "Color saturation and brightness": "Saturación y brillo del color",
