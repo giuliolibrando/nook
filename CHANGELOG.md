@@ -7,6 +7,9 @@ What users notice in each version. The complete notes are on the [releases page]
 ### Added
 - A setting, off by default, gives AI assistants access to all connections: they see and open every saved connection that has a terminal, and read every terminal, without sharing them one by one. Nook warns before it is turned on, still asks before anything is typed, and asks before a production system is opened. The setting is not synced and does not come with a backup.
 
+### Changed
+- In the menu of a tab, **Track Exit Codes** is now **Add Exit Codes to Recordings**, next to the recording itself. **Terminal Theme…** is gone from there, since it changed every terminal: the theme is in Settings, and each connection and group can have its own colors.
+
 ### Fixed
 - The form of a Kubernetes cluster asks for the host when it is missing, and no longer for a pod.
 - Diagnose looks at the server before the vault, so it says within seconds that a server does not answer, and it no longer waits for minutes on a vault that does not answer either.

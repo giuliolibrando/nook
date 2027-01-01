@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tr } from "../lib/i18n.svelte";
-  import { listTerminalThemes } from "../lib/api";
   import { store } from "../lib/stores.svelte";
   import { modalFocus } from "../lib/modalFocus";
   import McpSetup from "./McpSetup.svelte";
@@ -23,8 +22,6 @@
   let renameTitle = $state("");
   let groupName = $state("");
   let groupColor = $state("#2f6df6");
-  let themes = $state<string[]>(["Follow System", "Dark", "Light"]);
-  let selectedTheme = $state("Follow System");
 
   const sharedTabs = $derived(
     store.sessionTabs().filter((t) => t.shareMode && t.shareMode !== "none"),
@@ -37,11 +34,6 @@
     } else if (modal.kind === "set_group") {
       groupName = modal.tab.tabGroup?.name ?? "";
       groupColor = modal.tab.tabGroup?.color ?? "#2f6df6";
-    } else if (modal.kind === "terminal_theme") {
-      selectedTheme = store.settings.terminal_color_theme || "Follow System";
-      void listTerminalThemes().then((list) => {
-        if (list.length > 0) themes = list;
-      });
     }
   });
 
@@ -72,15 +64,6 @@
     } else {
       store.setTabGroup(tab.id, { name, color: groupColor });
     }
-    close();
-  }
-
-  async function applyTheme(e: Event): Promise<void> {
-    e.preventDefault();
-    await store.persistSettings({
-      ...store.settings,
-      terminal_color_theme: selectedTheme,
-    });
     close();
   }
 </script>
@@ -228,25 +211,6 @@
             <button type="button" class="btn-pri" onclick={close}>{tr("Close")}</button>
           </footer>
         </div>
-      {:else if modal.kind === "terminal_theme"}
-        <header class="dlg-head">
-          <h3>{tr("Terminal Theme")}</h3>
-          <button type="button" class="x-btn" onclick={close}>×</button>
-        </header>
-        <form onsubmit={(e) => void applyTheme(e)} class="dlg-body">
-          <label class="fld">
-            <span>{tr("Color theme")}</span>
-            <select bind:value={selectedTheme}>
-              {#each themes as theme (theme)}
-                <option value={theme}>{tr(theme)}</option>
-              {/each}
-            </select>
-          </label>
-          <footer class="dlg-foot">
-            <button type="button" class="btn-sec" onclick={close}>{tr("Cancel")}</button>
-            <button type="submit" class="btn-pri">{tr("Apply Theme")}</button>
-          </footer>
-        </form>
       {/if}
     </div>
   </div>
@@ -331,8 +295,7 @@
     color: var(--text-secondary);
   }
 
-  .fld input,
-  .fld select {
+  .fld input {
     height: 33px;
     padding: 0 10px;
     border-radius: 7px;
@@ -343,8 +306,7 @@
     outline: none;
   }
 
-  .fld input:focus,
-  .fld select:focus {
+  .fld input:focus {
     border-color: var(--accent-blue);
   }
 

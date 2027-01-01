@@ -378,7 +378,7 @@ class NookStore {
   pointerDragConn = $state<{ conn: ConnectionDto; x: number; y: number } | null>(null);
   pointerOverSplit = $state(false);
   tabActionModal = $state<{
-    kind: "rename_tab" | "set_group" | "share_ai" | "manage_access" | "terminal_theme";
+    kind: "rename_tab" | "set_group" | "share_ai" | "manage_access";
     tab: AppTab;
   } | null>(null);
   connectionActionModal = $state<{

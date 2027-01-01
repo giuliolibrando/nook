@@ -560,20 +560,20 @@
                 <span class="rec-tag">REC</span>
               {/if}
             </button>
-          {/if}
 
-          <button
-            type="button"
-            class="ctx-item"
-            title={tr("Types a line in bash or zsh, so that recordings also have the exit code of each command")}
-            onclick={() => {
-              const id = tab.id;
-              close();
-              void store.markShellCommands(id);
-            }}
-          >
-            <span class="lbl">{tr("Track Exit Codes")}</span>
-          </button>
+            <button
+              type="button"
+              class="ctx-item"
+              title={tr("Types a line in bash or zsh, so that recordings also have the exit code of each command")}
+              onclick={() => {
+                const id = tab.id;
+                close();
+                void store.markShellCommands(id);
+              }}
+            >
+              <span class="lbl">{tr("Add Exit Codes to Recordings")}</span>
+            </button>
+          {/if}
 
           <button
             type="button"
@@ -584,18 +584,6 @@
             }}
           >
             <span class="lbl">{tr("Recordings…")}</span>
-          </button>
-
-          <button
-            type="button"
-            class="ctx-item"
-            onclick={() => {
-              const target = tab;
-              close();
-              store.tabActionModal = { kind: "terminal_theme", tab: target };
-            }}
-          >
-            <span class="lbl">{tr("Terminal Theme…")}</span>
           </button>
         </div>
       {/if}

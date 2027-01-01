@@ -246,10 +246,12 @@ describe("The rules of an administrator", () => {
     expect(await screen.findByText(/Duplicate/)).toBeTruthy();
     await fireEvent.click(screen.getByText("Session & Output"));
     expect(screen.queryByText("Start Recording")).toBeNull();
+    expect(screen.queryByText("Add Exit Codes to Recordings")).toBeNull();
     store.tabContextMenu = { x: 0, y: 0, tab: { ...tab, recording: true } };
     await tick();
     if (!screen.queryByText("Stop Recording")) await fireEvent.click(screen.getByText("Session & Output"));
     expect(await screen.findByText("Stop Recording")).toBeTruthy();
+    expect(screen.getByText("Add Exit Codes to Recordings")).toBeTruthy();
   });
 });
 
