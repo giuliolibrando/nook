@@ -790,7 +790,7 @@ pub(crate) fn delete_group_with_cm(
     remove_refreshed(target_id, &mut groups, &mut connections);
 
     groups.retain(|g| g.id != target_id);
-    // A production system stays one without the group that said so, unless the group above does.
+    // What the group said stays, so that a protected system is still one, unless the group above says it.
     let above = promoted_parent.map_or_else(Environment::default, |id| {
         effective_group_environment(id, &groups)
     });

@@ -56,7 +56,7 @@ pub(crate) struct McpApprovalRequestEvent {
     pub(crate) allow_all_supported: bool,
     /// The terminal the request is about, if it is about one.
     pub(crate) session_id: Option<String>,
-    /// The name of the production system it is about, when that is not a terminal yet.
+    /// The name of the protected system it is about, when that is not a terminal yet.
     pub(crate) production: Option<String>,
 }
 
@@ -613,7 +613,7 @@ fn send(
 }
 
 /// Has the window open a saved connection, and waits for its terminal. The user is asked first
-/// when it is a production system.
+/// when it is in a protected environment.
 fn open(
     access: &Access,
     peer: &Peer,
