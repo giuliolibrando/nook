@@ -7,9 +7,11 @@
     label?: string;
     /** Goes back to the default color, when this is another one. */
     onreset?: () => void;
+    /** Shows the single button as a wheel, next to the swatches that the parent has; `picked` when the color is none of those. */
+    wheel?: { picked: boolean };
   }
 
-  let { value = $bindable("#2f6df6"), onchange, label, onreset }: Props = $props();
+  let { value = $bindable("#2f6df6"), onchange, label, onreset, wheel }: Props = $props();
 
   const PRESETS = [
     { hex: "#2f6df6", get name() { return tr("Blue"); } },
@@ -298,7 +300,18 @@
 />
 
 <div class="accent-picker" bind:this={rootEl}>
-  {#if label}
+  {#if label && wheel}
+    <button
+      type="button"
+      class={["square-wheel", wheel.picked && "picked"]}
+      aria-label={label}
+      title={label}
+      aria-expanded={open}
+      onclick={() => (open = !open)}
+    >
+      {#if wheel.picked}<span style:background={normalizedValue}></span>{/if}
+    </button>
+  {:else if label}
     <button type="button" class="one-btn" aria-label={label} title={label} aria-expanded={open} onclick={() => (open = !open)}>
       <span class="one-color" style:background={normalizedValue}></span>
       <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -602,6 +615,28 @@
       #ff3b30
     );
     padding: 2px;
+  }
+
+  .square-wheel {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: conic-gradient(#ff3b30, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff2d55, #ff3b30);
+  }
+
+  .square-wheel.picked {
+    box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--text-secondary);
+  }
+
+  .square-wheel span {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1.5px solid #ffffff;
   }
 
   .wheel-inner {

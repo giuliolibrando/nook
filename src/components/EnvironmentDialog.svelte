@@ -1,12 +1,15 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { seenOn } from "../lib/contrast";
   import {
+    ENVIRONMENT_SWATCHES,
     MAX_ENVIRONMENT_LENGTH,
     environmentColor,
     environmentFrom,
     environmentName,
     environmentTag,
     freeEnvironmentColor,
+    suggestedShortName,
   } from "../lib/environment";
   import { tr } from "../lib/i18n.svelte";
   import { focusFirstField, modalFocus } from "../lib/modalFocus";
@@ -19,6 +22,7 @@
   let short = $state("");
   /** `null` for the one that comes from the name. */
   let color = $state<string | null>(null);
+  let isProtected = $state(false);
   let nameField = $state<HTMLInputElement | null>(null);
 
   $effect(() => {
@@ -27,10 +31,15 @@
     short = prompt.old?.short ?? "";
     // The list may change while the dialog is open, and the choice stays.
     color = prompt.old ? (prompt.old.color ?? null) : untrack(() => freeEnvironmentColor(store.environments));
+    isProtected = false;
     focusFirstField(() => nameField);
   });
 
   const stored = $derived(environmentFrom(name));
+  const shownColor = $derived(color ?? environmentColor(prompt?.old?.name ?? stored ?? ""));
+  const isSwatch = $derived(ENVIRONMENT_SWATCHES.some(({ hex }) => hex === shownColor));
+  /** What it gets when the field stays empty. */
+  const defaultShort = $derived(!stored ? "" : prompt?.old ? environmentTag(stored) : suggestedShortName(stored));
   const problem = $derived.by(() => {
     if (!stored) return "";
     if (stored.toLowerCase() === "inherit") return tr("This name cannot be used");
@@ -40,7 +49,14 @@
 
   function submit(e: Event): void {
     e.preventDefault();
-    if (stored && problem === null) store.answerEnvironment({ name: stored, short: short.trim() || null, color });
+    if (!stored || problem !== null) return;
+    const given = short.trim() || (prompt?.old ? null : defaultShort);
+    store.answerEnvironment({
+      name: stored,
+      short: given === environmentTag(stored) ? null : given,
+      color,
+      protected: prompt?.old ? prompt.old.protected : isProtected,
+    });
   }
 </script>
 
@@ -76,17 +92,38 @@
         {/if}
         <label>
           <span>{tr("Short name (optional)")}</span>
-          <input type="text" maxlength="8" placeholder={environmentTag(stored ?? "")} bind:value={short} />
+          <input type="text" maxlength="8" placeholder={defaultShort} bind:value={short} />
         </label>
         <div class="color">
-          <span>{tr("Color")}</span>
+          <span id="env-dialog-color">{tr("Color")}</span>
+          <div class="swatches" role="radiogroup" aria-labelledby="env-dialog-color">
+            {#each ENVIRONMENT_SWATCHES as swatch (swatch.hex)}
+              <input
+                type="radio"
+                name="environment-color"
+                aria-label={swatch.name}
+                title={swatch.name}
+                style:background-color={swatch.hex}
+                style:--dot={seenOn(swatch.hex, "#ffffff", "#111113")}
+                checked={shownColor === swatch.hex}
+                onchange={() => (color = swatch.hex)}
+              />
+            {/each}
+          </div>
           <AccentColorPicker
-            value={color ?? environmentColor(prompt.old?.name ?? stored ?? "")}
-            label={tr("Color")}
+            value={shownColor}
+            label={tr("Custom color picker")}
+            wheel={{ picked: !isSwatch }}
             onchange={(chosen) => (color = chosen)}
             onreset={prompt.old && color ? () => (color = null) : undefined}
           />
         </div>
+        {#if !prompt.old}
+          <label class="check">
+            <input type="checkbox" bind:checked={isProtected} />
+            <span>{tr("Mark as protected")}</span>
+          </label>
+        {/if}
         <footer>
           <button type="button" onclick={() => store.answerEnvironment(null)}>{tr("Cancel")}</button>
           <button type="submit" class="primary" disabled={problem !== null}>{prompt.old ? tr("Save") : tr("Add")}</button>
@@ -115,7 +152,7 @@
     border-radius: 12px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 15px;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
@@ -140,13 +177,79 @@
   .color {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 8px;
     font-size: 12px;
     font-weight: 500;
     color: var(--text-secondary);
   }
 
-  .dialog label input {
+  .color > span {
+    margin-right: 24px;
+  }
+
+  .swatches {
+    display: flex;
+    gap: 8px;
+  }
+
+  .swatches input {
+    appearance: none;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    border-radius: 5px;
+  }
+
+  .swatches input:checked {
+    box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--text-secondary);
+  }
+
+  .swatches input:checked::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--dot);
+  }
+
+  .dialog label.check {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-primary);
+  }
+
+  .check input {
+    appearance: none;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    border-radius: 5px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+  }
+
+  .check input:checked::after {
+    content: "";
+    width: 4px;
+    height: 8px;
+    margin-top: -2px;
+    border: solid var(--text-primary);
+    border-width: 0 1.7px 1.7px 0;
+    transform: rotate(45deg);
+  }
+
+  .swatches input:focus-visible,
+  .check input:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+  }
+
+  .dialog label input[type="text"] {
     height: 33px;
     padding: 0 10px;
     border-radius: 7px;
@@ -157,8 +260,9 @@
     outline: none;
   }
 
-  .dialog label input:focus {
+  .dialog label input[type="text"]:focus {
     border-color: var(--accent-blue);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 30%, transparent);
   }
 
   .dialog p {

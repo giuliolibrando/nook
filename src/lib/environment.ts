@@ -54,6 +54,14 @@ export function environmentTag(environment: string, list: EnvironmentEntry[] = [
   return environment;
 }
 
+/** A short name for a new environment that the user gives none: "TEST" for "Testing". */
+export function suggestedShortName(environment: string): string {
+  const tag = environmentTag(environment);
+  if (tag !== environment) return tag;
+  const word = environment.split(/[\s_-]+/).find(Boolean) ?? "";
+  return Array.from(word.toUpperCase()).slice(0, 4).join("");
+}
+
 /** The first letter, for where there is room for no more. */
 export function environmentLetter(environment: string): string {
   return (Array.from(environment)[0] ?? "").toUpperCase();
@@ -74,14 +82,26 @@ export function environmentColor(environment: string, list: EnvironmentEntry[] =
   return OTHER_COLORS[sum % OTHER_COLORS.length];
 }
 
-/** More colors for new environments, once those above are taken. */
-const MORE_COLORS = ["#0d9488", "#a16207", "#6366f1", "#9a5b4e", "#65a30d"];
+/** The colors that the dialog of an environment offers, in the order of the rainbow. */
+export const ENVIRONMENT_SWATCHES = [
+  { hex: "#ef4444", get name() { return tr("Red"); } },
+  { hex: "#f97316", get name() { return tr("Orange"); } },
+  { hex: "#facc15", get name() { return tr("Yellow"); } },
+  { hex: "#22c55e", get name() { return tr("Green"); } },
+  { hex: "#2f6df6", get name() { return tr("Blue"); } },
+  { hex: "#7c3aed", get name() { return tr("Purple"); } },
+  { hex: "#d946ef", get name() { return tr("Magenta"); } },
+  { hex: "#22c7e8", get name() { return tr("Cyan"); } },
+] as const;
+
+/** For new environments: first the swatches that are not like production, staging or development, then others. */
+const NEW_COLORS = ["#2f6df6", "#7c3aed", "#d946ef", "#22c7e8", "#facc15", "#64748b", "#0d9488", "#9a5b4e", "#65a30d", "#db2777"];
 
 /** The first color that no environment of `list` has or, when all are taken, the one that the fewest have. */
 export function freeEnvironmentColor(list: EnvironmentEntry[]): string {
   const taken = list.map((entry) => environmentColor(entry.name, list));
   const times = (color: string): number => taken.filter((t) => t === color).length;
-  return [...OTHER_COLORS, ...MORE_COLORS].reduce((best, color) => (times(color) < times(best) ? color : best));
+  return NEW_COLORS.reduce((best, color) => (times(color) < times(best) ? color : best));
 }
 
 /** The environment that each group gives to what is in it: its own, or that of the nearest group above. */

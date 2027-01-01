@@ -175,7 +175,7 @@ describe("The environment of a connection or group", () => {
     render(EnvironmentDialog);
     render(EnvironmentField, { value: null });
     await fireEvent.change(field(), { target: { value: "+" } });
-    const colors = () => screen.getByRole("button", { name: "Color" });
+    const colors = () => screen.getByRole("button", { name: "Custom color picker" });
     await fireEvent.click(colors());
     await fireEvent.keyDown(document.body, { key: "Escape" });
     expect(colors().getAttribute("aria-expanded")).toBe("false");
@@ -186,5 +186,23 @@ describe("The environment of a connection or group", () => {
     await fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Demo" } });
     await fireEvent.click(screen.getByRole("button", { name: "Add" }));
     await vi.waitFor(() => expect(store.settings.ui_environments.at(-1)).toMatchObject({ name: "Demo", color: "#f5b942" }));
+  });
+
+  it("can have one of the colors shown, be protected, and get a short name by itself", async () => {
+    vi.spyOn(store, "persistSettings").mockImplementation(async (next: SettingsDto) => {
+      store.settings = next;
+      return true;
+    });
+    render(EnvironmentDialog);
+    render(EnvironmentField, { value: null });
+    await fireEvent.change(field(), { target: { value: "+" } });
+    expect(screen.getAllByRole<HTMLInputElement>("radio").filter((swatch) => swatch.checked)).toHaveLength(1);
+    await fireEvent.click(screen.getByRole("radio", { name: "Cyan" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Mark as protected" }));
+    await fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Testing" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await vi.waitFor(() =>
+      expect(store.settings.ui_environments.at(-1)).toEqual({ name: "Testing", short: "TEST", color: "#22c7e8", protected: true }),
+    );
   });
 });

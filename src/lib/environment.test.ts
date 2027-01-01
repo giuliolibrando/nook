@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { ENVIRONMENTS, environmentColor, environmentLetter, environmentTag, freeEnvironmentColor } from "./environment";
+import { ENVIRONMENTS, environmentColor, environmentLetter, environmentTag, freeEnvironmentColor, suggestedShortName } from "./environment";
 
 it("gives each environment a color, that of the user first", () => {
   expect(new Set(ENVIRONMENTS.map((e) => environmentColor(e))).size).toBe(3);
@@ -23,5 +23,9 @@ it("gives a new environment a color that no other has", () => {
   expect(new Set(colors).size).toBe(13);
   // Then one of those that there are.
   expect(colors).toContain(freeEnvironmentColor(list));
-  expect(freeEnvironmentColor([{ name: "x", color: "#2f6df6" }])).toBe("#a855f7");
+  expect(freeEnvironmentColor([{ name: "x", color: "#2f6df6" }])).toBe("#7c3aed");
+});
+
+it("suggests a short name", () => {
+  expect(["Testing", "QA Lab", "été-2", "production", "DR"].map(suggestedShortName)).toEqual(["TEST", "QA", "ÉTÉ", "PROD", "DR"]);
 });

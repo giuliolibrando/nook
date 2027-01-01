@@ -279,7 +279,7 @@ type Login = Pick<ConnectionDto, "id" | "name" | "password_source">;
 const usesVault = (login: Login): boolean => login.password_source !== "none" && login.password_source !== "prompt";
 
 /** What the user chooses for an environment. */
-type EnvironmentAnswer = Pick<EnvironmentEntry, "name" | "short" | "color">;
+type EnvironmentAnswer = Pick<EnvironmentEntry, "name" | "short" | "color" | "protected">;
 
 class NookStore {
   configDir = $state("");
