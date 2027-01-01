@@ -2,7 +2,8 @@
 //!
 //! Bridges `rustconn-core` (inventory, snippets, history, settings, importers)
 //! and `portable-pty` (cross-platform terminals) to the Svelte 5 frontend.
-
+// The futures of the desktop portal on Linux are nested deeper than the usual 128 levels.
+#![recursion_limit = "256"]
 #![allow(
     clippy::needless_pass_by_value,
     reason = "Tauri command handlers take State and AppHandle by value per the macro signature"
