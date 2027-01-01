@@ -126,10 +126,7 @@
 {#if status && !status.enabled}
   <div class="s-card">
     <div class="s-card-title">{tr("Sync Between Computers")} <span class="status-pill">{tr("Sync is off")}</span></div>
-    <p class="s-card-desc">{tr("Nothing is sent or received until you choose a folder and turn sync on. From then on Nook syncs by itself, or only when you ask. You can also sync passwords, and turn sync off at any time.")}</p>
-    <p class="s-card-desc">
-      {tr("Nook uses a folder that your computers share already, such as one in iCloud Drive, Dropbox, Nextcloud, Syncthing, or on a network drive. There is no account to create. Do this once on each computer, with the same folder.")}
-    </p>
+    <p class="s-card-desc">{tr("Choose a folder that your computers already share, such as one in iCloud Drive, Dropbox, or Nextcloud. Do the same on each computer.")}</p>
 
     <div class="s-row">
       <div class="s-meta">
@@ -165,14 +162,18 @@
       <div class="s-row">
         <div class="s-meta">
           <strong>{tr("Preferences")}</strong>
-          <span>{tr("Also theme, terminal behavior, shortcuts, highlight rules, and monitoring. Those already in the folder win.")}</span>
+          <span>
+            {joining
+              ? tr("Those in the folder replace the ones of this computer")
+              : tr("Theme, terminal behavior, shortcuts, highlight rules, and monitoring")}
+          </span>
         </div>
         <ToggleSwitch bind:checked={withSettings} ariaLabel={tr("Preferences")} />
       </div>
       <div class="s-row">
         <div class="s-meta">
           <strong>{tr("Sync automatically")}</strong>
-          <span>{tr("While Nook is open, changes are sent and received within seconds. When this is off, only with Sync Now.")}</span>
+          <span>{tr("Otherwise only with Sync Now")}</span>
         </div>
         <ToggleSwitch bind:checked={automatic} ariaLabel={tr("Sync automatically")} />
       </div>
@@ -296,7 +297,7 @@
     <div class="s-row">
       <div class="s-meta">
         <strong>{tr("Sync automatically")}</strong>
-        <span>{tr("While Nook is open, changes are sent and received within seconds. When this is off, only with Sync Now.")}</span>
+        <span>{tr("Otherwise only with Sync Now")}</span>
       </div>
       <ToggleSwitch
         checked={status.automatic}
@@ -325,7 +326,7 @@
     {#if status.missing_keys.length > 0}
       <div class="s-row">
         <div class="s-meta">
-          <span class="warn">{tr("SSH keys that connections use and this computer does not have. Nook does not send private keys: copy them yourself, or choose another key.")}</span>
+          <span class="warn">{tr("These SSH keys are not on this computer. Nook does not send private keys: copy them yourself.")}</span>
           {#each status.missing_keys as key}<span class="mono-path">{key}</span>{/each}
         </div>
       </div>
@@ -351,11 +352,11 @@
           <span>{tr("On. They are sent encrypted, and only your passphrase opens them.")}</span>
         {:else if status.passwords_available}
           <span>
-            {tr("Off: the passwords in {vault} stay on this computer. When you turn this on, Nook copies them into a vault encrypted with a passphrase, uses it from then on, and sends it through the shared folder. The passphrase is never sent, and cannot be recovered.", { vault: status.default_vault })}
+            {tr("Off: the passwords in {vault} stay on this computer", { vault: status.default_vault })}
           </span>
         {:else}
           <span>
-            {tr("Your passwords are in {vault}, which reaches your other computers by itself. Nook sends only which vault a connection uses: unlock the same vault there.", { vault: status.default_vault })}
+            {tr("Not needed: unlock {vault} on the other computers too", { vault: status.default_vault })}
           </span>
         {/if}
       </div>
@@ -381,7 +382,7 @@
         <span>
           {status.passwords_shared
             ? tr("Enter the passphrase you chose on the first computer.")
-            : tr("Choose a long passphrase, such as five or six random words. You will need it on each computer.")}
+            : tr("Nook copies your passwords into an encrypted vault and uses that from now on. Choose a long passphrase, such as five or six random words: each computer asks for it, and it cannot be recovered.")}
         </span>
         <input type="password" class="s-input" autocomplete="off" placeholder={tr("Passphrase")} aria-label={tr("Passphrase")} bind:value={passphrase} />
         {#if !status.passwords_shared}
@@ -404,7 +405,7 @@
   <div class="s-card">
     <div class="s-card-title">{tr("Commands")}</div>
     <p class="s-card-desc">
-      {tr("Connections can run commands by themselves. One that arrives with a command you have not seen waits here until you allow it. So does a script with another content, and a connection or a folder that would send a saved password to a host it has not gone to before.")}
+      {tr("New commands and scripts that arrive wait here until you allow them, and so does a saved password that would go to a new host.")}
     </p>
     {#each status.waiting as item (item.key)}
       <div class="s-row">
@@ -423,7 +424,7 @@
     <div class="s-row">
       <div class="s-meta">
         <strong>{tr("Allow all commands")}</strong>
-        <span>{tr("Do not ask about anything above. Only for a folder that nobody else can write to.")}</span>
+        <span>{tr("Only if nobody else can write to the folder")}</span>
       </div>
       {#key status}
         <ToggleSwitch
@@ -439,8 +440,7 @@
 
 {#if status}
   <p class="scope">
-    {tr("Whoever can write to the shared folder can change what is synced.")}
-    {tr("Synced: connections, folders, snippets, scripts, workspaces and, if chosen, preferences. The shared folder holds them in readable form, so do not write passwords in snippets, scripts, or commands. Not synced: private keys, secret variables, automatic replies that type a password, fonts, window sizes, paths of programs, log folders, network proxy, sessions, and history.")}
+    {tr("Who can open the shared folder can read and change what is synced: do not write passwords in snippets, scripts, or commands. Private keys and secret variables are not synced.")}
   </p>
 {/if}
 

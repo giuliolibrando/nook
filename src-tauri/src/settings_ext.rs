@@ -12,8 +12,9 @@ use rustconn_core::config::{AppSettings, BackupContents, ConfigManager, SecretSe
 use rustconn_core::error::ConfigError;
 use rustconn_core::models::{Connection, ConnectionGroup};
 use rustconn_core::protocol::{
-    ClientInfo, detect_kubectl, detect_mosh, detect_rdp_client, detect_spice_client,
-    detect_ssh_client, detect_telnet_client, detect_vnc_client, detect_waypipe,
+    ClientInfo, HostInfo, HostOs, PackageManager, detect_kubectl, detect_mosh, detect_rdp_client,
+    detect_spice_client, detect_ssh_client, detect_telnet_client, detect_vnc_client,
+    detect_waypipe, install_plan,
 };
 use rustconn_core::proxmox::without_sudo_word;
 use rustconn_core::rdp_client::openh264_download;
@@ -25,6 +26,7 @@ use uuid::Uuid;
 use crate::cloud_sync::{AutomaticCommand, commands_of, passwords_moved_by};
 use crate::config_write::config_write_lock;
 use crate::extras::{ImportedCommands, SettingsDto, load_settings_with_cm};
+use crate::importers::pick_save_path;
 use crate::{LOG_DATE, session_log_dir, session_log_path};
 
 /// One detected external binary or CLI tool.
@@ -36,7 +38,12 @@ pub(crate) struct DetectedToolDto {
     pub(crate) path: Option<String>,
     pub(crate) version: Option<String>,
     pub(crate) source: String,
+    /// What to do, or what to know before running `install_commands`.
     pub(crate) install_hint: Option<String>,
+    /// Commands that install it on this system, ready to be copied.
+    pub(crate) install_commands: Vec<String>,
+    /// Where to download it when no command installs it.
+    pub(crate) install_page: Option<String>,
 }
 
 /// Full detection snapshot for the Clients & Tools settings section.
@@ -110,20 +117,95 @@ pub(crate) struct RestoreArchiveResultDto {
     pub(crate) waiting: Vec<ImportedCommands>,
 }
 
-/// How to get a program on Windows, where the packages of the other systems do not exist.
-fn windows_hint(id: &str) -> Option<&'static str> {
-    match id {
-        "ssh" | "sftp" => {
-            Some("Search the Windows settings for \"Optional features\" and add \"OpenSSH Client\"")
-        }
-        "telnet" => Some("Open \"Turn Windows features on or off\" and tick \"Telnet Client\""),
-        "spice" => Some("Install virt-viewer from virt-manager.org"),
-        "kubectl" => Some("winget install -e --id Kubernetes.kubectl"),
-        _ => None,
+/// How to get a program that is missing.
+#[derive(Default)]
+struct HowToInstall {
+    hint: Option<String>,
+    commands: Vec<String>,
+    page: Option<&'static str>,
+}
+
+/// On Windows, where the packages of the other systems do not exist.
+fn install_on_windows(id: &str) -> HowToInstall {
+    let (hint, command) = match id {
+        "ssh" | "sftp" => (
+            Some(
+                "Run this in PowerShell as administrator, or add \"OpenSSH Client\" under \"Optional features\" in the Windows settings",
+            ),
+            "Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0",
+        ),
+        "telnet" => (
+            Some(
+                "Run this in PowerShell as administrator, or tick \"Telnet Client\" under \"Turn Windows features on or off\"",
+            ),
+            "dism /online /Enable-Feature /FeatureName:TelnetClient",
+        ),
+        "spice" => (None, "winget install -e --id RedHat.VirtViewer"),
+        "kubectl" => (None, "winget install -e --id Kubernetes.kubectl"),
+        _ => return HowToInstall::default(),
+    };
+    HowToInstall {
+        hint: hint.map(str::to_string),
+        commands: vec![command.to_string()],
+        page: None,
+    }
+}
+
+/// On Linux and macOS, with the package manager of `host`. `hint` is for what it does not have.
+fn install_with_packages(id: &str, host: HostInfo, hint: Option<String>) -> HowToInstall {
+    let on_mac = host.os == HostOs::MacOs;
+    if on_mac && id == "spice" {
+        return HowToInstall {
+            hint: Some("Download RemoteViewer and put it in Applications".to_string()),
+            commands: Vec::new(),
+            page: Some("https://www.spice-space.org/osx-client.html"),
+        };
+    }
+    // Without Homebrew the command is still the way, after installing that.
+    let no_brew = on_mac && host.package_manager.is_none();
+    let host = HostInfo {
+        package_manager: if no_brew {
+            Some(PackageManager::Brew)
+        } else {
+            host.package_manager
+        },
+        ..host
+    };
+    let commands: Vec<String> = if on_mac && id == "vnc" {
+        vec!["brew install tiger-vnc".to_string()]
+    } else {
+        let component = match id {
+            "rdp" => "freerdp",
+            "vnc" => "vnc-viewer",
+            "sftp" => "ssh",
+            id => id,
+        };
+        install_plan(component, &host).map_or_else(Vec::new, |plan| {
+            let commands = plan.commands.iter();
+            commands.map(|c| c.command.to_string()).collect()
+        })
+    };
+    if commands.is_empty() {
+        return HowToInstall {
+            hint,
+            ..HowToInstall::default()
+        };
+    }
+    HowToInstall {
+        hint: no_brew.then(|| "Install Homebrew first, then run this in a terminal".to_string()),
+        commands,
+        page: no_brew.then_some("https://brew.sh"),
     }
 }
 
 fn info_to_dto(id: &str, label: &str, info: ClientInfo) -> DetectedToolDto {
+    let how = if info.installed {
+        HowToInstall::default()
+    } else if cfg!(windows) {
+        install_on_windows(id)
+    } else {
+        install_with_packages(id, HostInfo::detect(), info.install_hint)
+    };
     DetectedToolDto {
         id: id.to_string(),
         label: label.to_string(),
@@ -131,11 +213,9 @@ fn info_to_dto(id: &str, label: &str, info: ClientInfo) -> DetectedToolDto {
         path: info.path.map(|p| p.display().to_string()),
         version: info.version,
         source: "System".to_string(),
-        install_hint: if cfg!(windows) && !info.installed {
-            windows_hint(id).map(str::to_string)
-        } else {
-            info.install_hint
-        },
+        install_hint: how.hint,
+        install_commands: how.commands,
+        install_page: how.page.map(str::to_string),
     }
 }
 
@@ -162,6 +242,9 @@ pub(crate) fn detect_clients_and_tools() -> ClientsToolsDto {
     if cfg!(windows) {
         // Nook opens these desktops itself, and the others have no program for Windows.
         core_clients.retain(|c| !["rdp", "vnc", "waypipe", "mosh"].contains(&c.id.as_str()));
+    } else if cfg!(target_os = "macos") {
+        // It is for Wayland, which macOS does not have.
+        core_clients.retain(|c| c.id != "waypipe");
     }
 
     let container_clients = vec![info_to_dto("kubectl", "kubectl", detect_kubectl())];
@@ -407,21 +490,23 @@ pub(crate) fn reset_monitoring_overrides_with_cm(cm: &ConfigManager) -> Result<u
 
 /// Creates a ZIP archive of all RustConn/Nook configuration files.
 pub(crate) fn backup_settings_archive(
-    dest_path: Option<String>,
-) -> Result<BackupArchiveResultDto, String> {
+    title: &str,
+) -> Result<Option<BackupArchiveResultDto>, String> {
+    let name = format!(
+        "nook-settings-backup-{}.zip",
+        Local::now().format("%Y%m%d-%H%M%S")
+    );
+    let Some(path) = pick_save_path(title, &name)? else {
+        return Ok(None);
+    };
     let cm = ConfigManager::new().map_err(|e| format!("Config error: {e}"))?;
-    backup_settings_archive_with_cm(&cm, dest_path)
+    backup_settings_archive_with_cm(&cm, Path::new(&path)).map(Some)
 }
 
 pub(crate) fn backup_settings_archive_with_cm(
     cm: &ConfigManager,
-    dest_path: Option<String>,
+    dest: &Path,
 ) -> Result<BackupArchiveResultDto, String> {
-    let dest = dest_path
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .map_or_else(default_backup_path, PathBuf::from);
-
     if let Some(parent) = dest.parent()
         && !parent.exists()
     {
@@ -430,22 +515,13 @@ pub(crate) fn backup_settings_archive_with_cm(
     }
 
     let files_count = cm
-        .backup_to_archive(&dest)
+        .backup_to_archive(dest)
         .map_err(|e| format!("Backup failed: {e}"))?;
 
     Ok(BackupArchiveResultDto {
         path: dest.display().to_string(),
         files_count,
     })
-}
-
-fn default_backup_path() -> PathBuf {
-    let ts = Local::now().format("%Y%m%d-%H%M%S");
-    let filename = format!("nook-settings-backup-{ts}.zip");
-    dirs::download_dir()
-        .or_else(dirs::home_dir)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(filename)
 }
 
 /// Restores configuration files from a ZIP backup archive.
@@ -1122,6 +1198,49 @@ mod update_version_tests {
     use super::{GithubReleaseResponse, is_newer_version, latest_release};
 
     #[test]
+    fn a_missing_program_comes_with_the_command_of_this_system() {
+        use super::{HostInfo, HostOs, PackageManager, install_on_windows, install_with_packages};
+        use rustconn_core::protocol::{HostArch, SandboxKind};
+
+        let host = |os, package_manager| HostInfo {
+            os,
+            package_manager,
+            sandbox: SandboxKind::None,
+            rhel_family: false,
+            arch: HostArch::X86_64,
+        };
+        let ubuntu = host(HostOs::Linux, Some(PackageManager::Apt));
+        for (id, command) in [
+            ("sftp", "sudo apt install openssh-client"),
+            ("vnc", "sudo apt install tigervnc-viewer"),
+            ("spice", "sudo apt install virt-viewer"),
+        ] {
+            let how = install_with_packages(id, ubuntu, Some("Install it".into()));
+            assert_eq!(how.commands, [command]);
+            assert_eq!(how.hint, None);
+        }
+
+        let mac = host(HostOs::MacOs, Some(PackageManager::Brew));
+        let how = install_with_packages("mosh", mac, None);
+        assert_eq!(how.commands, ["brew install mosh"]);
+        assert!(how.page.is_none());
+        let bare_mac = host(HostOs::MacOs, None);
+        let how = install_with_packages("mosh", bare_mac, None);
+        assert_eq!(how.commands, ["brew install mosh"]);
+        assert_eq!(how.page, Some("https://brew.sh"));
+        let how = install_with_packages("spice", mac, None);
+        assert!(how.commands.is_empty() && how.page.is_some());
+
+        // An unknown distribution still has the advice in words.
+        let how = install_with_packages("mosh", host(HostOs::Linux, None), Some("Words".into()));
+        assert!(how.commands.is_empty());
+        assert_eq!(how.hint.as_deref(), Some("Words"));
+        for id in ["ssh", "sftp", "telnet", "spice", "kubectl"] {
+            assert_eq!(install_on_windows(id).commands.len(), 1, "{id}");
+        }
+    }
+
+    #[test]
     fn only_the_beta_channel_offers_pre_releases() {
         let releases: Vec<GithubReleaseResponse> = serde_json::from_str(
             r#"[{"tag_name":"v0.5.0","prerelease":true},{"tag_name":"v0.4.1-rc.1"},
@@ -1172,8 +1291,7 @@ mod update_version_tests {
             Some(sample)
         );
 
-        let bak = backup_settings_archive_with_cm(&cm_a, Some(archive.display().to_string()))
-            .expect("backup");
+        let bak = backup_settings_archive_with_cm(&cm_a, &archive).expect("backup");
         assert!(bak.files_count >= 1);
 
         let restored = restore_settings_archive_with_cm(&cm_b, &archive.display().to_string(), &[])
@@ -1207,7 +1325,7 @@ mod update_version_tests {
             let path = archive.display().to_string();
             set(&from, on);
             set(&to, !on);
-            backup_settings_archive_with_cm(&from.cm, Some(path.clone())).expect("backup");
+            backup_settings_archive_with_cm(&from.cm, std::path::Path::new(&path)).expect("backup");
             restore_settings_archive_with_cm(&to.cm, &path, &[]).expect("restore");
             let restored = to.cm.load_settings().expect("load").ui;
             assert_eq!(restored.compact_ui, on);

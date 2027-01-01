@@ -46,7 +46,8 @@
   async function handleBackup(): Promise<void> {
     busy = true;
     try {
-      const res = await backupSettingsArchive(null);
+      const res = await backupSettingsArchive(tr("Save Backup"));
+      if (!res) return;
       lastBackupPath = res.path;
       store.showToast(tr("Backed up {files_count} files to {path}", { files_count: res.files_count, path: res.path }));
     } catch (err) {
@@ -226,40 +227,29 @@
     <div class="s-card-title">{tr("Archive")}</div>
     <div class="s-row">
       <div class="s-meta">
-        <strong>{tr("Export or import connections, settings, scripts and history as a ZIP archive")}</strong>
-        <span>
-          {tr("The archive is not encrypted and can contain secrets, such as variables and automated responses: keep it in a safe place. A portable vault in the config directory is included and stays encrypted. Passwords in other vaults, and vault files stored elsewhere, are not included.")}
-        </span>
-        <span>{tr("Config directory: {config_dir}", { config_dir: draft.config_dir || "(default)" })}</span>
+        <strong>{tr("Backup")}</strong>
+        <span>{tr("Connections, settings, scripts, and history in a ZIP file. It is not encrypted: keep it in a safe place.")}</span>
+        <span>{tr("Of the saved passwords, only those in a portable vault are included.")}</span>
+        {#if lastBackupPath}
+          <span>{tr("Last backup created")}: <span class="mono-path">{lastBackupPath}</span></span>
+        {/if}
       </div>
-      <div class="archive-btns">
-        <button
-          type="button"
-          class="s-btn-subtle"
-          disabled={busy}
-          onclick={() => void handleBackup()}
-        >
-          {tr("↓ Backup Settings…")}
-        </button>
-        <button
-          type="button"
-          class="s-btn-subtle"
-          disabled={busy}
-          onclick={() => void handleRestorePick()}
-        >
-          {tr("↑ Restore Settings…")}
-        </button>
-      </div>
+      <button type="button" class="s-btn-subtle" disabled={busy} onclick={() => void handleBackup()}>
+        {tr("Back Up…")}
+      </button>
     </div>
 
-    {#if lastBackupPath}
-      <div class="s-row">
-        <div class="s-meta">
-          <strong>{tr("Last backup created")}</strong>
-          <span class="mono-path">{lastBackupPath}</span>
-        </div>
+    <div class="s-row">
+      <div class="s-meta">
+        <strong>{tr("Restore")}</strong>
+        <span>{tr("Replaces what is here with a backup. The current files are saved first.")}</span>
       </div>
-    {/if}
+      <button type="button" class="s-btn-subtle" disabled={busy} onclick={() => void handleRestorePick()}>
+        {tr("Restore…")}
+      </button>
+    </div>
+
+    <p class="s-card-desc">{tr("Config directory: {config_dir}", { config_dir: draft.config_dir || "(default)" })}</p>
 
     {#if showRestoreInput}
       <div class="s-row">
@@ -287,7 +277,7 @@
       <div class="s-meta">
         <strong>{tr("Reset all preferences to factory defaults")}</strong>
         <span>
-          {tr("Resets appearance, terminal, logging, highlight rules, connection and network defaults, monitoring and keyboard shortcuts. Connections, groups, snippets, vaults with their profiles, and global variables are kept. This action cannot be undone.")}
+          {tr("Connections, groups, snippets, vaults, and variables are kept")}
         </span>
       </div>
       <button
@@ -303,14 +293,6 @@
 {/if}
 
 <style>
-  .archive-btns {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 8px;
-  }
-
   .restore-input {
     flex: 1;
     width: auto;

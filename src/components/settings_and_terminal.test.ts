@@ -38,6 +38,8 @@ const mocked = vi.hoisted(() => {
           version: "OpenSSH 9.8",
           source: "System",
           install_hint: null,
+          install_commands: [],
+          install_page: null,
         },
         {
           id: "mosh",
@@ -46,7 +48,9 @@ const mocked = vi.hoisted(() => {
           path: null,
           version: null,
           source: "System",
-          install_hint: "brew install mosh",
+          install_hint: null,
+          install_commands: ["brew install mosh"],
+          install_page: null,
         },
       ],
       container_clients: [],
@@ -260,6 +264,7 @@ import TerminalView from "./TerminalView.svelte";
 import TreeNode from "./TreeNode.svelte";
 import ConnAdvancedSection from "./connection/ConnAdvancedSection.svelte";
 import SettingsClientsTools from "./settings/SettingsClientsTools.svelte";
+import SettingsAbout from "./settings/SettingsAbout.svelte";
 import SettingsOps from "./settings/SettingsOps.svelte";
 import SettingsSecretsAgent from "./settings/SettingsSecretsAgent.svelte";
 import SettingsShortcuts from "./settings/SettingsShortcuts.svelte";
@@ -366,7 +371,7 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     cleanup();
     render(SettingsOps, { props: { section: "backup", draft, oncommit: vi.fn() } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /Backup Settings/i }));
+    await fireEvent.click(screen.getByRole("button", { name: "Back Up…" }));
     await vi.waitFor(() => {
       expect(mocked.backupSettingsArchive).toHaveBeenCalledTimes(1);
     });
@@ -388,6 +393,32 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     reset.mockRestore();
   });
 
+  it("says nothing when the place of a backup is not chosen", async () => {
+    mocked.backupSettingsArchive.mockResolvedValueOnce(null);
+    const toast = vi.spyOn(store, "showToast").mockImplementation(() => {});
+    render(SettingsOps, { props: { section: "backup", draft: { ...DEFAULT_SETTINGS }, oncommit: vi.fn() } });
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Back Up…" });
+    await fireEvent.click(button);
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+    expect(mocked.backupSettingsArchive).toHaveBeenLastCalledWith("Save Backup");
+    expect(toast).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Last backup created/)).toBeNull();
+    toast.mockRestore();
+  });
+
+  it("looks for updates when Nook starts, and not when the page is opened", async () => {
+    const check = vi.spyOn(store, "checkForUpdates").mockResolvedValue(null);
+    render(SettingsAbout, { props: { appVersion: "1.0.0" } });
+    await Promise.resolve();
+    expect(check).not.toHaveBeenCalled();
+    expect(store.checkUpdatesOnStartup).toBe(true);
+    (store as unknown as { startupCompleted: boolean }).startupCompleted = false;
+    await store.bootstrap();
+    await store.bootstrap();
+    expect(check.mock.calls).toEqual([[true]]);
+    check.mockRestore();
+  });
+
   it("SettingsOps restores a backup only after confirmation and asks for a restart", async () => {
     vi.mocked(pickImportFile).mockResolvedValue("/tmp/backup.zip");
     vi.mocked(restoreSettingsArchive).mockResolvedValue({
@@ -397,7 +428,7 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     });
     const draft: SettingsDto = { ...DEFAULT_SETTINGS };
     render(SettingsOps, { props: { section: "backup", draft, oncommit: vi.fn() } });
-    const button = screen.getByRole("button", { name: /Restore Settings/i });
+    const button = screen.getByRole("button", { name: "Restore…" });
 
     await fireEvent.click(button);
     await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
@@ -420,7 +451,7 @@ describe("Settings Sub-Panels, ConnAdvancedSection, TreeNode D&D & TerminalView"
     vi.mocked(restoreSettingsArchive).mockReset();
     vi.mocked(restoreSettingsArchive).mockResolvedValueOnce({ files_count: 0, previous_path: null, waiting });
     render(SettingsOps, { props: { section: "backup", draft: { ...DEFAULT_SETTINGS }, oncommit: vi.fn() } });
-    const button = screen.getByRole("button", { name: /Restore Settings/i });
+    const button = screen.getByRole("button", { name: "Restore…" });
     await fireEvent.click(button);
     await vi.waitFor(() => expect(dialogs.current).not.toBeNull());
     dialogs.accept();

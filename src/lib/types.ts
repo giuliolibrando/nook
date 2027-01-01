@@ -468,6 +468,8 @@ export interface DetectedToolDto {
   version: string | null;
   source: string;
   install_hint: string | null;
+  install_commands: string[];
+  install_page: string | null;
 }
 
 export interface ClientsToolsDto {

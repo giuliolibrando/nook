@@ -811,7 +811,11 @@
     padding: 4px 16px 14px;
   }
 
+  /* The rows take their columns from here: each would else make its own, as wide as its buttons. */
   .profiles-table {
+    display: grid;
+    grid-template-columns: minmax(0, 1.8fr) minmax(110px, 0.9fr) auto;
+    column-gap: 14px;
     border-radius: 9px;
     background: var(--bg-app);
     border: 1px solid var(--border-subtle);
@@ -819,11 +823,19 @@
   }
 
   .pt-head,
+  .pt-row-group,
   .pt-row {
     display: grid;
+    grid-column: 1 / -1;
+    /* For a web view that does not know `subgrid`. */
     grid-template-columns: minmax(210px, 1.8fr) minmax(110px, 0.9fr) auto;
+    grid-template-columns: subgrid;
+    column-gap: 14px;
     align-items: center;
-    gap: 14px;
+  }
+
+  .pt-head,
+  .pt-row {
     padding: 12px 14px;
   }
 
@@ -940,6 +952,7 @@
   }
 
   .pt-empty {
+    grid-column: 1 / -1;
     padding: 16px 14px;
     font-size: 12px;
     color: var(--text-muted);

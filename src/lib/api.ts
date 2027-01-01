@@ -1231,10 +1231,9 @@ export async function resetMonitoringOverrides(): Promise<number> {
   return invoke<number>("reset_monitoring_overrides_cmd");
 }
 
-export async function backupSettingsArchive(
-  destPath: string | null = null,
-): Promise<BackupArchiveResultDto> {
-  return invoke<BackupArchiveResultDto>("backup_settings_archive_cmd", { destPath });
+/** Asks where to save the backup; `null` when the user cancels. */
+export async function backupSettingsArchive(title: string): Promise<BackupArchiveResultDto | null> {
+  return invoke<BackupArchiveResultDto | null>("backup_settings_archive_cmd", { title });
 }
 
 export async function restoreSettingsArchive(

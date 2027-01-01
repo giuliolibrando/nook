@@ -1973,11 +1973,13 @@ fn reset_monitoring_overrides_cmd() -> Result<usize, String> {
 }
 
 /// Creates a ZIP backup archive of configuration files.
-#[tauri::command(async)]
-fn backup_settings_archive_cmd(
-    dest_path: Option<String>,
-) -> Result<BackupArchiveResultDto, String> {
-    backup_settings_archive(dest_path)
+#[tauri::command]
+async fn backup_settings_archive_cmd(
+    title: String,
+) -> Result<Option<BackupArchiveResultDto>, String> {
+    tokio::task::spawn_blocking(move || backup_settings_archive(&title))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Restores configuration files from a ZIP backup archive.

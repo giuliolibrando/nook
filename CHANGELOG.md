@@ -6,8 +6,13 @@ What users notice in each version. The complete notes are on the [releases page]
 
 ### Changed
 - When an RDP or VNC session does not start, Nook says why in plain words, such as a wrong password, a locked account or a password that has expired, and in the language of the interface.
+- **Back Up** asks where to save the file, and no longer puts it in Downloads by itself.
+- Nook looks for a new version each time it starts, and says so when there is one. This can be turned off under **About & Updates**.
+- The Sync and the Backup & Restore pages of the settings are shorter.
+- For a client that is missing, the settings show the command that installs it on this system, ready to be copied, or the page to download it from.
 
 ### Fixed
+- In the list of the vaults in Settings, each column is under its title.
 - Importing an SSH config keeps the port forwards and the remote command of each host. Forms that a connection cannot hold are listed in the summary of the import.
 - A saved connection used as a jump host keeps its own SSH options and its own proxy command.
 - A recent entry whose connection was deleted opens the same computer again, or says that the connection no longer exists, in place of an empty Quick Connect.

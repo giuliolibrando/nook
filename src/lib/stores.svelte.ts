@@ -337,7 +337,7 @@ class NookStore {
   checkingUpdate = $state(false);
   checkUpdatesOnStartup = $state<boolean>(
     typeof window !== "undefined" && typeof window.localStorage?.getItem === "function"
-      ? window.localStorage.getItem("nook.checkUpdatesOnStartup") === "true"
+      ? window.localStorage.getItem("nook.checkUpdatesOnStartup") !== "false"
       : false,
   );
   releaseChannel = $state<"stable" | "beta">(
@@ -1053,11 +1053,11 @@ class NookStore {
     void getStartupProblem()
       .then((problem) => (this.startupProblem = problem))
       .catch(() => {});
-    if (this.checkUpdatesOnStartup && this.settings.policy.update_check) {
-      void this.checkForUpdates(true);
-    }
     if (!this.startupCompleted) {
       this.startupCompleted = true;
+      if (this.checkUpdatesOnStartup && this.settings.policy.update_check) {
+        void this.checkForUpdates(true);
+      }
       await this.applyStartupPreferences();
     }
   }
@@ -1369,12 +1369,10 @@ class NookStore {
       const result = await checkAppUpdate(this.releaseChannel === "beta");
       this.updateCheck = result;
       this.lastUpdateCheckAt = Date.now();
-      if (!silent) {
-        if (result.update_available) {
-          this.showToast(tr("New version v{latest_version} available", { latest_version: result.latest_version }));
-        } else {
-          this.showToast(tr("Nook v{current_version} is up to date", { current_version: result.current_version }));
-        }
+      if (result.update_available) {
+        this.showToast(tr("New version v{latest_version} available", { latest_version: result.latest_version }));
+      } else if (!silent) {
+        this.showToast(tr("Nook v{current_version} is up to date", { current_version: result.current_version }));
       }
       return result;
     } catch (err) {

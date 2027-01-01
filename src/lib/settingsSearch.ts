@@ -198,10 +198,8 @@ export const SETTING_ENTRIES: SettingEntry[] = [
   ]),
 
   ...card("backup", "Archive", [
-    [
-      "Export or import connections, settings, scripts and history as a ZIP archive",
-      "backup restore config directory",
-    ],
+    ["Backup", "export archive zip save"],
+    ["Restore", "import archive zip"],
   ]),
   ...card("backup", "Danger Zone", [
     ["Reset all preferences to factory defaults", "clear restore appearance"],

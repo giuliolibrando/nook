@@ -13,7 +13,8 @@
 
   let data = $state<ClientsToolsDto | null>(null);
   let loading = $state(true);
-  let activeHintTool = $state<DetectedToolDto | null>(null);
+  /** The missing tool whose installation is shown. */
+  let shownId = $state<string | null>(null);
 
   onMount(() => {
     void refresh();
@@ -27,15 +28,6 @@
       store.showToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
       loading = false;
-    }
-  }
-
-  async function copyHint(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      store.showToast(tr("Install command copied"));
-    } catch {
-      store.showToast(tr("Unable to copy to clipboard"), "error");
     }
   }
 </script>
@@ -62,28 +54,58 @@
   </div>
 {/if}
 
-{#if activeHintTool}
-  <div class="hint-banner">
-    <div class="hint-text">
-      <strong>{tr("Install {label}", { label: activeHintTool.label })}</strong>
-      <code>{(activeHintTool.install_hint && trBackend(activeHintTool.install_hint)) ?? tr("Install via your system package manager")}</code>
+{#snippet toolRow(tool: DetectedToolDto)}
+  <div class="tool-row">
+    <span class={["tool-mark", tool.installed ? "ok" : "missing"]}>
+      {tool.installed ? "✓" : "×"}
+    </span>
+    <div class="s-meta">
+      <strong>{trBackend(tool.label)}</strong>
+      <span class={tool.path ? "mono-sub" : ""}>
+        {tool.installed ? (tool.path ?? tr("Installed")) : tr("Not installed")}
+      </span>
     </div>
-    <div class="hint-actions">
-      {#if activeHintTool.install_hint}
+    <div class="tool-badges">
+      {#if tool.installed}
+        {#if tool.version}
+          <span class="pill-tag">{tool.version}</span>
+        {/if}
+        <span class="pill-tag muted">{tool.source}</span>
+      {:else}
         <button
           type="button"
           class="s-btn-subtle"
-          onclick={() => void copyHint(activeHintTool?.install_hint ?? "")}
+          aria-expanded={shownId === tool.id}
+          onclick={() => (shownId = shownId === tool.id ? null : tool.id)}
         >
-          {tr("Copy")}
+          {tr("Install…")}
         </button>
       {/if}
-      <button type="button" class="s-btn-subtle" onclick={() => (activeHintTool = null)}>
-        {tr("Dismiss")}
-      </button>
     </div>
   </div>
-{/if}
+  {#if !tool.installed && shownId === tool.id}
+    <div class="how">
+      {#if tool.install_hint}
+        <p>{trBackend(tool.install_hint)}</p>
+      {:else if tool.install_commands.length === 0}
+        <p>{tr("Install via your system package manager")}</p>
+      {/if}
+      {#each tool.install_commands as command}
+        <div class="command">
+          <code>{command}</code>
+          <button type="button" class="s-btn-subtle" onclick={() => void store.copyText(tr("install command"), command)}>
+            {tr("Copy")}
+          </button>
+        </div>
+      {/each}
+      {#if tool.install_page}
+        <button type="button" class="s-btn-subtle" onclick={() => void store.openReleaseUrl(tool.install_page ?? "")}>
+          {tr("Open {address}", { address: new URL(tool.install_page).host })}
+        </button>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
 
 {#if loading && !data}
   <div class="s-card">
@@ -93,66 +115,14 @@
   <div class="s-card">
     <div class="s-card-title">{tr("Core Clients")}</div>
     {#each data.core_clients as tool (tool.id)}
-      <div class="tool-row">
-        <span class={["tool-mark", tool.installed ? "ok" : "missing"]}>
-          {tool.installed ? "✓" : "×"}
-        </span>
-        <div class="s-meta">
-          <strong>{trBackend(tool.label)}</strong>
-          <span class={tool.path ? "mono-sub" : ""}>
-            {tool.installed ? (tool.path ?? tr("Installed")) : tr("Not installed")}
-          </span>
-        </div>
-        <div class="tool-badges">
-          {#if tool.installed}
-            {#if tool.version}
-              <span class="pill-tag">{tool.version}</span>
-            {/if}
-            <span class="pill-tag muted">{tool.source}</span>
-          {:else}
-            <button
-              type="button"
-              class="s-btn-subtle"
-              onclick={() => (activeHintTool = tool)}
-            >
-              {tr("Install…")}
-            </button>
-          {/if}
-        </div>
-      </div>
+      {@render toolRow(tool)}
     {/each}
   </div>
 
   <div class="s-card">
     <div class="s-card-title">{tr("Container Orchestration")}</div>
     {#each data.container_clients as tool (tool.id)}
-      <div class="tool-row">
-        <span class={["tool-mark", tool.installed ? "ok" : "missing"]}>
-          {tool.installed ? "✓" : "×"}
-        </span>
-        <div class="s-meta">
-          <strong>{trBackend(tool.label)}</strong>
-          <span class={tool.path ? "mono-sub" : ""}>
-            {tool.installed ? (tool.path ?? tr("Installed")) : tr("Not installed")}
-          </span>
-        </div>
-        <div class="tool-badges">
-          {#if tool.installed}
-            {#if tool.version}
-              <span class="pill-tag">{tool.version}</span>
-            {/if}
-            <span class="pill-tag muted">{tool.source}</span>
-          {:else}
-            <button
-              type="button"
-              class="s-btn-subtle"
-              onclick={() => (activeHintTool = tool)}
-            >
-              {tr("Install…")}
-            </button>
-          {/if}
-        </div>
-      </div>
+      {@render toolRow(tool)}
     {/each}
   </div>
 {/if}
@@ -229,35 +199,38 @@
     color: var(--text-secondary);
   }
 
-  .hint-banner {
+  .how {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 14px;
-    margin-bottom: 14px;
-    border-radius: 9px;
-    background: rgba(47, 109, 246, 0.1);
-    border: 1px solid rgba(47, 109, 246, 0.35);
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 0 16px 12px 44px;
   }
 
-  .hint-text strong {
-    display: block;
-    font-size: 12.5px;
-    color: var(--text-primary);
-    margin-bottom: 3px;
-  }
-
-  .hint-text code {
-    font-family: var(--font-mono);
+  .how p {
+    margin: 0;
     font-size: 11.5px;
     color: var(--text-secondary);
-    word-break: break-all;
   }
 
-  .hint-actions {
+  .command {
     display: flex;
-    gap: 6px;
-    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .command code {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 10px;
+    border-radius: 7px;
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 </style>

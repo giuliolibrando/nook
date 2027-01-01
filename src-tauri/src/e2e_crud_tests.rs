@@ -1121,8 +1121,7 @@ fn session_logs_and_zip_backup_restore_settings_ext() {
 
     // Direct backup_settings_archive_with_cm -> restore_settings_archive_with_cm into a fresh dir
     let archive_path = tmp.path.join("backups/nook-test.zip");
-    let backed = backup_settings_archive_with_cm(&tmp.cm, Some(archive_path.display().to_string()))
-        .expect("backup archive");
+    let backed = backup_settings_archive_with_cm(&tmp.cm, &archive_path).expect("backup archive");
     assert!(backed.files_count >= 2);
     assert!(archive_path.is_file());
 
@@ -1150,7 +1149,7 @@ fn a_backup_with_unknown_commands_is_restored_only_when_they_are_allowed() {
     conn.pre_connect_task = Some(ConnectionTask::new_pre_connect("touch marker"));
     source.cm.save_connections(&[conn]).expect("save");
     let archive = source.path.join("own.zip").display().to_string();
-    backup_settings_archive_with_cm(&source.cm, Some(archive.clone())).expect("backup");
+    backup_settings_archive_with_cm(&source.cm, std::path::Path::new(&archive)).expect("backup");
 
     let target = TempConfigDir::new("restore-commands-to");
     let asked = restore_settings_archive_with_cm(&target.cm, &archive, &[]).expect("asked");
@@ -1170,7 +1169,7 @@ fn a_backup_with_unknown_commands_is_restored_only_when_they_are_allowed() {
 /// Makes a backup of `source`, and returns what restoring it to `target` asks.
 fn asked_by_a_restore(source: &TempConfigDir, target: &TempConfigDir) -> Vec<(String, String)> {
     let archive = source.path.join("asked.zip").display().to_string();
-    backup_settings_archive_with_cm(&source.cm, Some(archive.clone())).expect("backup");
+    backup_settings_archive_with_cm(&source.cm, std::path::Path::new(&archive)).expect("backup");
     let asked = restore_settings_archive_with_cm(&target.cm, &archive, &[]).expect("asked");
     if !asked.waiting.is_empty() {
         assert_eq!(asked.files_count, 0);
